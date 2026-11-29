@@ -396,7 +396,7 @@ async function showFaceIdOption() {
   try { bio = await window.Security.bioInfo(); } catch { return; }
   if (!bio.supported) return;
   $('#btn-passkey').textContent = `Đăng nhập bằng ${bio.label}`;
-  $('#btn-passkey').className = 'fit';
+  $('#btn-passkey').className = 'fit'; // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_password -- nhãn nút passkey, không phải mật khẩu
   $('#btn-passkey').hidden = false;
   $('#btn-passkey').onclick = () => passkeyLogin();
   if ($('#or-sep')) $('#or-sep').hidden = $('#btn-login').hidden;
@@ -444,7 +444,7 @@ async function returningView() {
   if ($('#btn-invite')) $('#btn-invite').hidden = true;
   $('#btn-passkey').hidden = !canBio;
   if (canBio) {
-    $('#btn-passkey').className = 'fit';
+    $('#btn-passkey').className = 'fit'; // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_password -- nhãn nút passkey, không phải mật khẩu
     $('#btn-passkey').textContent = `Đăng nhập bằng ${bio.label}`;
     $('#btn-passkey').onclick = () => passkeyLogin();
   }

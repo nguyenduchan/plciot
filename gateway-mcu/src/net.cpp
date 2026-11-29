@@ -1,42 +1,43 @@
 // Cấu hình IP của board. Mặc định như thiết bị Ethernet công nghiệp sẵn firmware của Waveshare: IP TĨNH 192.168.1.200/24,
 // gateway 192.168.1.1. Lưu NVS riêng (không nằm trong ApiConfig) để admin đẩy cấu hình thiết bị không làm đổi IP.
 #include "gw.h"
-#include "board.h"
+#include "consts.h"
 #include <ETH.h>
 #ifndef GW_SIM
 #include <WiFi.h>
 #endif
 
-static bool parseIp(const String& s, IPAddress& out) {
-  int p[4]; char tail;
-  if (sscanf(s.c_str(), "%d.%d.%d.%d%c", &p[0], &p[1], &p[2], &p[3], &tail) != 4) return false;
-  for (int v : p) if (v < 0 || v > 255) return false;
-  out = IPAddress(p[0], p[1], p[2], p[3]);
+namespace {
+bool parseIp(const String& s, IPAddress& out) {
+  IPAddress ip;   // fromString kiểm từng octet 0–255, đủ 4 phần, không ký tự thừa (thay sscanf không báo lỗi chuyển đổi)
+  if (!ip.fromString(s.c_str())) { return false; }
+  out = ip;
   return true;
 }
+}  // namespace
 
 NetCfg netLoad() {
   NetCfg n;
   n.dhcp = secretGet("net_mode") == "dhcp";
   n.ip = secretGet("net_ip"); n.mask = secretGet("net_mask"); n.gw = secretGet("net_gw"); n.dns = secretGet("net_dns");
-  if (!n.ip.length()) n.ip = NET_DEFAULT_IP;
-  if (!n.mask.length()) n.mask = NET_DEFAULT_MASK;
-  if (!n.gw.length()) n.gw = NET_DEFAULT_GW;
-  if (!n.dns.length()) n.dns = NET_DEFAULT_DNS;
+  if (!n.ip.length()) { n.ip = NET_DEFAULT_IP; }
+  if (!n.mask.length()) { n.mask = NET_DEFAULT_MASK; }
+  if (!n.gw.length()) { n.gw = NET_DEFAULT_GW; }
+  if (!n.dns.length()) { n.dns = NET_DEFAULT_DNS; }
   return n;
 }
 
 String netValidate(const NetCfg& n) {
-  if (n.dhcp) return "";
+  if (n.dhcp) { return ""; }
   IPAddress ip, m, g, d;
-  if (!parseIp(n.ip, ip) || ip == IPAddress(0, 0, 0, 0)) return "Địa chỉ IP không hợp lệ.";
-  if (!parseIp(n.mask, m)) return "Subnet mask không hợp lệ.";
-  uint32_t mv = ((uint32_t)m[0] << 24) | (m[1] << 16) | (m[2] << 8) | m[3];
-  if (mv == 0 || ((~mv + 1) & ~mv) != 0) return "Subnet mask phải liền bit (vd. 255.255.255.0).";
-  if (n.gw.length() && !parseIp(n.gw, g)) return "Gateway không hợp lệ.";
-  if (n.dns.length() && !parseIp(n.dns, d)) return "DNS không hợp lệ.";
+  if (!parseIp(n.ip, ip) || ip == IPAddress(0, 0, 0, 0)) { return "Địa chỉ IP không hợp lệ."; }
+  if (!parseIp(n.mask, m)) { return "Subnet mask không hợp lệ."; }
+  const uint32_t mv = (static_cast<uint32_t>(m[0]) << 24) | (m[1] << 16) | (m[2] << 8) | m[3];
+  if (mv == 0 || ((~mv + 1u) & ~mv) != 0u) { return "Subnet mask phải liền bit (vd. 255.255.255.0)."; }
+  if (n.gw.length() && !parseIp(n.gw, g)) { return "Gateway không hợp lệ."; }
+  if (n.dns.length() && !parseIp(n.dns, d)) { return "DNS không hợp lệ."; }
   if (n.gw.length()) {
-    for (int i = 0; i < 4; i++) if ((ip[i] & m[i]) != (g[i] & m[i])) return "Gateway phải cùng mạng con với IP của board.";
+    for (int i = 0; i < 4; i++) { if ((ip[i] & m[i]) != (g[i] & m[i])) { return "Gateway phải cùng mạng con với IP của board."; } }
   }
   return "";
 }
@@ -49,39 +50,44 @@ void netSave(const NetCfg& n) {
 void netReset() { NetCfg d; d.ip = NET_DEFAULT_IP; d.mask = NET_DEFAULT_MASK; d.gw = NET_DEFAULT_GW; d.dns = NET_DEFAULT_DNS; netSave(d); }
 
 void netApply() {
-  NetCfg n = netLoad();
+  const NetCfg n = netLoad();
   if (n.dhcp) { logf("Mạng: DHCP"); return; }
   IPAddress ip, m, g, d;
   parseIp(n.ip, ip); parseIp(n.mask, m);
-  if (!parseIp(n.gw, g)) g = IPAddress(0, 0, 0, 0);
-  bool autoDns = netDnsAuto();
-  if (autoDns || !parseIp(n.dns, d)) d = g;   // DNS tự động: tạm dùng router; wifiLoop đổi sang DNS DHCP của Wi-Fi khi có
+  if (!parseIp(n.gw, g)) { g = IPAddress(0, 0, 0, 0); }
+  const bool autoDns = netDnsAuto();
+  if (autoDns || !parseIp(n.dns, d)) { d = g;   // DNS tự động: tạm dùng router; wifiLoop đổi sang DNS DHCP của Wi-Fi khi có
+  }
   ETH.config(ip, g, m, d);
   logf("Mạng: IP tĩnh %s/%s, gateway %s, DNS %s", n.ip.c_str(), n.mask.c_str(), n.gw.c_str(), autoDns ? "tự động (theo mạng)" : n.dns.c_str());
 }
 
-static bool wifiUp() {
+namespace {
+[[maybe_unused]] bool wifiUp() {
 #ifndef GW_SIM
   return WiFi.status() == WL_CONNECTED;
 #else
   return false;
 #endif
 }
-static bool sameNet(const IPAddress& a, const IPAddress& b, const IPAddress& mask) { for (int i = 0; i < 4; i++) if ((a[i] & mask[i]) != (b[i] & mask[i])) return false; return true; }
+bool sameNet(const IPAddress& a, const IPAddress& b, const IPAddress& mask) { for (int i = 0; i < 4; i++) { if ((a[i] & mask[i]) != (b[i] & mask[i])) { return false; } } return true; }
+}  // namespace
 
 /// Ethernet chỉ tính là "có mạng" khi dây đã cắm (link lên): IP tĩnh vẫn được gán dù rút dây, nên không tin ETH.localIP() một mình.
 bool netEthUp();
-static bool ethUp() {
+namespace {
+bool ethUp() {
 #ifdef GW_SIM
   return ETH.localIP() != IPAddress(0, 0, 0, 0);
 #else
   return ETH.linkUp() && ETH.localIP() != IPAddress(0, 0, 0, 0);
 #endif
 }
+}  // namespace
 
 IPAddress netIp() {
   IPAddress e = ETH.localIP();
-  if (ethUp()) return e;
+  if (ethUp()) { return e; }
 #ifndef GW_SIM
   if (wifiUp()) return WiFi.localIP();
   if (WiFi.getMode() & WIFI_AP) return WiFi.softAPIP();   // hotspot cài đặt (không dây, chưa Wi-Fi): API vẫn mở ở 192.168.4.1
@@ -109,7 +115,8 @@ IPAddress netIpFor(const IPAddress& peer) {
 #ifndef GW_SIM
   if ((WiFi.getMode() & WIFI_AP) && sameNet(peer, WiFi.softAPIP(), IPAddress(255, 255, 255, 0))) return WiFi.softAPIP();
 #endif
-  if (ethUp() && sameNet(peer, ETH.localIP(), ETH.subnetMask())) return ETH.localIP();   // gói đến từ dây thì trả IP dây
+  if (ethUp() && sameNet(peer, ETH.localIP(), ETH.subnetMask())) { return ETH.localIP();   // gói đến từ dây thì trả IP dây
+  }
 #ifndef GW_SIM
   if (wifiUp() && sameNet(peer, WiFi.localIP(), WiFi.subnetMask())) return WiFi.localIP();
 #endif
@@ -119,14 +126,14 @@ String netMaskFor(const IPAddress& peer) {
 #ifndef GW_SIM
   if ((WiFi.getMode() & WIFI_AP) && sameNet(peer, WiFi.softAPIP(), IPAddress(255, 255, 255, 0))) return "255.255.255.0";
 #endif
-  if (ethUp() && sameNet(peer, ETH.localIP(), ETH.subnetMask())) return netMask();
+  if (ethUp() && sameNet(peer, ETH.localIP(), ETH.subnetMask())) { return netMask(); }
 #ifndef GW_SIM
   if (wifiUp() && sameNet(peer, WiFi.localIP(), WiFi.subnetMask())) return WiFi.subnetMask().toString();
 #endif
   return netMask();
 }
 
-String netMask() { NetCfg n = netLoad(); return n.dhcp ? ETH.subnetMask().toString() : n.mask; }
+String netMask() { const NetCfg n = netLoad(); return n.dhcp ? ETH.subnetMask().toString() : n.mask; }
 
 /// DNS của Ethernet IP tĩnh là "tự động": người dùng không đặt, hoặc còn giá trị mặc định cũ là DNS công cộng (8.8.8.8 / 1.1.1.1 —
 /// firmware trước tự điền; mạng công ty chặn DNS ngoài nên không dùng nữa). Board chỉ nói chuyện với plc.dieukhientudong.net qua DNS của mạng.
@@ -136,4 +143,4 @@ bool netDnsAuto() {
 }
 
 /// Đường ra Internet ưu tiên khi có cả dây và Wi-Fi (wifi.cpp): "auto" (mặc định — Wi-Fi, chỉ lên dây khi thử qua dây ra được Internet) | "wifi" | "eth".
-String netPref() { String p = secretGet("net_pref"); return p == "wifi" || p == "eth" ? p : String("auto"); }
+String netPref() { const String p = secretGet("net_pref"); return p == "wifi" || p == "eth" ? p : String("auto"); }

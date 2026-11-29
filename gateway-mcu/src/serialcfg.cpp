@@ -6,7 +6,7 @@
 //   {"cmd":"wifi.set","Ssid":"..","Password":".."} → @@{"Ok":true,"Wifi":{…}}  hoặc  @@{"Ok":false,"Err":"wifi_auth_failed"}   (Ssid rỗng = quên mạng)
 // An toàn: cắm được cáp USB vào board = có quyền vật lý (nạp lại firmware cũng làm được), nên không cần đăng nhập. Mật khẩu không bao giờ được in ra log.
 #include "gw.h"
-#include "board.h"
+#include "consts.h"
 #include <ArduinoJson.h>
 
 #ifndef GW_SIM
@@ -41,7 +41,7 @@ void handle(const String& line) {
 
 void serialCfgLoop() {
   while (Serial.available()) {
-    char c = (char)Serial.read();
+    char c = static_cast<char>(Serial.read());
     if (c == '\r') continue;
     if (c == '\n') { String l = s_line; s_line = ""; l.trim(); if (l.length() && l[0] == '{') handle(l); continue; }
     if (s_line.length() < 512) s_line += c; else s_line = "";   // dòng quá dài: bỏ

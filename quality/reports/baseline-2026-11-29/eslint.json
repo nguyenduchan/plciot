@@ -1,0 +1,2066 @@
+{
+ "errors": [],
+ "findings": [
+  {
+   "file": "cloud/app/scripts/e2e-multi-gateway.js",
+   "line": 25,
+   "msg": "'cleanup' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/scripts/e2e-multi-gateway.js",
+   "line": 26,
+   "msg": "'ids' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/scripts/e2e-multi-gateway.js",
+   "line": 78,
+   "msg": "'site' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/scripts/e2e-solutions.js",
+   "line": 188,
+   "msg": "'t0' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/scripts/live-board-internet.js",
+   "line": 35,
+   "msg": "'lastMsg' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/scripts/live-board-internet.js",
+   "line": 60,
+   "msg": "'otaInfo' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/scripts/smoke-control.js",
+   "line": 55,
+   "msg": "'uTotp' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/scripts/smoke-control.js",
+   "line": 319,
+   "msg": "'newDev' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/scripts/smoke-entitlements.js",
+   "line": 14,
+   "msg": "'PLAN_CATALOG' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/scripts/smoke-gateway-transfer-holder.js",
+   "line": 82,
+   "msg": "'prev2' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/scripts/smoke-hwreport.js",
+   "line": 63,
+   "msg": "'OTHER' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/scripts/smoke-privacy-account.js",
+   "line": 16,
+   "msg": "'__dirname' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/scripts/smoke-register.js",
+   "line": 7,
+   "msg": "'assert' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/scripts/smoke-register.js",
+   "line": 92,
+   "msg": "'auth' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/scripts/smoke-telemetry-normalize.js",
+   "line": 8,
+   "msg": "'parseTopic' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/adminOps.js",
+   "line": 13,
+   "msg": "'syncBundles' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/adminOps.js",
+   "line": 17,
+   "msg": "'PLAN_CATALOG' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/adminOps.js",
+   "line": 27,
+   "msg": "'provisionHardwareDevice' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/adminOps.js",
+   "line": 85,
+   "msg": "'withCapacity' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/adminUsers.js",
+   "line": 60,
+   "msg": "Found existsSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/bundle.js",
+   "line": 27,
+   "msg": "Found readdirSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/bundle.js",
+   "line": 30,
+   "msg": "Found statSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/bundle.js",
+   "line": 40,
+   "msg": "Found existsSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/bundle.js",
+   "line": 47,
+   "msg": "Found readFileSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/bundle.js",
+   "line": 54,
+   "msg": "Found mkdirSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/bundle.js",
+   "line": 55,
+   "msg": "Found readdirSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/bundle.js",
+   "line": 59,
+   "msg": "Found statSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/bundleSync.js",
+   "line": 2,
+   "msg": "'fs' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/bundleSync.js",
+   "line": 3,
+   "msg": "'path' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/cmdSign.js",
+   "line": 25,
+   "msg": "Found readFileSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/cmdSign.js",
+   "line": 29,
+   "msg": "Found mkdirSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/cmdSign.js",
+   "line": 29,
+   "msg": "Found writeFileSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/contract.js",
+   "line": 103,
+   "msg": "'wssUrl' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/db.js",
+   "line": 115,
+   "msg": "Found mkdirSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/db.js",
+   "line": 116,
+   "msg": "Found mkdirSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/dbBackup.js",
+   "line": 16,
+   "msg": "Found readdirSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/dbBackup.js",
+   "line": 29,
+   "msg": "Found mkdirSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/dbBackup.js",
+   "line": 32,
+   "msg": "Found existsSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/dbBackup.js",
+   "line": 36,
+   "msg": "Found statSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/dbBackup.js",
+   "line": 44,
+   "msg": "Found chmodSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/dbBackup.js",
+   "line": 45,
+   "msg": "Found renameSync from package \"node:fs\" with non literal argument at index 0,1",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/dbBackup.js",
+   "line": 47,
+   "msg": "Found statSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/debugTrace.js",
+   "line": 72,
+   "msg": "Found mkdirSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/debugTrace.js",
+   "line": 73,
+   "msg": "Found appendFileSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/deploySync.js",
+   "line": 77,
+   "msg": "Found existsSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/deploySync.js",
+   "line": 106,
+   "msg": "Found existsSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/deploySync.js",
+   "line": 165,
+   "msg": "Found existsSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/deploySync.js",
+   "line": 229,
+   "msg": "Found existsSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/entitlements.js",
+   "line": 14,
+   "msg": "'defaultDays' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/entitlements.js",
+   "line": 43,
+   "msg": "Found existsSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/entitlements.js",
+   "line": 96,
+   "msg": "Found statSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/entitlements.js",
+   "line": 102,
+   "msg": "Found readFileSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewayConfig.js",
+   "line": 16,
+   "msg": "'cleanSolution' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewayConfig.js",
+   "line": 16,
+   "msg": "'gatewaySolution' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewayConfig.js",
+   "line": 16,
+   "msg": "'setGatewaySolution' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewayEnroll.js",
+   "line": 24,
+   "msg": "'cleanSolution' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewayEnroll.js",
+   "line": 24,
+   "msg": "'setGatewaySolution' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewayEnroll.js",
+   "line": 34,
+   "msg": "'makeFailBudget' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewayLogic.js",
+   "line": 403,
+   "msg": "Unnecessary escape character: \\-.",
+   "rule": "no-useless-escape",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewayLogic.js",
+   "line": 403,
+   "msg": "Unnecessary escape character: \\-.",
+   "rule": "no-useless-escape",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewayNames.js",
+   "line": 29,
+   "msg": "Unexpected control character(s) in regular expression: \\x00, \\x1f.",
+   "rule": "no-control-regex",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewayPairing.js",
+   "line": 8,
+   "msg": "'parseHardwareId' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewayPairing.js",
+   "line": 14,
+   "msg": "'cleanSolution' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewaySolution.js",
+   "line": 47,
+   "msg": "'listSolutions' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewaySolution.js",
+   "line": 60,
+   "msg": "Found statSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewaySolution.js",
+   "line": 63,
+   "msg": "Found readFileSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewayUpdate.js",
+   "line": 26,
+   "msg": "Found readFileSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewayUpdate.js",
+   "line": 29,
+   "msg": "Found existsSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewayUpdate.js",
+   "line": 30,
+   "msg": "Found statSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/gatewayUpdate.js",
+   "line": 48,
+   "msg": "Found createReadStream from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/logicDsl.js",
+   "line": 74,
+   "msg": "Unnecessary escape character: \\-.",
+   "rule": "no-useless-escape",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/logicDsl.js",
+   "line": 74,
+   "msg": "Unnecessary escape character: \\-.",
+   "rule": "no-useless-escape",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/logicDsl.js",
+   "line": 189,
+   "msg": "Unnecessary escape character: \\-.",
+   "rule": "no-useless-escape",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/logicDsl.js",
+   "line": 189,
+   "msg": "Unnecessary escape character: \\-.",
+   "rule": "no-useless-escape",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/mcuOta.js",
+   "line": 33,
+   "msg": "Found readFileSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/mcuOta.js",
+   "line": 36,
+   "msg": "Found existsSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/mcuOta.js",
+   "line": 37,
+   "msg": "Found statSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/mcuOta.js",
+   "line": 50,
+   "msg": "Found statSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/mcuOta.js",
+   "line": 51,
+   "msg": "Found readFileSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/mcuOta.js",
+   "line": 117,
+   "msg": "Found createReadStream from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/mqttProvision.js",
+   "line": 155,
+   "msg": "Found mkdirSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/mqttProvision.js",
+   "line": 157,
+   "msg": "Found existsSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/mqttProvision.js",
+   "line": 198,
+   "msg": "Found writeFileSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/mqttProvision.js",
+   "line": 199,
+   "msg": "Found writeFileSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/mqttProvision.js",
+   "line": 212,
+   "msg": "Found existsSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/mqttProvision.js",
+   "line": 212,
+   "msg": "Found writeFileSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/mqttProvision.js",
+   "line": 252,
+   "msg": "Found existsSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/nocode.js",
+   "line": 259,
+   "msg": "Found readFileSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/nocodeMap.js",
+   "line": 141,
+   "msg": "Unused eslint-disable directive (no problems were reported from 'no-unused-vars').",
+   "rule": "parse",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/partnerRoutes.js",
+   "line": 9,
+   "msg": "'DEFAULT_TENANT' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/plcControlRoutes.js",
+   "line": 6,
+   "msg": "'factorSummary' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/securityAdapter.js",
+   "line": 5,
+   "msg": "'copyDir' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/securityAdapter.js",
+   "line": 31,
+   "msg": "Found existsSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/securityAdapter.js",
+   "line": 48,
+   "msg": "Found existsSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/server.js",
+   "line": 118,
+   "msg": "Found existsSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/server.js",
+   "line": 466,
+   "msg": "Found existsSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/server.js",
+   "line": 466,
+   "msg": "Found statSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/server.js",
+   "line": 473,
+   "msg": "Found createReadStream from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/server.js",
+   "line": 480,
+   "msg": "Found existsSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/sites.js",
+   "line": 15,
+   "msg": "'SAFE' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 36,
+   "msg": "Found statSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 41,
+   "msg": "Found readFileSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 49,
+   "msg": "Found mkdirSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 50,
+   "msg": "Found writeFileSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 51,
+   "msg": "Found renameSync from package \"fs\" with non literal argument at index 0,1",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 63,
+   "msg": "Found readdirSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 64,
+   "msg": "Found existsSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 70,
+   "msg": "Found readdirSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 79,
+   "msg": "Found readdirSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 174,
+   "msg": "Found readFileSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 204,
+   "msg": "Found readFileSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 224,
+   "msg": "Found unlinkSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 228,
+   "msg": "Found mkdirSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 231,
+   "msg": "Found mkdirSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 232,
+   "msg": "Found writeFileSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 234,
+   "msg": "Found unlinkSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 268,
+   "msg": "Found mkdirSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 272,
+   "msg": "Found mkdirSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 275,
+   "msg": "Found writeFileSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/solutions.js",
+   "line": 276,
+   "msg": "Found unlinkSync from package \"fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/supportChat.js",
+   "line": 122,
+   "msg": "Unexpected control character(s) in regular expression: \\x00, \\x08, \\x0b, \\x0c, \\x0e, \\x1f.",
+   "rule": "no-control-regex",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/vpsCapacity.js",
+   "line": 26,
+   "msg": "Found statSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/vpsCapacity.js",
+   "line": 44,
+   "msg": "Found readFileSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/vpsCapacity.js",
+   "line": 69,
+   "msg": "Found readdirSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/webPush.js",
+   "line": 46,
+   "msg": "Found readFileSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/webPush.js",
+   "line": 51,
+   "msg": "Found mkdirSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "cloud/app/src/webPush.js",
+   "line": 52,
+   "msg": "Found writeFileSync from package \"node:fs\" with non literal argument at index 0",
+   "rule": "security/detect-non-literal-fs-filename",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/account.js",
+   "line": 24,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/debug-trace.js",
+   "line": 137,
+   "msg": "Unsafe assignment to innerHTML (Variable 't' initialized with unsafe value at 135:14)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/login.js",
+   "line": 504,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 170,
+   "msg": "Unsafe assignment to innerHTML (Variable 'svg' declared as function parameter, which is considered unsafe. 'ArrowFunctionExpression' at 170:18)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 341,
+   "msg": "Unsafe assignment to innerHTML (Variable 'html' declared as function parameter, which is considered unsafe. 'FunctionDeclaration' at 337:2)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 386,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 492,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 545,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 594,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 694,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 715,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 740,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 780,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 831,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 877,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 914,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 1343,
+   "msg": "Unsafe assignment to innerHTML (Variable 'quick' initialized with unsafe value at 1341:22)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 1384,
+   "msg": "'optOut' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 1421,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 1494,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/client/security-client.js",
+   "line": 1542,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "packages/security/src/auth.js",
+   "line": 6,
+   "msg": "'getConfig' is defined but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin-chat.js",
+   "line": 174,
+   "msg": "'bar' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin-chat.js",
+   "line": 211,
+   "msg": "'dt' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin-find.js",
+   "line": 16,
+   "msg": "'solOpts' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin-find.js",
+   "line": 57,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin-find.js",
+   "line": 59,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin-find.js",
+   "line": 60,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin-license.js",
+   "line": 44,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin-nav.js",
+   "line": 34,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin-settings.js",
+   "line": 46,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin-settings.js",
+   "line": 47,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin-settings.js",
+   "line": 48,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin-settings.js",
+   "line": 49,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin.js",
+   "line": 51,
+   "msg": "'typeCatalog' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin.js",
+   "line": 106,
+   "msg": "'solutions' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin.js",
+   "line": 107,
+   "msg": "'solOpts' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin.js",
+   "line": 120,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin.js",
+   "line": 149,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin.js",
+   "line": 180,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin.js",
+   "line": 236,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin.js",
+   "line": 248,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin.js",
+   "line": 266,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin.js",
+   "line": 306,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin.js",
+   "line": 356,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin.js",
+   "line": 461,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin.js",
+   "line": 471,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin.js",
+   "line": 474,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin.js",
+   "line": 494,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/admin.js",
+   "line": 501,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/app.js",
+   "line": 36,
+   "msg": "'hms' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/app.js",
+   "line": 200,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/app.js",
+   "line": 425,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/app.js",
+   "line": 426,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/app.js",
+   "line": 428,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/app.js",
+   "line": 438,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/app.js",
+   "line": 476,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/app.js",
+   "line": 735,
+   "msg": "'hiddenAt' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 107,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 128,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 134,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 176,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 184,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 192,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 208,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 216,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 222,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 228,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 241,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 282,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 288,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 353,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 356,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 405,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 458,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 512,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 516,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 524,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 564,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 567,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/console.js",
+   "line": 570,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/dash.js",
+   "line": 4,
+   "msg": "'Dash' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/dash.js",
+   "line": 126,
+   "msg": "Unsafe assignment to innerHTML (Variable 'msg' declared as function parameter, which is considered unsafe. 'ArrowFunctionExpression' at 126:16)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/dash.js",
+   "line": 134,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/dash.js",
+   "line": 135,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/dash.js",
+   "line": 136,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/dash.js",
+   "line": 140,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/dash.js",
+   "line": 156,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/dash.js",
+   "line": 159,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/dash.js",
+   "line": 194,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/dash.js",
+   "line": 232,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/db.js",
+   "line": 9,
+   "msg": "'DB' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/devices.js",
+   "line": 304,
+   "msg": "'DEV_ICON' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/devices.js",
+   "line": 424,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/devices.js",
+   "line": 426,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/devices.js",
+   "line": 461,
+   "msg": "Unsafe assignment to innerHTML (Variable 'html' initialized with unsafe value at 457:21)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/devices.js",
+   "line": 485,
+   "msg": "Unsafe assignment to innerHTML (Variable 'html' initialized with unsafe value at 480:17)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/devices.js",
+   "line": 526,
+   "msg": "Unsafe assignment to innerHTML (Variable 'html' initialized with unsafe value at 511:17)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/devices.js",
+   "line": 590,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/devices.js",
+   "line": 631,
+   "msg": "Unsafe assignment to innerHTML (Variable 'banner' initialized with unsafe value at 611:19)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/devices.js",
+   "line": 835,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/devices.js",
+   "line": 984,
+   "msg": "Unsafe assignment to innerHTML (Variable 'name' initialized with unsafe value at 981:21)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/devices.js",
+   "line": 1087,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/devices.js",
+   "line": 1190,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/gateway-logic.js",
+   "line": 119,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/gateway-logic.js",
+   "line": 212,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/gateway-logic.js",
+   "line": 229,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/icons-3d.js",
+   "line": 45,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/icons-preview.js",
+   "line": 9,
+   "msg": "'sh' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/icons-preview.js",
+   "line": 11,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/icons-preview.js",
+   "line": 20,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/icons-real.js",
+   "line": 328,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/icons.js",
+   "line": 222,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/icons.js",
+   "line": 244,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/icons.js",
+   "line": 278,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/icons.js",
+   "line": 284,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/industry-engine.js",
+   "line": 24,
+   "msg": "Unnecessary escape character: \\/.",
+   "rule": "no-useless-escape",
+   "sev": 1
+  },
+  {
+   "file": "webapp/industry-engine.js",
+   "line": 33,
+   "msg": "'peek' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/industry-engine.js",
+   "line": 107,
+   "msg": "Found non-literal argument to RegExp Constructor",
+   "rule": "security/detect-non-literal-regexp",
+   "sev": 1
+  },
+  {
+   "file": "webapp/industry-engine.js",
+   "line": 559,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/industry-engine.js",
+   "line": 567,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/industry-engine.js",
+   "line": 576,
+   "msg": "Unsafe assignment to innerHTML (Variable 'html' declared as function parameter, which is considered unsafe. 'ArrowFunctionExpression' at 576:16)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/industry-engine.js",
+   "line": 581,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/industry-engine.js",
+   "line": 611,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/industry-engine.js",
+   "line": 612,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/industry-engine.js",
+   "line": 613,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/industry-engine.js",
+   "line": 616,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/industry-engine.js",
+   "line": 618,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/industry-engine.js",
+   "line": 624,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/lost.js",
+   "line": 45,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/metric-icons.js",
+   "line": 7,
+   "msg": "Found non-literal argument to RegExp Constructor",
+   "rule": "security/detect-non-literal-regexp",
+   "sev": 1
+  },
+  {
+   "file": "webapp/plan.js",
+   "line": 95,
+   "msg": "Unsafe assignment to innerHTML (Variable 'keepSel' initialized with unsafe value at 89:20)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/plan.js",
+   "line": 131,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/remote-support.js",
+   "line": 22,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/account.js",
+   "line": 25,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/debug-trace.js",
+   "line": 138,
+   "msg": "Unsafe assignment to innerHTML (Variable 't' initialized with unsafe value at 136:14)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/login.js",
+   "line": 505,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 171,
+   "msg": "Unsafe assignment to innerHTML (Variable 'svg' declared as function parameter, which is considered unsafe. 'ArrowFunctionExpression' at 171:18)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 342,
+   "msg": "Unsafe assignment to innerHTML (Variable 'html' declared as function parameter, which is considered unsafe. 'FunctionDeclaration' at 338:2)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 387,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 493,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 546,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 595,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 695,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 716,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 741,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 781,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 832,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 878,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 915,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 1344,
+   "msg": "Unsafe assignment to innerHTML (Variable 'quick' initialized with unsafe value at 1342:22)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 1385,
+   "msg": "'optOut' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 1422,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 1495,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/security/security-client.js",
+   "line": 1543,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/site.js",
+   "line": 64,
+   "msg": "Unsafe assignment to innerHTML (Variable 'expiresIn' declared as function parameter, which is considered unsafe. 'FunctionDeclaration' at 61:2)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/site.js",
+   "line": 119,
+   "msg": "Unsafe assignment to innerHTML (Variable 'h' initialized with unsafe value at 94:12)",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/sol-multi.js",
+   "line": 27,
+   "msg": "'dropAll' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/sol-multi.js",
+   "line": 39,
+   "msg": "Potential timing attack, right side: true",
+   "rule": "security/detect-possible-timing-attacks",
+   "sev": 1
+  },
+  {
+   "file": "webapp/sol-multi.js",
+   "line": 46,
+   "msg": "Potential timing attack, right side: true",
+   "rule": "security/detect-possible-timing-attacks",
+   "sev": 1
+  },
+  {
+   "file": "webapp/sol-multi.js",
+   "line": 48,
+   "msg": "Potential timing attack, right side: true",
+   "rule": "security/detect-possible-timing-attacks",
+   "sev": 1
+  },
+  {
+   "file": "webapp/sol-multi.js",
+   "line": 59,
+   "msg": "Potential timing attack, right side: true",
+   "rule": "security/detect-possible-timing-attacks",
+   "sev": 1
+  },
+  {
+   "file": "webapp/support.js",
+   "line": 25,
+   "msg": "'CH_NAME' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/support.js",
+   "line": 415,
+   "msg": "'pickedPlan' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  },
+  {
+   "file": "webapp/system-history.js",
+   "line": 83,
+   "msg": "Unsafe assignment to innerHTML",
+   "rule": "no-unsanitized/property",
+   "sev": 1
+  },
+  {
+   "file": "webapp/test/mqtt-lite.test.js",
+   "line": 91,
+   "msg": "'settle' is assigned a value but never used.",
+   "rule": "no-unused-vars",
+   "sev": 1
+  }
+ ],
+ "warnings_by_rule": {
+  "no-control-regex": 2,
+  "no-unsanitized/property": 139,
+  "no-unused-vars": 56,
+  "no-useless-escape": 7,
+  "parse": 1,
+  "security/detect-non-literal-fs-filename": 82,
+  "security/detect-non-literal-regexp": 2,
+  "security/detect-possible-timing-attacks": 4
+ }
+}

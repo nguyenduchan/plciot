@@ -101,12 +101,13 @@ sealed class LogicForm : Form
         }
         else { _currentText = "tz 7\n"; if (_code.Text.Trim().Length == 0) _code.Text = "tz 7\r\n"; Status("Gateway chưa báo chương trình (firmware cũ hoặc chưa nối cloud) — vẫn soạn và gửi đề xuất được.", true); }
         _pending.Text = "";
-        foreach (var p in r.GetProperty("proposals").EnumerateArray())
+        var latest = r.GetProperty("proposals").EnumerateArray().Take(1).ToList();   // chỉ đề xuất mới nhất
+        if (latest.Count == 1)
         {
+            var p = latest[0];
             var st = p.GetProperty("status").GetString();
-            if (st == "pending") { _pending.Text = $"⏳ Đề xuất #{p.GetProperty("id")} đang chờ chủ trạm duyệt (gửi mới sẽ thay nó)."; break; }
-            _pending.Text = $"Đề xuất gần nhất #{p.GetProperty("id")}: {st} {p.GetProperty("result").GetString()}";
-            break;
+            _pending.Text = st == "pending" ? $"⏳ Đề xuất #{p.GetProperty("id")} đang chờ chủ trạm duyệt (gửi mới sẽ thay nó)."
+                : $"Đề xuất gần nhất #{p.GetProperty("id")}: {st} {p.GetProperty("result").GetString()}";
         }
     }
 

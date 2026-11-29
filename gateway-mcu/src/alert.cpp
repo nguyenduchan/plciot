@@ -6,34 +6,34 @@
 #include <math.h>
 
 namespace {
-const uint32_t kCooldownMs = 300000;
 std::map<String, String> s_state;      // "child.key" → ok | low | high
 std::map<String, uint32_t> s_last;     // "child.key/level" → millis
 }
 
 void alertEvaluate(const String& telemetry, std::vector<String>& fired) {
   std::vector<Field> pack;
-  { Lock l; pack = g_cfg.pack; }
+  { const Lock l; pack = g_cfg.pack; }
   JsonDocument d;
-  if (deserializeJson(d, telemetry)) return;
-  JsonObjectConst dd = d["d"];
-  uint32_t now = millis();
-  for (auto& f : pack) {
-    JsonVariantConst v = dd[f.child][f.wire];
-    if (!v.is<double>()) continue;
-    FieldLook lim = fieldLook(f);
-    if (!lim.hasLow && !lim.hasHigh) continue;
-    double x = v.as<double>();
-    String path = f.child + "." + f.wire;
-    String next = lim.hasHigh && x > lim.high ? "high" : lim.hasLow && x < lim.low ? "low" : "ok";
-    String was = s_state.count(path) ? s_state[path] : "ok";
+  if (deserializeJson(d, telemetry)) { return; }
+  const JsonObjectConst dd = d["d"];
+  const uint32_t now = millis();
+  for (const auto& f : pack) {
+    const JsonVariantConst v = dd[f.child][f.wire];
+    if (!v.is<double>()) { continue; }
+    const FieldLook lim = fieldLook(f);
+    if (!lim.hasLow && !lim.hasHigh) { continue; }
+    const double x = v.as<double>();
+    const String path = f.child + "." + f.wire;
+    const String next = lim.hasHigh && x > lim.high ? "high" : lim.hasLow && x < lim.low ? "low" : "ok";
+    const String was = s_state.count(path) ? s_state[path] : "ok";
     s_state[path] = next;
-    if (next == "ok" || next == was) continue;
-    String key = path + "/" + next;
-    if (s_last.count(key) && now - s_last[key] < kCooldownMs) continue;
+    if (next == "ok" || next == was) { continue; }
+    const String key = path + "/" + next;
+    if (s_last.count(key) && now - s_last[key] < kAlertCooldownMs) { continue; }
     s_last[key] = now;
-    char num[24]; snprintf(num, sizeof num, "%g", round(x * 10) / 10);
-    String txt = lim.devTitle + ": " + lim.label + (next == "high" ? " vượt ngưỡng cao (" : " xuống dưới ngưỡng thấp (") + num + (lim.unit.length() ? " " + lim.unit : "") + ")";
+    // flawfinder: ignore — bộ đệm cố định, chỉ ghi qua snprintf(…, sizeof) hoặc read(…, sizeof − 1)
+    char num[24] = {}; if (snprintf(num, sizeof num, "%g", round(x * 10) / 10) < 0) { num[0] = 0; }
+    const String txt = lim.devTitle + ": " + lim.label + (next == "high" ? " vượt ngưỡng cao (" : " xuống dưới ngưỡng thấp (") + num + (lim.unit.length() ? " " + lim.unit : "") + ")";
     JsonDocument a;
     a["schema"] = 1; a["k"] = path; a["lv"] = next; a["v"] = round(x * 1000) / 1000; a["txt"] = txt; a["ts"] = nowMs();
     String s; serializeJson(a, s);

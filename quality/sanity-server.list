@@ -1,0 +1,62 @@
+# Sanity test server — chạy bởi quality/sanity-server.sh (cổng phát hành). Mỗi dòng: đường dẫn tính từ /app.
+# Bất biến thiết kế: bảo mật/phiên, ghép cặp + mqttId, điều khiển ký HMAC, logic gateway (duyệt chủ trạm), OTA có duyệt,
+# giấy phép theo gateway, no-code, cài đặt hiện trường, tương thích DB (migration chỉ thêm), hợp đồng UI/telemetry.
+# Dòng bắt đầu "? " = CÁCH LY: đã hỏng TỪ TRƯỚC (cũng hỏng trên commit 0d9ef45 — test chưa cập nhật theo tính tiền theo gateway / luồng đăng nhập mới).
+#   Vẫn chạy + ghi báo cáo, KHÔNG chặn. Sửa xong → bỏ "? ". Không được thêm "? " cho test đang đạt.
+# Cần broker thật (chạy riêng: bash cloud/scripts/test-broker-acl.sh): smoke-mqtt-id-broker.js, smoke-mqtt-security.js
+scripts/smoke-admin-faceid.js
+scripts/smoke-admin-hardware.js
+scripts/smoke-admin-internet.js
+scripts/smoke-admin-site.js
+scripts/smoke-backfill.js
+scripts/smoke-bundle-cache.js
+scripts/smoke-child-control.js
+scripts/smoke-cmd-mac.js
+scripts/smoke-contract.js
+scripts/smoke-control.js
+scripts/smoke-db-compat.js
+scripts/smoke-db-export.js
+scripts/smoke-debug-trace.js
+scripts/smoke-deploy.js
+scripts/smoke-device-binding.js
+scripts/smoke-device-claim.js
+scripts/smoke-device-library.js
+scripts/smoke-entitlements.js
+scripts/smoke-gateway-config.js
+scripts/smoke-gateway-enroll.js
+scripts/smoke-gateway-lan.js
+scripts/smoke-gateway-license.js
+scripts/smoke-gateway-logic.js
+scripts/smoke-gateway-qr.js
+scripts/smoke-gateway-rebind.js
+scripts/smoke-gateway-solution-lock.js
+scripts/smoke-gateway-solutions.js
+scripts/smoke-gateway-transfer-holder.js
+scripts/smoke-gateway-transfer.js
+scripts/smoke-history.js
+scripts/smoke-hwblock.js
+scripts/smoke-hwreport.js
+scripts/smoke-mcu-ota.js
+scripts/smoke-mqtt-id-lifecycle.js
+scripts/smoke-nocode.js
+scripts/smoke-partner-api.js
+scripts/smoke-plans.js
+scripts/smoke-policy.js
+scripts/smoke-pricing.js
+scripts/smoke-privacy-account.js
+scripts/smoke-push.js
+scripts/smoke-register.js
+scripts/smoke-remote-admin.js
+scripts/smoke-retention.js
+scripts/smoke-roles.js
+scripts/smoke-server.js
+scripts/smoke-shards.js
+scripts/smoke-sites.js
+scripts/smoke-telemetry-normalize.js
+scripts/smoke-telemetry-parts.js
+scripts/smoke-thin.js
+scripts/smoke-ui-contract.js
+scripts/smoke-viewing.js
+../../packages/security/test/smoke-device-proof.js
+../../packages/security/test/smoke-security.js
+../../packages/security/test/smoke-session.js

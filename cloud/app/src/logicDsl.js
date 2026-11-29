@@ -47,6 +47,7 @@ export class LogicError extends Error {}
 const fail = (line, msg) => { throw new LogicError(line ? `Dòng ${line}: ${msg}` : msg); };
 
 export function parseDuration(s, line) {
+  // eslint-disable-next-line security/detect-unsafe-regex -- đầu vào là MỘT dòng ≤ MAX_LINE (400) ký tự, kiểm trước khi so mẫu — không thể backtrack quá lâu
   const m = /^(\d+(?:\.\d+)?)(s|m|h|d)?$/i.exec(String(s).trim());
   if (!m) fail(line, `thời gian "${s}" không hợp lệ (vd 30s, 5m, 2h).`);
   const k = { s: 1, m: 60, h: 3600, d: 86400 }[(m[2] || 's').toLowerCase()];
@@ -75,12 +76,14 @@ const FIELD = /^[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+$/;
 function parseCond(s, line) {
   let m = /^di([1-8])\s*=\s*([01])$/i.exec(s);
   if (m) return { Di: Number(m[1]), Is: Number(m[2]) };
+  // eslint-disable-next-line security/detect-unsafe-regex -- đầu vào là MỘT dòng ≤ MAX_LINE (400) ký tự, kiểm trước khi so mẫu — không thể backtrack quá lâu
   m = /^(\S+?)\s*=\s*([01])(?:\s+age\s+(\S+))?$/i.exec(s);   // field=1 / field=0 (tín hiệu số) = >=1 / <=0
   if (m && FIELD.test(m[1])) {
     const c = { Field: m[1], Op: m[2] === '1' ? '>=' : '<=', Val: Number(m[2]) };
     if (m[3]) c.MaxAgeSec = parseDuration(m[3], line);
     return c;
   }
+  // eslint-disable-next-line security/detect-unsafe-regex -- đầu vào là MỘT dòng ≤ MAX_LINE (400) ký tự, kiểm trước khi so mẫu — không thể backtrack quá lâu
   m = /^(\S+?)\s*(>=|<=)\s*(-?\d+(?:\.\d+)?)(?:\s+age\s+(\S+))?$/i.exec(s);
   if (!m) fail(line, `điều kiện "${s}" không hợp lệ (vd di3=1, bon.muc>=20).`);
   if (!FIELD.test(m[1])) fail(line, `"${m[1]}" phải dạng <thiết bị>.<field>.`);
@@ -111,6 +114,7 @@ function parseOffline(spec, line, o) {
     }
     case 'level': {
       const rest = t.slice(1).join(' ');
+      // eslint-disable-next-line security/detect-unsafe-regex -- đầu vào là MỘT dòng ≤ MAX_LINE (400) ký tự, kiểm trước khi so mẫu — không thể backtrack quá lâu
       const m = /^(\S+)\s+on\s*(<=|>=)\s*(-?\d+(?:\.\d+)?)\s+off\s*(<=|>=)\s*(-?\d+(?:\.\d+)?)(?:\s+age\s+(\S+))?$/i.exec(rest);
       if (!m) fail(line, 'level cần dạng level bon.muc on<=20 off>=90 [age 30s].');
       if (!FIELD.test(m[1])) fail(line, `"${m[1]}" phải dạng <thiết bị>.<field>.`);
@@ -165,6 +169,9 @@ export const sortOuts = (list) => [...list.filter((o) => !o.Out).sort((a, b) => 
  * Text → {TzMin, Do:[…]} (đúng định dạng PUT /api/offline). Ném LogicError với câu báo tiếng Việt.
  * kind: 'mcu' (board: doN, di) | 'pc' (gateway C#: đầu ra là field) | undefined (không kiểm loại).
  */
+/** Độ dài tối đa một dòng chương trình logic (chống ReDoS — mọi regex ở file này chỉ chạy trên chuỗi đã giới hạn). */
+const MAX_LINE = 400;
+
 export function parseLogic(text, { kind } = {}) {
   const prog = { TzMin: 420, Do: [] };
   const byCh = new Map();
@@ -172,8 +179,11 @@ export function parseLogic(text, { kind } = {}) {
   if (lines.length > 200) fail(0, 'Chương trình quá dài.');
   lines.forEach((raw, idx) => {
     const line = idx + 1;
+    // CHẶN ReDoS (CWE-1333): các regex phân tích bên dưới có thể backtrack bậc hai với chuỗi rất dài — giới hạn độ dài dòng TRƯỚC khi so mẫu
+    if (raw.length > MAX_LINE) fail(line, `dòng quá dài (tối đa ${MAX_LINE} ký tự).`);
     const s = raw.replace(/#.*/, '').trim();
     if (!s) return;
+    // eslint-disable-next-line security/detect-unsafe-regex -- đầu vào là MỘT dòng ≤ MAX_LINE (400) ký tự, kiểm trước khi so mẫu — không thể backtrack quá lâu
     let m = /^tz\s+([+-]?\d+(?:\.\d+)?)$/i.exec(s);
     if (m) { const tz = Math.round(Number(m[1]) * 60); if (tz < -720 || tz > 840) fail(line, 'múi giờ phải từ -12 đến +14.'); prog.TzMin = tz; return; }
     m = /^(?:do([1-8])|([A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+))\s*:\s*(.*)$/i.exec(s);

@@ -10,6 +10,7 @@
 // Bản giả lập trên PC không có Wi-Fi.
 void wifiBegin() {}
 void wifiLoop() {}
+bool wifiApOn() { return false; }
 String wifiScanJson() { return "[]"; }
 String wifiStatusJson() { return "{\"Supported\":false,\"Saved\":\"\",\"Connected\":false}"; }
 bool wifiConnect(const String&, const String&, String& err) { err = "wifi_unsupported"; return false; }
@@ -23,7 +24,6 @@ bool wifiConnect(const String&, const String&, String& err) { err = "wifi_unsupp
 #include <DNSServer.h>
 
 namespace {
-const uint32_t kConnectMs = 15000;
 }
 
 namespace {
@@ -33,15 +33,15 @@ namespace {
 bool reachableVia(const IPAddress& src) {
   if (!g_cfg.cloudHost.length() || g_cfg.cloudPort <= 0) return true;
   IPAddress dst;
-  if (!dst.fromString(g_cfg.cloudHost) && !Network.hostByName(g_cfg.cloudHost.c_str(), dst)) return false;
+  if (!netResolve(g_cfg.cloudHost, dst, kReachResolveMs)) return false;   // có hạn: task lan không treo theo DNS
   int s = lwip_socket(AF_INET, SOCK_STREAM, 0);
   if (s < 0) return false;
   bool ok = false;
-  sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_addr.s_addr = (uint32_t)src;
-  if (lwip_bind(s, (sockaddr*)&a, sizeof(a)) == 0) {
+  sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_addr.s_addr = static_cast<uint32_t>(src);
+  if (lwip_bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0) {
     lwip_fcntl(s, F_SETFL, lwip_fcntl(s, F_GETFL, 0) | O_NONBLOCK);
-    sockaddr_in d = {}; d.sin_family = AF_INET; d.sin_port = htons(g_cfg.cloudPort); d.sin_addr.s_addr = (uint32_t)dst;
-    if (lwip_connect(s, (sockaddr*)&d, sizeof(d)) == 0) ok = true;
+    sockaddr_in d = {}; d.sin_family = AF_INET; d.sin_port = htons(static_cast<uint16_t>(g_cfg.cloudPort)); d.sin_addr.s_addr = static_cast<uint32_t>(dst);
+    if (lwip_connect(s, reinterpret_cast<sockaddr*>(&d), sizeof(d)) == 0) ok = true;
     else if (errno == EINPROGRESS) {
       fd_set w; FD_ZERO(&w); FD_SET(s, &w);
       timeval tv = {2, 500000};
@@ -51,11 +51,11 @@ bool reachableVia(const IPAddress& src) {
   lwip_close(s);
   return ok;
 }
-bool sameNet(const IPAddress& a, const IPAddress& b, const IPAddress& m) { return ((uint32_t)a & (uint32_t)m) == ((uint32_t)b & (uint32_t)m); }
+
 void setDns(esp_netif_t* h, const IPAddress& a, const IPAddress& b) {
   esp_netif_dns_info_t d = {};
-  d.ip.type = ESP_IPADDR_TYPE_V4; d.ip.u_addr.ip4.addr = (uint32_t)a; esp_netif_set_dns_info(h, ESP_NETIF_DNS_MAIN, &d);
-  d.ip.u_addr.ip4.addr = (uint32_t)b; esp_netif_set_dns_info(h, ESP_NETIF_DNS_BACKUP, &d);
+  d.ip.type = ESP_IPADDR_TYPE_V4; d.ip.u_addr.ip4.addr = static_cast<uint32_t>(a); esp_netif_set_dns_info(h, ESP_NETIF_DNS_MAIN, &d);
+  d.ip.u_addr.ip4.addr = static_cast<uint32_t>(b); esp_netif_set_dns_info(h, ESP_NETIF_DNS_BACKUP, &d);
 }
 void setDefaultNetif(int which) {   // 1 = Ethernet, 2 = Wi-Fi
   esp_netif_t* h = esp_netif_get_handle_from_ifkey(which == 1 ? "ETH_DEF" : "WIFI_STA_DEF");
@@ -109,6 +109,7 @@ void wifiBegin() {
 // Mất điện có lại KHÔNG phát (b) (apiFactoryFresh): phải có người nhấn BOOT tại chỗ. Board vẫn giữ Wi-Fi/dây đang dùng (AP+STA).
 // Mạng mở nhưng API vẫn cần khoá PC đã ghép hoặc cửa sổ BOOT (KTV) — như mạng LAN.
 static DNSServer s_dns;
+bool wifiApOn() { return s_apOn; }
 
 static String apName() { String m = WiFi.macAddress(); m.replace(":", ""); return "PLCIOT-" + m.substring(m.length() - 4); }
 
@@ -180,15 +181,18 @@ void wifiLoop() {
 }
 
 String wifiScanJson() {
-  int n = WiFi.scanNetworks(false, true);   // đồng bộ, hiện cả mạng ẩn tên bị bỏ ở dưới
+  wdtFeedSelf();
+  int n = WiFi.scanNetworks(false, true, false, kWifiScanChanMs);   // đồng bộ (~14 kênh × 300 ms ≈ 4 s), hiện cả mạng ẩn tên bị bỏ ở dưới
+  wdtFeedSelf();
   JsonDocument d; JsonArray arr = d.to<JsonArray>();
   if (n > 0) {
     // bỏ trùng SSID (nhiều AP cùng tên): giữ sóng mạnh nhất; bỏ mạng ẩn (SSID rỗng)
-    for (int i = 0; i < n; i++) {
+    for (int k = 0; k < n && k < 256; k++) {
+      const uint8_t i = static_cast<uint8_t>(k);
       String s = WiFi.SSID(i);
       if (!s.length()) continue;
       bool dup = false;
-      for (JsonObject o : arr) if (s == (const char*)o["Ssid"]) { dup = true; if (WiFi.RSSI(i) > (int)o["Rssi"]) o["Rssi"] = WiFi.RSSI(i); break; }
+      for (JsonObject o : arr) if (s == o["Ssid"].as<String>()) { dup = true; if (WiFi.RSSI(i) > o["Rssi"].as<int>()) o["Rssi"] = WiFi.RSSI(i); break; }
       if (dup) continue;
       JsonObject o = arr.add<JsonObject>();
       o["Ssid"] = s; o["Rssi"] = WiFi.RSSI(i); o["Open"] = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
@@ -196,7 +200,7 @@ String wifiScanJson() {
   }
   WiFi.scanDelete();
   String out; serializeJson(d, out);
-  logf("Wi-Fi: quét thấy %d mạng", n < 0 ? 0 : (int)arr.size());
+  logf("Wi-Fi: quét thấy %d mạng", n < 0 ? 0 : static_cast<int>(arr.size()));
   return out;
 }
 
@@ -222,9 +226,10 @@ bool wifiConnect(const String& ssid, const String& pass, String& err) {
   WiFi.disconnect(false, false);
   WiFi.begin(ssid.c_str(), pass.c_str());
   uint32_t t0 = millis(); wl_status_t st = WL_IDLE_STATUS;
-  while (millis() - t0 < kConnectMs) {
+  while (millis() - t0 < kWifiConnectMs) {
     st = WiFi.status();
     if (st == WL_CONNECTED || st == WL_NO_SSID_AVAIL || st == WL_CONNECT_FAILED) break;
+    wdtFeedSelf();
     delay(250);
   }
   if (st == WL_CONNECTED) {

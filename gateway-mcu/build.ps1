@@ -55,7 +55,7 @@ $mb = Join-Path $root 'sim\third_party\mbedtls'
 if (-not (Test-Path "$mb\library")) { throw 'Chưa có mã nguồn mbedtls: giải nén mbedtls 3.6.x (github.com/Mbed-TLS/mbedtls/releases) vào sim\third_party\mbedtls.' }
 $out = Join-Path $root 'build-sim'; $obj = Join-Path $out 'obj'; $mbo = Join-Path $out 'mbedtls'
 New-Item -ItemType Directory -Force $obj, $mbo | Out-Null
-$common = @('-O1', '-DGW_SIM', '-D_WIN32_WINNT=0x0601', '-DMBEDTLS_USER_CONFIG_FILE=<sim_mbedtls_config.h>', "-I$root\sim\include", "-I$mb\include")
+$common = @('-O1', '-DGW_SIM', '-DGW_SIM_COUNT_NEW', '-D_WIN32_WINNT=0x0601', '-DMBEDTLS_USER_CONFIG_FILE=<sim_mbedtls_config.h>', "-I$root\sim\include", "-I$mb\include")
 
 # mbedtls: biên dịch một lần (giữ .o), chỉ làm lại khi chưa có
 $mbSrc = Get-ChildItem "$mb\library\*.c"
@@ -67,7 +67,7 @@ foreach ($f in $todo) {
   if ($LASTEXITCODE -ne 0) { throw "mbedtls lỗi: $($f.Name)" }
 }
 
-$cxx = @('-std=gnu++14', '-g', '-DARDUINO=10800', '-D__USE_MINGW_ANSI_STDIO=1', '-DARDUINOJSON_ENABLE_ARDUINO_STRING=1', '-DARDUINOJSON_ENABLE_ARDUINO_STREAM=1',
+$cxx = @('-std=gnu++17', '-g', '-fno-exceptions', '-DARDUINO=10800', '-D__USE_MINGW_ANSI_STDIO=1', '-DARDUINOJSON_ENABLE_ARDUINO_STRING=1', '-DARDUINOJSON_ENABLE_ARDUINO_STREAM=1',
   '-DARDUINOJSON_ENABLE_ARDUINO_PRINT=1', '-DARDUINOJSON_ENABLE_PROGMEM=0', "-I$aj", "-I$ps")
 $units = @(Get-ChildItem "$root\src\*.cpp") + @(Get-ChildItem "$root\sim\*.cpp") + @(Get-Item "$ps\PubSubClient.cpp")
 Write-Host "==> bản giả lập (-DGW_SIM): $($units.Count) file C++ + sim\win_compat.c"
@@ -77,6 +77,6 @@ foreach ($f in $units) {
 }
 & $Gcc -std=gnu99 @common -c "$root\sim\win_compat.c" -o (Join-Path $obj 'win_compat.o')
 if ($LASTEXITCODE -ne 0) { throw 'Biên dịch lỗi: win_compat.c' }
-& $Gxx (Get-ChildItem "$obj\*.o" | ForEach-Object FullName) (Get-ChildItem "$mbo\*.o" | ForEach-Object FullName) -lws2_32 -lcrypt32 -o (Join-Path $out 'gw-sim.exe')
+& $Gxx (Get-ChildItem "$obj\*.o" | ForEach-Object FullName) (Get-ChildItem "$mbo\*.o" | ForEach-Object FullName) -lws2_32 -lcrypt32 -static-libstdc++ -static-libgcc -o (Join-Path $out 'gw-sim.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Liên kết lỗi' }
 Write-Host "==> $out\gw-sim.exe  (bản GIẢ LẬP — không nạp xuống board)"

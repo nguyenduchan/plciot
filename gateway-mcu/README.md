@@ -120,7 +120,16 @@ xanh lá = PLC online + cloud ổn · vàng = PLC lỗi / chưa có thiết bị
 
 ## Độ tin cậy khi chạy độc lập (trạm không người trông)
 
-- **Watchdog** (`wdt.cpp`): mỗi task một hạn — `loop` 90 s, `poll` PollMs + 30 s, `di` 2 s, `io` 5 s. Quá hạn → ghi `wdt:<task>` vào NVS → khởi động lại (DO về TẮT). Task giám sát được Task WDT phần cứng canh. Lý do khởi động: log đầu tiên + `BootReason` trong `GET /api/state`.
+- **Vòng lặp sự kiện + watchdog** (`main.cpp`, `actions.cpp`, `wdt.cpp`):
+  - **Main thread (`loop()`) là nơi DUY NHẤT chạy logic / đổi trạng thái**, theo một **hàng đợi tác vụ**, lần lượt theo thứ tự đến: lệnh cloud (kiểm chữ ký, chống phát lại, tín hiệu hệ thống), yêu cầu API (LAN + cài đặt từ xa), áp kit / cấu hình từ server, kết quả mỗi vòng đọc PLC (giá trị, cảnh báo, gửi bù), ghi DO, chương trình logic + kiểm TCA9554 + an toàn (mỗi 500 ms), nút BOOT, khởi động lại. Hai sự kiện tới cùng lúc không bao giờ chạy chồng nhau.
+  - **Thread khác chỉ để chờ I/O**, xong thì đẩy phần xử lý vào hàng đợi main (`actRun` chờ có hạn 5 s rồi trả `busy` / `actPost`): `lan` (socket API LAN, Modbus TCP slave, Wi-Fi), `cloud` (socket MQTT, HTTPS, tải firmware; main gửi MQTT qua hàng chờ gửi), `poll` (giao dịch RS485/TCP — lệnh ghi: kiểm tra + DO trên board ở main, chờ thiết bị ở thread gọi), `dns`, `di` (lấy mẫu DI 2 ms). Route API chờ lâu (nhận firmware, Wi-Fi, đăng ký qua server, ghi/đọc thử RS485) chạy ở thread gọi, phần đổi trạng thái bên trong vẫn về main.
+  - **Watchdog mềm** theo từng thread (≤ 15 s; main 8 s): quá hạn → ghi `wdt:<thread>` vào NVS → khởi động lại (DO về TẮT). **Watchdog cứng**: Task WDT của ESP-IDF (10 s, panic → khởi động lại) canh main + task giám sát; Interrupt WDT 300 ms canh ngắt treo; panic → khởi động lại ngay. RAM trong thấp liên tục 60 s → khởi động lại `wdt:mem`.
+  - Timeout: MQTT nối TCP 5 s · bắt tay TLS 8 s · gửi/nhận 5 s; HTTPS tới server 6 s/bước (một yêu cầu mỗi lúc); tải OTA 8 s/lần đọc; một kết nối API LAN tối đa 8 s đọc + 5 s trả lời; nối thử Wi-Fi 12 s; DNS người gọi chờ ≤ 4 s (task `dns` gánh phần chặn của lwIP, tới ~21 s).
+  - **Tiết kiệm CPU / điện**: thread rảnh NGỦ CHỜ SỰ KIỆN (ngắt GPIO cho nút BOOT + 8 DI, thông báo task, `select()` trên socket MQTT) thay vì quét; CPU 160 MHz. Bản giả lập rảnh: ~0,3 % một lõi (trước 2,1 %).
+  - **Quy tắc mã nguồn** (CERT C++ + MISRA C++ + AUTOSAR C++14 chọn lọc + Embedded C++): `docs/CODING-STANDARD-MCU.md`. Cổng chính thức: `.\analyze.ps1` — g++ `-Werror`, GCC `-fanalyzer`, Cppcheck (+threadsafety), clang-tidy (CERT + Clang Static Analyzer + nhóm AUTOSAR/MISRA), Flawfinder, cpplint — phải ĐẠT trước khi commit.
+  - **Mọi thông số cố định** (chân, cổng, URL server, timeout, chu kỳ, giới hạn, stack): `src/consts.h`.
+  - Chẩn đoán: `Diag` trong `GET /api/state` (RAM, stack, lượt dài nhất từng thread, `Act`: số tác vụ / bị huỷ / chạy và chờ lâu nhất) + nhật ký sức khoẻ mỗi 10 phút (USB).
+  - Test trên bản giả lập: `python sim/stability_test.py` (chặn mạng/DNS, slowloris + rác, 8 luồng đổi trạng thái cùng lúc, rò bộ nhớ, treo từng thread → watchdog → khởi động lại; `SIM_HANG=<thread>:<giây>` để thử tay).
 - **DO** (`io.cpp`): mỗi lần ghi TCA9554 đều đọc lại thanh ghi; lỗi → gỡ kẹt I2C (9 xung SCL + STOP), thử lại một lần. Task `io` kiểm lại mỗi 500 ms (chip bị reset do sụt áp → ghi lại). `DoOk` trong `/api/state`.
 - **Khoá**: I/O trên board dùng `IoLock` riêng (I2C + trạng thái DO), không chờ `BusLock` của RS485/TCP. Vòng đọc PLC khoá bus theo từng giao dịch, không giữ cả vòng.
 - **Giờ** (`rtc.cpp`): khởi động đọc RTC PCF85063 (0x51) → có giờ cả khi mất mạng; NTP / header `Date` → ghi lại RTC (tối đa 1 lần/giờ). Cờ OS bật (mất nguồn nuôi) = giờ không tin. `timeTrusted()`, `TimeSource` (`ntp`/`rtc`/`none`).
@@ -137,6 +146,7 @@ xanh lá = PLC online + cloud ổn · vàng = PLC lỗi / chưa có thiết bị
 - Đồng hồ: NTP; chưa có NTP thì lấy giờ từ header `Date` của server. Lệnh cloud có `ts` bị từ chối (`clock_not_synced`) cho tới khi có giờ.
 - RTC: chip **giả định PCF85063 @ 0x51** (wiki không ghi tên chip), có pin nuôi hay không. Thử: rút mạng + khởi động lại → log "Giờ lấy từ RTC".
 - Watchdog bắn thật, gỡ kẹt I2C, đọc lại thanh ghi TCA9554 (bản giả lập chỉ thử được "không thấy TCA9554" bằng `SIM_TCA_FAIL=1`).
+- Stack thật của task `lan`/`cloud` (12 KB, xem `Diag.Tasks.*.StackFree`) và RAM trong sau khi tách task (thêm ~16 KB stack) — theo dõi nhật ký sức khoẻ lần chạy đầu.
 
 ## Báo mất / khoá
 

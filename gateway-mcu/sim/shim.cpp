@@ -8,7 +8,7 @@
 #include <NetworkUdp.h>
 #include <NetworkClient.h>
 #include <Wire.h>
-#include "../src/board.h"
+#include "../src/consts.h"
 uint8_t ioDo();   // io.cpp: trạng thái logic của DO (cho SIM_LOOPBACK)
 
 SerialPort Serial;
@@ -90,10 +90,13 @@ void EspClass::restart() {
 }
 
 // ---------------------------------------------------------------- FreeRTOS giả
-struct SimMutex { CRITICAL_SECTION cs; };
-SemaphoreHandle_t xSemaphoreCreateRecursiveMutex() { auto* m = new SimMutex; InitializeCriticalSection(&m->cs); return m; }
-int xSemaphoreTakeRecursive(SemaphoreHandle_t h, TickType_t) { EnterCriticalSection(&((SimMutex*)h)->cs); return 1; }
-int xSemaphoreGiveRecursive(SemaphoreHandle_t h) { LeaveCriticalSection(&((SimMutex*)h)->cs); return 1; }
+// mutex Win32 (đệ quy như FreeRTOS recursive mutex) — có hạn chờ như xSemaphoreTakeRecursive(h, ticks) thật
+SemaphoreHandle_t xSemaphoreCreateRecursiveMutex() { return (SemaphoreHandle_t)CreateMutexA(nullptr, FALSE, nullptr); }
+int xSemaphoreTakeRecursive(SemaphoreHandle_t h, TickType_t t) {
+  DWORD r = WaitForSingleObject((HANDLE)h, t == portMAX_DELAY ? INFINITE : (DWORD)t);
+  return r == WAIT_OBJECT_0 || r == WAIT_ABANDONED ? 1 : 0;
+}
+int xSemaphoreGiveRecursive(SemaphoreHandle_t h) { return ReleaseMutex((HANDLE)h) ? 1 : 0; }
 
 struct SimTask { void (*fn)(void*); void* arg; HANDLE ev; DWORD tid; };
 static std::vector<SimTask*> s_tasks;
@@ -282,7 +285,7 @@ NetworkClient NetworkServer::accept() {
 }
 
 uint32_t simPairWaitMs() { const char* p = getenv("SIM_PAIR_WAIT_SEC"); return (uint32_t)(p && atoi(p) > 0 ? atoi(p) : 24 * 3600) * 1000u; }
-int simSetupWindowMs() { const char* p = getenv("SIM_WINDOW_SEC"); return (p && atoi(p) > 0 ? atoi(p) : 600) * 1000; }
+uint32_t simSetupWindowMs() { const char* p = getenv("SIM_WINDOW_SEC"); return static_cast<uint32_t>(p && atoi(p) > 0 ? atoi(p) : 600) * 1000u; }
 
 // ---------------------------------------------------------------- UDP
 bool NetworkUDP::begin(int port) {

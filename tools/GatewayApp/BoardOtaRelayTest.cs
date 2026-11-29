@@ -18,7 +18,8 @@ public sealed partial class MainForm
     {
         Directory.CreateDirectory(outDir);
         var events = Path.Combine(outDir, "events.txt");
-        void Ev(string s) { lock (outDir) File.AppendAllText(events, $"{DateTime.UtcNow.AddHours(7):HH:mm:ss} {s}{Environment.NewLine}"); }
+        var evLock = new object();   // khoá riêng (không khoá trên chuỗi — có thể bị intern dùng chung)
+        void Ev(string s) { lock (evLock) File.AppendAllText(events, $"{DateTime.UtcNow.AddHours(7):HH:mm:ss} {s}{Environment.NewLine}"); }
         var host = (ArgValue(RunOptions.Args, "--board") is { Length: > 0 } b0 ? b0 : "192.168.1.200");
         var hw = ArgValue(RunOptions.Args, "--hw");
         var minutes = int.TryParse(ArgValue(RunOptions.Args, "--minutes"), out var mm) ? mm : 40;

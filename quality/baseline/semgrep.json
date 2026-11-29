@@ -1,0 +1,9 @@
+{
+ "direct-response-write": 1,
+ "helmet_header_x_powered_by": 1,
+ "node_insecure_random_generator": 5,
+ "node_sha1": 1,
+ "node_timing_attack": 4,
+ "raw-html-format": 2,
+ "regex_dos": 14
+}

@@ -4,6 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <UseWindowsForms>true</UseWindowsForms>   <!-- Data.cs dùng System.Drawing.Color -->
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0" />
@@ -14,10 +15,8 @@
     <Using Include="Xunit" />
   </ItemGroup>
   <ItemGroup>
-    <!-- Chỉ lấy lớp API (không kéo cả giao diện WinForms) -->
-    <Compile Include="..\GatewayApp\Remote\RemoteApi.cs;..\GatewayApp\Remote\Login.cs;..\GatewayApp\Ui\Expr.cs;..\GatewayApp\Ui\IconRules.cs;..\GatewayApp\Ui\IconData.g.cs;..\GatewayApp\Ui\Vn.cs;..\GatewayApp\ConfigMigrations.cs;..\GatewayApp\Backup\BackupService.cs;..\GatewayApp\UpdateSignature.cs;..\GatewayApp\NocodeDraft.cs" LinkBase="Shared" />
-  </ItemGroup>
-  <ItemGroup>
     <ProjectReference Include="..\..\scada\src\Plciot.Scada.Core\Plciot.Scada.Core.csproj" />
+    <!-- tham chiếu thẳng ứng dụng (thay cho chép lẻ từng file — từng làm dự án test hỏng build khi file nguồn thêm phụ thuộc) -->
+    <ProjectReference Include="..\GatewayApp\GatewayApp.csproj" />
   </ItemGroup>
 </Project>

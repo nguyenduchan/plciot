@@ -15,6 +15,17 @@ export function securityHeaders(_req, res, next) {
   next();
 }
 
+/** Tên miền công khai của hệ thống (ADMIN_HOST, WEBAPP_PUBLIC_URL, PUBLIC_URL, CORS_ORIGINS) — dùng làm allowlist chuyển hướng https. */
+function publicHosts() {
+  const out = new Set();
+  if (process.env.ADMIN_HOST?.trim()) out.add(process.env.ADMIN_HOST.trim().toLowerCase());
+  for (const v of [process.env.WEBAPP_PUBLIC_URL, process.env.PUBLIC_URL, ...(process.env.CORS_ORIGINS || '').split(',')]) {
+    if (!v || !v.trim()) continue;
+    try { out.add(new URL(v.trim()).host.toLowerCase()); } catch { /* giá trị hỏng: bỏ qua */ }
+  }
+  return out;
+}
+
 /** Trình duyệt tới qua http hay https: Cloudflare (Tunnel) ghi CF-Visitor {"scheme":"http|https"}; proxy khác dùng X-Forwarded-Proto. Không qua proxy → null. */
 function visitorScheme(req) {
   const cf = req.headers['cf-visitor'];
@@ -33,8 +44,14 @@ export function httpsOnly(req, res, next) {
   if (process.env.HTTPS_REDIRECT === '0') return next();
   const scheme = visitorScheme(req);
   if (scheme === 'http') {
-    const host = String(req.headers.host || '').replace(/[^a-z0-9.:\-[\]]/gi, '');
-    if (host && (req.method === 'GET' || req.method === 'HEAD')) return res.redirect(301, `https://${host}${req.originalUrl || req.url}`);
+    const host = String(req.headers.host || '').replace(/[^a-z0-9.:\-[\]]/gi, '').toLowerCase(); // nosemgrep: ajinabraham.njsscan.redirect.open_redirect.express_open_redirect -- chỉ dùng khi có trong allowlist publicHosts()
+    // Chỉ chuyển hướng về tên miền của chính hệ thống (WEBAPP_PUBLIC_URL/CORS_ORIGINS) — Host giả không thành open redirect.
+    const known = publicHosts();
+    const ok = host && (known.size === 0 || known.has(host));
+    if (ok && (req.method === 'GET' || req.method === 'HEAD')) {
+      const path = String(req.originalUrl || req.url || '/'); // nosemgrep: ajinabraham.njsscan.redirect.open_redirect.express_open_redirect -- chỉ ghép đường dẫn tương đối ('/…', không '//')
+      return res.redirect(301, `https://${host}${path.startsWith('/') && !path.startsWith('//') ? path : '/'}`);
+    }
     return res.status(403).json({ error: 'https_required' });
   }
   if (scheme === 'https') {

@@ -121,8 +121,7 @@ public class PackBindingTests
         var drv = new RecordingDriver();
         var f = BitConverter.SingleToUInt32Bits(12.5f);
         drv.Regs[20] = (ushort)(f >> 16); drv.Regs[21] = (ushort)f;                      // REAL AB CD
-        drv.Regs[22] = 0xFFFF; drv.Regs[23] = unchecked((ushort)(uint)-70000);          // DINT, word cao rồi thấp
-        drv.Regs[22] = unchecked((ushort)((uint)-70000 >> 16));
+        drv.Regs[22] = unchecked((ushort)((uint)-70000 >> 16)); drv.Regs[23] = unchecked((ushort)(uint)-70000);   // DINT, word cao rồi thấp
         drv.Regs[24] = 1;                                                                // BOOL
         drv.Regs[26] = 0; drv.Regs[27] = 0x4150;                                         // REAL đảo word = 13.0
         drv.Regs[40] = 215;                                                              // UINT, hệ số 10 → 21.5

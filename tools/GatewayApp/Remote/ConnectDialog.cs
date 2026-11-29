@@ -108,7 +108,7 @@ sealed class ConnectDialog : Form
             if (!_autoDone && !IsDisposed && shown.Count > 0)
             {
                 var mcus = shown.Where(r => r.Hello.Kind == "mcu" && !r.Hello.Locked).ToList();
-                var pick = _presetHost ? shown.Where(r => r.Ip.ToString() == _host.Text.Trim()).Cast<(System.Net.IPAddress Ip, ApiHello Hello)?>().FirstOrDefault()
+                var pick = _presetHost ? shown.Where(r => r.Ip.ToString() == _host.Text.Trim()).Select(r => ((System.Net.IPAddress Ip, ApiHello Hello)?)r).FirstOrDefault()
                     : mcus.Count == 1 ? mcus[0] : mcus.Count > 1 && mcus.Count(r => TrustedBoards.Contains(r.Hello.Hw)) == 1 ? mcus.First(r => TrustedBoards.Contains(r.Hello.Hw)) : null;
                 if (pick is { } pk)
                 {

@@ -184,7 +184,9 @@ sealed class TemplateForm : Form
             var line = $"Dòng {r.Index + 1}";
             if (!TryAddr(C("addr"), out var addr)) { if (strict) { Status($"{line}: địa chỉ phải là số (12288) hoặc hex (0x3000).", true); return null; } addr = 0; }
             if (addr >= 30001 && addr <= 49999 && strict && MessageBox.Show(this, $"{line}: địa chỉ {addr} trông như cách ghi 3xxxx/4xxxx của tài liệu. Địa chỉ PDU thường là {(addr >= 40001 ? addr - 40001 : addr - 30001)}. Vẫn giữ {addr}?", "Địa chỉ", MessageBoxButtons.YesNo) != DialogResult.Yes) return null;
-            var okNum = TryD(C("scale"), out var sc) & TryD(C("min"), out var mn) & TryD(C("max"), out var mx);   // & (không tắt mạch): luôn gán cả ba
+            #pragma warning disable S2178 // & (không tắt mạch) CÓ CHỦ ĐÍCH: luôn gán cả ba giá trị
+            var okNum = TryD(C("scale"), out var sc) & TryD(C("min"), out var mn) & TryD(C("max"), out var mx);
+#pragma warning restore S2178
             if (!okNum && strict) { Status($"{line}: hệ số / Min / Max phải là số.", true); return null; }
             var f = new JsonObject
             {

@@ -1,0 +1,51 @@
+# clang-tidy — CỔNG KIỂM TRA CHÍNH THỨC của firmware (chạy qua analyze.ps1). Mọi phát hiện là LỖI (WarningsAsErrors).
+# Ánh xạ chuẩn → nhóm kiểm (chi tiết + ngoại lệ có lý do: docs/CODING-STANDARD-MCU.md):
+#   CERT C++                     cert-*
+#   Clang Static Analyzer         clang-analyzer-*  (phân tích theo từng nhánh rẽ: null, rò bộ nhớ, giá trị rác, use-after-free…)
+#   AUTOSAR C++14 / MISRA C++     readability-braces-around-statements (M6-3-1, M6-4-1), cppcoreguidelines-init-variables (A8-5-0),
+#                                 cppcoreguidelines-special-member-functions (A12-0-1), cppcoreguidelines-pro-type-member-init (A12-1-1),
+#                                 cppcoreguidelines-pro-type-const-cast (A5-2-3), cppcoreguidelines-no-malloc (A18-5-1),
+#                                 cppcoreguidelines-owning-memory (A18-5-2), cppcoreguidelines-avoid-goto (M6-6-1),
+#                                 cppcoreguidelines-narrowing-conversions (A4-7-1), misc-const-correctness (A7-1-1),
+#                                 misc-use-anonymous-namespace / misc-use-internal-linkage (M3-3-1, M7-3-x), misc-no-recursion (A7-5-2),
+#                                 modernize-use-nullptr (A4-10-1), modernize-use-override (A10-3-1), modernize-use-using (A7-1-6),
+#                                 hicpp-multiway-paths-covered (M6-4-6)
+#   Lỗi hay gặp                   bugprone-*, performance-*
+# Tắt có lý do:
+#   bugprone-easily-swappable-parameters  — gợi ý thiết kế API, không phải lỗi
+#   bugprone-signed-bitwise               — báo cả uint8_t/uint16_t bị nâng lên int (C++ tự nâng); MISRA/AUTOSAR M5-0-21 xét KIỂU GỐC
+#                                           (không dấu = hợp lệ). Mối nguy thật ('~' trên giá trị bị nâng → số âm) đã bỏ hết bằng inv8()/bit8().
+#   clang-analyzer-optin.performance.Padding — tối ưu bố cục struct, không phải lỗi
+#   misc-const-correctness (con trỏ)      — chỉ kiểm giá trị/tham chiếu (WarnPointersAsValues: false)
+Checks: >
+  -*,
+  cert-*,
+  clang-analyzer-*,
+  -clang-analyzer-optin.performance.Padding,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-signed-bitwise,
+  readability-braces-around-statements,
+  cppcoreguidelines-init-variables,
+  cppcoreguidelines-special-member-functions,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-pro-type-const-cast,
+  cppcoreguidelines-no-malloc,
+  cppcoreguidelines-owning-memory,
+  cppcoreguidelines-avoid-goto,
+  cppcoreguidelines-narrowing-conversions,
+  misc-const-correctness,
+  misc-use-anonymous-namespace,
+  misc-use-internal-linkage,
+  misc-no-recursion,
+  modernize-use-nullptr,
+  modernize-use-override,
+  modernize-use-using,
+  hicpp-multiway-paths-covered,
+  performance-*
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*src.(gw|consts|https)\.h'
+CheckOptions:
+  misc-const-correctness.AnalyzeValues: true
+  misc-const-correctness.AnalyzeReferences: true
+  misc-const-correctness.WarnPointersAsValues: false

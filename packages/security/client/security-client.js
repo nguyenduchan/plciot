@@ -890,12 +890,13 @@
   }
 
   /** Hỏi người dùng xác thực để mở khoá điều khiển. Resolve true khi đã có phiên điều khiển. */
-  function unlock(info = {}) {
+  async function unlock(info = {}) {
     const methods = info.methods || { passkey: false, totp: false, enrolled: false };
     const extra = info.commandChallenge ? { 'X-Command-Challenge': info.commandChallenge } : undefined;
-    return new Promise(async (resolve) => {
-      const canPk = passkeySupported();
-      const canPlatform = await platformAuthenticator();
+    // await NGOÀI executor: lỗi ở đây trước kia làm Promise không bao giờ xong (hộp thoại xác thực treo) — no-async-promise-executor
+    const canPk = passkeySupported();
+    const canPlatform = await platformAuthenticator().catch(() => false);
+    return new Promise((resolve) => {
       const m = modal(`<div class="ctl-body"></div>`);
       let finished = false;
       const done = (v) => { if (!finished) { finished = true; m.close(); resolve(v); } };

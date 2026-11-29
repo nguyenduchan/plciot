@@ -1,0 +1,308 @@
+== PASS scripts/smoke-admin-faceid.js (rc=0, 3s)
+== PASS scripts/smoke-admin-hardware.js (rc=0, 0s)
+== PASS scripts/smoke-admin-internet.js (rc=0, 2s)
+== PASS scripts/smoke-admin-site.js (rc=0, 66s)
+== KNOWN_FAIL scripts/smoke-backfill.js (rc=1, 0s)
+FAIL không có gói → mặc định 1 ngày
+FAIL mẫu 1 giờ trước: nhận
+OK   mẫu 2 ngày trước (gói 1 ngày): từ chối
+OK   mẫu ở tương lai: từ chối
+OK   ts không phải số: từ chối
+FAIL không có d (schema:1): từ chối
+FAIL gói 7 ngày
+FAIL mẫu 6 ngày trước (gói 7 ngày): nhận
+OK   mẫu 8 ngày trước (gói 7 ngày): từ chối
+FAIL có tài khoản không giới hạn → người dài nhất thắng
+FAIL không giới hạn: mẫu 400 ngày trước vẫn nhận
+FAIL mẫu bù sát dòng live (4 s): từ chối
+FAIL mẫu bù cách live 60 s: nhận
+FAIL dòng bù mang src=bf và bf:1 trong payload
+file:///app/src/historyStore.js:30
+  `).run({ src: null, ...row });
+     ^
+
+RangeError: Missing named parameter "ts"
+    at insertEvent (file:///app/src/historyStore.js:30:6)
+    at file:///app/scripts/smoke-backfill.js:48:1
+    at ModuleJob.run (node:internal/modules/esm/module_job:325:25)
+    at async ModuleLoader.import (node:internal/modules/esm/loader:606:24)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5)
+
+Node.js v20.20.2
+== PASS scripts/smoke-bundle-cache.js (rc=0, 0s)
+== PASS scripts/smoke-child-control.js (rc=0, 1s)
+== PASS scripts/smoke-cmd-mac.js (rc=0, 0s)
+== PASS scripts/smoke-contract.js (rc=0, 1s)
+== KNOWN_FAIL scripts/smoke-control.js (rc=1, 2s)
+ok   quá hạn: status báo bị khoá
+FAIL quá hạn: lệnh ghi bị chặn với enroll_required
+ok   quá hạn: vẫn đọc được
+ok   bị khoá vẫn thiết lập được yếu tố (vừa đăng nhập)
+ok   bật Authenticator
+ok   bật xong: hết khoá
+FAIL điều khiển lại được
+ok   đăng xuất mọi máy cần xác nhận lại
+ok   đăng xuất mọi máy: token_version tăng
+FAIL và phiên điều khiển bị thu hồi
+ok   thao tác admin đòi xác nhận lại khi đã có yếu tố
+ok   thiết bị đầu tiên: không báo
+ok   thiết bị quen
+ok   thiết bị thứ hai: gửi cảnh báo
+ok   device-id sai định dạng bị bỏ qua
+ok   ghi audit đăng nhập thiết bị mới
+ok   kết nối trực tiếp từ internet: bỏ qua header giả IP
+ok   qua proxy tin cậy: dùng CF-Connecting-IP
+ok   XFF: lấy hop không tin cậy ngoài cùng bên phải (không tin phần client tự thêm)
+ok   thiết bị thứ hai không bật được yếu tố đầu tiên ngay
+ok   … cả vân tay lẫn Authenticator
+ok   thiếu X-Device-Id: không qua được chứng minh thiết bị
+ok   chỉ chờ không có bằng chứng độc lập bị chặn
+ok   chưa chứng minh: không có vé
+ok   hết thời gian cũng không tự cấp quyền
+ok   thiết bị đầu tiên bật yếu tố ngay, không cần chờ
+ok   chưa enroll: không có yếu tố điều khiển
+FAIL chưa enroll: không điều khiển được
+ok   chưa enroll: vẫn đọc/xem được
+ok   D3 (chế độ) chỉ 0/1
+ok   D4 (mặt nạ Y0..Y7) tối đa 255
+ok   D6 (chạy/dừng) chỉ 0/1
+ok   D7 (số lượng mục tiêu) 0..60000
+ok   D9 (xoá số đếm) chỉ nhận 1
+ok   CONTROL_REG_LIMITS siết thêm theo cấu hình
+ok   API trả value_out_of_range kèm khoảng cho phép
+ok   JWT mặc định 72 giờ (trượt), không còn 7 ngày
+FAIL lệnh nguy hiểm: chưa có yếu tố vẫn được hỏi, kèm lựa chọn mật khẩu
+ok   xác nhận bằng mật khẩu bắt buộc kèm challenge của đúng một lệnh
+FAIL sai mật khẩu bị từ chối
+FAIL đúng mật khẩu: nhận phiên gắn với lệnh này
+FAIL sửa nội dung lệnh sau khi xác nhận bị từ chối
+FAIL mật khẩu đúng: qua bước xác nhận, vẫn chờ nút vật lý (lớp bảo vệ khác giữ nguyên)
+FAIL bấm nút vật lý: lệnh xác nhận bằng mật khẩu được phát
+FAIL phiên mật khẩu không mở khoá điều khiển chung cho lệnh thường
+FAIL xác nhận chỉ dùng được một lần (không phát lại)
+FAIL lệnh nguy hiểm gateway phụ: bước xác nhận nhắm đúng siteB/gw09
+FAIL lệnh server trả về để xác nhận giữ gateway đích (gw)
+ok   passkey xác nhận lệnh gateway phụ
+FAIL gửi lại sau xác nhận: lệnh tới đúng gateway phụ (thực tế: không phát, HTTP 400)
+ok   trường gw không lọt vào bản tin MQTT gửi gateway
+ok   sanitizeConfig: toggleMs chỉ giữ cho field ghi được, số dương
+FAIL bật relay lần đầu: phát lệnh
+FAIL gửi lại đúng trạng thái: không bị chặn
+FAIL tắt ngay sau khi bật: 429 toggle_too_fast kèm waitMs
+FAIL lệnh bị chặn không lọt ra MQTT
+FAIL khoá lại: token bị thu hồi
+ok   status báo yếu tố đã có (passkey + Authenticator máy mới)
+
+42 test hỏng
+== PASS scripts/smoke-db-compat.js (rc=0, 0s)
+== PASS scripts/smoke-db-export.js (rc=0, 1s)
+== PASS scripts/smoke-debug-trace.js (rc=0, 1s)
+== PASS scripts/smoke-deploy.js (rc=0, 1s)
+== PASS scripts/smoke-device-binding.js (rc=0, 1s)
+== PASS scripts/smoke-device-claim.js (rc=0, 0s)
+== PASS scripts/smoke-device-library.js (rc=0, 1s)
+== PASS scripts/smoke-entitlements.js (rc=0, 1s)
+== PASS scripts/smoke-gateway-config.js (rc=0, 0s)
+== PASS scripts/smoke-gateway-enroll.js (rc=0, 1s)
+== PASS scripts/smoke-gateway-lan.js (rc=0, 1s)
+== PASS scripts/smoke-gateway-license.js (rc=0, 0s)
+== KNOWN_FAIL scripts/smoke-gateway-logic.js (rc=1, 1s)
+ok   DSL: 3 DO, tz 7
+ok   DSL: do1 đủ need/hold/block/maxon/level
+ok   DSL: text → JSON → text → JSON khớp
+ok   bảng: điều kiện + liên động hai chiều có tên
+ok   DSL lỗi: "do1: need di9=1" → Dòng 1: điều kiện "di9=1" không hợp lệ (vd di3=1, bon.muc>=20).
+ok   DSL lỗi: "do1: offline: level a.b on<=50 off>=40" → Dòng 1: level: ngưỡng bật/tắt mâu thuẫn (cần khoảng trễ giữa hai ngưỡng).
+ok   DSL lỗi: "do1: block do1" → Dòng 1: block cần đầu ra khác (vd block do2, block bientan.run).
+ok   DSL lỗi: "do1: frob" → Dòng 1: không hiểu "frob" (need, block, maxon, timer, offline).
+ok   DSL lỗi: "do1: timer 25:00-01:00" → Dòng 1: giờ "25:00" phải dạng HH:MM.
+ok   DSL board: DO trước, đầu ra field sau (2,3,bientan.run,plc.van,plc.cmd)
+ok   DSL board: đầu ra RS485 có DI + field + liên động DO
+ok   DSL board: DO liên động với field (chuỗi)
+ok   DSL board: follow theo field
+ok   DSL board: đầu ra field follow DI
+ok   DSL board: text → JSON → text khớp (trộn DO + field)
+ok   bảng: liên động hai chiều DO ↔ RS485 có tên
+ok   DSL board: tối đa 8 đầu ra field → Board: tối đa 8 đầu ra là thiết bị RS485/Modbus TCP.
+ok   DSL PC: không có doN trong block → Dòng 1: gateway PC: block theo field (vd block pump1.boost), không có doN.
+ok   DSL PC: không có DI → Dòng 1: gateway PC không có DI của board — dùng field (vd pump1.float=1).
+ok   DSL: timer 1 lần → {Date, Days:[]} (gateway cũ từ chối)
+ok   DSL: text giữ ngày chạy 1 lần
+ok   bảng: hẹn giờ 1 lần có ngày
+ok   DSL: ngày sai → Dòng 1: timer: ngày "2026-02-30" không hợp lệ (vd 2026-11-27).
+ok   timer: 1 lần đã qua bị bỏ, lặp lại giữ
+ok   timer: 1 lần kèm ngày lặp / ngày sai → timer_invalid
+ok   DB schema ≥ v6
+ok   PUT /api/offline qua relay chung → bị chặn (phải qua duyệt)
+ok   GET /api/offline tới board: gói "enc":"b64" (board không gzip)
+ok   admin đọc bản đang chạy dạng text
+ok   kiểm: lỗi cú pháp có số dòng
+ok   kiểm: DO1-3 đổi, hẹn giờ DO5 của chủ trạm vẫn giữ
+ok   admin gửi đề xuất
+ok   đề xuất cũ đang chờ → superseded
+ok   người khác không xem được logic gateway
+ok   chủ trạm thấy bảng + đề xuất chờ + hàng thay đổi + DO↔nút
+ok   duyệt không có step-up → 401, board không đổi
+ok   duyệt + step-up → board áp dụng (rev 5)
+ok   gói PUT có mã duyệt của chủ trạm trong phần ký
+ok   board nhận chương trình mới, hẹn giờ DO5 giữ nguyên
+ok   đề xuất → applied
+ok   duyệt lại đề xuất đã áp dụng → 409
+ok   từ chối → board không đổi
+FAIL hẹn giờ sai giờ → timer_invalid
+FAIL hẹn giờ không step-up → 401
+FAIL hẹn giờ: chỉ thay Timer của DO1, điều kiện/liên động giữ nguyên
+FAIL xoá hẹn giờ DO1
+ok   board vừa đổi tại chỗ → logic_rev_conflict, không ghi đè
+ok   gateway PC: viết doN → báo lỗi
+ok   gateway PC: kiểm text → bảng có tên, hàng đổi theo field
+ok   gateway PC: duyệt trên webapp → rpc gzip + mã duyệt, gateway áp dụng
+FAIL gateway PC: hẹn giờ theo field, điều kiện giữ nguyên
+FAIL gateway PC: hẹn giờ cho field không phải nút điều khiển → bad_request
+FAIL gateway lấy đề xuất chờ (chương trình áp dụng giữ hẹn giờ chủ trạm) + bảng đang chạy
+ok   chữ ký không phải khoá gateway → 403
+ok   chữ ký duyệt dùng cho từ chối (khác quyết định) → 403
+ok   gateway báo đã duyệt tại chỗ → applied, ghi người duyệt
+ok   báo lại lần hai → 409
+
+7 FAIL
+== PASS scripts/smoke-gateway-qr.js (rc=0, 2s)
+== PASS scripts/smoke-gateway-rebind.js (rc=0, 1s)
+== PASS scripts/smoke-gateway-solution-lock.js (rc=0, 0s)
+== PASS scripts/smoke-gateway-solutions.js (rc=0, 1s)
+== PASS scripts/smoke-gateway-transfer-holder.js (rc=0, 1s)
+== PASS scripts/smoke-gateway-transfer.js (rc=0, 3s)
+== PASS scripts/smoke-history.js (rc=0, 0s)
+== PASS scripts/smoke-hwblock.js (rc=0, 1s)
+== PASS scripts/smoke-hwreport.js (rc=0, 2s)
+== PASS scripts/smoke-mcu-ota.js (rc=0, 1s)
+== KNOWN_FAIL scripts/smoke-mqtt-id-lifecycle.js (rc=1, 1s)
+OK A: cấp mới có QR + id MQTT
+OK A: topic = gw/<id ngẫu nhiên>
+OK A: ACL có quyền cho id mới
+OK A: ingest tra ngược id → thiết bị
+OK A: gateway enroll bằng QR nhận đúng id
+FAIL A: kit báo gateway tự gửi chậm theo gói miễn phí (telemetryMinMs=2000)
+OK B: QR mới khác QR cũ
+OK B: id còn trên server → GIỮ NGUYÊN id
+OK B: DB vẫn id cũ, active
+OK B: ACL vẫn cho id đó
+OK B: ingest vẫn nhận id đó
+OK B: QR mới enroll → cùng id, mật khẩu mới
+OK B: QR cũ không còn enroll được
+OK C: xoá tem
+OK C: sau khi xoá, ingest không nhận id cũ
+OK C: sau khi xoá, ACL không còn id cũ
+OK C: QR cũ không enroll được sau khi xoá
+OK C: cấp QR mới
+OK C: id đã xoá → cấp id MỚI (không tái dùng id cũ) [58a00be714d743af → d3d6065db8fd0e3d]
+OK C: topic theo id mới
+OK C: DB: id mới, active
+OK C: ACL chỉ có id mới
+OK C: ingest nhận id mới, từ chối id cũ
+OK C: gateway enroll bằng QR mới nhận id mới
+OK C: mọi QR cũ vô hiệu
+OK D: reissue QR khi id còn → giữ id
+
+1 failed
+== PASS scripts/smoke-nocode.js (rc=0, 3s)
+== PASS scripts/smoke-partner-api.js (rc=0, 1s)
+== PASS scripts/smoke-plans.js (rc=0, 0s)
+== PASS scripts/smoke-policy.js (rc=0, 1s)
+== PASS scripts/smoke-pricing.js (rc=0, 0s)
+== PASS scripts/smoke-privacy-account.js (rc=0, 0s)
+== PASS scripts/smoke-push.js (rc=0, 1s)
+== PASS scripts/smoke-register.js (rc=0, 2s)
+== PASS scripts/smoke-remote-admin.js (rc=0, 3s)
+== PASS scripts/smoke-retention.js (rc=0, 1s)
+== PASS scripts/smoke-roles.js (rc=0, 2s)
+== PASS scripts/smoke-server.js (rc=0, 1s)
+== PASS scripts/smoke-shards.js (rc=0, 2s)
+== KNOWN_FAIL scripts/smoke-sites.js (rc=1, 2s)
+ok   người dùng đầu tiên của site tự là chủ, thấy danh sách thành viên
+ok   thành viên thường không thấy danh sách
+ok   thành viên không được mời người khác
+ok   claim vật lý đã bỏ: dùng QR tem (xem smoke-device-claim)
+ok   DK10: nhân viên thứ 2 (1 thành viên + 1 lời mời) vẫn mời được
+FAIL DK10: vượt 2 nhân viên bị chặn (member_limit)
+ok   chủ site tạo mã mời (token + liên kết)
+ok   thành viên không tạo được mã mời
+ok   role lạ bị đưa về operator
+ok   chủ thấy các mã mời đã tạo
+ok   chủ huỷ mã mời
+ok   mã mời đã huỷ không huỷ lại được
+ok   mã mời hết hạn không chấp nhận được
+ok   không gỡ chủ site
+ok   chủ site gỡ thành viên
+ok   thành viên bị gỡ về vùng riêng, phiên cũ bị thu hồi
+ok   không phải chủ site không tạo được mã ghép PC
+FAIL chủ site tạo mã ghép PC
+ok   mã ghép sai bị từ chối
+ok   chỉ nhận khoá ECDSA P-256
+ok   PC ghép thành công, không cần admin
+ok   mã ghép chỉ dùng một lần
+ok   PC ký request hợp lệ
+ok   phát lại chữ ký bị chặn
+ok   khoá riêng khác bị từ chối
+ok   dấu thời gian cũ bị từ chối
+ok   trạm không tồn tại bị từ chối
+FAIL PC gửi lệnh tới đúng site, không cần mã
+ok   lệnh ngoài whitelist bị từ chối ở đường PC
+ok   sửa nội dung lệnh sau khi ký bị phát hiện
+FAIL lệnh nguy hiểm vẫn cần nút vật lý
+FAIL bấm nút vật lý: lệnh được phát
+ok   chủ thấy danh sách PC (không lộ khoá)
+ok   người ngoài không thu hồi được PC
+ok   chủ thu hồi PC cũ
+ok   PC đã thu hồi mất quyền ngay
+ok   tạo mã ghép cho PC thay thế
+ok   mã ghép hết hạn không dùng được
+
+5 test hỏng
+== PASS scripts/smoke-telemetry-normalize.js (rc=0, 0s)
+== PASS scripts/smoke-telemetry-parts.js (rc=0, 0s)
+== PASS scripts/smoke-thin.js (rc=0, 3s)
+== PASS scripts/smoke-ui-contract.js (rc=0, 1s)
+== PASS scripts/smoke-viewing.js (rc=0, 0s)
+== PASS ../../packages/security/test/smoke-device-proof.js (rc=0, 0s)
+== KNOWN_FAIL ../../packages/security/test/smoke-security.js (rc=1, 2s)
+ok   migrateSecurity thêm cột vào users của app
+ok   đủ bảng của lõi
+ok   lõi sở hữu bảng đăng nhập/đăng ký (không còn OTP/email/SĐT)
+ok   route của app đồ chơi: chưa có yếu tố → bị chặn
+ok   status trộn trường riêng của app (extraStatus) và canControl do app quyết
+ok   canControl của app: vai trò guest không bị ép bật yếu tố
+ok   bật TOTP: phiên điều khiển + 10 mã khôi phục
+ok   notify do adapter của app nhận cảnh báo
+ok   có phiên điều khiển: route của app chạy
+ok   reauth dùng lại được cho thao tác nhạy cảm của app
+ok   … và qua được khi đã xác nhận
+ok   poll thiết bị mới 20 lần liên tiếp không bị 429
+ok   ngay sau đó người dùng vẫn mở khoá được (hạn mức không bị poll ăn mất)
+ok   quá hạn bật yếu tố → khoá
+ok   net helpers
+ok   clientIp không tin header từ nguồn lạ
+ok   mã khôi phục dùng một lần
+ok   seal/open TOTP dùng khoá dẫn xuất từ secret của app
+ok   đổi secret của app → dữ liệu mã hoá cũ không mở được (khoá dẫn xuất từ secret app)
+FAIL client trong webapp/security khớp packages/security/client — DRIFT ../webapp/login.html
+
+1 test hỏng
+== KNOWN_FAIL ../../packages/security/test/smoke-session.js (rc=1, 0s)
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+
+  assert.ok(background.calls.some((call) => call.url.endsWith('/api/login/background')))
+
+    at file:///packages/security/test/smoke-session.js:73:8 {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: false,
+  expected: true,
+  operator: '=='
+}
+
+Node.js v20.20.2

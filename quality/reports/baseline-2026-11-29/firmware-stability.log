@@ -1,0 +1,17 @@
+﻿[PASS] idle: CPU lúc rảnh 0.36% của một lõi (30 s, hạn < 1.0%); API khi rảnh: trung vị 39 ms, max 74 ms
+[PASS] blocking/broker hố đen (TCP timeout): 482 yêu cầu API, p99 41 ms, max 53 ms, lỗi 0, cloud thử nối 4 lần, lượt dài nhất loop=141 lan=63 cloud=8063 ms, watchdog 0
+[PASS] blocking/broker hố đen (TCP timeout)/cloud-task<15s: task cloud im lặng dài nhất 8063 ms (hạn 15000)
+[PASS] blocking/broker hố đen (TCP timeout)/main-queue: hàng đợi main: 484 tác vụ, huỷ 0, chạy lâu nhất 16 ms, chờ lâu nhất 16 ms, đợi tối đa 1; main im lặng dài nhất 141 ms
+[PASS] blocking/broker tên miền không tồn tại (DNS): 472 yêu cầu API, p99 41 ms, max 56 ms, lỗi 0, cloud thử nối 5 lần, lượt dài nhất loop=125 lan=63 cloud=110 ms, watchdog 0
+[PASS] blocking/broker tên miền không tồn tại (DNS)/cloud-task<15s: task cloud im lặng dài nhất 110 ms (hạn 15000)
+[PASS] blocking/broker tên miền không tồn tại (DNS)/main-queue: hàng đợi main: 474 tác vụ, huỷ 0, chạy lâu nhất 16 ms, chờ lâu nhất 31 ms, đợi tối đa 1; main im lặng dài nhất 125 ms
+[PASS] slowloris: 26 kết nối chậm/rác trong 45 s; API trả lời lại sau 0.5 s; watchdog 0; lượt dài nhất loop=500 lan=7969 cloud=8047 ms
+[PASS] concurrent: 60 s × 8 luồng (PUT config, bật/tắt trang điện thoại, đọc trạng thái, nhật ký): 3881 thành công, busy 0, lỗi khác {}, lỗi kết nối 0; hàng đợi main 3886 tác vụ, chạy lâu nhất 16 ms, đợi tối đa 1; main im lặng dài nhất 31 ms; cấu hình sau cùng nguyên vẹn: True; watchdog 0
+  mẫu (giây, KB riêng, handle): 10:2264/164 20:2268/163 30:2300/162 40:2324/163 50:2332/162 60:2256/162 70:2332/162 80:2332/162 91:2332/162 101:2332/163 111:2336/162 121:2352/162 131:2352/162 141:2300/161 151:2300/160 161:2300/160 172:2300/160 182:2312/161
+[PASS] leak: 9408 yêu cầu/180 s; bộ nhớ riêng 2332→2300 KB (-31.6 KB/phút sau khởi động), handle 162→161; watchdog 0
+[PASS] hang/loop: watchdog phát hiện: True (t≈8.6 s từ lúc chạy, treo từ giây 8); khởi động lại với lý do wdt:loop: True; chạy tiếp ổn 20 s: True
+[PASS] hang/lan: watchdog phát hiện: True (t≈15.6 s từ lúc chạy, treo từ giây 8); khởi động lại với lý do wdt:lan: True; chạy tiếp ổn 20 s: True
+[PASS] hang/cloud: watchdog phát hiện: True (t≈15.6 s từ lúc chạy, treo từ giây 8); khởi động lại với lý do wdt:cloud: True; chạy tiếp ổn 20 s: True
+[PASS] hang/poll: watchdog phát hiện: True (t≈16.6 s từ lúc chạy, treo từ giây 8); khởi động lại với lý do wdt:poll: True; chạy tiếp ổn 20 s: True
+
+14/14 đạt

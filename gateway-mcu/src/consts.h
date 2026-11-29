@@ -1,0 +1,223 @@
+#pragma once
+// ============================================================================================================================
+// TẤT CẢ THÔNG SỐ CỐ ĐỊNH CỦA FIRMWARE BOARD WAVESHARE — một chỗ duy nhất. Đổi giá trị ở ĐÂY, không rải số trong mã.
+//   1. Phần cứng (chân, địa chỉ I2C)   2. Cổng + mạng mặc định   3. Server / cloud   4. Task + watchdog + RAM
+//   5. Thời gian chờ (timeout)        6. Chu kỳ / giới hạn của từng phần
+// Giá trị phải khớp server / GatewayApp có ghi "khớp …". Số thuộc giao thức (mã HTTP, Unit Modbus 1–247, 125 thanh ghi…) không ở đây.
+// ============================================================================================================================
+#include <stdint.h>
+#include <stddef.h>
+#include <array>
+
+// ---------------------------------------------------------------- 1. PHẦN CỨNG
+// Chân của Waveshare ESP32-S3-POE-ETH-8DI-8DO, theo bảng "Interfaces" trên wiki
+// https://www.waveshare.com/wiki/ESP32-S3-POE-ETH-8DI-8DO (đọc 2026-11).
+// HAI ĐIỂM WIKI CHƯA NÓI RÕ — kiểm lại trên board thật / sơ đồ nguyên lý trước khi đấu tải:
+//   1. TCA9554 (DO1..DO8) nằm trên bus I2C nào: giả định chung bus với RTC (SDA 42, SCL 41).
+//   2. Mức tích cực của DI và DO (DI_ACTIVE_LOW, DO_ACTIVE_HIGH bên dưới).
+
+// W5500 (SPI)
+#define ETH_SCLK 15
+#define ETH_MOSI 13
+#define ETH_MISO 14
+#define ETH_CS   16
+#define ETH_INT  12
+#define ETH_RST  39
+
+// RS485 (UART1). RTS = chân hướng truyền, UART tự đảo ở chế độ RS485 half-duplex.
+#define RS485_TX  17
+#define RS485_RX  18
+#define RS485_RTS 21
+
+// DI1..DI8 (cách ly quang)
+constexpr std::array<uint8_t, 8> DI_PINS = {4, 5, 6, 7, 8, 9, 10, 11};
+#define DI_ACTIVE_LOW 1      // 1: có tín hiệu → GPIO mức thấp (thường gặp với opto kéo xuống). Sai thì đổi 0.
+
+// DO1..DO8 qua TCA9554 (EXIO1..EXIO8)
+#define I2C_SDA 42
+#define I2C_SCL 41
+#define TCA9554_ADDR 0x20
+// RTC trên board (wiki: RTC_SDA 42, RTC_SCL 41, RTC_INT 40 — KHÔNG ghi tên chip). Giả định PCF85063 (chip Waveshare dùng trên các board
+// ESP32-S3 cùng dòng) — kiểm lại trên sơ đồ nguyên lý; log khởi động báo "Không thấy RTC" nếu sai địa chỉ. Pin nuôi RTC: chưa rõ.
+#define PCF85063_ADDR 0x51
+#define DO_ACTIVE_HIGH 0     // 0: bản output transistor (8DO) — EXIO thấp = đầu ra BẬT (LED sáng); ghi 1 = tắt. Quan sát trên board thật 2026-11: với 1 thì cả 8 LED sáng khi tắt. Bản relay (8RO) thì đặt 1.
+
+#define PIN_RGB    38        // LED RGB (WS2812)
+#define PIN_BUZZER 46
+#define PIN_BOOT   0         // nút BOOT: nhấn ngắn = mở cho admin 10 phút; giữ 10 giây = xoá cấu hình
+
+// ---------------------------------------------------------------- 2. CỔNG + MẠNG MẶC ĐỊNH
+#ifdef GW_SIM
+#define MBS_PORT simMbsPort()        // Modbus TCP slave (chế độ gateway): SIM_MBS_PORT (mặc định 502)
+#define API_PORT simApiPort()        // bản giả lập trên PC: SIM_API_PORT (mặc định 443 như board)
+#define STATUS_PORT simStatusPort()  // SIM_HTTP_PORT (mặc định 80)
+#else
+#define MBS_PORT 502         // Modbus TCP slave — chỉ nhận kết nối từ PC đang giữ lease (xem slave.cpp)
+#define API_PORT 443         // API cài đặt qua HTTPS (chứng chỉ từ khoá danh tính, GatewayApp ghim khoá)
+#define STATUS_PORT 80       // trang trạng thái HTTP thường như thiết bị Ethernet sẵn firmware Waveshare — KHÔNG nhận lệnh cấu hình
+#endif
+#define DISCOVER_PORT 8751   // RemoteClient.DiscoverPort
+#ifdef GW_SIM
+#define SETUP_WINDOW_MS simSetupWindowMs()   // bản giả lập: rút ngắn bằng SIM_WINDOW_SEC để thử "hết cửa sổ ghép"
+#define PAIR_WAIT_MS simPairWaitMs()         // SIM_PAIR_WAIT_SEC: rút ngắn 24 giờ chờ để thử tự kích hoạt
+#else
+#define SETUP_WINDOW_MS (10 * 60 * 1000UL)   // cửa sổ ghép PC admin mới: 10 phút sau khi nhấn BOOT (hoặc cấp điện khi chưa có PC nào)
+#define PAIR_WAIT_MS (24UL * 3600 * 1000)    // PC mới ghép khi đã có PC quản trị: chờ 24 giờ (thời gian board có điện) nếu không ai từ chối
+#endif
+
+// Mạng mặc định — theo quy ước thiết bị Ethernet công nghiệp có sẵn firmware của Waveshare: IP TĨNH 192.168.1.200/24.
+// Đổi bằng GatewayApp (cửa sổ Waveshare → "Mạng (IP)…") hoặc API PUT /api/network; giữ BOOT 10 giây = về mặc định.
+#define NET_DEFAULT_IP   "192.168.1.200"
+#define NET_DEFAULT_MASK "255.255.255.0"
+#define NET_DEFAULT_GW   "192.168.1.1"
+#define NET_DEFAULT_DNS  ""          // rỗng = DNS TỰ ĐỘNG theo mạng (DNS DHCP của Wi-Fi, không có thì router) — KHÔNG ép DNS công cộng (mạng công ty chặn 8.8.8.8)
+
+// Giao thức/giao tiếp phần cứng board HỖ TRỢ THẬT (firmware báo cho gateway qua gói tìm thiết bị UDP → ApiHello.Protocols; GatewayApp dựng danh sách giao thức theo đây).
+// Id: "dio" = Digital I/O (DI/DO), "rs485" = Modbus RTU master RS485. Thêm "i2c", "can" CHỈ khi firmware đã làm xong — gateway tự hiện, không phải sửa hộp thoại.
+#define BOARD_PROTOCOLS { "dio", "rs485" }
+
+
+// ---------------------------------------------------------------- 3. SERVER / CLOUD (khớp cloud/app — đổi server thì đổi cả hai)
+#define SERVER_API_URL     "https://plc.dieukhientudong.net"   // HTTPS tới server khi cấu hình chưa có CloudApiUrl (firmware chỉ nối tên này — không IP, không DNS công cộng)
+#define CLOUD_DEFAULT_PORT 48263                               // MQTTS của broker khi kit chưa ghi CloudPort (khớp cổng MQTTS của VPS)
+#define CLOUD_DEFAULT_USER "gw"
+
+// ---------------------------------------------------------------- 4. TASK + WATCHDOG + RAM
+const uint32_t kMaxBlockMs = 15000;          // KHÔNG task nào được im lặng quá ngần này (hạn watchdog tối đa) — xem gw.h, mục wdt.cpp
+const uint32_t kWdLoopMs = 8000;             // loop(): máy trạng thái không chặn
+const uint32_t kWdDiMs = 2000;
+const uint32_t kDnsWdMs = 25000;             // task dns: lwIP chặn ≤ 7 s × tối đa 3 máy chủ DNS = 21 s (ngoại lệ duy nhất > kMaxBlockMs)
+const uint32_t kWdCheckMs = 250;             // chu kỳ task giám sát
+const uint32_t kMemLowBytes = 12 * 1024;     // RAM trong trống dưới ngần này…
+const uint32_t kMemBlockBytes = 6 * 1024;    // …hoặc khối liền lớn nhất dưới ngần này (bắt tay TLS cần ~17 KB liền)
+const uint32_t kMemLowMs = 60000;            // …liên tục ngần này → khởi động lại "wdt:mem"
+const uint32_t kHealthLogMs = 10UL * 60 * 1000;   // nhật ký sức khoẻ (USB)
+// hàng đợi tác vụ của main thread (actions.cpp)
+const uint32_t kActWaitMs = 5000;            // thread khác chờ tới lượt trên main tối đa → quá hạn: huỷ, "busy"
+const size_t kActQueueMax = 32;              // tác vụ chờ tối đa — đầy thì từ chối ngay
+const uint32_t kActBudgetMs = 50;            // main chạy tác vụ tối đa ngần này mỗi lượt rồi làm việc định kỳ (BOOT, LED…)
+const uint32_t kActSlowMs = 500;             // tác vụ trên main chạy lâu hơn ngần này → ghi log (phải ngắn)
+// TIẾT KIỆM CPU / ĐIỆN: thread rảnh thì NGỦ CHỜ SỰ KIỆN (ngắt GPIO, thông báo task, select() socket) thay vì quét — khi mọi thread cùng
+// ngủ, idle task của FreeRTOS cho CPU nghỉ (lệnh WAITI) tới ngắt kế tiếp.
+const uint32_t kMainMaxSleepMs = 500;        // main ngủ tối đa (thức ngay khi có tác vụ / ngắt nút BOOT)
+const uint32_t kMainBusyPollMs = 20;         // main đang theo dõi nút BOOT đang giữ / sắp khởi động lại
+const uint32_t kDiIdleMs = 500;              // di: không có cạnh (ngắt GPIO) → ngủ tối đa ngần này (vẫn lấy mẫu kiểm tra)
+const uint32_t kDiSampleMs = 2;              // di: đang lọc rung → lấy mẫu mỗi ngần này
+const uint32_t kLanIdleMs = 50;              // lan: không có kết nối / gói nào → ngủ giữa hai lượt (API cài đặt chậm thêm ≤ 50 ms)
+const uint32_t kLanApIdleMs = 10;            // lan: đang phát Wi-Fi cài đặt (trả lời DNS captive portal)
+const uint32_t kCloudWaitMs = 50;            // cloud (đã nối): chờ select() socket MQTT tối đa ngần này (gói đến → thức ngay)
+const uint32_t kCloudIdleMs = 100;           // cloud (chưa nối / tắt): ngủ giữa hai lượt
+const uint32_t kCpuMhz = 160;                // tần số CPU (240 mặc định): 160 MHz đủ cho TLS + Modbus, ít điện hơn; Wi-Fi cần ≥ 80
+const uint32_t kIoTickMs = 500;              // main: kiểm TCA9554 + chương trình logic + bộ đếm an toàn mỗi ngần này
+const uint32_t kHwWdtSec = 10;               // Task WDT CỨNG (ESP-IDF, panic → khởi động lại): main + task giám sát phải báo trong ngần này
+                                             // (> hạn mềm của main kWdLoopMs: watchdog mềm bắn trước, ghi được tên task; cứng là lưới cuối)
+// stack (byte) — xem Diag.Tasks.*.StackFree trong GET /api/state trước khi giảm (đo 2026-11-29: lan/cloud còn ~7,7 KB)
+const uint32_t kStackLan = 12 * 1024, kStackCloud = 12 * 1024, kStackPoll = 8192, kStackIo = 8192, kStackDi = 3072, kStackWdt = 4096, kStackDns = 4096;
+
+// ---------------------------------------------------------------- 5. THỜI GIAN CHỜ (mọi thao tác chặn < kMaxBlockMs)
+// MQTT
+const uint32_t kMqttConnectMs = 5000;        // nối TCP tới broker = SO_SNDTIMEO/RCVTIMEO của socket
+const uint32_t kMqttHandshakeSec = 8;        // bắt tay TLS
+const uint16_t kMqttSocketSec = 5;           // PubSubClient: chờ phần còn lại của một gói
+const uint16_t kMqttKeepAliveSec = 30;
+const uint32_t kMqttLockMs = 3000;           // task khác chờ khoá MQTT để gửi tối đa ngần này rồi bỏ qua
+const uint32_t kMqttGoingDownLockMs = 2000;  // báo "rebooting" trước khi khởi động lại
+const uint32_t kMqttBackoffMinMs = 2000, kMqttBackoffMaxMs = 30000;   // nối lại: 2 s, gấp đôi mỗi lần, tối đa 30 s
+const uint32_t kMqttResolveMs = 4000;        // DNS tên broker (thường 0: broker theo IP / đã đệm)
+const uint16_t kMqttBufferBytes = 16384 + 512;   // bản tin config tối đa 16 KB (max_packet_size của broker)
+// HTTPS tới server
+const uint32_t kHttpWaitMs = 9000;           // chờ lượt (một yêu cầu HTTPS mỗi lúc)
+const uint32_t kHttpDnsMs = 4000;            // chờ DNS
+const int kHttpTimeoutMs = 6000;             // esp_http_client: nối TCP / bắt tay / mỗi lần đọc
+const size_t kHttpBodyMax = 65536;           // thân trả lời tối đa giữ trong RAM
+// OTA tải từ server
+const int kOtaDlTimeoutMs = 8000;            // mỗi bước của esp_http_client khi tải firmware (trước 60 s)
+const int kOtaDlBufBytes = 4096;
+const uint32_t kOtaDiagDnsMs = 4000, kOtaDiagTcpMs = 4000;   // chẩn đoán HTTPS lỗi (DNS / TCP 443)
+// API LAN (HTTPS/HTTP server trên board)
+const uint32_t kHttpConnMs = 8000;           // một kết nối: bắt tay TLS + đầu + thân yêu cầu (client chậm / slowloris bị cắt)
+const uint32_t kHttpReplyMs = 5000;          // gửi trả lời
+const size_t kHttpHeadMax = 8192;            // đầu yêu cầu tối đa
+const size_t kHttpReqBodyMax = 65536;        // thân yêu cầu tối đa (trừ POST /api/ota)
+const size_t kHttpOtaMax = size_t{8} * 1024 * 1024; // firmware tối đa qua POST /api/ota
+const uint32_t kApiWaitMs = 10000;           // chờ lượt xử lý yêu cầu (LAN <-> cài đặt từ xa) → 503 busy
+const uint32_t kOtaUploadStallMs = 10000;    // PC đẩy firmware qua LAN: đứng im ngần này = đứt
+const uint32_t kOtaDrainMaxMs = 60000;       // đọc bỏ phần firmware còn lại khi từ chối
+// DNS
+const uint32_t kDnsOkTtlMs = 10UL * 60 * 1000, kDnsFailTtlMs = 5000;
+const size_t kDnsMaxEntries = 16, kDnsMaxQueue = 8;
+// Wi-Fi / mạng
+const uint32_t kWifiConnectMs = 12000;       // nối thử mạng Wi-Fi mới
+const uint32_t kWifiScanChanMs = 300;        // quét: ms mỗi kênh
+const uint32_t kReachResolveMs = 3000;       // thử Ethernet ra được broker không: DNS
+// Modbus
+const uint32_t kModbusTcpMs = 2000;          // Modbus TCP: nối + mỗi lần chờ trả lời
+const uint32_t kModbusRtuBaseMs = 150;       // RTU: chờ = 150 ms + thời gian truyền khung theo baud
+
+// ---------------------------------------------------------------- 6. CHU KỲ / GIỚI HẠN
+// cloud
+const size_t kInboxMax = 16, kInboxBytesMax = size_t{64} * 1024;   // hàng gói MQTT đến chờ xử lý
+const size_t kOutboxMax = 32;                // hàng chờ gửi MQTT (main → thread cloud); đầy thì bỏ gói cũ nhất
+const uint32_t kExpediteMs = 3000;           // sau lệnh / logic đổi đầu ra: gửi telemetry ngay trong ngần này
+const uint32_t kSeenIdTtlMs = 300000;        // nhớ id lệnh đã thấy (chống phát lại)
+const size_t kSeenIdMax = 512;
+const unsigned kRpcPartChars = 3000;         // trả lời cài đặt từ xa chia phần (server chặn gói > 4 KB)
+const uint32_t kRpcMaxAgeMs = 60000;         // rpc lệch giờ quá ngần này → stale_rpc
+const unsigned kRpcMaxBytes = 16000, kCmdMaxBytes = 1024;
+const uint32_t kTimeResyncMs = 6UL * 3600 * 1000;   // chỉnh giờ theo server mỗi 6 giờ
+const uint32_t kTimeAskMs = 15000;           // chưa có giờ: hỏi mỗi 15 s
+const uint32_t kTimeAskMinMs = 60000;        // đã có giờ: không hỏi dày hơn
+const uint32_t kTimeReplyMs = 10000;         // trả lời giờ phải tới trong ngần này (nonce)
+const uint32_t kLanCheckMs = 10000;          // kiểm địa chỉ LAN đổi → gửi lại config
+const uint32_t kBackfillGapMs = 100, kBackfillIdleMs = 6000;   // gửi bù ~10 gói/giây; hết thì nghỉ
+const uint32_t kRefreshBusyMs = 120000;      // vừa có lệnh: coi như "đang điều khiển"
+const uint32_t kRefreshDeferMs = 60000, kRefreshDeferMaxMs = 1800000;   // hoãn hỏi cấu hình server khi có người điều khiển (tối đa 30 phút)
+const uint32_t kRefreshClaimedMs = 300000, kRefreshUnclaimedMs = 60000; // chu kỳ hỏi lại cấu hình server
+const uint32_t kFirstRefreshMs = 5000;       // sau khi nối MQTT
+const int kLiveTtlMinSec = 5, kLiveTtlMaxSec = 600, kLiveTtlDefSec = 60;   // "có người xem webapp"
+const uint32_t kLoopStatWinMs = 10000;       // cửa sổ đo lượt dài nhất (gửi kèm ack)
+// API LAN
+const uint32_t kSessionIdleMs = 30 * 60 * 1000UL;   // phiên PC quản trị
+const size_t kMaxAdmins = 8;
+const uint32_t kNonceTtlMs = 60000;          // thử thách đăng nhập
+const int kLoginMaxFails = 5;
+const uint32_t kLoginFailWinMs = 60000;      // sai kLoginMaxFails lần trong ngần này → khoá
+const int kLeaseTtlMinSec = 5, kLeaseTtlMaxSec = 120, kLeaseTtlDefSec = 15;
+const uint32_t kRestartReplyMs = 1500;       // trả lời xong mới khởi động lại (đổi mạng, OTA xong)
+const uint32_t kRebootCloudMs = 2500;        // khởi động lại: chờ thread cloud báo "rebooting" tối đa ngần này
+const uint32_t kRemoteRebootMs = 3000;       // lệnh khởi động lại từ xa: kịp gửi ack + cảnh báo
+const int kEventsReturned = 100;             // GET /api/events
+// OTA
+const uint32_t kOtaWindowSec = 15 * 60;      // cửa sổ cho phép cập nhật sau khi chủ trạm duyệt (khớp server)
+const uint32_t kOtaHealthyMs = 60000, kOtaGiveUpMs = 300000;   // bản mới: khoẻ sau ≥ 1 phút thì xác nhận; 5 phút chưa đạt → quay về
+const int kOtaMaxBoots = 3;                  // khởi động lại ngần này lần mà chưa xác nhận → quay về
+const uint32_t kOtaNonceMs = 120000;
+const uint32_t kOtaBusyMs = 30000;           // bản đang cài còn dữ liệu trong ngần này → từ chối bản thứ hai
+const uint32_t kOtaPullRetryMs = 60000;      // tải từ server lỗi → thử lại sau
+const uint32_t kOtaSrvCheckMs = 30000;       // kiểm tra sức khoẻ: hỏi server mỗi
+const size_t kOtaMqChunk = 8192;             // tải qua MQTT: base64 ~11 KB < gói 16 KB của broker
+const uint32_t kOtaMqWaitMs = 15000;
+const int kOtaMqTries = 6;
+const size_t kEventLogMax = size_t{24} * 1024;       // /events.log đầy → xoay vòng
+// nhật ký lỗi nghiêm trọng (errlog.cpp)
+const size_t kErrLogMax = size_t{16} * 1024;         // /errors.log đầy → xoay vòng (giữ 2 file)
+const size_t kErrRamSlots = 12;                      // lỗi chờ main ghi xuống flash (vòng RAM tĩnh)
+const size_t kErrLineMax = 200;                      // độ dài tối đa một dòng lỗi
+const uint32_t kErrRepeatMs = 10UL * 60 * 1000;      // cùng nội dung trong ngần này: chỉ đếm số lần, không ghi thêm dòng
+const int kErrorsReturned = 100;                     // GET /api/errors
+// an toàn
+const uint32_t kSafeAfter = 3;               // khởi động lại bất thường liên tiếp → chế độ an toàn
+const uint32_t kStableMs = 120000;           // chạy đủ ngần này = ổn định, xoá bộ đếm
+const uint32_t kSafeHoldMs = 30UL * 60 * 1000;
+// khác
+const uint32_t kAlertCooldownMs = 300000;    // cảnh báo ngưỡng: không lặp lại trong ngần này
+const size_t kBackfillFileCap = size_t{1024} * 1024; // mỗi file hàng đợi gửi bù
+const uint32_t kMobileIdleMs = 30 * 60 * 1000UL;   // phiên kỹ thuật viên
+const uint32_t kSlaveIdleMs = 30000;         // Modbus TCP slave: khách im lặng → đóng
+const int kMaxFieldOuts = 8;                 // đầu ra field (RS485/TCP) của chương trình logic
+const uint32_t kBootResetHoldMs = 10000;     // giữ BOOT ngần này = xoá cấu hình
+const uint32_t kBootShortMaxMs = 3000;       // nhấn ngắn (< ngần này) = mở cửa sổ cài đặt
+const uint32_t kLedTickMs = 500;
+const uint32_t kSerialBaud = 115200;         // cổng USB (log + cài Wi-Fi qua cáp)
+const uint32_t kI2cHz = 100000;
+const int kRtuDefaultBaud = 19200;           // RS485 khi cấu hình chưa ghi tốc độ

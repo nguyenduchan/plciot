@@ -84,7 +84,7 @@ export function openSecret(sealed) {
   if (!sealed?.startsWith('v1.')) return null;
   try {
     const raw = Buffer.from(sealed.slice(3), 'base64url');
-    const d = crypto.createDecipheriv('aes-256-gcm', kek(), raw.subarray(0, 12));
+    const d = crypto.createDecipheriv('aes-256-gcm', kek(), raw.subarray(0, 12), { authTagLength: 16 });
     d.setAuthTag(raw.subarray(12, 28));
     return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8');
   } catch { return null; }

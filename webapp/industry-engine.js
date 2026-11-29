@@ -15,8 +15,10 @@ const IndExpr = (() => {
     while (i < src.length) {
       const c = src[i];
       if (/\s/.test(c)) { i++; continue; }
+      // eslint-disable-next-line security/detect-unsafe-regex -- công thức hiển thị do chính người dùng nhập, chạy trên trình duyệt của họ, độ dài công thức có giới hạn
       const num = /^(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?/.exec(src.slice(i));
       if (num) { t.push({ k: 'n', v: parseFloat(num[0]) }); i += num[0].length; continue; }
+      // eslint-disable-next-line security/detect-unsafe-regex -- công thức hiển thị do chính người dùng nhập, chạy trên trình duyệt của họ, độ dài công thức có giới hạn
       const id = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?/.exec(src.slice(i));
       if (id) { t.push({ k: 'i', v: id[0] }); i += id[0].length; continue; }
       const op = /^(<=|>=|==|!=|&&|\|\||[-+*\/%<>!(),])/.exec(src.slice(i));

@@ -1,0 +1,211 @@
+{
+ "errors": [],
+ "findings": [
+  {
+   "file": "cloud/app/src/controlPublisher.js",
+   "line": 27,
+   "msg": "crypto.pseudoRandomBytes()/Math.random() is a cryptographically weak random number generator.",
+   "rule": "node_insecure_random_generator",
+   "sev": "WARNING"
+  },
+  {
+   "file": "cloud/app/src/gatewayLogic.js",
+   "line": 401,
+   "msg": "Ensure that the regex used to compare with user supplied input is safe from regular expression denial of service.",
+   "rule": "regex_dos",
+   "sev": "WARNING"
+  },
+  {
+   "file": "cloud/app/src/gatewayLogin.js",
+   "line": 216,
+   "msg": "Ensure that the regex used to compare with user supplied input is safe from regular expression denial of service.",
+   "rule": "regex_dos",
+   "sev": "WARNING"
+  },
+  {
+   "file": "cloud/app/src/gatewayLogin.js",
+   "line": 249,
+   "msg": "Ensure that the regex used to compare with user supplied input is safe from regular expression denial of service.",
+   "rule": "regex_dos",
+   "sev": "WARNING"
+  },
+  {
+   "file": "cloud/app/src/logicDsl.js",
+   "line": 96,
+   "msg": "Ensure that the regex used to compare with user supplied input is safe from regular expression denial of service.",
+   "rule": "regex_dos",
+   "sev": "WARNING"
+  },
+  {
+   "file": "cloud/app/src/logicDsl.js",
+   "line": 141,
+   "msg": "Ensure that the regex used to compare with user supplied input is safe from regular expression denial of service.",
+   "rule": "regex_dos",
+   "sev": "WARNING"
+  },
+  {
+   "file": "cloud/app/src/logicDsl.js",
+   "line": 184,
+   "msg": "Ensure that the regex used to compare with user supplied input is safe from regular expression denial of service.",
+   "rule": "regex_dos",
+   "sev": "WARNING"
+  },
+  {
+   "file": "cloud/app/src/logicDsl.js",
+   "line": 184,
+   "msg": "Ensure that the regex used to compare with user supplied input is safe from regular expression denial of service.",
+   "rule": "regex_dos",
+   "sev": "WARNING"
+  },
+  {
+   "file": "cloud/app/src/nocode.js",
+   "line": 267,
+   "msg": "Ensure that the regex used to compare with user supplied input is safe from regular expression denial of service.",
+   "rule": "regex_dos",
+   "sev": "WARNING"
+  },
+  {
+   "file": "cloud/app/src/plcCommands.js",
+   "line": 38,
+   "msg": "Ensure that the regex used to compare with user supplied input is safe from regular expression denial of service.",
+   "rule": "regex_dos",
+   "sev": "WARNING"
+  },
+  {
+   "file": "cloud/app/src/plcCommands.js",
+   "line": 59,
+   "msg": "Ensure that the regex used to compare with user supplied input is safe from regular expression denial of service.",
+   "rule": "regex_dos",
+   "sev": "WARNING"
+  },
+  {
+   "file": "cloud/app/src/plcProof.js",
+   "line": 41,
+   "msg": "crypto.pseudoRandomBytes()/Math.random() is a cryptographically weak random number generator.",
+   "rule": "node_insecure_random_generator",
+   "sev": "WARNING"
+  },
+  {
+   "file": "cloud/app/src/server.js",
+   "line": 86,
+   "msg": "Default X-Powered-By is removed or modified. More information: https://helmetjs.github.io/docs/hide-powered-by/",
+   "rule": "helmet_header_x_powered_by",
+   "sev": "INFO"
+  },
+  {
+   "file": "cloud/app/src/supportChat.js",
+   "line": 458,
+   "msg": "Detected directly writing to a Response object from user-defined input. This bypasses any HTML escaping and may expose your application to a Cross-Site-scripting (XSS) vulnerability. Instead, use 'res",
+   "rule": "direct-response-write",
+   "sev": "WARNING"
+  },
+  {
+   "file": "packages/security/scripts/sync-client.js",
+   "line": 57,
+   "msg": "SHA1 is a a weak hash which is known to have collision. Use a strong hashing function.",
+   "rule": "node_sha1",
+   "sev": "WARNING"
+  },
+  {
+   "file": "packages/security/src/auth.js",
+   "line": 170,
+   "msg": "Ensure that the regex used to compare with user supplied input is safe from regular expression denial of service.",
+   "rule": "regex_dos",
+   "sev": "WARNING"
+  },
+  {
+   "file": "packages/security/src/flows.js",
+   "line": 353,
+   "msg": "User data flows into the host portion of this manually-constructed HTML. This can introduce a Cross-Site-Scripting (XSS) vulnerability if this comes from user-provided input. Consider using a sanitiza",
+   "rule": "raw-html-format",
+   "sev": "WARNING"
+  },
+  {
+   "file": "packages/security/src/routes.js",
+   "line": 160,
+   "msg": "Ensure that the regex used to compare with user supplied input is safe from regular expression denial of service.",
+   "rule": "regex_dos",
+   "sev": "WARNING"
+  },
+  {
+   "file": "packages/security/src/routes.js",
+   "line": 247,
+   "msg": "Ensure that the regex used to compare with user supplied input is safe from regular expression denial of service.",
+   "rule": "regex_dos",
+   "sev": "WARNING"
+  },
+  {
+   "file": "packages/security/src/routes.js",
+   "line": 412,
+   "msg": "User data flows into the host portion of this manually-constructed HTML. This can introduce a Cross-Site-Scripting (XSS) vulnerability if this comes from user-provided input. Consider using a sanitiza",
+   "rule": "raw-html-format",
+   "sev": "WARNING"
+  },
+  {
+   "file": "webapp/icons.js",
+   "line": 185,
+   "msg": "Ensure that the regex used to compare with user supplied input is safe from regular expression denial of service.",
+   "rule": "regex_dos",
+   "sev": "WARNING"
+  },
+  {
+   "file": "webapp/mqtt-lite.js",
+   "line": 9,
+   "msg": "crypto.pseudoRandomBytes()/Math.random() is a cryptographically weak random number generator.",
+   "rule": "node_insecure_random_generator",
+   "sev": "WARNING"
+  },
+  {
+   "file": "webapp/mqtt-lite.js",
+   "line": 68,
+   "msg": "crypto.pseudoRandomBytes()/Math.random() is a cryptographically weak random number generator.",
+   "rule": "node_insecure_random_generator",
+   "sev": "WARNING"
+  },
+  {
+   "file": "webapp/sol-multi.js",
+   "line": 39,
+   "msg": "String comparisons using '===', '!==', '!=' and '==' is vulnerable to timing attacks. A timing attack allows the attacker to learn potentially sensitive information by, for example, measuring how long",
+   "rule": "node_timing_attack",
+   "sev": "WARNING"
+  },
+  {
+   "file": "webapp/sol-multi.js",
+   "line": 46,
+   "msg": "String comparisons using '===', '!==', '!=' and '==' is vulnerable to timing attacks. A timing attack allows the attacker to learn potentially sensitive information by, for example, measuring how long",
+   "rule": "node_timing_attack",
+   "sev": "WARNING"
+  },
+  {
+   "file": "webapp/sol-multi.js",
+   "line": 48,
+   "msg": "String comparisons using '===', '!==', '!=' and '==' is vulnerable to timing attacks. A timing attack allows the attacker to learn potentially sensitive information by, for example, measuring how long",
+   "rule": "node_timing_attack",
+   "sev": "WARNING"
+  },
+  {
+   "file": "webapp/sol-multi.js",
+   "line": 59,
+   "msg": "String comparisons using '===', '!==', '!=' and '==' is vulnerable to timing attacks. A timing attack allows the attacker to learn potentially sensitive information by, for example, measuring how long",
+   "rule": "node_timing_attack",
+   "sev": "WARNING"
+  },
+  {
+   "file": "webapp/support.js",
+   "line": 32,
+   "msg": "crypto.pseudoRandomBytes()/Math.random() is a cryptographically weak random number generator.",
+   "rule": "node_insecure_random_generator",
+   "sev": "WARNING"
+  }
+ ],
+ "others_by_rule": {
+  "direct-response-write": 1,
+  "helmet_header_x_powered_by": 1,
+  "node_insecure_random_generator": 5,
+  "node_sha1": 1,
+  "node_timing_attack": 4,
+  "raw-html-format": 2,
+  "regex_dos": 14
+ },
+ "scan_errors": []
+}

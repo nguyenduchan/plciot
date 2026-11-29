@@ -1,0 +1,21 @@
+<Project>
+  <!--
+    CỔNG PHÂN TÍCH MÃ C# (áp cho MỌI dự án trong repo: scada/, tools/). Chi tiết: docs/CODE-QUALITY-GATE.md
+      - Microsoft .NET Analyzers (CA*)  : thiết kế, độ tin cậy, hiệu năng, BẢO MẬT
+      - SonarAnalyzer.CSharp (S*)       : bug logic, code smell, lỗ hổng
+      - SecurityCodeScan (SCS*)         : lỗ hổng web/ứng dụng (injection, XSS, mã hoá yếu, chứng chỉ…)
+    Mức chặn đặt trong .editorconfig ở gốc repo: lỗi BẢO MẬT + BUG = error (build hỏng); phong cách / code smell = báo cáo (baseline).
+  -->
+  <PropertyGroup>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <AnalysisMode>Recommended</AnalysisMode>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- chỉ các quy tắc .editorconfig đặt "error" làm hỏng build; cảnh báo còn lại đi vào báo cáo -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SonarAnalyzer.CSharp" Version="10.4.0.108396" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
+    <PackageReference Include="SecurityCodeScan.VS2019" Version="5.6.7" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
+  </ItemGroup>
+</Project>

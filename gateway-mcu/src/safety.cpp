@@ -7,9 +7,6 @@
 #include <Preferences.h>
 
 namespace {
-const uint32_t kSafeAfter = 3;                    // số lần khởi động lại bất thường liên tiếp → chế độ an toàn
-const uint32_t kStableMs = 120000;                // chạy đủ ngần này = ổn định, xoá bộ đếm
-const uint32_t kSafeHoldMs = 30UL * 60 * 1000;    // chế độ an toàn tự hết sau ngần này (đã chạy ổn định)
 
 uint32_t s_bootMs = 0, s_fails = 0;
 volatile bool s_safe = false;
@@ -28,35 +25,36 @@ void saveFails(uint32_t n) { Preferences p; p.begin("gw", false); p.putString("b
 }  // namespace
 
 void safetyBegin() {
-  s_bootMs = s_lastUp = millis();
+  s_bootMs = millis(); s_lastUp = s_bootMs;
   Preferences p; p.begin("gw", false);
-  uint32_t n = p.isKey("bootfail") ? (uint32_t)p.getString("bootfail", "0").toInt() : 0;
+  uint32_t n = p.isKey("bootfail") ? static_cast<uint32_t>(p.getString("bootfail", "0").toInt()) : 0;
   p.end();
   n = abnormal(bootReason()) ? n + 1 : 0;
   saveFails(n);
   s_fails = n;
   s_safe = n >= kSafeAfter;
-  if (s_safe) logf("⚠ CHẾ ĐỘ AN TOÀN: khởi động lại bất thường %lu lần liền (%s) — DO giữ TẮT, từ chối lệnh BẬT trong %lu phút",
-                   (unsigned long)n, bootReason().c_str(), (unsigned long)(kSafeHoldMs / 60000));
-  else if (n) logf("Khởi động lại bất thường lần %lu liên tiếp (%s)", (unsigned long)n, bootReason().c_str());
+  if (s_safe) { logf("⚠ CHẾ ĐỘ AN TOÀN: khởi động lại bất thường %u lần liền (%s) — DO giữ TẮT, từ chối lệnh BẬT trong %u phút",
+                   static_cast<unsigned>(n), bootReason().c_str(), static_cast<unsigned>(kSafeHoldMs / 60000));
+  } else if (n) { logf("Khởi động lại bất thường lần %u liên tiếp (%s)", static_cast<unsigned>(n), bootReason().c_str()); }
 }
 
 bool safeMode() { return s_safe; }
 uint32_t safetyBootFails() { return s_fails; }
 
 void safetyLink(bool cloudExpected, bool lease, bool cloudUp) {
-  if (lease) s_hadLease = true;   // đã từng có PC giữ lease: PC mất thì vẫn là mất người điều khiển (kể cả cloud tắt)
-  bool expected = cloudExpected || lease || s_hadLease, up = lease || cloudUp;
-  if (!expected || up) s_lastUp = millis();
-  if (s_wasDown && up) logf("Có lại người điều khiển (%s)", lease ? "PC giữ lease" : "cloud");
+  if (lease) { s_hadLease = true;   // đã từng có PC giữ lease: PC mất thì vẫn là mất người điều khiển (kể cả cloud tắt)
+  }
+  const bool expected = cloudExpected || lease || s_hadLease; const bool up = lease || cloudUp;
+  if (!expected || up) { s_lastUp = millis(); }
+  if (s_wasDown && up) { logf("Có lại người điều khiển (%s)", lease ? "PC giữ lease" : "cloud"); }
   s_wasDown = expected && !up;
   s_expected = expected;
 }
 
 void safetyTick() {
-  uint32_t now = millis(), up = now - s_bootMs;
-  if (!s_cleared && up >= kStableMs) { s_cleared = true; if (s_fails) saveFails(0); }
-  if (s_safe && up >= kSafeHoldMs) { s_safe = false; logf("Hết chế độ an toàn (đã chạy ổn định %lu phút) — nhận lệnh DO bình thường", (unsigned long)(up / 60000)); }
+  const uint32_t now = millis(); const uint32_t up = now - s_bootMs;
+  if (!s_cleared && up >= kStableMs) { s_cleared = true; if (s_fails) { saveFails(0); } }
+  if (s_safe && up >= kSafeHoldMs) { s_safe = false; logf("Hết chế độ an toàn (đã chạy ổn định %u phút) — nhận lệnh DO bình thường", static_cast<unsigned>(up / 60000)); }
 
 }
 

@@ -1,0 +1,14 @@
+﻿== ESLint
+(node:18) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///w/quality/eslint.config.js?mtime=1795955842000 is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /w/quality/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+== Semgrep
+== Trivy (image đang chạy + package-lock)
+total 2260
+drwxr-xr-x 2 root root     120 Nov 29 21:51 .
+drwxr-xr-x 8 root root     160 Nov 29 21:49 ..
+-rw-r--r-- 1 root root 1623955 Nov 29 21:49 eslint.json
+-rw-r--r-- 1 root root   61785 Nov 29 21:51 semgrep.json
+-rw-r--r-- 1 root root     702 Nov 29 21:51 trivy-fs.json
+-rw-r--r-- 1 root root  615952 Nov 29 21:51 trivy-image.json

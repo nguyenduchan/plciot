@@ -129,6 +129,9 @@ extern SerialPort Serial;
 
 // ---- thời gian / GPIO giả
 inline uint32_t millis() { return (uint32_t)GetTickCount(); }
+inline bool setCpuFrequencyMhz(uint32_t) { return true; }
+void setup();   // như Arduino.h thật: điểm vào của firmware
+void loop();   // bản giả lập: không đổi tần số CPU
 inline void delay(uint32_t ms) { Sleep(ms); }
 inline uint32_t micros() { LARGE_INTEGER f, c; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c); return (uint32_t)(c.QuadPart * 1000000ULL / f.QuadPart); }
 #define INPUT 0
@@ -154,6 +157,12 @@ class IPAddress {
   bool operator==(const IPAddress& o) const { return memcmp(b, o.b, 4) == 0; }
   bool operator!=(const IPAddress& o) const { return !(*this == o); }
   String toString() const { char s[20]; snprintf(s, sizeof s, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]); return String(s); }
+  bool fromString(const char* s) {
+    unsigned v[4]; char tail;
+    if (!s || sscanf(s, "%u.%u.%u.%u%c", &v[0], &v[1], &v[2], &v[3], &tail) != 4) return false;
+    for (int i = 0; i < 4; i++) { if (v[i] > 255) return false; b[i] = (uint8_t)v[i]; }
+    return true;
+  }
 };
 
 // ---- FreeRTOS giả (Win32)
@@ -162,6 +171,7 @@ typedef void* TaskHandle_t;
 typedef uint32_t TickType_t;
 #define portMAX_DELAY 0xFFFFFFFFu
 #define pdTRUE 1
+#define pdFALSE 0
 #define pdMS_TO_TICKS(ms) ((TickType_t)(ms))
 SemaphoreHandle_t xSemaphoreCreateRecursiveMutex();
 int xSemaphoreTakeRecursive(SemaphoreHandle_t, TickType_t);
@@ -209,7 +219,7 @@ inline void yield() { Sleep(0); }                         // PubSubClient
 // ---- sim
 int simApiPort();
 int simMbsPort();
-int simSetupWindowMs();
+uint32_t simSetupWindowMs();
 uint32_t simPairWaitMs();
 int simStatusPort();
 const char* simDataDir();

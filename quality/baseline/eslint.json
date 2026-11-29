@@ -1,0 +1,10 @@
+{
+ "no-control-regex": 2,
+ "no-unsanitized/property": 139,
+ "no-unused-vars": 56,
+ "no-useless-escape": 7,
+ "parse": 1,
+ "security/detect-non-literal-fs-filename": 82,
+ "security/detect-non-literal-regexp": 2,
+ "security/detect-possible-timing-attacks": 4
+}

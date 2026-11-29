@@ -12,9 +12,11 @@
 #error "GW_SIM chi dung cho ban gia lap tren PC - bo -DGW_SIM khoi build_flags truoc khi nap xuong board"
 #endif
 #include <Arduino.h>
+#include "consts.h"          // MỌI thông số cố định (timeout, giới hạn, cổng, chân…)
 #include <ArduinoJson.h>
 #include <vector>
 #include <map>
+#include <functional>
 struct HttpRequest; struct HttpResponse;   // https.h
 
 #ifndef FW_VERSION
@@ -33,6 +35,10 @@ struct Field {
   String child, field, wire, protocol;
   int addr = 0; double scale = 1;
   bool hasMin = false, hasMax = false; double min = 0, max = 0;
+  // DẢI HỢP LỆ của cảm biến (NAMUR NE43, Params.vmin/vmax — đơn vị kỹ thuật sau Scale): đọc ra ngoài dải = cảm biến hỏng / đứt dây
+  // (vd 4–20 mA thang 0–10 bar: vmin = -0.15 ≈ 3.76 mA, vmax = 10.6 ≈ 21 mA) → coi như MẤT SỐ LIỆU: logic về trạng thái an toàn.
+  bool hasVmin = false, hasVmax = false; double vmin = 0, vmax = 0;
+  bool validValue(double v) const { return !(hasVmin && v < vmin) && !(hasVmax && v > vmax); }
   Proto proto = Proto::None; Access access = Access::ReadWrite; DType type = DType::UInt16;
   bool swap = false, enabled = true; int unit = 1;
   uint32_t minToggleMs = 0;          // đầu ra số: ms tối thiểu giữa hai lần ĐỔI trạng thái (PackMap.MinToggleMs), 0 = không giới hạn
@@ -55,8 +61,8 @@ struct Cfg {
   String site = "factory1", device = "plc01", mqttId, solution;
   int pollMs = 1000;
   String mobile = "Off";             // Off | MonitorOnly | Control (ScadaConfig.Mobile)
-  String cloudHost, cloudTransport = "mqtts", cloudUser = "gw", cloudPin, cmdKey, apiUrl, qr;
-  int cloudPort = 48263;
+  String cloudHost, cloudTransport = "mqtts", cloudUser = CLOUD_DEFAULT_USER, cloudPin, cmdKey, apiUrl, qr;
+  int cloudPort = CLOUD_DEFAULT_PORT;
   bool sendData = true;
   int teleMinMs = 1000, idleMs = 0, cmdMaxAgeSec = 10, remoteCmdPerSec = 5;
   int retentionDays = 1, histIntervalSec = 10;   // gửi bù dữ liệu offline: thời hạn lưu của gói cloud, chu kỳ một mẫu
@@ -71,17 +77,34 @@ extern Cfg g_cfg;
 extern JsonDocument g_raw;            // ApiConfig đúng như admin gửi (để trả lại nguyên vẹn, kể cả trường board không dùng)
 extern int g_rev;                     // tăng mỗi lần cấu hình đổi: admin thấy đổi thì tải lại
 extern SemaphoreHandle_t g_lock;      // khoá chung: cấu hình + giá trị + bus
-struct Lock { Lock() { xSemaphoreTakeRecursive(g_lock, portMAX_DELAY); } ~Lock() { xSemaphoreGiveRecursive(g_lock); } };
+struct Lock {
+  Lock() { xSemaphoreTakeRecursive(g_lock, portMAX_DELAY); }
+  ~Lock() { xSemaphoreGiveRecursive(g_lock); }
+  Lock(const Lock&) = delete; Lock& operator=(const Lock&) = delete; Lock(Lock&&) = delete; Lock& operator=(Lock&&) = delete;   // sao chép = nhả mutex hai lần
+};
 // Khoá bus (RS485/TCP tới PLC): giữ trong lúc trao đổi với thiết bị chậm, KHÔNG giữ g_lock lúc đó (API trạng thái không bị treo).
 // Thứ tự luôn là BusLock trước rồi mới Lock.
 extern SemaphoreHandle_t g_bus;
-struct BusLock { BusLock() { xSemaphoreTakeRecursive(g_bus, portMAX_DELAY); } ~BusLock() { xSemaphoreGiveRecursive(g_bus); } };
+struct BusLock {
+  BusLock() { xSemaphoreTakeRecursive(g_bus, portMAX_DELAY); }
+  ~BusLock() { xSemaphoreGiveRecursive(g_bus); }
+  BusLock(const BusLock&) = delete; BusLock& operator=(const BusLock&) = delete; BusLock(BusLock&&) = delete; BusLock& operator=(BusLock&&) = delete;
+};
 /// BusLock chỉ khi cần (on = false: không khoá). I/O trên board (Unit 0) KHÔNG đi qua bus RS485/TCP → không chờ PLC chậm, dùng IoLock.
-struct BusLockIf { bool on; explicit BusLockIf(bool o) : on(o) { if (on) xSemaphoreTakeRecursive(g_bus, portMAX_DELAY); } ~BusLockIf() { if (on) xSemaphoreGiveRecursive(g_bus); } };
+struct BusLockIf {
+  bool on;
+  explicit BusLockIf(bool o) : on(o) { if (on) { xSemaphoreTakeRecursive(g_bus, portMAX_DELAY); } }
+  ~BusLockIf() { if (on) { xSemaphoreGiveRecursive(g_bus); } }
+  BusLockIf(const BusLockIf&) = delete; BusLockIf& operator=(const BusLockIf&) = delete; BusLockIf(BusLockIf&&) = delete; BusLockIf& operator=(BusLockIf&&) = delete;
+};
 // Khoá I/O trên board: bus I2C (TCA9554 + RTC dùng chung) + trạng thái DO. Giữ rất ngắn (một giao dịch I2C ~1 ms, Wire có timeout).
 // Có thể lấy khi đang giữ BusLock/Lock; ngược lại KHÔNG lấy BusLock/Lock khi đang giữ IoLock.
 extern SemaphoreHandle_t g_io;
-struct IoLock { IoLock() { xSemaphoreTakeRecursive(g_io, portMAX_DELAY); } ~IoLock() { xSemaphoreGiveRecursive(g_io); } };
+struct IoLock {
+  IoLock() { xSemaphoreTakeRecursive(g_io, portMAX_DELAY); }
+  ~IoLock() { xSemaphoreGiveRecursive(g_io); }
+  IoLock(const IoLock&) = delete; IoLock& operator=(const IoLock&) = delete; IoLock(IoLock&&) = delete; IoLock& operator=(IoLock&&) = delete;
+};
 /// CHẾ ĐỘ KHOÁ (thiết bị báo mất trộm, admin khoá theo mã phần cứng trên server): dừng đọc/điều khiển PLC, từ chối mọi đăng nhập và ghép PC
 /// (kể cả nút BOOT), ngừng gửi dữ liệu. Lưu NVS "lock" — reset bằng BOOT KHÔNG xoá được; chỉ server mở (sys:unlock có chữ ký / hết bị chặn).
 extern bool g_locked;
@@ -114,6 +137,7 @@ String netPref();                               // đường ra Internet ưu ti�
 // wifi.cpp: Wi-Fi station song song với Ethernet (cấu hình qua LAN: API /api/wifi*)
 void wifiBegin();
 void wifiLoop();
+bool wifiApOn();                                 // đang phát Wi-Fi cài đặt (captive DNS cần trả lời nhanh)
 void serialCfgLoop();                            // serialcfg.cpp: cài Wi-Fi qua cáp USB (dòng JSON, trả "@@{…}")                                 // gọi trong loop(): bật/tắt hotspot cài đặt tuỳ có dây / có Wi-Fi hay không
 bool netEthUp();                                 // Ethernet đã cắm dây và có IP
 String wifiScanJson();                           // [{Ssid,Rssi,Open}]
@@ -161,7 +185,9 @@ uint32_t ioDoWaitMs(uint8_t mask);              // ms còn phải chờ trước
 uint32_t ioDoLastChange(int ch);                // millis lần đổi trạng thái gần nhất của DO ch (0..7); 0 = chưa đổi lần nào
 void ioLed(uint8_t r, uint8_t g, uint8_t b);
 void ioBeep(int ms);
-void ioLoop();                                   // nút BOOT
+void ioLoop();                                   // nút BOOT (main)
+bool ioButtonBusy();                             // nút BOOT đang giữ: main thức dày hơn để đo thời gian giữ
+void ioTick();                                   // main, mỗi kIoTickMs: kiểm TCA9554 + safetyTick + offlineTick
 
 // ---------------------------------------------------------------- modbus.cpp
 void modbusBegin();
@@ -179,11 +205,12 @@ IPAddress leaseHolder();
 void leaseSet(const IPAddress& ip, uint32_t ttlMs);
 void leaseRelease();
 uint32_t leaseRemainingMs();
-void slaveLoop();
+bool slaveLoop();                                // true = đang phục vụ PC giữ lease (thread lan không ngủ lâu)
 
 // ---------------------------------------------------------------- engine.cpp: đọc theo chu kỳ, giá trị, ghi
 extern bool g_running;
-extern String g_status;                          // online | plc_fault | no_devices | đã dừng
+extern String g_status;                          // online | plc_fault | no_devices | đã dừng — task poll ghi (giữ Lock); task khác đọc qua engineStatus()
+String engineStatus();                           // bản sao g_status (giữ Lock) — String đọc trong lúc task khác gán là dùng vùng nhớ đã giải phóng
 void engineBegin();
 void engineRestart();                            // cấu hình đổi: bỏ giá trị cũ, đọc lại ngay
 /// "" = ok, còn lại mã lỗi (read_only, value_out_of_range, logic_need…). byLogic = lệnh do chương trình logic (offline.cpp) quyết định.
@@ -193,6 +220,7 @@ String engineTelemetry();                        // {"schema":2,"d":{child:{kho�
 std::vector<String> engineTelemetryParts(size_t budget = 3800);   // gói để gửi: 1 gói chung, vượt budget thì tách theo thiết bị (part/parts)
 void engineAges(JsonObject out);                 // "child.field" → ms từ lần đọc được gần nhất (field chưa đọc được lần nào: không có)
 int32_t engineAgeMs(const String& key);
+void engineSensorFaults(JsonArray out);          // cảm biến đang ngoài dải hợp lệ (NE43): [{Key, Value, Since}] — chẩn đoán
 bool engineValue(const String& key, double& v);  // giá trị mới nhất "child.field" (false = vòng đọc gần nhất không có)          // -1 = chưa từng đọc được (logic dùng: tuổi quá lớn → coi như mất cảm biến)
 uint32_t engineSeq();
 void engineProbe(const std::vector<Field>& fs, std::vector<double>& out, std::vector<String>& errs);   // đọc thử (không đụng giá trị đang chạy)                            // tăng mỗi chu kỳ đọc xong
@@ -217,11 +245,13 @@ bool mobileEnabled();
 bool mobileApWanted();
 void mobileEndSetup(const String& by);            // kết thúc phiên cài đặt tại chỗ (KTV "Chạy bình thường" / chủ trạm trên webapp)
 bool otaBusy();                                  // ota.cpp: đang tải/cài firmware → status "updating" cho webapp
-void cloudGoingDown(const char* st);             // cloud.cpp: sắp khởi động lại → status "rebooting" + ngắt MQTT GỌN (không bắn "offline" oan)                           // đang lắp đặt (nhấn BOOT / có KTV đăng nhập) → phát Wi-Fi cài đặt PLCIOT-xxxx
+void cloudGoingDown(const char* st);             // chỉ trong thread cloud (main dùng cloudRequestGoingDown)
+void cloudRequestGoingDown(const char* st);      // main: nhờ thread cloud báo trạng thái + ngắt MQTT gọn (không chặn)
+bool cloudGoingDownDone();             // cloud.cpp: sắp khởi động lại → status "rebooting" + ngắt MQTT GỌN (không bắn "offline" oan)                           // đang lắp đặt (nhấn BOOT / có KTV đăng nhập) → phát Wi-Fi cài đặt PLCIOT-xxxx
 void mobileSetEnabled(bool on, const String& by);
 void apiBegin();
 bool apiFactoryFresh();                          // board mới tinh: chưa PC, chưa tài khoản, chưa thiết bị, chưa hoàn tất lắp đặt
-void apiLoop();
+bool apiLoop();                                  // true = vừa phục vụ một kết nối / gói (thread lan không ngủ lâu)
 bool apiStarted();                               // cổng HTTPS/HTTP + tìm thiết bị đã mở (đường nạp firmware qua LAN còn dùng được)
 void apiCloseWindow();                           // kết thúc cài đặt tại chỗ (KTV bấm "Chạy bình thường")
 void apiOpenWindow(uint32_t ms);                 // mở ghép PC admin mới trong khoảng này (nút BOOT / lúc khởi động)
@@ -233,8 +263,11 @@ int apiRpc(const String& method, const String& path, const String& body, const S
 // ---------------------------------------------------------------- cloud.cpp
 void cloudBegin();
 void cloudLoop();
+void cloudWait();                                // thread cloud: ngủ chờ gói MQTT đến (select) / tác vụ gửi — CPU nghỉ
+void cloudSetTask(TaskHandle_t t);
 void cloudRestart();                             // cấu hình cloud đổi: nối lại
 bool cloudLinkOk();                              // MQTT đang nối (đường mạng hiện tại ra được Internet)
+void cloudOnNewData();                           // main (engine chốt vòng đọc): cảnh báo, gửi bù, đánh dấu cần gửi telemetry
 void cloudExpedite();                            // logic tại biên vừa đổi đầu ra: gửi telemetry ngay
 String cloudStateName();                         // Disabled | Disconnected | Connecting | Connected (CloudState của C#)
 bool cloudPublishFwq(const String& json);        // gw/<id>/fwq: hỏi server thông tin / một đoạn firmware qua MQTT (khi HTTPS hỏng)
@@ -254,7 +287,7 @@ void safetyBegin();                              // sau wdtBegin (cần bootReas
 bool safeMode();
 uint32_t safetyBootFails();                      // số lần khởi động lại bất thường liên tiếp (gồm lần này)
 void safetyLink(bool cloudExpected, bool lease, bool cloudUp);   // loop(): cloud có bật không, PC đang giữ lease không, MQTT đang nối không
-void safetyTick();                               // task io (500 ms): bộ đếm khởi động, hết chế độ an toàn
+void safetyTick();                               // main (ioTick): bộ đếm khởi động, hết chế độ an toàn
 bool safetyLinkExpected();                       // có cần người điều khiển (cloud đã cài / PC từng giữ lease)
 bool safetyLinkDown(uint32_t& downMs);           // đang mất người điều khiển; downMs = mất bao lâu
 
@@ -296,6 +329,12 @@ void otaOnFw(const uint8_t* p, size_t n);
 /// Lệnh {sys:"reboot"} có chữ ký server (chủ trạm bấm trên webapp, step-up): TẮT DO rồi khởi động lại sau vài giây.
 void otaRemoteReboot(const String& by);
 String netDiag(const String& url);               // chẩn đoán HTTPS lỗi: DNS / TCP 443 / TLS + RAM trong (câu tiếng Việt)
+// errlog.cpp: nhật ký LỖI NGHIÊM TRỌNG (chỉ lỗi cần kỹ sư sửa — không phải lỗi môi trường như mất mạng / Modbus): /errors.log
+void logErr(const char* fmt, ...) __attribute__((format(printf, 1, 2)));   // NOLINT(cert-dcl50-cpp): như logf; mọi thread, không heap
+bool errLogPending();
+void errLogFlush();                               // main: ghi lỗi đang chờ xuống flash (gọi sau mỗi lượt + trước khi khởi động lại)
+String errRecent(int n);                          // JSON mảng n dòng gần nhất (GET /api/errors)
+void errBootCheck();                              // setup: khởi động lại bất thường + tóm tắt core dump sau crash → nhật ký lỗi
 void enterSafeState(const char* why);            // TẮT mọi DO + lưu bộ đếm DI — gọi trước MỌI lần khởi động lại có chủ đích
 /// Nhật ký sự kiện (/events.log). alertOwner = cảnh báo bảo mật: gửi gw/<id>/alert k="sec.<type>" → thông báo đỏ về điện thoại chủ trạm.
 void evLog(const char* type, const String& text, bool alertOwner = false);
@@ -307,16 +346,63 @@ int httpsPost(const String& path, const String& body, String& resp);   // cloud.
 String httpsLastError();                          // cloud.cpp: tên lỗi ESP-IDF của lần HTTPS gần nhất ("" = không lỗi)   // cloud.cpp: GET HTTPS (CA của ESP-IDF)
 
 // ---------------------------------------------------------------- wdt.cpp: watchdog phần mềm theo từng task + watchdog phần cứng cho chính nó
-// Mỗi task gọi wdtFeed() mỗi vòng; quá hạn → ghi tên task vào NVS ("wdt") rồi khởi động lại (DO về TẮT ở ioBegin).
-// Task giám sát được Task WDT của ESP-IDF canh: chính nó treo (hoặc cả scheduler) thì chip tự reset.
-enum WdId { WD_LOOP, WD_POLL, WD_DI, WD_IO, WD_COUNT };
+// MÔ HÌNH: VÒNG LẶP SỰ KIỆN trên MAIN THREAD + thread phụ chỉ chờ I/O (không thread nào được im lặng quá kMaxBlockMs):
+//   main = loop() (core 1): HÀNG ĐỢI TÁC VỤ (actions.cpp) — MỌI logic / đổi trạng thái, lần lượt — + việc định kỳ (BOOT, ioTick, LED, RTC…)
+//   "lan" (core 0): socket API LAN, Modbus TCP slave, Wi-Fi · "cloud" (core 1): socket MQTT, HTTPS, tải firmware
+//   "poll" (core 1): giao dịch RS485/TCP · "dns" (core 0): phân giải tên (lwIP chặn tới ~21 s) · "di" (core 0): lấy mẫu DI 2 ms
+//   Thread phụ chờ xong → đẩy phần xử lý vào hàng đợi main (actRun / actPost).
+// Mỗi task gọi wdtFeed() (hoặc wdtFeedSelf() trong hàm dùng chung) — mỗi thao tác chặn có timeout < kMaxBlockMs và báo sống giữa các bước.
+// Quá hạn → ghi tên task vào NVS ("wdt") → khởi động lại (DO về TẮT ở ioBegin). Thiếu RAM kéo dài (rò bộ nhớ) → khởi động lại "mem".
+enum WdId : uint8_t { WD_LOOP, WD_LAN, WD_CLOUD, WD_DNS, WD_POLL, WD_DI, WD_COUNT };
 void wdtBegin();                                 // gọi ĐẦU TIÊN trong setup(): ghi nhận lý do khởi động, chạy task giám sát
-void wdtArm(int id, uint32_t timeoutMs);         // bắt đầu canh (hoặc đổi hạn) — gọi trong chính task đó
+void wdtArm(int id, uint32_t timeoutMs);         // bắt đầu canh (hoặc đổi hạn) — gọi trong CHÍNH task đó (gắn task ↔ slot)
+void wdtDisarm(int id);                          // thôi canh (task rảnh chờ việc vô hạn, vd. "dns")
 void wdtFeed(int id);
-String bootReason();                             // lý do lần khởi động này: power_on | sw | panic | wdt:<task> | brownout …
+void wdtFeedSelf();
+void wdtHwAttachSelf();                          // đưa thread đang chạy vào Task WDT CỨNG (kHwWdtSec, panic → khởi động lại)
+void wdtHwFeed();                              // báo sống cho slot của task đang chạy (hàm dùng chung nhiều task: HTTPS, DNS, đọc thử…)
+String bootReason();                             // lý do lần khởi động này: power_on | sw | panic | wdt:<task> | wdt:mem | brownout …
+// heapmon.cpp: đếm cấp phát heap của CHÍNH thread gọi trong một đoạn (đường điều khiển chu kỳ không được cấp phát — docs/CODING-STANDARD-MCU.md)
+void heapWatchStart();
+uint32_t heapWatchStop();                       // số lần malloc/calloc/realloc/new từ lúc Start
+void ioCtlDiag(JsonObject out);                  // nhịp điều khiển (ioTick): số nhịp, thời gian dài nhất, số cấp phát heap lần cuối / lớn nhất
+void wdtDiag(JsonObject out);                    // chẩn đoán: RAM (trống/thấp nhất/khối liền), stack còn lại, lượt dài nhất của từng task
+/// Khởi động lại CÓ ĐIỀU PHỐI: loop() làm (báo cloud "rebooting" → TẮT DO → restart) sau inMs. Gọi từ task nào cũng được.
+void sysReboot(const char* why, uint32_t inMs);
+bool sysRebootPending();
+void sysRebootTick();                            // loop()
+#ifdef GW_SIM
+void simHangPoint(const char* task);             // bản giả lập: SIM_HANG=<task>:<giây> → treo có chủ đích một lần (thử watchdog + phục hồi)
+#else
+inline void simHangPoint(const char*) {}
+#endif
+
+// ---------------------------------------------------------------- actions.cpp: HÀNG ĐỢI TÁC VỤ CỦA MAIN THREAD (loop())
+// MỌI logic / hành động đổi trạng thái chạy LẦN LƯỢT trên main thread theo thứ tự đến; thread khác chỉ CHỜ I/O rồi đẩy phần xử lý vào đây.
+/// Xếp hàng fn cho main và CHỜ chạy xong. Chờ tới lượt tối đa waitMs (báo sống) → quá hạn: huỷ, trả false (người gọi báo "busy").
+/// Gọi trên main → chạy ngay. fn được tham chiếu biến của người gọi (luôn chạy xong trước khi actRun trả về).
+/// KHÔNG gọi khi đang giữ khoá mà tác vụ trên main cần (Lock, IoLock, khoá MQTT…) — main sẽ chờ khoá đó.
+bool actRun(const char* name, std::function<void()> fn, uint32_t waitMs = kActWaitMs);
+bool actPost(const char* name, std::function<void()> fn);   // xếp hàng rồi đi luôn (lambda bắt theo GIÁ TRỊ)
+bool actOnMain();                                // đang chạy trên main thread
+void actBindMain();                              // setup(): đánh dấu main thread
+bool actLoop();                                  // loop(): chạy tác vụ đang chờ (giới hạn kActBudgetMs) — true = còn
+void actIdle(uint32_t ms);                       // loop(): ngủ chờ tác vụ mới tối đa ms (CPU nghỉ)
+void actWake();                                  // đánh thức main (có tác vụ / sự kiện)
+#ifndef GW_SIM
+void actWakeFromIsr();                           // từ ngắt GPIO (nút BOOT)
+#endif
+void actDiag(JsonObject out);                    // Queued, MaxQueued, Done, Dropped, MaxRunMs, MaxWaitMs, Running
+
+// ---------------------------------------------------------------- netdns.cpp: phân giải tên CÓ HẠN GIỜ (task "dns" chịu phần chặn của lwIP)
+/// host là IP → trả ngay. Có trong bộ nhớ đệm (≤ 10 phút) → trả ngay. Không thì nhờ task "dns" hỏi và chờ tối đa maxMs (báo sống trong lúc chờ).
+/// Kết quả cũng nằm trong bộ đệm DNS của lwIP → getaddrinfo ngay sau đó (esp_http_client, NetworkClientSecure) trả tức thì.
+bool netResolve(const String& host, IPAddress& ip, uint32_t maxMs, String* err = nullptr);
+void netDnsBegin();
 
 // ---------------------------------------------------------------- rtc.cpp: đồng hồ PCF85063 trên board (I2C chung với TCA9554)
 // Khởi động: RTC hợp lệ → đặt giờ hệ thống ngay (có giờ cả khi mất mạng). Có giờ mạng (NTP / header Date của server) → ghi lại vào RTC.
+int64_t daysFromCivil(int y, int m, int d);      // rtc.cpp: số ngày từ 1970-01-01 (lịch Gregory, không dùng TZ hệ thống)
 void rtcBegin();                                 // sau ioBegin (Wire đã chạy)
 void rtcLoop();                                  // trong loop(): ghi giờ mạng xuống RTC khi cần
 void rtcNoteNetTime();                           // giờ hệ thống vừa được đặt theo mạng
@@ -326,4 +412,45 @@ bool rtcSetFromPc(int64_t ms, const String& by, bool force, String& err);   // P
 String rtcStatusJson();                          // GET /api/time
 
 // ---------------------------------------------------------------- tiện ích
-void logf(const char* fmt, ...);
+/// Nhật ký (USB). NGOẠI LỆ có chủ đích với CERT DCL50-CPP / AUTOSAR A8-4-1 (hàm variadic kiểu C): giữ dạng printf để log gọn và nhẹ;
+/// bù lại thuộc tính format(printf) cho trình biên dịch kiểm kiểu từng đối số ở MỌI lời gọi (-Wformat=2) — sai kiểu là lỗi biên dịch.
+void logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));   // NOLINT(cert-dcl50-cpp)
+/// Chuỗi hex của n byte (thường/hoa) — thay các vòng snprintf("%02x") (không variadic, không bỏ qua giá trị trả về).
+inline String hexStr(const uint8_t* p, size_t n, bool upper = false) {
+  static const char kLo[] = "0123456789abcdef", kUp[] = "0123456789ABCDEF";
+  const char* k = upper ? kUp : kLo;
+  String s;
+  if (p == nullptr) { return s; }
+  s.reserve(static_cast<unsigned>(n * 2));
+  for (size_t i = 0; i < n; i++) { s += k[(p[i] >> 4) & 0x0Fu]; s += k[p[i] & 0x0Fu]; }
+  return s;
+}
+/// RAII cho tài nguyên của C API (mbedtls_*_free…): chạy hàm dọn khi ra khỏi phạm vi — mọi đường return đều giải phóng (CERT MEM, không rò).
+template <class F> class Defer {
+ public:
+  explicit Defer(F f) : f_(std::move(f)) {}
+  ~Defer() { f_(); }
+  Defer(const Defer&) = delete;
+  Defer& operator=(const Defer&) = delete;
+  Defer(Defer&&) = delete;              // C++17: defer() trả prvalue (bỏ qua sao chép bắt buộc) — không cần di chuyển
+  Defer& operator=(Defer&&) = delete;
+ private:
+  F f_;
+};
+template <class F> Defer<F> defer(F f) { return Defer<F>(std::move(f)); }
+/// Tách byte / word có kiểu tường minh (MISRA: không chuyển kiểu thu hẹp ngầm khi đóng gói khung Modbus / số).
+/// Đảo bit / tạo mặt nạ trên kiểu KHÔNG DẤU (AUTOSAR M5-0-21, MISRA C++ 8.x): '~b' với b là uint8_t bị nâng lên int → số ÂM.
+constexpr uint8_t inv8(uint32_t v) { return static_cast<uint8_t>(~v & 0xFFu); }
+constexpr uint8_t bit8(int i) { return static_cast<uint8_t>((1u << static_cast<unsigned>(i & 7)) & 0xFFu); }
+constexpr uint8_t lo8(uint32_t v) { return static_cast<uint8_t>(v & 0xFFu); }
+constexpr uint8_t hi8(uint32_t v) { return static_cast<uint8_t>((v >> 8) & 0xFFu); }
+constexpr uint16_t lo16(uint64_t v) { return static_cast<uint16_t>(v & 0xFFFFu); }
+/// Phần tử thứ i (chỉ số int đã nằm trong giới hạn) của container stdlib — ép kiểu chỉ số ở MỘT chỗ thay vì rải static_cast.
+template <class C> auto& idx(C& c, int i) { return c[static_cast<typename C::size_type>(i)]; }
+/// Cắt chuỗi theo chỉ số int (kết quả indexOf): chỉ số âm / vượt độ dài → an toàn (CERT STR53: không truy cập ngoài chuỗi).
+inline String strFrom(const String& s, int from) { return from < 0 || static_cast<unsigned>(from) >= s.length() ? String() : s.substring(static_cast<unsigned>(from)); }
+inline String strRange(const String& s, int from, int to) {
+  if (from < 0) { from = 0; }
+  if (to < from) { return String(); }
+  return s.substring(static_cast<unsigned>(from), static_cast<unsigned>(to));
+}

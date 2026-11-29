@@ -1,6 +1,7 @@
 // I/O trên board: DI1..DI8 (GPIO), DO1..DO8 (TCA9554 qua I2C), LED RGB, còi, nút BOOT.
 #include "gw.h"
-#include "board.h"
+#include <array>
+#include "consts.h"
 #include <Wire.h>
 #include <Preferences.h>
 
@@ -10,7 +11,7 @@ uint8_t s_do = 0;          // trạng thái logic của DO (bit n = DOn+1 bật)
 // (lần đổi ĐẦU sau khởi động luôn được — mọi DO đều tắt lúc khởi động nên không có chuyện bật/tắt dồn dập).
 uint32_t s_doMinCfg[8] = {0}, s_doMinLease[8] = {0}, s_doLast[8] = {0};
 uint8_t s_doEver = 0;
-uint32_t doMin(int ch) { uint32_t a = s_doMinCfg[ch], b = leaseActive() ? s_doMinLease[ch] : 0; return a > b ? a : b; }
+uint32_t doMin(int ch) { const uint32_t a = s_doMinCfg[ch]; const uint32_t b = leaseActive() ? s_doMinLease[ch] : 0; return a > b ? a : b; }
 bool s_tca = false;
 uint32_t s_btnDown = 0;
 bool s_btnWas = false, s_resetArmed = false;
@@ -19,36 +20,63 @@ bool s_btnWas = false, s_resetArmed = false;
 // bộ đếm cạnh dành cho tín hiệu xung (đồng hồ lưu lượng, đếm sản phẩm) — không mất xung dù engine đọc chậm.
 // Lọc: một kênh chỉ đổi mức khi mức thô mới giữ ổn định liên tục ≥ diFilterMs (tuỳ chọn "difilter" của kết nối Modbus RTU, mặc định 20 ms; 0 = tắt lọc).
 volatile uint8_t s_diState = 0;                    // mức đã lọc (bit n = DIn+1 có tín hiệu)
+volatile bool s_diPending = false;   // diStep: còn kênh có mức thô khác mức đã lọc (đang lọc rung)
 volatile uint32_t s_diCount[8] = {0};
 uint8_t rawDi() {
   uint8_t m = 0;
-  for (int i = 0; i < 8; i++) { bool lvl = digitalRead(DI_PINS[i]); if (DI_ACTIVE_LOW ? !lvl : lvl) m |= 1 << i; }
+  for (size_t i = 0; i < DI_PINS.size(); i++) { const bool lvl = digitalRead(DI_PINS[i]); if (DI_ACTIVE_LOW ? !lvl : lvl) { m = static_cast<uint8_t>(m | (1u << i)); } }
   return m;
 }
+// trạng thái bộ lọc rung — CHỈ task di (và ioBegin trước khi task chạy)
+bool s_diInit = false; uint8_t s_diCand = 0; std::array<uint32_t, 8> s_diSince{};
 void diStep(uint32_t now) {
-  static bool init = false; static uint8_t cand = 0; static uint32_t since[8] = {0};
-  uint8_t raw = rawDi();
+  bool& init = s_diInit; uint8_t& cand = s_diCand; std::array<uint32_t, 8>& since = s_diSince;
+  const uint8_t raw = rawDi();
   if (!init) { init = true; cand = raw; s_diState = raw; return; }   // trạng thái ban đầu không tính là cạnh
-  uint32_t filt = (uint32_t)max(0, g_cfg.rtu.diFilterMs);
+  bool pending = false;
+  const uint32_t filt = static_cast<uint32_t>(max(0, g_cfg.rtu.diFilterMs));
   for (int i = 0; i < 8; i++) {
-    uint8_t b = 1 << i, rb = raw & b;
-    if (rb != (cand & b)) { cand = (cand & ~b) | rb; since[i] = now; }
-    if ((s_diState & b) != (cand & b) && (filt == 0 || now - since[i] >= filt)) {
-      uint8_t ns = (s_diState & ~b) | (cand & b);
-      if (cand & b) s_diCount[i] = s_diCount[i] + 1;
+    const uint8_t b = bit8(i); const uint8_t rb = static_cast<uint8_t>(raw & b);
+    if (rb != (cand & b)) { cand = static_cast<uint8_t>((cand & inv8(b)) | rb); idx(since, i) = now; }
+    pending = pending || (s_diState & b) != (cand & b);
+    if ((s_diState & b) != (cand & b) && (filt == 0 || now - idx(since, i) >= filt)) {
+      const uint8_t ns = static_cast<uint8_t>((s_diState & inv8(b)) | (cand & b));
+      if (cand & b) { s_diCount[i] = s_diCount[i] + 1; }
       s_diState = ns;
     }
+    if ((s_diState & b) != (cand & b)) { pending = true; }
   }
+  s_diPending = pending;
 }
+/// DI theo NGẮT: cạnh trên bất kỳ chân DI nào → ngắt GPIO đánh thức task; task lấy mẫu mỗi kDiSampleMs chừng nào còn kênh đang lọc rung,
+/// ổn định hết thì NGỦ tới cạnh kế tiếp (tối đa kDiIdleMs — vẫn lấy mẫu kiểm tra, phòng lỡ ngắt). Trước đây lấy mẫu 2 ms liên tục (500 lần/giây).
+TaskHandle_t s_diTask = nullptr;
+#ifndef GW_SIM
+void IRAM_ATTR diIsr() {
+  if (!s_diTask) return;
+  BaseType_t hp = pdFALSE;
+  vTaskNotifyGiveFromISR(s_diTask, &hp);
+  if (hp) portYIELD_FROM_ISR();
+}
+void IRAM_ATTR bootIsr() { actWakeFromIsr(); }
+#endif
 void diTask(void*) {
-  wdtArm(WD_DI, 2000);
-  for (;;) { wdtFeed(WD_DI); diStep(millis()); delay(2); }
+  wdtArm(WD_DI, kWdDiMs);
+  for (;;) {
+    wdtFeed(WD_DI);
+    diStep(millis());
+#ifdef GW_SIM
+    delay(s_diPending ? kDiSampleMs : 100);   // bản giả lập: DI đọc từ tệp, không có ngắt → quét 100 ms khi yên (thử tay)
+#else
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(s_diPending ? kDiSampleMs : kDiIdleMs));
+#endif
+  }
 }
 
 // ---- TCA9554 (DO1..DO8). Thanh ghi: 0x01 = output, 0x03 = cấu hình (0 = chân ra). Mọi truy cập giữ IoLock.
 // Không tin một lần ghi I2C thành công: đọc lại thanh ghi để chắc chip đang giữ đúng trạng thái (nhiễu, chip bị reset do sụt áp
 // sẽ quay về "toàn bộ là input" = DO tắt mà firmware không hay). Task "io" kiểm lại mỗi 500 ms và ghi lại khi lệch.
-uint8_t tcaOut(uint8_t mask) { return DO_ACTIVE_HIGH ? mask : (uint8_t)~mask; }
+uint8_t tcaOut(uint8_t mask) { return DO_ACTIVE_HIGH ? mask : inv8(mask); }
 
 bool tcaWrite(uint8_t reg, uint8_t v) {
   Wire.beginTransmission(TCA9554_ADDR); Wire.write(reg); Wire.write(v);
@@ -57,9 +85,9 @@ bool tcaWrite(uint8_t reg, uint8_t v) {
 
 bool tcaRead(uint8_t reg, uint8_t& v) {
   Wire.beginTransmission(TCA9554_ADDR); Wire.write(reg);
-  if (Wire.endTransmission(false) != 0) return false;
-  if (Wire.requestFrom((int)TCA9554_ADDR, 1) != 1 || !Wire.available()) return false;
-  v = (uint8_t)Wire.read();
+  if (Wire.endTransmission(false) != 0) { return false; }
+  if (Wire.requestFrom(static_cast<int>(TCA9554_ADDR), 1) != 1 || !Wire.available()) { return false; }
+  v = static_cast<uint8_t>(Wire.read());
   return true;
 }
 
@@ -70,7 +98,7 @@ bool tcaApply(uint8_t mask) {
 }
 
 void wireStart() {
-  Wire.begin(I2C_SDA, I2C_SCL, 100000);
+  Wire.begin(I2C_SDA, I2C_SCL, kI2cHz);
   Wire.setTimeOut(20);   // một thiết bị giữ SCL không làm treo task quá 20 ms
 }
 
@@ -94,57 +122,66 @@ void i2cRecover() {
 }
 
 uint32_t s_tcaFaults = 0;
+// đo nhịp điều khiển (chỉ main ghi)
+uint32_t s_ctlTicks = 0, s_ctlMaxUs = 0, s_ctlLastAllocs = 0, s_ctlMaxAllocs = 0;
 
 void tcaSetOk(bool ok) {
-  if (ok == s_tca) return;
+  if (ok == s_tca) { return; }
   s_tca = ok;
-  if (ok) logf("TCA9554: DO hoạt động lại (đã ghi lại trạng thái 0x%02X)", s_do);
-  else { s_tcaFaults++; logf("TCA9554 không trả lời / thanh ghi lệch — DO KHÔNG tin được (lần %lu)", (unsigned long)s_tcaFaults); }
+  if (ok) { logf("TCA9554: DO hoạt động lại (đã ghi lại trạng thái 0x%02X)", s_do);
+  } else { s_tcaFaults++; logErr("TCA9554 không trả lời / thanh ghi lệch — DO KHÔNG tin được (lần %u)", static_cast<unsigned>(s_tcaFaults)); }
 }
 
-/// Task nền: kiểm thanh ghi TCA9554 mỗi 500 ms, lệch thì ghi lại, mất thì gỡ kẹt bus và dò lại.
-void ioTask(void*) {
-  wdtArm(WD_IO, 5000);
-  for (;;) {
-    wdtFeed(WD_IO);
-    {
-      IoLock l;
-      uint8_t o = 0, c = 0xFF;
-      bool ok = tcaRead(0x01, o) && tcaRead(0x03, c);
-      if (ok && (o != tcaOut(s_do) || c != 0x00)) { logf("TCA9554 lệch (out 0x%02X cfg 0x%02X, cần 0x%02X) — ghi lại", o, c, tcaOut(s_do)); ok = tcaApply(s_do); }
-      if (!ok) { i2cRecover(); ok = tcaApply(s_do); }
-      tcaSetOk(ok);
-    }
-    safetyTick();
-    offlineTick();
-    // stack còn ít = sắp tràn (panic khi chạy nhánh ít gặp, vd đúng phút hẹn giờ — lỗi thật ở mcu-0.4.0 với stack 3 KB): báo sớm
-#ifndef GW_SIM
-    static uint32_t s_stackWarn = 0;
-    UBaseType_t free = uxTaskGetStackHighWaterMark(nullptr);
-    if (free < 1536 && (!s_stackWarn || millis() - s_stackWarn > 3600000UL)) { s_stackWarn = millis(); evLog("stack_low", "Task io còn " + String((unsigned)free) + " byte stack", false); }
-#endif
-    delay(500);
+}  // namespace
+
+/// MAIN (mỗi kIoTickMs): kiểm thanh ghi TCA9554 (lệch thì ghi lại, mất thì gỡ kẹt bus và dò lại) + bộ đếm an toàn + CHƯƠNG TRÌNH LOGIC.
+/// Trước đây chạy trong task "io" riêng → logic tự động ghi DO song song với lệnh webapp / LAN; giờ cùng hàng đợi main, chạy lần lượt.
+void ioTick() {
+  const uint32_t t0 = micros();
+  heapWatchStart();   // đo: nhịp điều khiển KHÔNG được cấp phát heap (Diag.CtlHeap)
+  {
+    const IoLock l;
+    uint8_t o = 0, c = 0xFF;
+    bool ok = tcaRead(0x01, o) && tcaRead(0x03, c);
+    if (ok && (o != tcaOut(s_do) || c != 0x00)) { logf("TCA9554 lệch (out 0x%02X cfg 0x%02X, cần 0x%02X) — ghi lại", o, c, tcaOut(s_do)); ok = tcaApply(s_do); }
+    if (!ok) { i2cRecover(); ok = tcaApply(s_do); }
+    tcaSetOk(ok);
   }
+  safetyTick();
+  offlineTick();
+  const uint32_t allocs = heapWatchStop(); const uint32_t us = micros() - t0;
+  s_ctlTicks++; s_ctlLastAllocs = allocs;
+  if (allocs > s_ctlMaxAllocs) { s_ctlMaxAllocs = allocs; }
+  if (us > s_ctlMaxUs) { s_ctlMaxUs = us; }
 }
+
+void ioCtlDiag(JsonObject out) {
+  out["Ticks"] = s_ctlTicks; out["MaxUs"] = s_ctlMaxUs; out["HeapAllocsLast"] = s_ctlLastAllocs; out["HeapAllocsMax"] = s_ctlMaxAllocs;
 }
 
 SemaphoreHandle_t g_io = xSemaphoreCreateRecursiveMutex();
 
 void ioBegin() {
-  for (int p : DI_PINS) pinMode(p, INPUT);
+  for (const uint8_t p : DI_PINS) { pinMode(p, INPUT); }
   diStep(millis());                                     // mẫu đầu tiên làm trạng thái ban đầu
   {   // khởi động lại có chủ đích (cập nhật firmware, đổi mạng): enterSafeState() đã lưu bộ đếm xung DI → đọc lại
     Preferences p; p.begin("gw", false);
-    if (p.isKey("dicnt")) { String c = p.getString("dicnt", ""); int ch = 0, from = 0;
-      for (int i = 0; i <= (int)c.length() && ch < 8; i++) if (i == (int)c.length() || c[i] == ',') { s_diCount[ch++] = strtoul(c.substring(from, i).c_str(), nullptr, 10); from = i + 1; }
+    if (p.isKey("dicnt")) { String c = p.getString("dicnt", ""); int ch = 0; unsigned from = 0;
+      for (unsigned i = 0; i <= c.length() && ch < 8; i++) { if (i == c.length() || c[i] == ',') { s_diCount[ch++] = static_cast<uint32_t>(strtoul(c.substring(from, i).c_str(), nullptr, 10)); from = i + 1; } }
       p.remove("dicnt"); }
     p.end();
   }
-  xTaskCreatePinnedToCore(diTask, "di", 3072, nullptr, 2, nullptr, 0);
+  xTaskCreatePinnedToCore(diTask, "di", kStackDi, nullptr, 2, &s_diTask, 0);
+#ifndef GW_SIM
+  for (uint8_t p : DI_PINS) attachInterrupt(digitalPinToInterrupt(p), diIsr, CHANGE);   // cạnh DI → đánh thức task di
+#endif
   pinMode(PIN_BOOT, INPUT_PULLUP);
+#ifndef GW_SIM
+  attachInterrupt(digitalPinToInterrupt(PIN_BOOT), bootIsr, CHANGE);   // nhấn / nhả BOOT → đánh thức main (main không cần quét nút)
+#endif
   pinMode(PIN_BUZZER, OUTPUT); digitalWrite(PIN_BUZZER, LOW);
   {
-    IoLock l;
+    const IoLock l;
     wireStart();
     // tắt mọi đầu ra trước khi chuyển chân sang chế độ ra (không bật nhầm tải lúc khởi động); TCA9554 không bị reset theo ESP32
     // nên tới đây DO vẫn giữ trạng thái trước lúc khởi động lại
@@ -152,26 +189,25 @@ void ioBegin() {
     s_tca = tcaApply(0);
     if (!s_tca) { i2cRecover(); s_tca = tcaApply(0); }
   }
-  if (!s_tca) logf("Không thấy TCA9554 (0x%02X) trên I2C SDA%d/SCL%d — DO không dùng được (task io sẽ dò lại)", TCA9554_ADDR, I2C_SDA, I2C_SCL);
-  xTaskCreatePinnedToCore(ioTask, "io", 8192, nullptr, 2, nullptr, 0);   // chạy cả chương trình logic (offlineTick): 3 KB từng tràn stack → panic
+  if (!s_tca) { logErr("Không thấy TCA9554 (0x%02X) trên I2C SDA%d/SCL%d — DO không dùng được (task io sẽ dò lại)", TCA9554_ADDR, I2C_SDA, I2C_SCL); }
   ioLed(0, 0, 16);
 }
 
 uint8_t ioDi() { return s_diState; }
 uint32_t ioDiCount(int ch) { return ch >= 0 && ch < 8 ? s_diCount[ch] : 0; }
-void ioDiCountSet(int ch, uint32_t v) { if (ch >= 0 && ch < 8) s_diCount[ch] = v; }
+void ioDiCountSet(int ch, uint32_t v) { if (ch >= 0 && ch < 8) { s_diCount[ch] = v; } }
 
 uint8_t ioDo() { return s_do; }
 
-void ioDoMinCfg(const uint32_t* ms8) { for (int i = 0; i < 8; i++) s_doMinCfg[i] = ms8[i]; }
-void ioDoMinLease(const uint32_t* ms8) { for (int i = 0; i < 8; i++) s_doMinLease[i] = ms8[i]; }
+void ioDoMinCfg(const uint32_t* ms8) { for (int i = 0; i < 8; i++) { s_doMinCfg[i] = ms8[i]; } }
+void ioDoMinLease(const uint32_t* ms8) { for (int i = 0; i < 8; i++) { s_doMinLease[i] = ms8[i]; } }
 
 uint32_t ioDoWaitMs(uint8_t mask) {
-  uint8_t changed = mask ^ s_do; uint32_t now = millis(), wait = 0;
+  const uint8_t changed = mask ^ s_do; const uint32_t now = millis(); uint32_t wait = 0;
   for (int i = 0; i < 8; i++) {
-    if (!(changed & (1 << i)) || !(s_doEver & (1 << i))) continue;
-    uint32_t mn = doMin(i), el = now - s_doLast[i];
-    if (mn && el < mn && mn - el > wait) wait = mn - el;
+    if (!(changed & (1 << i)) || !(s_doEver & (1 << i))) { continue; }
+    const uint32_t mn = doMin(i); const uint32_t el = now - s_doLast[i];
+    if (mn && el < mn && mn - el > wait) { wait = mn - el; }
   }
   return wait;
 }
@@ -181,39 +217,43 @@ bool ioDoOk() { return s_tca; }
 uint32_t ioDoLastChange(int ch) { return ch >= 0 && ch < 8 && (s_doEver & (1 << ch)) ? s_doLast[ch] : 0; }
 
 bool ioSetDo(uint8_t mask) {
-  IoLock l;
-  if (!s_tca) return false;
-  if (safeMode() && (mask & ~s_do)) return false;   // chế độ an toàn: chỉ cho TẮT (localWrite báo "safe_mode" trước khi tới đây)
+  const IoLock l;
+  if (!s_tca) { return false; }
+  if (safeMode() && (mask & inv8(s_do))) { return false;   // chế độ an toàn: chỉ cho TẮT (localWrite báo "safe_mode" trước khi tới đây)
+  }
   bool ok = tcaWrite(0x01, tcaOut(mask));
   uint8_t o = 0;
   ok = ok && tcaRead(0x01, o) && o == tcaOut(mask);
   if (!ok) { i2cRecover(); ok = tcaApply(mask); }   // thử lại MỘT lần sau khi gỡ kẹt bus
   if (!ok) { tcaSetOk(false); return false; }        // trạng thái chip không rõ: task io sẽ dò lại và ghi s_do (trạng thái cũ)
-  uint8_t changed = mask ^ s_do; uint32_t now = millis();
-  for (int i = 0; i < 8; i++) if (changed & (1 << i)) { s_doLast[i] = now; s_doEver |= 1 << i; }
+  const uint8_t changed = mask ^ s_do; const uint32_t now = millis();
+  for (int i = 0; i < 8; i++) { if (changed & (1 << i)) { s_doLast[i] = now; s_doEver |= 1 << i; } }
   s_do = mask;
   return true;
 }
 
 void ioLed(uint8_t r, uint8_t g, uint8_t b) { rgbLedWrite(PIN_RGB, r, g, b); }
 
-void ioBeep(int ms) { digitalWrite(PIN_BUZZER, HIGH); delay(ms); digitalWrite(PIN_BUZZER, LOW); }
+void ioBeep(int ms) { digitalWrite(PIN_BUZZER, HIGH); delay(static_cast<uint32_t>(ms > 0 ? ms : 0)); digitalWrite(PIN_BUZZER, LOW); }
 
 /// Nút BOOT: nhấn ngắn (< 3 s) → mở cho admin đăng nhập 10 phút; giữ 10 s → xoá cấu hình (giữ khoá danh tính và mã kết nối).
+bool ioButtonBusy() {
+  return s_btnWas || s_resetArmed;   // board: nhấn → ngắt GPIO đánh thức main; đang giữ → main thức dày để đo thời gian giữ
+}
+
 void ioLoop() {
-  bool down = digitalRead(PIN_BOOT) == LOW;
-  uint32_t now = millis();
+  const bool down = digitalRead(PIN_BOOT) == LOW;
+  const uint32_t now = millis();
   if (down && !s_btnWas) { s_btnDown = now; s_resetArmed = false; }
-  if (down && !s_resetArmed && now - s_btnDown > 10000) { s_resetArmed = true; ioBeep(600); }
+  if (down && !s_resetArmed && now - s_btnDown > kBootResetHoldMs) { s_resetArmed = true; ioBeep(600); }
   if (!down && s_btnWas) {
-    uint32_t held = now - s_btnDown;
+    const uint32_t held = now - s_btnDown;
     if (s_resetArmed) {
       logf("Giữ BOOT 10 giây: xoá cấu hình, khởi động lại");
       evLog("factory_reset", "Giữ nút BOOT 10 giây: xoá cấu hình", true);
       storeReset();
-      enterSafeState("xoá cấu hình");
-      delay(200); ESP.restart();
-    } else if (held > 30 && held < 3000) {
+      sysReboot("xoá cấu hình (giữ BOOT 10 giây)", 0);
+    } else if (held > 30 && held < kBootShortMaxMs) {
       apiOpenWindow(SETUP_WINDOW_MS);
       ioBeep(80);
     }

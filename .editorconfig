@@ -1,0 +1,116 @@
+# Mức nghiêm trọng của các quy tắc phân tích mã C# (Directory.Build.props bật .NET Analyzers + SonarAnalyzer.CSharp + SecurityCodeScan).
+# CHÍNH SÁCH CỔNG PHÁT HÀNH (docs/CODE-QUALITY-GATE.md):
+#   error   = BẢO MẬT + BUG thật → build hỏng → không phát hành được. Phải sửa (hoặc ngoại lệ có lý do ngay tại chỗ: #pragma warning disable …  // lý do).
+#   warning = phong cách / code smell → vào báo cáo; quality/baseline/csharp.json giữ số lượng theo từng quy tắc — KHÔNG được tăng.
+root = true
+
+[*.cs]
+# ---- BẢO MẬT (OWASP / CWE) — chặn tuyệt đối
+dotnet_analyzer_diagnostic.category-Security.severity = error
+# SecurityCodeScan
+dotnet_diagnostic.SCS0001.severity = error
+dotnet_diagnostic.SCS0002.severity = error
+dotnet_diagnostic.SCS0003.severity = error
+dotnet_diagnostic.SCS0004.severity = error
+dotnet_diagnostic.SCS0005.severity = error
+dotnet_diagnostic.SCS0006.severity = error
+dotnet_diagnostic.SCS0007.severity = error
+dotnet_diagnostic.SCS0008.severity = error
+dotnet_diagnostic.SCS0009.severity = error
+dotnet_diagnostic.SCS0010.severity = error
+dotnet_diagnostic.SCS0011.severity = error
+dotnet_diagnostic.SCS0012.severity = error
+dotnet_diagnostic.SCS0013.severity = error
+dotnet_diagnostic.SCS0014.severity = error
+dotnet_diagnostic.SCS0015.severity = error
+dotnet_diagnostic.SCS0016.severity = error
+dotnet_diagnostic.SCS0017.severity = error
+dotnet_diagnostic.SCS0018.severity = error
+dotnet_diagnostic.SCS0019.severity = error
+dotnet_diagnostic.SCS0020.severity = error
+dotnet_diagnostic.SCS0021.severity = error
+dotnet_diagnostic.SCS0022.severity = error
+dotnet_diagnostic.SCS0023.severity = error
+dotnet_diagnostic.SCS0024.severity = error
+dotnet_diagnostic.SCS0026.severity = error
+dotnet_diagnostic.SCS0027.severity = error
+dotnet_diagnostic.SCS0028.severity = error
+dotnet_diagnostic.SCS0029.severity = error
+dotnet_diagnostic.SCS0031.severity = error
+dotnet_diagnostic.SCS0032.severity = error
+dotnet_diagnostic.SCS0033.severity = error
+dotnet_diagnostic.SCS0034.severity = error
+dotnet_diagnostic.SCS0035.severity = error
+dotnet_diagnostic.SCS0036.severity = error
+dotnet_diagnostic.SCS0037.severity = error
+dotnet_diagnostic.SCS0038.severity = error
+dotnet_diagnostic.SCS0039.severity = error
+# Sonar — lỗ hổng: mật khẩu/khoá cứng, SQL injection, băm/mã hoá yếu, TLS yếu, bỏ kiểm chứng chỉ, JWT, CORS, giải nén zip bomb, file tạm…
+dotnet_diagnostic.S2068.severity = error
+dotnet_diagnostic.S2077.severity = error
+dotnet_diagnostic.S2053.severity = error
+dotnet_diagnostic.S3329.severity = error
+dotnet_diagnostic.S4423.severity = error
+dotnet_diagnostic.S4426.severity = error
+dotnet_diagnostic.S4790.severity = error
+dotnet_diagnostic.S4830.severity = error
+dotnet_diagnostic.S5042.severity = error
+dotnet_diagnostic.S5122.severity = error
+dotnet_diagnostic.S5443.severity = error
+dotnet_diagnostic.S5445.severity = error
+dotnet_diagnostic.S5547.severity = error
+dotnet_diagnostic.S5659.severity = error
+dotnet_diagnostic.S6418.severity = error
+
+# ---- BUG thật — chặn
+dotnet_diagnostic.CA2021.severity = error
+dotnet_diagnostic.S1656.severity = error
+dotnet_diagnostic.S1751.severity = error
+dotnet_diagnostic.S1764.severity = error
+dotnet_diagnostic.S1848.severity = error
+dotnet_diagnostic.S2178.severity = error
+dotnet_diagnostic.S2183.severity = error
+dotnet_diagnostic.S2201.severity = error
+dotnet_diagnostic.S2225.severity = error
+dotnet_diagnostic.S2251.severity = error
+dotnet_diagnostic.S2252.severity = error
+dotnet_diagnostic.S2259.severity = error
+dotnet_diagnostic.S2275.severity = error
+dotnet_diagnostic.S2445.severity = error
+dotnet_diagnostic.S2551.severity = error
+dotnet_diagnostic.S2583.severity = error
+dotnet_diagnostic.S2589.severity = error
+dotnet_diagnostic.S2674.severity = error
+dotnet_diagnostic.S2757.severity = error
+dotnet_diagnostic.S2995.severity = error
+dotnet_diagnostic.S3005.severity = error
+dotnet_diagnostic.S3249.severity = error
+dotnet_diagnostic.S3263.severity = error
+dotnet_diagnostic.S3343.severity = error
+dotnet_diagnostic.S3453.severity = error
+dotnet_diagnostic.S3466.severity = error
+dotnet_diagnostic.S3598.severity = error
+dotnet_diagnostic.S3603.severity = error
+dotnet_diagnostic.S3655.severity = error
+dotnet_diagnostic.S3869.severity = error
+dotnet_diagnostic.S3889.severity = error
+dotnet_diagnostic.S3923.severity = error
+dotnet_diagnostic.S3926.severity = error
+dotnet_diagnostic.S3927.severity = error
+dotnet_diagnostic.S3949.severity = error
+dotnet_diagnostic.S3966.severity = error
+dotnet_diagnostic.S3981.severity = error
+dotnet_diagnostic.S3984.severity = error
+dotnet_diagnostic.S4143.severity = error
+dotnet_diagnostic.S4158.severity = error
+dotnet_diagnostic.S4159.severity = error
+dotnet_diagnostic.S4210.severity = error
+dotnet_diagnostic.S4260.severity = error
+dotnet_diagnostic.S4277.severity = error
+dotnet_diagnostic.S4428.severity = error
+dotnet_diagnostic.S4583.severity = error
+dotnet_diagnostic.S4586.severity = error
+
+# PlcSim (bộ giả lập PLC cho thử nghiệm): Random tạo nhiễu số liệu — không phải mục đích bảo mật
+[tools/PlcSim/**.cs]
+dotnet_diagnostic.SCS0005.severity = none

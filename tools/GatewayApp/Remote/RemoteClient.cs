@@ -151,6 +151,7 @@ public sealed class RemoteClient : IDisposable
     public Task<System.Text.Json.JsonElement> OtaNonceAsync() => SendAsync<System.Text.Json.JsonElement>(HttpMethod.Get, "api/ota/nonce", null);
     /// <summary>Chuyển gói ota_allow server đã ký (kèm nonce) xuống board → board mở cửa sổ cập nhật như khi nhận qua MQTT.</summary>
     public Task<System.Text.Json.JsonElement> OtaAllowAsync(string packet) => SendAsync<System.Text.Json.JsonElement>(HttpMethod.Post, "api/ota/allow", new { Packet = packet });
+    public Task<System.Text.Json.JsonElement> StateRawAsync() => SendAsync<System.Text.Json.JsonElement>(HttpMethod.Get, "api/state", null);   // nguyên JSON (gồm trường board riêng: Diag…)
     public Task<System.Text.Json.JsonElement> EventsAsync() => SendAsync<System.Text.Json.JsonElement>(HttpMethod.Get, "api/events", null);
     /// <summary>Logic khi mất mạng của board (xem OfflineContract.cs).</summary>
     public Task<ApiOffline> OfflineAsync(CancellationToken ct = default) => SendAsync<ApiOffline>(HttpMethod.Get, "api/offline", null, ct);

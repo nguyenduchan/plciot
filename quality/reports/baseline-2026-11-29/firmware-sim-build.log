@@ -1,0 +1,160 @@
+﻿==> bản giả lập (-DGW_SIM): 27 file C++ + sim\win_compat.c
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\actions.cpp:10:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\alert.cpp:5:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\api.cpp:15:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\backfill.cpp:5:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\cloud.cpp:7:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\cloud.cpp:11:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/esp_http_client.h:23:16: warning: anonymous non-C-compatible type given name for linkage purposes by 'typedef' declaration [-Wnon-c-typedef-for-linkage]
+   23 | typedef struct {
+      |                ^
+      |                esp_http_client_config_t
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/esp_http_client.h:24:15: note: type is not C-compatible because 'esp_http_client_config_t::url' has default member initializer
+   24 |   const char* url = nullptr;
+      |               ^~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\crypto.cpp:4:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\engine.cpp:4:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\https.cpp:5:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\io.cpp:2:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\main.cpp:15:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\mobile.cpp:19:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\modbus.cpp:4:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\net.cpp:3:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\netdns.cpp:6:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\offline.cpp:41:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\ota.cpp:25:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\ota.cpp:31:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/esp_http_client.h:23:16: warning: anonymous non-C-compatible type given name for linkage purposes by 'typedef' declaration [-Wnon-c-typedef-for-linkage]
+   23 | typedef struct {
+      |                ^
+      |                esp_http_client_config_t
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/esp_http_client.h:24:15: note: type is not C-compatible because 'esp_http_client_config_t::url' has default member initializer
+   24 |   const char* url = nullptr;
+      |               ^~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\rtc.cpp:5:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\safety.cpp:6:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\serialcfg.cpp:8:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\slave.cpp:9:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\store.cpp:4:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\wdt.cpp:9:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\src\gw.h:14,
+                 from C:\workspace\embedded\plciot\gateway-mcu\src\wifi.cpp:7:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\sim\shim.cpp:3:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\sim\sim_main.cpp:3:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\sim\include/Client.h:5,
+                 from C:\workspace\embedded\plciot\gateway-mcu\sim\include/NetworkClientSecure.h:5,
+                 from C:\workspace\embedded\plciot\gateway-mcu\sim\tls_sim.cpp:4:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\sim\tls_sim.cpp:6:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/esp_http_client.h:23:16: warning: anonymous non-C-compatible type given name for linkage purposes by 'typedef' declaration [-Wnon-c-typedef-for-linkage]
+   23 | typedef struct {
+      |                ^
+      |                esp_http_client_config_t
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/esp_http_client.h:24:15: note: type is not C-compatible because 'esp_http_client_config_t::url' has default member initializer
+   24 |   const char* url = nullptr;
+      |               ^~~
+In file included from C:\workspace\embedded\plciot\gateway-mcu\.pio\libdeps\sim\PubSubClient\src\PubSubClient.h:10,
+                 from C:\workspace\embedded\plciot\gateway-mcu\.pio\libdeps\sim\PubSubClient\src\PubSubClient.cpp:8:
+C:\workspace\embedded\plciot\gateway-mcu\sim\include/Arduino.h:210:16: warning: 'int _putenv_s(const char*, const char*)' redeclared without dllimport attribute: previous dllimport ignored [-Wattributes]
+  210 | extern "C" int _putenv_s(const char*, const char*);
+      |                ^~~~~~~~~
+==> C:\workspace\embedded\plciot\gateway-mcu\build-sim\gw-sim.exe  (bản GIẢ LẬP — không nạp xuống board)

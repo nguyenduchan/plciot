@@ -1,22 +1,41 @@
 // Gateway MCU (Waveshare ESP32-S3-POE-ETH-8DI-8DO) — chạy ĐỘC LẬP như gateway C#:
 //   đọc PLC qua Modbus RTU (RS485) / Modbus TCP + I/O trên board, đẩy lên cloud MQTTS, nhận lệnh ký từ webapp,
 //   cảnh báo ngưỡng, gửi bù dữ liệu offline. GatewayApp (C#) chỉ dùng để CÀI ĐẶT qua LAN (cùng giao diện với gateway PC).
-// Luồng: task "poll" (core 1) đọc PLC theo PollMs; loop() (core 1, Arduino) lo mạng: API LAN, UDP tìm thiết bị, cloud, nút BOOT.
+// MÔ HÌNH: VÒNG LẶP SỰ KIỆN trên MAIN THREAD (loop()) + thread phụ CHỈ để chờ I/O.
+//   loop()  (core 1) : chạy HÀNG ĐỢI TÁC VỤ (actions.cpp) — MỌI logic / hành động đổi trạng thái, lần lượt theo thứ tự đến — rồi việc định
+//                      kỳ: nút BOOT, kiểm TCA9554 + chương trình logic + an toàn (kIoTickMs), LED, RTC, điều phối khởi động lại, nhật ký sức khoẻ.
+//   thread chờ I/O, xong thì đẩy phần xử lý vào hàng đợi main:
+//   "lan"   (core 0) : socket API LAN (HTTPS/HTTP + UDP), Modbus TCP slave, Wi-Fi/hotspot, cài Wi-Fi qua USB
+//   "cloud" (core 1) : socket MQTTS, HTTPS tới server, tải firmware
+//   "poll"  (core 1) : giao dịch RS485 / Modbus TCP · "dns" (core 0): phân giải tên · "di" (core 0): lấy mẫu DI 2 ms · "wdt": giám sát
+// Watchdog: MỀM theo từng thread (wdt.cpp, ≤ 15 s, ghi tên thread rồi khởi động lại) + CỨNG (Task WDT của ESP-IDF, panic → khởi động lại):
+//   main + task giám sát đăng ký Task WDT cứng (kHwWdtSec), Interrupt WDT (300 ms) canh ngắt treo. Quá hạn → board TỰ KHỞI ĐỘNG LẠI.
+// Trước đây mạng chạy chung loop(): cloud nối lại (TCP 5 s + TLS 10 s), HTTPS (10 s), DNS (tới 21 s), tải OTA (60 s/lần đọc) làm đứng
+// cả API LAN, nút BOOT, LED, lệnh điều khiển; watchdog loop phải nới tới 90 s nên treo thật cũng 90 s mới phát hiện.
 #include "gw.h"
-#include "board.h"
+#include "consts.h"
 #include <ETH.h>
 #include <SPI.h>
 #include <stdarg.h>
 
-void logf(const char* fmt, ...) {
+void logf(const char* fmt, ...) {   // NOLINT(cert-dcl50-cpp): xem khai báo trong gw.h
+  // flawfinder: ignore — bộ đệm cố định, chỉ ghi qua snprintf(…, sizeof) hoặc read(…, sizeof − 1)
   char buf[384];
-  va_list ap; va_start(ap, fmt); vsnprintf(buf, sizeof buf, fmt, ap); va_end(ap);
-  Serial.printf("[%8lu] %s\n", (unsigned long)millis(), buf);
+  va_list ap;   // NOLINT(cppcoreguidelines-init-variables): va_list là struct trên Xtensa — khởi tạo bằng va_start
+  va_start(ap, fmt);
+  // flawfinder: ignore — định dạng là chuỗi hằng ở mọi lời gọi logf — trình biên dịch kiểm bằng format(printf)
+  if (vsnprintf(buf, sizeof buf, fmt, ap) < 0) { buf[0] = 0; }
+  va_end(ap);
+  Serial.printf("[%8u] %s\n", static_cast<unsigned>(millis()), buf);
 }
 
-static volatile bool s_ethUp = false;
+namespace {
+volatile bool s_ethUp = false;
+}  // namespace
+// loopTask giữ stack mặc định 8 KB: setup() (tạo khoá ECDSA, đọc cấu hình) chạy trên nó. Sau setup() loop() chỉ dùng ~1–2 KB.
 
-static void onNet(arduino_event_id_t ev, arduino_event_info_t) {
+namespace {
+void onNet(arduino_event_id_t ev, arduino_event_info_t) {
   switch (ev) {
     case ARDUINO_EVENT_ETH_START: ETH.setHostname("plciot-gw"); break;
     case ARDUINO_EVENT_ETH_CONNECTED: logf("Ethernet: đã cắm cáp"); break;
@@ -28,23 +47,55 @@ static void onNet(arduino_event_id_t ev, arduino_event_info_t) {
 }
 
 /// LED: xanh lá = PLC online + cloud nối (hoặc cloud tắt); vàng = PLC lỗi / chưa có thiết bị; xanh dương = đang nối cloud; đỏ = mất mạng.
-static void ledTick() {
-  static uint32_t last = 0;
-  if (millis() - last < 500) return;
+// chỉ main thread
+uint32_t s_healthAt = 0;
+uint32_t s_ledAt = 0; bool s_blink = false; uint32_t s_ioAt = 0;
+void ledTick() {
+  uint32_t& last = s_ledAt;
+  if (millis() - last < kLedTickMs) { return; }
   last = millis();
-  String cs = cloudStateName();
-  static bool blink = false; blink = !blink;
-  if (g_locked) ioLed(blink ? 32 : 0, 0, 0);   // bị khoá (báo mất): đỏ nhấp nháy
-  else if (safeMode()) ioLed(blink ? 32 : 0, blink ? 12 : 0, 0);   // chế độ an toàn: cam nhấp nháy
-  else if (!ioDoOk()) ioLed(blink ? 24 : 0, 0, blink ? 24 : 0);   // TCA9554 không trả lời: tím nhấp nháy — DO không tin được
-  else if (!netUp()) ioLed(24, 0, 0);   // mất cả Ethernet lẫn Wi-Fi
-  else if (g_status == "plc_fault" || g_status == "no_devices") ioLed(20, 14, 0);
-  else if (cs == "Connecting" || cs == "Disconnected") ioLed(0, 0, 24);
-  else ioLed(0, 20, 0);
+  const String cs = cloudStateName(); const String est = engineStatus();
+  bool& blink = s_blink; blink = !blink;
+  if (g_locked) { ioLed(blink ? 32 : 0, 0, 0);   // bị khoá (báo mất): đỏ nhấp nháy
+  } else if (safeMode()) { ioLed(blink ? 32 : 0, blink ? 12 : 0, 0);   // chế độ an toàn: cam nhấp nháy
+  } else if (!ioDoOk()) { ioLed(blink ? 24 : 0, 0, blink ? 24 : 0);   // TCA9554 không trả lời: tím nhấp nháy — DO không tin được
+  } else if (!netUp()) { ioLed(24, 0, 0);   // mất cả Ethernet lẫn Wi-Fi
+  } else if (est == "plc_fault" || est == "no_devices") { ioLed(20, 14, 0);
+  } else if (cs == "Connecting" || cs == "Disconnected") { ioLed(0, 0, 24);
+  } else { ioLed(0, 20, 0); }
 }
 
+/// Task "lan": mọi thứ hướng LAN. Mỗi yêu cầu HTTPS có hạn 10 s đọc + 8 s trả lời; route dài (OTA, quét/nối Wi-Fi) báo sống khi có tiến triển.
+void lanTask(void*) {
+  wdtArm(WD_LAN, kMaxBlockMs);
+  for (;;) {
+    wdtFeed(WD_LAN);
+    simHangPoint("lan");
+    wifiLoop();
+    serialCfgLoop();
+    bool busy = apiLoop();
+    busy = slaveLoop() || busy;
+    delay(busy ? 1 : wifiApOn() ? kLanApIdleMs : kLanIdleMs);   // rảnh: ngủ (kết nối mới chờ trong hàng backlog của lwIP)
+  }
+}
+
+/// Task "cloud": MQTTS + HTTPS + OTA. Mỗi bước mạng ≤ 8 s, báo sống giữa các bước (cloud.cpp, ota.cpp).
+void cloudTask(void*) {
+  wdtArm(WD_CLOUD, kMaxBlockMs);
+  for (;;) {
+    wdtFeed(WD_CLOUD);
+    simHangPoint("cloud");
+    cloudLoop();
+    otaLoop();
+    cloudWait();   // ngủ chờ gói MQTT đến (select) / tác vụ gửi từ main — CPU nghỉ
+  }
+}
+}  // namespace
+
 void setup() {
-  Serial.begin(115200);
+  actBindMain();         // setup() + loop() cùng chạy trên loopTask = MAIN THREAD của hàng đợi tác vụ
+  setCpuFrequencyMhz(kCpuMhz);   // ít điện hơn 240 MHz (APB giữ 80 MHz: UART/SPI/I2C không đổi)
+  Serial.begin(kSerialBaud);
   delay(300);
   logf("Gateway Waveshare %s khởi động", FW_VERSION);
   wdtBegin();            // trước mọi task: ghi nhận lý do khởi động, chạy task giám sát
@@ -52,33 +103,67 @@ void setup() {
   ioBegin();             // DO về TẮT ngay, càng sớm càng tốt
   rtcBegin();            // có giờ từ RTC trước khi mạng lên (trạm mất mạng vẫn có lịch đúng)
   Network.onEvent(onNet);
-  if (!ETH.begin(ETH_PHY_W5500, 1, ETH_CS, ETH_INT, ETH_RST, SPI2_HOST, ETH_SCLK, ETH_MISO, ETH_MOSI))
-    logf("Không khởi động được W5500 — kiểm tra chân SPI trong board.h");
+  if (!ETH.begin(ETH_PHY_W5500, 1, ETH_CS, ETH_INT, ETH_RST, SPI2_HOST, ETH_SCLK, ETH_MISO, ETH_MOSI)) {
+    logErr("Không khởi động được W5500 — kiểm tra chân SPI trong board.h");
+  }
   storeBegin();          // sau ETH.begin: tên thiết bị mặc định lấy từ MAC
   wifiBegin();           // Wi-Fi station song song Ethernet (mạng đã lưu tự nối)
   offlineBegin();        // logic khi mất mạng (/offline.json) — sau storeBegin (kiểm field theo cấu hình)
   otaBegin();            // vừa cập nhật / vừa quay về bản cũ? + sự kiện khởi động (cần LittleFS từ storeBegin)
+  errBootCheck();        // khởi động lại bất thường + tóm tắt core dump sau crash → nhật ký lỗi nghiêm trọng (/api/errors)
   netApply();            // IP tĩnh mặc định 192.168.1.200 (hoặc DHCP / IP đã đặt) — cần NVS nên sau storeBegin
   cryptoBegin();
   modbusBegin();
   apiBegin();
   cloudBegin();
   engineBegin();
-  logf("Thiết bị %s/%s · mã phần cứng %s · %u field", g_cfg.site.c_str(), g_cfg.device.c_str(), idHw().c_str(), (unsigned)g_cfg.pack.size());
-  wdtArm(WD_LOOP, 90000);   // loop() có thể bận lâu hợp lệ: HTTPS tới server (timeout 30 s) + bắt tay TLS
+  netDnsBegin();
+  logf("Thiết bị %s/%s · mã phần cứng %s · %u field", g_cfg.site.c_str(), g_cfg.device.c_str(), idHw().c_str(), static_cast<unsigned>(g_cfg.pack.size()));
+  xTaskCreatePinnedToCore(lanTask, "lan", kStackLan, nullptr, 1, nullptr, 0);
+  TaskHandle_t ct = nullptr;
+  xTaskCreatePinnedToCore(cloudTask, "cloud", kStackCloud, nullptr, 1, &ct, 1);
+  cloudSetTask(ct);
+  wdtArm(WD_LOOP, kWdLoopMs);   // main không chặn: mỗi tác vụ ngắn, lượt bình thường vài ms
+  wdtHwAttachSelf();            // main vào Task WDT CỨNG: main treo (kể cả khi watchdog mềm hỏng) → chip tự khởi động lại
 }
+
+namespace {
+/// Nhật ký sức khoẻ mỗi 10 phút (cổng USB): RAM trong (trống / thấp nhất / khối liền) + stack còn lại + lượt dài nhất của từng task —
+/// RAM giảm dần qua nhiều lần = rò bộ nhớ; lượt dài gần 15 s = suýt treo.
+void healthLogTick() {
+  uint32_t& last = s_healthAt;
+  if (last && millis() - last < kHealthLogMs) { return; }
+  last = millis(); if (!last) { last = 1; }
+  JsonDocument d; wdtDiag(d.to<JsonObject>());
+  String t;
+  for (JsonPair kv : d["Tasks"].as<JsonObject>()) {
+    t += " "; t += kv.key().c_str(); t += "="; t += String(static_cast<uint32_t>(kv.value()["MaxGapMs"] | 0u)); t += "ms";
+    if (!kv.value()["StackFree"].isNull()) { t += "/"; t += String(static_cast<uint32_t>(kv.value()["StackFree"])); t += "B"; }
+  }
+  logf("Sức khoẻ: lên %u s · RAM trong %u B (thấp nhất %u, khối liền %u) · lượt dài nhất/stack còn:%s",
+       static_cast<unsigned>(d["UptimeSec"] | 0u), static_cast<unsigned>(d["HeapFree"] | 0u), static_cast<unsigned>(d["HeapMin"] | 0u), static_cast<unsigned>(d["HeapBlock"] | 0u), t.c_str());
+}
+}  // namespace
 
 void loop() {
   wdtFeed(WD_LOOP);
-  ioLoop();
-  wifiLoop();
-  serialCfgLoop();
-  apiLoop();
-  slaveLoop();
-  cloudLoop();
-  otaLoop();
-  safetyLink(g_cfg.cloudOn() && g_cfg.cloudHost.length() > 0 && g_cfg.mqttId.length() > 0, leaseActive(), cloudLinkOk());   // cloud đã cài (đã enroll) mới tính là "cần người điều khiển"
+  wdtHwFeed();
+  simHangPoint("loop");
+  const bool more = actLoop();   // 1. tác vụ các thread khác đẩy vào (lệnh, cấu hình, kết quả đọc PLC, gói cloud…) — lần lượt
+  ioLoop();                // 2. nút BOOT
+  if (millis() - s_ioAt >= kIoTickMs) { s_ioAt = millis(); ioTick(); }   // 3. TCA9554 + chương trình logic + bộ đếm an toàn
+  bool cloudExpected = false;
+  { const Lock l; cloudExpected = g_cfg.cloudOn() && g_cfg.cloudHost.length() > 0 && g_cfg.mqttId.length() > 0; }   // đọc String cấu hình dưới khoá
+  safetyLink(cloudExpected, leaseActive(), cloudLinkOk());   // cloud đã cài (đã enroll) mới tính là "cần người điều khiển"
   rtcLoop();
   ledTick();
-  delay(2);
+  healthLogTick();
+  if (errLogPending()) { errLogFlush(); }   // lỗi nghiêm trọng các thread ghi nhận → flash (hiếm)
+  sysRebootTick();   // khởi động lại do task khác yêu cầu (đổi mạng, OTA xong, lệnh từ xa, xoá cấu hình) — máy trạng thái, không chặn
+  if (more) { return; }
+  // NGỦ tới hạn việc định kỳ kế tiếp (CPU nghỉ); tác vụ mới / ngắt nút BOOT đánh thức ngay
+  const uint32_t since = millis() - s_ioAt; uint32_t sleepMs = since >= kIoTickMs ? 0 : kIoTickMs - since;
+  if (sleepMs > kMainMaxSleepMs) { sleepMs = kMainMaxSleepMs; }
+  if ((ioButtonBusy() || sysRebootPending()) && sleepMs > kMainBusyPollMs) { sleepMs = kMainBusyPollMs; }
+  actIdle(sleepMs);
 }

@@ -92,6 +92,7 @@ DI/DO + trạng thái, giá trị, KTV nào đang đăng nhập, ai sửa gần 
   Board báo 1/0 cho webapp; ghi giá trị khác 0/1 bị chặn. Trên board: `Params.raddr/von/voff/ron`. GatewayApp/GatewayAdmin lưu từ trang Thiết bị vẫn GIỮ các
   khoá Params riêng này (và `Devices.<child>.Model`).
 - `show` = dấu tích mặc định "hiện trên app chủ xưởng" (bỏ tích = không đọc, không tốn đường truyền) · `test` = tối đa 3 thông số hiện khi "Đọc thử"
+- Trên board: `Params.vmin` / `Params.vmax` = **dải hợp lệ của cảm biến** (NAMUR NE43, đơn vị sau Scale; vd 4–20 mA thang 0–10 bar: vmin = -0.15, vmax = 10.6). Đọc ra ngoài dải = cảm biến hỏng / đứt dây → board coi như mất số liệu (logic về an toàn), ghi `sensor_fault` + báo chủ trạm, `Diag.SensorFaults`.
 - Trên board: `Params.fc`, `Params.wfc`, `Params.bswap` của Pack (gateway PC giữ nguyên nhưng CHƯA dùng — chỉ firmware Waveshare đọc FC04/đảo byte/ép FC16).
   Vòng đọc tự gom thanh ghi gần nhau (≤ 8 word cách, ≤ 100 word/lần, tách FC03/FC04).
 

@@ -22,7 +22,8 @@ public sealed partial class MainForm
     {
         Directory.CreateDirectory(outDir);
         var events = Path.Combine(outDir, "events.txt");
-        void Ev(string s) { lock (outDir) File.AppendAllText(events, $"{DateTime.UtcNow.AddHours(7):HH:mm:ss} {s}{Environment.NewLine}"); }
+        var evLock = new object();   // khoá riêng (không khoá trên chuỗi — có thể bị intern dùng chung)
+        void Ev(string s) { lock (evLock) File.AppendAllText(events, $"{DateTime.UtcNow.AddHours(7):HH:mm:ss} {s}{Environment.NewLine}"); }
         var port = int.TryParse(ArgValue(RunOptions.Args, "--plc-port"), out var pp) ? pp : 15021;
         var plc = new MiniModbusSlave(port);
         string cloudHost = _cfg.CloudHost; int cloudPort = _cfg.CloudPort;

@@ -2,6 +2,7 @@
 // Máy chủ HTTP/HTTPS tối giản (https.cpp) cho API cài đặt của board.
 #include <Arduino.h>
 #include <functional>
+#include <memory>
 
 struct HttpRequest {
   String method, path, body, auth, sha256, fwVersion, fwSig; IPAddress ip; bool tls = false;   // fwVersion/fwSig: X-Fw-Version, X-Fw-Sig (POST /api/ota)
@@ -19,12 +20,17 @@ struct HttpResponse {
 class HttpServer {
  public:
   HttpServer(int port, bool tls);
+  ~HttpServer();
+  HttpServer(const HttpServer&) = delete;
+  HttpServer& operator=(const HttpServer&) = delete;
+  HttpServer(HttpServer&&) = delete;
+  HttpServer& operator=(HttpServer&&) = delete;
   bool begin();
   /// Nhận tối đa một kết nối (không chặn khi không có ai), đọc yêu cầu, gọi route, trả lời, đóng.
-  void handle(std::function<void(const HttpRequest&, HttpResponse&)> route);
+  bool handle(const std::function<void(const HttpRequest&, HttpResponse&)>& route);   // true = đã phục vụ một kết nối
   int port() const { return port_; }
  private:
   struct Impl;
-  Impl* impl_ = nullptr;
+  std::unique_ptr<Impl> impl_;   // sở hữu duy nhất; tạo ở begin()
   int port_; bool tls_;
 };

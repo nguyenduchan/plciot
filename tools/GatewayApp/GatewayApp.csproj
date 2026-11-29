@@ -22,5 +22,6 @@
   <ItemGroup>
     <!-- GatewayAdmin (tools/GatewayAdmin) dùng lại giao diện (Theme, nút, bảng) và trang thiết lập; bản GatewayApp cho khách không chứa phần quản trị từ xa -->
     <InternalsVisibleTo Include="GatewayAdmin" />
+    <InternalsVisibleTo Include="GatewayApp.Tests" />
   </ItemGroup>
 </Project>

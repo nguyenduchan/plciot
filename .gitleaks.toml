@@ -1,0 +1,19 @@
+# Gitleaks — chặn secret (mật khẩu, token, khoá riêng) lọt vào git. Cổng phát hành: quality/release-gate.ps1 (lịch sử git + file đang theo dõi).
+# Chỉ bỏ qua ĐÚNG TỪNG GIÁ TRỊ đã xác minh vô hại — không bỏ qua cả thư mục (secret thật lỡ đưa vào test vẫn bị bắt).
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Khoá CÔNG KHAI EC P-256 (SPKI base64) — dùng để kiểm chữ ký, không phải bí mật"
+regexTarget = "match"
+regexes = ['''MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE[A-Za-z0-9_\-+/=]{60,}''']
+
+[[allowlists]]
+description = "Khoá test cố định của bộ test (không dùng ở môi trường thật — git grep xác nhận chỉ có trong tests/ và smoke-*.js)"
+regexTarget = "secret"
+regexes = [
+  '''9f1ecd5318bff8bdbfc35c9121d09e573211fc6600c49c7409bfadcead92a456''',
+  '''67fc838f452ab58b9174575dabb763cfbbd895369d9188a70571e870c60a72a1''',
+  '''smoke-claim-secret-16chars''',
+  '''activate-smoke-secret-16c''',   # smoke-activate.js (đã xoá ở f126a7a), JWT secret của test
+]

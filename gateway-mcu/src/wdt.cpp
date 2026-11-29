@@ -1,19 +1,44 @@
 // Watchdog cho chế độ chạy độc lập (trạm không người trông): task nào treo thì board tự khởi động lại thay vì đứng im với DO giữ nguyên.
-//   - Watchdog PHẦN MỀM theo từng task (loop mạng, poll PLC, lấy mẫu DI, kiểm TCA9554), mỗi task một hạn riêng — loop() có thể bận
-//     lâu hợp lệ (HTTPS 30 s, OTA) nên không dùng chung một hạn ngắn như Task WDT của ESP-IDF.
+//   - Watchdog PHẦN MỀM theo từng task, hạn KHÔNG quá kMaxBlockMs (15 s): mọi thao tác chặn (mạng, TLS, DNS, flash) đều có timeout ngắn hơn
+//     và báo sống giữa các bước — task im lặng quá hạn = treo thật (kẹt khoá, vòng lặp hỏng, thư viện chờ vô hạn).
 //   - Task giám sát tự đăng ký với Task WDT phần cứng: chính nó (hoặc cả scheduler) treo thì chip reset.
-// Quá hạn → ghi tên task vào NVS "wdt" → ESP.restart(). Lần khởi động sau bootReason() = "wdt:<task>" (log + GET /api/state).
+//   - RAM: RAM trong (TLS chỉ cấp phát ở đây) thấp dưới ngưỡng liên tục kMemLowMs (rò bộ nhớ / phân mảnh) → khởi động lại có kiểm soát
+//     ("wdt:mem") thay vì để bắt tay TLS hỏng mãi, mất cloud vĩnh viễn.
+// Quá hạn → ghi tên task vào NVS "wdt" → khởi động lại. Lần sau bootReason() = "wdt:<task>" (log + GET /api/state); safety.cpp đếm
+// các lần bất thường liên tiếp → chế độ an toàn.
 #include "gw.h"
+#include <atomic>
 #include <Preferences.h>
 #ifndef GW_SIM
 #include <esp_task_wdt.h>
 #include <esp_system.h>
+#include <esp_heap_caps.h>
+#else
+#include <psapi.h>
 #endif
 
 namespace {
-struct Slot { const char* name; volatile uint32_t last; volatile uint32_t timeout; };   // timeout 0 = chưa canh
-Slot s_slots[WD_COUNT] = {{"loop", 0, 0}, {"poll", 0, 0}, {"di", 0, 0}, {"io", 0, 0}};
+struct Slot {
+  const char* name;
+  volatile uint32_t last;
+  volatile uint32_t timeout;     // 0 = chưa canh / đang rảnh
+  volatile uint32_t maxGap;      // khoảng im lặng dài nhất (ms) từ lúc khởi động — chẩn đoán "suýt treo"
+  void* task;                    // task gắn với slot (wdtArm) → wdtFeedSelf
+};
+Slot s_slots[WD_COUNT] = {{"loop", 0, 0, 0, nullptr}, {"lan", 0, 0, 0, nullptr}, {"cloud", 0, 0, 0, nullptr}, {"dns", 0, 0, 0, nullptr},
+                          {"poll", 0, 0, 0, nullptr}, {"di", 0, 0, 0, nullptr}};
 String s_boot = "unknown";
+
+// RAM
+volatile uint32_t s_memMin = 0xFFFFFFFF, s_memLowSince = 0;
+
+void* curTask() {
+#ifdef GW_SIM
+  return reinterpret_cast<void*>(static_cast<uintptr_t>(GetCurrentThreadId()));   // NOLINT(performance-no-int-to-ptr): chỉ bản giả lập — id thread dùng làm khoá so sánh
+#else
+  return reinterpret_cast<void*>(xTaskGetCurrentTaskHandle());
+#endif
+}
 
 #ifndef GW_SIM
 const char* resetName(esp_reset_reason_t r) {
@@ -31,58 +56,187 @@ const char* resetName(esp_reset_reason_t r) {
     default: return "unknown";
   }
 }
+uint32_t memFree() { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
+uint32_t memBlock() { return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
+#endif
+
+void die(const char* name, const char* why) {
+  logf("WATCHDOG: %s — khởi động lại", why);
+  Preferences p; p.begin("gw", false); p.putString("wdt", name); p.end();
+  delay(200);
+  ESP.restart();
+}
+
+#ifndef GW_SIM
+/// Task WDT CỨNG (bộ đếm phần cứng của ESP32): hạn kHwWdtSec, quá hạn → panic → chip khởi động lại (CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT).
+/// Vẫn canh idle task CPU0 như mặc định. Gọi được nhiều lần (đã khởi tạo thì chỉnh lại hạn).
+void hwWdtSetup() {
+  esp_task_wdt_config_t c = {};
+  c.timeout_ms = kHwWdtSec * 1000; c.idle_core_mask = 1 << 0; c.trigger_panic = true;
+  if (esp_task_wdt_reconfigure(&c) != ESP_OK) esp_task_wdt_init(&c);
+}
 #endif
 
 void supervisor(void*) {
 #ifndef GW_SIM
-  if (esp_task_wdt_add(nullptr) == ESP_ERR_INVALID_STATE) {   // Task WDT chưa được khởi tạo trong sdkconfig → tự khởi tạo
-    esp_task_wdt_config_t c = {};
-    c.timeout_ms = 5000; c.trigger_panic = true;
-    esp_task_wdt_init(&c);
-    esp_task_wdt_add(nullptr);
-  }
+  hwWdtSetup();
+  esp_task_wdt_add(nullptr);   // task giám sát (watchdog mềm) cũng bị watchdog CỨNG canh: nó treo / scheduler treo → chip reset
 #endif
   for (;;) {
 #ifndef GW_SIM
     esp_task_wdt_reset();
 #endif
-    uint32_t now = millis();
+    const uint32_t now = millis();
     for (auto& s : s_slots) {
-      uint32_t to = s.timeout, el = now - s.last;
-      if (!to || el <= to) continue;
-      logf("WATCHDOG: task \"%s\" không phản hồi %lu ms (hạn %lu) — khởi động lại", s.name, (unsigned long)el, (unsigned long)to);
-      Preferences p; p.begin("gw", false); p.putString("wdt", s.name); p.end();
-      delay(200);
-      ESP.restart();
+      const uint32_t to = s.timeout;
+      if (!to) { continue; }
+      const uint32_t el = now - s.last;
+      if (el > s.maxGap && el < 0x80000000UL) { s.maxGap = el; }
+      if (el <= to) { continue; }
+      // flawfinder: ignore — bộ đệm cố định, chỉ ghi qua snprintf(…, sizeof) hoặc read(…, sizeof − 1)
+      char m[96] = {}; if (snprintf(m, sizeof m, "task \"%s\" không phản hồi %u ms (hạn %u)", s.name, static_cast<unsigned>(el), static_cast<unsigned>(to)) < 0) { m[0] = 0; }
+      die(s.name, m);
     }
-    delay(500);
+#ifndef GW_SIM
+    uint32_t f = memFree(), b = memBlock();
+    if (f < s_memMin) s_memMin = f;
+    if (f < kMemLowBytes || b < kMemBlockBytes) {
+      if (!s_memLowSince) { s_memLowSince = now ? now : 1; logErr("RAM trong thấp: trống %u B, khối liền %u B — theo dõi", static_cast<unsigned>(f), static_cast<unsigned>(b)); }
+      else if (now - s_memLowSince > kMemLowMs) {
+        // flawfinder: ignore — bộ đệm cố định, chỉ ghi qua snprintf(…, sizeof) hoặc read(…, sizeof − 1)
+        char m[96]; snprintf(m, sizeof m, "RAM trong thấp liên tục %u s (trống %u B, khối liền %u B)", static_cast<unsigned>(kMemLowMs / 1000), static_cast<unsigned>(f), static_cast<unsigned>(b));
+        die("mem", m);
+      }
+    } else s_memLowSince = 0;
+#endif
+    delay(kWdCheckMs);
   }
 }
+
+// ---- điều phối khởi động lại (loop() thực hiện)
+volatile uint32_t s_rebootAt = 0;
+const char* volatile s_rebootWhy = "";
 }  // namespace
 
 void wdtBegin() {
   Preferences p; p.begin("gw", false);
-  String w = p.isKey("wdt") ? p.getString("wdt", "") : String();
-  if (w.length()) p.remove("wdt");
+  const String w = p.isKey("wdt") ? p.getString("wdt", "") : String();
+  if (w.length()) { p.remove("wdt"); }
   p.end();
 #ifndef GW_SIM
   s_boot = w.length() ? "wdt:" + w : String(resetName(esp_reset_reason()));
 #else
+  // flawfinder: ignore — CHỈ bản giả lập (GW_SIM) — cấu hình thử nghiệm, không có trên board
   const char* sr = getenv("SIM_RESET");   // bản giả lập: giả lý do khởi động (vd. panic) để thử chế độ an toàn
   s_boot = w.length() ? "wdt:" + w : String(sr && *sr ? sr : "sim");
 #endif
   logf("Lý do khởi động: %s", s_boot.c_str());
-  xTaskCreatePinnedToCore(supervisor, "wdt", 4096, nullptr, 5, nullptr, 0);
+  xTaskCreatePinnedToCore(supervisor, "wdt", kStackWdt, nullptr, 5, nullptr, 0);
 }
 
 void wdtArm(int id, uint32_t timeoutMs) {
-  if (id < 0 || id >= WD_COUNT) return;
+  if (id < 0 || id >= WD_COUNT) { return; }
+  // hạn tối đa kMaxBlockMs. Ngoại lệ: poll (= chu kỳ đọc + kMaxBlockMs — ngủ chờ chu kỳ không phải treo) và dns (task gom phần chặn
+  // của lwIP, tối đa ~21 s với 3 máy chủ DNS; không task nào chờ nó quá vài giây — xem netdns.cpp)
+  if (timeoutMs > kMaxBlockMs && id != WD_POLL && id != WD_DNS) { timeoutMs = kMaxBlockMs; }
+  s_slots[id].task = curTask();
   s_slots[id].last = millis();
   s_slots[id].timeout = timeoutMs;
 }
 
+void wdtDisarm(int id) { if (id >= 0 && id < WD_COUNT) { s_slots[id].timeout = 0; } }
+
 void wdtFeed(int id) {
-  if (id >= 0 && id < WD_COUNT) s_slots[id].last = millis();
+  if (id >= 0 && id < WD_COUNT) { s_slots[id].last = millis(); }
+}
+
+void wdtFeedSelf() {
+  const void* t = curTask();
+  for (auto& s : s_slots) { if (s.task == t) { s.last = millis(); return; } }
 }
 
 String bootReason() { return s_boot; }
+
+void wdtHwAttachSelf() {
+#ifndef GW_SIM
+  hwWdtSetup();
+  if (esp_task_wdt_add(nullptr) == ESP_OK) logf("Watchdog cứng: main thread trong Task WDT (%u s, quá hạn → khởi động lại)", static_cast<unsigned>(kHwWdtSec));
+#endif
+}
+
+void wdtHwFeed() {
+#ifndef GW_SIM
+  esp_task_wdt_reset();
+#endif
+}
+
+void wdtDiag(JsonObject out) {
+  out["Boot"] = s_boot;
+  out["UptimeSec"] = millis() / 1000;
+#ifndef GW_SIM
+  out["HeapFree"] = memFree();
+  out["HeapMin"] = s_memMin == 0xFFFFFFFF ? memFree() : s_memMin;
+  out["HeapBlock"] = memBlock();
+  out["PsramFree"] = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+#else
+  PROCESS_MEMORY_COUNTERS_EX pm = {}; pm.cb = sizeof pm;   // bản giả lập: bộ nhớ riêng của tiến trình (thử rò bộ nhớ)
+  if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pm), sizeof pm)) { out["SimPrivateBytes"] = static_cast<uint32_t>(pm.PrivateUsage); out["SimHandles"] = 0; }
+  DWORD hc = 0; if (GetProcessHandleCount(GetCurrentProcess(), &hc)) { out["SimHandles"] = static_cast<uint32_t>(hc); }
+#endif
+  const JsonObject t = out["Tasks"].to<JsonObject>();
+  for (const auto& s : s_slots) {
+    const JsonObject o = t[s.name].to<JsonObject>();
+    o["MaxGapMs"] = s.maxGap;
+    o["LimitMs"] = s.timeout;
+#ifndef GW_SIM
+    if (s.task) o["StackFree"] = static_cast<uint32_t>(uxTaskGetStackHighWaterMark(static_cast<TaskHandle_t>(s.task)));
+#endif
+  }
+}
+
+void sysReboot(const char* why, uint32_t inMs) {
+  uint32_t at = millis() + inMs; if (!at) { at = 1; }
+  if (s_rebootAt && static_cast<int32_t>(s_rebootAt - at) <= 0) { return;   // đã hẹn sớm hơn
+  }
+  s_rebootWhy = why ? why : "";
+  s_rebootAt = at;
+}
+bool sysRebootPending() { return s_rebootAt != 0; }
+
+/// Máy trạng thái (main, không chặn): tới giờ → nhờ thread cloud báo "rebooting" + ngắt MQTT gọn → chờ nó xong (tối đa kRebootCloudMs,
+/// thread cloud kẹt thì thôi) → TẮT mọi DO → khởi động lại.
+namespace {
+uint32_t s_downAt = 0;   // chỉ main
+}  // namespace
+void sysRebootTick() {
+  const uint32_t at = s_rebootAt;
+  if (!at || static_cast<int32_t>(millis() - at) < 0) { return; }
+  if (!s_downAt) { s_downAt = millis() ? millis() : 1; logf("Khởi động lại: %s", reinterpret_cast<const char*>(s_rebootWhy)); cloudRequestGoingDown("rebooting"); return; }
+  if (!cloudGoingDownDone() && millis() - s_downAt < kRebootCloudMs) { return; }
+  s_rebootAt = 0;
+  enterSafeState(s_rebootWhy);
+  delay(200);
+  ESP.restart();
+}
+
+#ifdef GW_SIM
+/// SIM_HANG=<task>:<giây>[:<sau giây>] — task đó treo (không báo sống) một lần sau khi chạy được "sau giây" (mặc định 8).
+/// Lần khởi động do watchdog (bootReason wdt:*) thì không treo nữa → thử trọn vòng treo → watchdog → khởi động lại → chạy bình thường.
+namespace {
+std::atomic<bool> s_simHangDone{false};   // bản giả lập: treo đúng một lần
+}  // namespace
+void simHangPoint(const char* task) {
+  // flawfinder: ignore — CHỈ bản giả lập (GW_SIM) — cấu hình thử nghiệm, không có trên board
+  const char* e = getenv("SIM_HANG");
+  if (s_simHangDone || !e || !*e || s_boot.startsWith("wdt:")) { return; }
+  const String v = e; const int c = v.indexOf(':');
+  if (c < 0 || strRange(v, 0, c) != task) { return; }
+  const int c2 = v.indexOf(':', static_cast<unsigned>(c + 1));
+  const uint32_t sec = static_cast<uint32_t>(strRange(v, c + 1, c2 < 0 ? static_cast<int>(v.length()) : c2).toInt()); const uint32_t after = c2 < 0 ? 8u : static_cast<uint32_t>(strFrom(v, c2 + 1).toInt());
+  if (millis() < after * 1000UL) { return; }
+  s_simHangDone = true;
+  logf("[sim] SIM_HANG: task \"%s\" treo %u s", task, static_cast<unsigned>(sec));
+  delay(sec * 1000UL);
+  logf("[sim] SIM_HANG: task \"%s\" hết treo", task);
+}
+#endif
