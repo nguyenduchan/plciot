@@ -84,6 +84,8 @@ plc.cmd: offline: follow di4 invert`;
 
 // ---------------------------------------------------------------- server
 const db = openDb(tmp);
+const { recordGatewayClient } = await import('../src/gatewayUpdate.js');
+const { grantLicense } = await import('../src/gatewayLicense.js');
 const { migrateUserDevices } = await import('../src/userDevices.js');
 migrateUserDevices(db);
 db.prepare(`INSERT INTO users (username, password_hash, folder_path, role, notify_site, notify_device) VALUES ('owner1', 'x', 'f', 'operator', 'siteA', 'gw01')`).run();
@@ -93,7 +95,8 @@ const MQ = 'a1b2c3d4e5f60718';
   const cols = db.prepare("PRAGMA table_info('devices')").all().map((c) => c.name);
   if (!cols.includes('mqtt_id')) db.exec('ALTER TABLE devices ADD COLUMN mqtt_id TEXT');
   db.prepare(`INSERT INTO devices (tenant_id, site, device, mqtt_user, mqtt_pass, created_at, updated_at, mqtt_id) VALUES ('default', 'siteA', 'gw01', 'u1', 'p', ?, ?, ?)`).run(Date.now(), Date.now(), MQ);
-  db.prepare(`INSERT INTO gateway_clients (site, device, version, first_seen, last_seen) VALUES ('siteA', 'gw01', 'mcu-0.3.9', ?, ?)`).run(Date.now(), Date.now());
+  // board báo phiên bản → server ghim loại 'mcu' (giấy phép theo gateway: board chưa mua vẫn điều khiển + hẹn giờ được)
+  recordGatewayClient(db, 'siteA', 'gw01', { 'x-gateway-version': 'mcu-0.3.9' });
 }
 ok(Number(db.pragma('user_version', { simple: true })) >= 6, 'DB schema ≥ v6');
 
@@ -213,7 +216,7 @@ ok(r.status === 409 && r.j.error === 'logic_rev_conflict', 'board vừa đổi t
 
 // ---------------------------------------------------------------- gateway PC (đầu ra theo field)
 db.prepare(`INSERT INTO devices (tenant_id, site, device, mqtt_user, mqtt_pass, created_at, updated_at, mqtt_id) VALUES ('default', 'siteA', 'gwpc', 'u2', 'p', ?, ?, ?)`).run(Date.now(), Date.now(), MQ_PC);
-db.prepare(`INSERT INTO gateway_clients (site, device, version, first_seen, last_seen) VALUES ('siteA', 'gwpc', '1.4.0', ?, ?)`).run(Date.now(), Date.now());
+recordGatewayClient(db, 'siteA', 'gwpc', { 'x-gateway-version': '1.4.0' });
 db.prepare(`INSERT INTO user_devices (user_id, site, gateway_device, child_id, type, created_at) VALUES ((SELECT id FROM users WHERE username = 'owner1'), 'siteA', 'gwpc', 'pump1', 'pump', ?)`).run(Date.now());
 L.recordReportedLogic(db, { site: 'siteA', device: 'gwpc', logic: { rev: 0, sha: 'cd', tz: 420, do: [], names: { out: { 'pump1.run': 'Bơm 1 · Chạy' }, f: { 'tank1.level': 'Bồn · Mức (%)' } }, keys: { 'pump1.run': 'pump1.run' } } });
 r = await signed('POST', '/api/v1/radmin/logic/check', { site: 'siteA', device: 'gwpc', text: 'do1: offline: off' });
@@ -227,6 +230,9 @@ r = await user('owner1', 'POST', '/api/v1/gateway-logic/approve', { gw: 'siteA/g
 const pcPut = seen.filter((m) => m.mqttId === MQ_PC && m.m === 'PUT').at(-1);
 ok(r.status === 200 && pcGw.rev === 1 && pcGw.program.Do[0].Out === 'pump1.run' && pcPut && !pcPut.enc && pcPut.appr, 'gateway PC: duyệt trên webapp → rpc gzip + mã duyệt, gateway áp dụng');
 L.recordReportedLogic(db, { site: 'siteA', device: 'gwpc', logic: { rev: 1, sha: 'ef', tz: 420, do: pcGw.program.Do, names: { out: { 'pump1.run': 'Bơm 1 · Chạy' } }, keys: { 'pump1.run': 'pump1.run' } } });
+r = await user('owner1', 'PUT', '/api/v1/gateway-logic/timer', { gw: 'siteA/gwpc', id: 'pump1.run', timers: [{ On: '06:00', Off: '06:10' }] }, true);
+ok(r.status === 403 && r.j.error === 'license_view_only' && !pcGw.program.Do[0].Timer, 'gateway PC chưa có giấy phép: chỉ xem, không hẹn giờ được (license_view_only)');
+grantLicense(db, 'siteA', 'gwpc', { devices: 1, term: 'month' });
 r = await user('owner1', 'PUT', '/api/v1/gateway-logic/timer', { gw: 'siteA/gwpc', id: 'pump1.run', timers: [{ On: '06:00', Off: '06:10' }] }, true);
 ok(r.status === 200 && pcGw.program.Do[0].Timer?.[0]?.Off === '06:10' && pcGw.program.Do[0].NeedHold === true, 'gateway PC: hẹn giờ theo field, điều kiện giữ nguyên');
 r = await user('owner1', 'PUT', '/api/v1/gateway-logic/timer', { gw: 'siteA/gwpc', id: 'tank1.level', timers: [{ On: '06:00' }] }, true);

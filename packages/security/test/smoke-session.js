@@ -70,9 +70,22 @@ assert.equal(active.window.AppLock.isLocked(), true, 'Five minutes idle locks th
 const background = browser();
 background.document.hidden = true;
 background.fire('document', 'visibilitychange');
-assert.ok(background.calls.some((call) => call.url.endsWith('/api/login/background')));
-background.advance(60_000);
+// Báo "ở nền" sau 3 giây vẫn còn ẩn (chớp ẩn/hiện không tạo bão request) — session.js bgTimer
+assert.ok(!background.calls.some((call) => call.url.endsWith('/api/login/background')), 'Background is not reported immediately');
+background.advance(3_000);
+assert.ok(background.calls.some((call) => call.url.endsWith('/api/login/background')), 'Background reported after 3 s hidden');
+background.advance(57_000);
 assert.equal(background.window.AppLock.isLocked(), true, 'One minute in background locks the app');
+
+// Chớp ẩn/hiện dưới 3 giây: không báo server
+const flicker = browser();
+flicker.document.hidden = true;
+flicker.fire('document', 'visibilitychange');
+flicker.advance(1_000);
+flicker.document.hidden = false;
+flicker.fire('document', 'visibilitychange');
+flicker.advance(5_000);
+assert.equal(flicker.calls.filter((call) => /\/api\/login\/(background|activity)$/.test(call.url)).length, 0, 'Brief flicker sends nothing to the server');
 
 const brief = browser();
 brief.document.hidden = true;

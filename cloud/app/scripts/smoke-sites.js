@@ -32,6 +32,7 @@ let fails = 0;
 const ok = (c, l) => { if (!c) { fails++; console.error('FAIL', l); } else console.log('ok  ', l); };
 
 const db = openDb(tmp);
+const { grantLicense } = await import('../src/gatewayLicense.js');
 const mk = (username, role = 'operator', site = null) => {
   const s = site ?? `s${username}`;
   return Number(db.prepare(`INSERT INTO users (username, password_hash, folder_path, role, notify_site, notify_device, mqtt_user, mqtt_pass)
@@ -80,15 +81,18 @@ r = await call('POST', '/api/site/claim/start', c, { site: 'plantNew', device: '
 ok(r.status === 410 && r.body.error === 'use_device_qr_claim', 'claim vật lý đã bỏ: dùng QR tem (xem smoke-device-claim)');
 const d = mk('member_d', 'operator', 'plantNew');
 
-/* ---- giới hạn nhân viên theo gói: DK10 tối đa 2 (tính cả lời mời đang chờ) ---- */
+/* ---- giới hạn nhân viên theo gói tài khoản (tính tiền theo gateway: còn MỘT gói, plans.json → members), tính cả lời mời đang chờ ---- */
 {
+  const { planMemberLimit } = await import('../src/entitlements.js');
   const f = mk('owner_free', 'operator', 'plantFree');
-  const mkMember = (n) => { const id = mk(n, 'operator', 'plantFree'); return id; };
-  mkMember('free_m1');
-  let q = await call('POST', '/api/site/invites', f, { role: 'operator' });
-  ok(q.status === 200, 'DK10: nhân viên thứ 2 (1 thành viên + 1 lời mời) vẫn mời được');
+  const lim = planMemberLimit(db.prepare('SELECT * FROM users WHERE id = ?').get(f));
+  ok(Number.isInteger(lim) && lim >= 2, `gói tài khoản có hạn mức nhân viên (members=${lim})`);
+  mk('free_m1', 'operator', 'plantFree');
+  let q; let okAll = true;
+  for (let i = 1; i < lim; i++) { q = await call('POST', '/api/site/invites', f, { role: 'operator' }); okAll &&= q.status === 200; }
+  ok(okAll, `nhân viên thứ 2…${lim} (1 thành viên + ${lim - 1} lời mời) vẫn mời được`);
   q = await call('POST', '/api/site/invites', f, { role: 'operator' });
-  ok(q.status === 403 && q.body.error === 'member_limit' && q.body.limit === 2, 'DK10: vượt 2 nhân viên bị chặn (member_limit)');
+  ok(q.status === 403 && q.body.error === 'member_limit' && q.body.limit === lim, `vượt ${lim} nhân viên bị chặn (member_limit)`);
 }
 db.prepare("UPDATE users SET sub_plan = 'pro', remote_control = 1, retention_days = 365 WHERE username = 'owner_c'").run();   // DK100: 20 nhân viên
 
@@ -121,11 +125,11 @@ ok(du2.notify_site !== 'plantNew' && du2.token_version === 1, 'thành viên bị
 r = await call('POST', '/api/site/pair-code', b, { name: 'x' });
 ok(r.status === 403, 'không phải chủ site không tạo được mã ghép PC');
 r = await call('POST', '/api/site/pair-code', c, { name: 'PC chuyền 1' });
-ok(r.status === 200 && /^[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(r.body.code), 'chủ site tạo mã ghép PC');
+ok(r.status === 200 && /^\d{8}$/.test(r.body.code), 'chủ site tạo mã ghép PC (8 chữ số)');
 const code = r.body.code;
 const kp = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const spki = kp.publicKey.export({ type: 'spki', format: 'der' }).toString('base64url');
-r = await call('POST', '/api/station/pair', null, { code: 'AAAA-AAAA', publicKey: spki });
+r = await call('POST', '/api/station/pair', null, { code: '00000000', publicKey: spki });
 ok(r.status === 401 && r.body.error === 'invalid_pair_code', 'mã ghép sai bị từ chối');
 const rsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'der' }).toString('base64url');
 r = await call('POST', '/api/station/pair', null, { code, publicKey: rsa });
@@ -157,6 +161,10 @@ r = await stationCall('GET', '/api/station/ping', undefined, { ts: Date.now() - 
 ok(r.status === 401, 'dấu thời gian cũ bị từ chối');
 r = await stationCall('GET', '/api/station/ping', undefined, { id: 'pc_khong_co' });
 ok(r.status === 401, 'trạm không tồn tại bị từ chối');
+// Tính tiền theo gateway: gateway C# chưa có giấy phép chỉ XEM → PC trạm cũng không ghi được
+r = await stationCall('POST', '/api/station/cmd', { a: 7, v: 20, id: 'st0' });
+ok(r.status === 403 && r.body.error === 'license_view_only', 'gateway chưa có giấy phép: PC trạm không ghi được (license_view_only)');
+grantLicense(db, 'plantNew', 'plc01', { devices: 2, term: 'month' });
 r = await stationCall('POST', '/api/station/cmd', { a: 7, v: 20, id: 'st1' });
 ok(r.status === 200 && published.at(-1).site === 'plantNew' && published.at(-1).cmd.v === 20, 'PC gửi lệnh tới đúng site, không cần mã');
 r = await stationCall('POST', '/api/station/cmd', { a: 99, v: 1 });

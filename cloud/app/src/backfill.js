@@ -2,7 +2,7 @@
  * Gói BÙ dữ liệu (telemetry có bf:1): gateway vừa nối lại gửi mẫu đã lưu lúc offline kèm thời điểm gốc (ts, ms).
  * Tách riêng khỏi đường live để không bao giờ lẫn: không đụng trạng thái online / nhịp / cảnh báo, và dòng lưu có src='bf'.
  *
- * Từ chối khi: ts không hợp lệ hoặc ở tương lai (> now + 60 s); cũ hơn thời hạn lưu của gói; không phải schema:2;
+ * Từ chối khi: ts không hợp lệ hoặc ở tương lai (> now + 60 s); gateway chưa có giấy phép (no_history); cũ hơn thời hạn lưu của gói; không phải schema:2;
  * đã có dòng LIVE trong ±gapMs (không chồng lên dữ liệu live); đã có mẫu bù cùng ts và cùng nội dung (gói tách part/parts có nhiều phần cùng ts).
  */
 import { hasLiveTelemetryNear } from './historyStore.js';
@@ -17,6 +17,7 @@ export function evaluateBackfill(db, { site, device, canonical, now = Date.now()
   const ts = Math.round(bts);
   if (ts > now + 60_000) return { ok: false, reason: 'future' };
   const days = deviceRetentionDays(db, site, device);
+  if (days === 0) return { ok: false, reason: 'no_history' };   // gateway chưa có giấy phép: không lưu gì trên VPS → không nhận bù
   if (Number.isFinite(days) && ts < now - days * DAY) return { ok: false, reason: 'beyond_retention' };
   if (!canonical.d || typeof canonical.d !== 'object') return { ok: false, reason: 'not_schema2' };
   if (hasLiveTelemetryNear(db, { site, device, ts, gapMs: Math.max(gapMs, 1000) })) return { ok: false, reason: 'overlaps_live' };
