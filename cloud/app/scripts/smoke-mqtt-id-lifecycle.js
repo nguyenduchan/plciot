@@ -81,7 +81,10 @@ ok(acl().includes(`topic write gw/${id1}/telemetry`) && acl().includes(`topic re
 ok(deviceByMqttId(db, id1)?.site === SITE, 'A: ingest tra ngược id → thiết bị');
 const enA = enroll(A.qr);
 ok(enA.mqttId === id1 && enA.mqtt?.password, 'A: gateway enroll bằng QR nhận đúng id');
-ok(enA.telemetryMinMs === 2000, 'A: kit báo gateway tự gửi chậm theo gói miễn phí (telemetryMinMs=2000)');
+// Tính tiền theo gateway (plans.json): gói tài khoản duy nhất gửi trực tiếp 1 tin/giây khi có người xem; không ai xem → giãn theo
+// storeEveryMs của giấy phép gateway (chưa có giấy phép: 1 phút), không lưu lịch sử → bù tối thiểu 1 ngày
+ok(enA.telemetryMinMs === 1000 && enA.storeEveryMs === 60000 && enA.retentionDays === 1,
+  `A: kit báo nhịp gửi theo gói/giấy phép (telemetryMinMs=1000, storeEveryMs=60000, retentionDays=1) — nhận ${enA.telemetryMinMs}/${enA.storeEveryMs}/${enA.retentionDays}`);
 const qr1 = A.qr, pass1 = enA.mqtt.password;
 
 // ───────── B. đổi QR khi id vẫn còn

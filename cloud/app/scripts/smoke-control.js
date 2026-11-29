@@ -46,6 +46,9 @@ ok(CA.ipInCidrs('203.0.113.77', ['203.0.113.0/24']) && !CA.ipInCidrs('203.0.114.
 
 /* ---- App thử ---- */
 const db = openDb(tmp);
+// Tính tiền theo gateway: gateway C# CHƯA có giấy phép chỉ được XEM (license_view_only) — fixture cấp giấy phép cho các gateway được điều khiển
+const { grantLicense } = await import('../src/gatewayLicense.js');
+for (const [s, d] of [['siteA', 'plc01'], ['siteB', 'gw09']]) grantLicense(db, s, d, { devices: 5, term: 'lifetime' });
 const mkUser = (name, role = 'operator') => {
   const info = db.prepare(`INSERT INTO users (username, password_hash, folder_path, role, notify_site, notify_device)
     VALUES (?, 'x', 'f', ?, 'siteA', 'plc01')`).run(name, role);
@@ -429,6 +432,12 @@ r = await call('GET', '/api/control/status', uLock, undefined, { 'x-control-toke
 ok(r.body.enroll.needed === false && r.body.enroll.locked === false, 'bật xong: hết khoá');
 r = await cmd(uLock, { a: 7, v: 2 }, { 'x-control-token': lockTok });
 ok(r.status === 200, 'điều khiển lại được');
+grantLicense(db, 'siteA', 'plc01', { devices: 0 });   // thu hồi giấy phép → gateway C# chỉ xem
+r = await cmd(uLock, { a: 7, v: 3 }, { 'x-control-token': lockTok });
+ok(r.status === 403 && r.body.error === 'license_view_only', 'gateway C# chưa có giấy phép: lệnh ghi bị chặn (license_view_only)');
+r = await cmd(uLock, { op: 'read', a: 100, n: 1 }, { 'x-control-token': lockTok });
+ok(r.status === 200, 'gateway C# chưa có giấy phép: vẫn đọc được');
+grantLicense(db, 'siteA', 'plc01', { devices: 5, term: 'lifetime' });
 
 /* ---- Đăng xuất mọi máy / admin step-up ---- */
 const tv0 = db.prepare('SELECT token_version FROM users WHERE id = ?').get(uLock).token_version;
