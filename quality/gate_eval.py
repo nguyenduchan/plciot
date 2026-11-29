@@ -16,13 +16,16 @@ CHÍNH SÁCH (docs/CODE-QUALITY-GATE.md):
   CHẶN  = lỗi bảo mật/bug (C# error, ESLint error, Semgrep ERROR), secret (Gitleaks / Trivy secret),
           CVE HIGH/CRITICAL ĐÃ CÓ BẢN VÁ, bước kiểm thử/firmware không đạt, số cảnh báo theo quy tắc TĂNG so với baseline.
   BÁO CÁO = cảnh báo phong cách/code smell (giữ ≤ baseline), CVE chưa có bản vá (theo dõi).
-Ghi ra: summary.md + bản rút gọn *.json (file thô *.raw.* bị xoá để repo gọn). Mã thoát 1 = KHÔNG ĐẠT.
+Ghi ra: report.html (báo cáo chính, HTML tự chứa — quality/report_html.py) + summary.md + bản rút gọn *.json (file thô *.raw.* bị xoá để repo gọn). Mã thoát 1 = KHÔNG ĐẠT.
 """
 import collections
 import json
 import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import report_html  # noqa: E402  (cùng thư mục quality/)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = os.path.join(ROOT, 'quality', 'baseline')
@@ -58,6 +61,7 @@ class Gate:
         self.rows = []       # (bước, kết quả, ghi chú)
         self.counts = {}     # tên baseline → {quy tắc: số}
         self.sanity_known, self.sanity_fixed = [], []
+        self.base_dir = BASE
 
     def fail(self, what, detail):
         self.block.append((what, detail))
@@ -279,6 +283,7 @@ class Gate:
             L.append('')
         with open(os.path.join(self.out, 'summary.md'), 'w', encoding='utf-8', newline='\n') as f:
             f.write('\n'.join(L) + '\n')
+        report_html.render(self.out, version, self, update)   # báo cáo chính: report.html (bắt buộc dạng HTML)
         return ok
 
 
@@ -299,7 +304,7 @@ def main():
     g.gitleaks()
     g.baseline(update)
     ok = g.write(os.path.basename(out), update)
-    print(f"{'ĐẠT' if ok else 'KHÔNG ĐẠT'} — {os.path.join(out, 'summary.md')}")
+    print(f"{'ĐẠT' if ok else 'KHÔNG ĐẠT'} — {os.path.join(out, 'report.html')}")
     for a, b in g.block[:40]:
         print(f'  ✗ {a}: {b}')
     return 0 if ok else 1

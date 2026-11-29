@@ -2,7 +2,7 @@
 
 Mọi phiên bản **chính thức cho người dùng** (firmware Waveshare, GatewayApp/GatewayAdmin, server, webapp) phải qua
 **`quality/release-gate.ps1`** và ĐẠT. Việc kiểm coding rule do **công cụ** quyết định — không thay bằng review tay / AI review.
-Báo cáo của từng bản phát hành được **lưu trong mã nguồn**: `quality/reports/<phiên bản>/` (commit cùng bản phát hành).
+Báo cáo của từng bản phát hành được **lưu trong mã nguồn**: `quality/reports/<phiên bản>/report.html` (HTML, commit cùng bản phát hành).
 
 ```powershell
 .\quality\release-gate.ps1 -Version fw-0.4.35          # đủ bước (≈ 20–30 phút)
@@ -48,7 +48,8 @@ Thêm tính năng có quy tắc thiết kế mới → thêm test vào đúng b�
 
 `quality/reports/<phiên bản>/`:
 
-- `summary.md` — kết quả, mục chặn, cảnh báo theo quy tắc so với baseline
+- **`report.html` — báo cáo chính, BẮT BUỘC dạng HTML** (tự chứa, mở thẳng bằng trình duyệt, sáng/tối): tổng quan, các bước, mục chặn, cảnh báo theo quy tắc so với baseline, chi tiết từng công cụ (`quality/report_html.py`)
+- `summary.md` — bản tóm tắt dạng văn bản (cùng nội dung chính)
 - `meta.txt` — commit, thời điểm, máy chạy
 - `steps.json` + `*.log` — từng bước (firmware, test, sanity)
 - `csharp.json`, `eslint.json`, `semgrep.json`, `trivy-image.json`, `trivy-fs.json`, `gitleaks.json` — phát hiện đã rút gọn (không chứa giá trị secret)
