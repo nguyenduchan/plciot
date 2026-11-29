@@ -20,6 +20,7 @@ bool wifiConnect(const String&, const String&, String& err) { err = "wifi_unsupp
 #include <Network.h>
 #include <lwip/sockets.h>
 #include <ArduinoJson.h>
+#include <DNSServer.h>
 
 namespace {
 const uint32_t kConnectMs = 15000;
@@ -101,12 +102,18 @@ void wifiBegin() {
   } else logf("Wi-Fi: chưa cấu hình mạng nào (quét/nối bằng GatewayApp → Wi-Fi…)");
 }
 
-// ---- Hotspot cài đặt: không dây Ethernet và chưa nối được Wi-Fi nào → phát "PLCIOT-xxxx" (mở, IP 192.168.4.1) để PC/điện thoại nối vào
-// rồi cài Wi-Fi bằng GatewayApp. Tự tắt khi có dây hoặc nối được Wi-Fi. Mạng mở nhưng API vẫn cần khoá PC đã ghép (hoặc cửa sổ BOOT).
+// ---- Hotspot cài đặt "PLCIOT-xxxx" (mở, IP 192.168.4.1), phát khi:
+//   (a) không dây Ethernet và chưa nối được Wi-Fi nào → PC/điện thoại nối vào cài Wi-Fi bằng GatewayApp;
+//   (b) ĐANG LẮP ĐẶT: nhấn BOOT (cửa sổ 10 phút) hoặc còn KTV đăng nhập (mobileApWanted) — kỹ thuật viên KHÔNG cần biết IP của board
+//       (DHCP), chỉ bắt Wi-Fi này: DNS trả mọi tên về 192.168.4.1 (captive portal) → điện thoại tự bật trang dẫn sang https://192.168.4.1/m.
+// Mất điện có lại KHÔNG phát (b) (apiFactoryFresh): phải có người nhấn BOOT tại chỗ. Board vẫn giữ Wi-Fi/dây đang dùng (AP+STA).
+// Mạng mở nhưng API vẫn cần khoá PC đã ghép hoặc cửa sổ BOOT (KTV) — như mạng LAN.
+static DNSServer s_dns;
 
 static String apName() { String m = WiFi.macAddress(); m.replace(":", ""); return "PLCIOT-" + m.substring(m.length() - 4); }
 
 void wifiLoop() {
+  if (s_apOn) s_dns.processNextRequest();   // captive portal: trả lời DNS của máy nối hotspot (nhiều lần mỗi giây)
   static uint32_t last = 0;
   if (millis() - last < 1000) return;
   last = millis();
@@ -149,21 +156,25 @@ void wifiLoop() {
   }
   bool saved = secretGet("wifi_ssid").length() > 0;
   uint32_t grace = saved ? 30000 : 10000;   // mạng đã lưu cần thời gian nối; chưa lưu thì chờ ETH báo link
-  if (!eth && !sta) {
-    s_okSince = 0;
-    if (!s_apOn && millis() - s_bootAt > grace) {
-      WiFi.mode(WIFI_AP_STA);
-      WiFi.softAP(apName().c_str(), nullptr, 1, 0, 4);   // mở, kênh 1, tối đa 4 máy
-      s_apOn = true;
-      logf("Hotspot cài đặt: nối Wi-Fi \"%s\" (không mật khẩu), mở GatewayApp → tìm thiết bị / IP %s", apName().c_str(), WiFi.softAPIP().toString().c_str());
-    }
-  } else if (s_apOn) {
+  bool tech = mobileApWanted();
+  bool wantAp = tech || (!eth && !sta && millis() - s_bootAt > grace);
+  if (wantAp) s_okSince = 0;
+  if (wantAp && !s_apOn) {
+    WiFi.mode(WIFI_AP_STA);
+    WiFi.softAP(apName().c_str(), nullptr, 1, 0, 4);   // mở, tối đa 4 máy (đang nối Wi-Fi thì AP theo kênh của Wi-Fi đó)
+    s_dns.setErrorReplyCode(DNSReplyCode::NoError);
+    s_dns.start(53, "*", WiFi.softAPIP());              // captive portal: mọi tên miền → board
+    s_apOn = true;
+    if (tech) logf("Wi-Fi cài đặt cho kỹ thuật viên: nối \"%s\" (không mật khẩu) → điện thoại tự mở trang, hoặc https://%s/m", apName().c_str(), WiFi.softAPIP().toString().c_str());
+    else logf("Hotspot cài đặt: nối Wi-Fi \"%s\" (không mật khẩu), mở GatewayApp → tìm thiết bị / IP %s", apName().c_str(), WiFi.softAPIP().toString().c_str());
+  } else if (!wantAp && s_apOn) {
     if (!s_okSince) s_okSince = millis();
-    if (millis() - s_okSince > 5000) {   // đã có dây / Wi-Fi ổn định → tắt hotspot
+    if (millis() - s_okSince > 5000) {   // hết lắp đặt và đã có dây / Wi-Fi ổn định → tắt hotspot
+      s_dns.stop();
       WiFi.softAPdisconnect(true);
       WiFi.mode(WIFI_STA);
       s_apOn = false; s_okSince = 0;
-      logf("Hotspot cài đặt: đã tắt (có %s)", eth ? "Ethernet" : "Wi-Fi");
+      logf("Hotspot cài đặt: đã tắt (%s)", eth ? "có Ethernet" : sta ? "có Wi-Fi" : "hết lắp đặt");
     }
   }
 }

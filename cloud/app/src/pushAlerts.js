@@ -49,4 +49,28 @@ export function evaluateStatusAlert(db, { site, device, text, now = Date.now() }
   return true;
 }
 
-export function resetAlertState() { lastSent.clear(); }
+/**
+ * Trạng thái TẠM của board: "updating" (đang tải/cài firmware), "rebooting" (sắp khởi động lại — board ngắt MQTT gọn nên KHÔNG có "offline").
+ * Webapp hiện đúng trạng thái; không cảnh báo ngay. Board không báo trạng thái khác (online…) trong thời hạn → cảnh báo không trở lại.
+ */
+const TRANSIENT = {
+  rebooting: [5 * 60_000, 'không trở lại sau khi khởi động lại (đã 5 phút) — kiểm tra nguồn / mạng tại chỗ'],
+  updating: [15 * 60_000, 'kẹt khi đang cập nhật firmware (đã 15 phút) — board sẽ tự quay về bản cũ; không thấy trở lại thì kiểm tra tại chỗ'],
+};
+const transient = new Map();   // site/device → dấu của lần báo trạng thái tạm gần nhất
+export function watchTransientStatus(db, { site, device, text, now = Date.now(), delayMs }) {
+  const k = `${site}/${device}`, t = String(text).trim(), spec = TRANSIENT[t];
+  if (!spec) { transient.delete(k); return false; }
+  const mark = { t, now };
+  transient.set(k, mark);
+  const timer = setTimeout(() => {
+    if (transient.get(k) !== mark) return;   // đã có trạng thái mới (online…) → thôi
+    transient.delete(k);
+    pushToGatewayUsers(db, site, device, { t: '⚠ Cảnh báo hệ thống', b: `${site}/${device}: Gateway ${spec[1]}`, tag: `${site}/${device}/status`, url: '/' })
+      .catch((e) => console.error('push status', e.message));
+  }, delayMs ?? spec[0]);
+  timer.unref?.();
+  return true;
+}
+
+export function resetAlertState() { lastSent.clear(); transient.clear(); }

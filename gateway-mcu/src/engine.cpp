@@ -207,3 +207,37 @@ String engineTelemetry() {
   String s; serializeJson(d, s);
   return s;
 }
+
+/// Gói telemetry để GỬI: bình thường MỘT gói chung cho cả gateway; vượt `budget` byte (giới hạn bản tin 4096 của broker + server)
+/// thì tách theo THIẾT BỊ CON thành nhiều gói {"schema":2,"d":{…},"part":i,"parts":n} — không cắt giữa một thiết bị.
+/// Cùng quy tắc với GatewayApp (scada TelemetrySplit.cs). Thiết bị một mình vượt budget (quá nhiều field) bị bỏ + log.
+std::vector<String> engineTelemetryParts(size_t budget) {
+  std::vector<String> out;
+  String full = engineTelemetry();
+  if (!full.length()) return out;
+  if (full.length() <= budget) { out.push_back(full); return out; }
+  JsonDocument doc;
+  if (deserializeJson(doc, full) || !doc["d"].is<JsonObject>()) return out;
+  const size_t room = budget - 48;   // {"schema":2,"d":{ … },"part":NN,"parts":NN}
+  std::vector<String> groups; String cur;
+  for (JsonPair kv : doc["d"].as<JsonObject>()) {
+    String e = "\"" + String(kv.key().c_str()) + "\":";
+    String v; serializeJson(kv.value(), v); e += v;
+    if (e.length() > room) {   // báo tối đa mỗi phút một lần (hàm này chạy mỗi lần gửi — 1 giây/lần khi có người xem)
+      static uint32_t s_warnAt = 0;
+      if (!s_warnAt || millis() - s_warnAt > 60000) { s_warnAt = millis() | 1; logf("Thiết bị %s có quá nhiều field (%u byte) — không gửi được lên cloud", kv.key().c_str(), (unsigned)e.length()); }
+      continue;
+    }
+    if (cur.length() && cur.length() + 1 + e.length() > room) { groups.push_back(cur); cur = ""; }
+    if (cur.length()) cur += ",";
+    cur += e;
+  }
+  if (cur.length()) groups.push_back(cur);
+  for (size_t i = 0; i < groups.size(); i++) {
+    String p = "{\"schema\":2,\"d\":{" + groups[i] + "}";
+    if (groups.size() > 1) p += ",\"part\":" + String(i + 1) + ",\"parts\":" + String(groups.size());
+    p += "}";
+    out.push_back(p);
+  }
+  return out;
+}

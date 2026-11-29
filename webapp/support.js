@@ -314,6 +314,15 @@
     const P = window.PlanUi;
     card.textContent = '';
     if (!P?.plans) return;
+    // Tính tiền theo gateway (không còn chọn gói tài khoản): hướng dẫn nhắn số thiết bị + kỳ hạn cho quản trị viên
+    if (!P.plans.length) {
+      if (planSel) planSel.hidden = true;
+      const L = P.licenses;
+      const gw = (L?.gateways || []).map((g) => `${g.name || g.device} (${g.kind === 'mcu' ? 'board' : 'PC'})`).join(', ');
+      card.append(el('p', { class: 'muted', text: `Giấy phép tính theo gateway${gw ? ` — gateway của bạn: ${gw}` : ''}.` }),
+        el('p', { class: 'muted', text: `Muốn mua: nhắn ở đây tên gateway, số thiết bị, kỳ hạn (tháng / năm / trọn đời gateway) và thời gian lưu${(() => { const o = P.chosenPrice?.(); return o ? ` — đang chọn lưu ${o.days} ngày, giá mỗi thiết bị: ${vnd(o.month)}/tháng, ${vnd(o.year)}/năm, ${vnd(o.lifetime)} trọn đời` : ''; })()}. Quản trị viên xác nhận rồi cấp giấy phép, không thanh toán trong app.` }));
+      return;
+    }
     const curLabel = P.currentLabel();
     const exp = P.expiresAt?.();
     const head = el('p', { class: 'muted', text: `Gói hiện tại: ${curLabel}${exp ? ` (đến hết ngày ${new Date(exp).toLocaleDateString('vi-VN')})` : ''}.` });

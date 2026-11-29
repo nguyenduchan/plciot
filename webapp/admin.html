@@ -71,6 +71,7 @@ select{font:inherit;background:var(--bg);color:var(--fg);border:0}
   <button type="button" role="tab" data-at="gw" class="on">Gateway <span class="tag" id="at-gw-n"></span></button>
   <button type="button" role="tab" data-at="find">Tìm kiếm</button>
   <button type="button" role="tab" data-at="users">Người dùng <span class="tag" id="at-users-n"></span></button>
+  <button type="button" role="tab" data-at="lic">Giấy phép</button>
   <button type="button" role="tab" data-at="sol">Giải pháp <span class="tag" id="at-sol-n"></span></button>
   <button type="button" role="tab" data-at="cap">Sức chứa <span class="tag" id="at-cap-dot"></span></button>
 </div>
@@ -110,6 +111,20 @@ select{font:inherit;background:var(--bg);color:var(--fg);border:0}
   <input id="hw-q" placeholder="Tìm theo tên, site, thiết bị, người dùng, ID máy…" autocomplete="off" style="width:100%;margin-bottom:8px">
   <div id="hw-list">Đang tải…</div>
   <div class="pager" id="hw-pager"></div>
+</div>
+</div>
+<div class="adm-pane" data-at="lic" hidden>
+<div class="panel" style="max-width:none">
+  <h2>Giấy phép theo gateway</h2>
+  <p class="help" id="lic-help">Board Waveshare miễn phí 2 thiết bị (chỉ dữ liệu trực tiếp). Gateway PC chưa có giấy phép: chỉ xem. Cấp theo số thiết bị ĐÃ TRẢ (không gồm suất miễn phí) + kỳ hạn; cùng kỳ hạn còn hiệu lực thì cộng nối tiếp. Số thiết bị = 0 → thu hồi. Không thanh toán trong app: xác nhận với khách qua chat rồi mới cấp.</p>
+  <input id="lic-q" placeholder="Tìm theo site, gateway, tên, chủ…" autocomplete="off" style="width:100%;margin-bottom:8px">
+  <div id="lic-list">Đang tải…</div>
+  <h3 style="margin:14px 0 4px">Chuyển giấy phép (gateway hỏng)</h3>
+  <div class="row" style="gap:8px;flex-wrap:wrap">
+    <input id="lic-from" placeholder="Gateway cũ: site/gateway" autocomplete="off" style="flex:1;min-width:180px">
+    <input id="lic-to" placeholder="Gateway mới: site/gateway" autocomplete="off" style="flex:1;min-width:180px">
+    <button id="lic-move" class="fit">Chuyển</button>
+  </div>
 </div>
 </div>
 <div class="adm-pane" data-at="sol" hidden>
@@ -171,8 +186,9 @@ select{font:inherit;background:var(--bg);color:var(--fg);border:0}
 <script src="control.js?v=20261125u"></script>
 <script src="admin-nav.js?v=20261117a"></script>
 <script src="metric-icons.js?v=1"></script>
-<script src="admin.js?v=20261118a"></script>
+<script src="admin.js?v=20261129lic"></script>
 <script src="admin-find.js?v=3"></script>
+<script src="admin-license.js?v=2"></script>
 <script src="back-nav.js?v=2"></script>
 </body>
 </html>

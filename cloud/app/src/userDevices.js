@@ -13,11 +13,14 @@ import {
 import { specFor, parseUserKeys } from './childControl.js';
 import { clientIp } from '@plciot/security';
 import { mqttIdFor, gatewaysOfUser } from './mqttIds.js';
+import { gatewayLan } from './gatewayUpdate.js';
 import { rebuildAclFromUsers, reloadMosquitto } from './mqttProvision.js';
-import { planWidgetLimit, planDeviceLimit, effectivePlan, planTitle } from './entitlements.js';
+import { planWidgetLimit, effectivePlan, planTitle } from './entitlements.js';
+import { deviceLimitFn, annotateDashboard } from './gatewayLicense.js';
 
 /** Thông tin gói để dựng dashboard (giới hạn widget). */
-const planOf = (u) => ({ widgetLimit: planWidgetLimit(u), deviceLimit: planDeviceLimit(u), planId: effectivePlan(u).id, planLabel: effectivePlan(u).id ? planTitle(effectivePlan(u).id) : effectivePlan(u).label });
+// Giới hạn thiết bị tính theo GIẤY PHÉP TỪNG GATEWAY (gatewayLicense.js); widgetLimit của gói tài khoản (null = không giới hạn)
+const planOf = (db, u) => ({ widgetLimit: planWidgetLimit(u), deviceLimit: deviceLimitFn(db), planId: effectivePlan(u).id, planLabel: effectivePlan(u).id ? planTitle(effectivePlan(u).id) : effectivePlan(u).label });
 import { notifyGateway } from './gatewayNotify.js';
 import { DEFAULT_TENANT } from './contract.js';
 import { rateLimit } from '@plciot/security';
@@ -27,7 +30,7 @@ import { gatewaySolution } from './gatewaySolution.js';
 import { defaultSolution } from './solutions.js';
 
 /** Gateway của user + giải pháp (kiểu giao diện) của từng gateway — webapp chia tab theo gateway và nạp giao diện tương ứng. */
-const gatewaysWithSolution = (db, u) => gatewaysOfUser(db, u).map((g) => ({ ...g, solution: gatewaySolution(db, g.site, g.device) || (defaultSolution() === 'basic' ? '' : defaultSolution()) }));
+const gatewaysWithSolution = (db, u) => gatewaysOfUser(db, u).map((g) => ({ ...g, solution: gatewaySolution(db, g.site, g.device) || (defaultSolution() === 'basic' ? '' : defaultSolution()), lan: gatewayLan(db, g.site, g.device) }));
 
 const SAFE = /^[a-zA-Z0-9_-]{1,48}$/;
 
@@ -319,7 +322,7 @@ export async function addDeviceFromQr(db, user, { qr, ip, deviceId }) {
     ok: true,
     ...(solution ? { solutionApplied: solution } : {}),
     ...result,
-    dashboard: resolveDashboard({ user: u, devices: listRows(db, u.id), mode: 'simple', mqttId: mqttIdFor(db, u.tenant_id, u.notify_site, u.notify_device), gateways: gatewaysWithSolution(db, u), ...planOf(u) }),
+    dashboard: annotateDashboard(db, resolveDashboard({ user: u, devices: listRows(db, u.id), mode: 'simple', mqttId: mqttIdFor(db, u.tenant_id, u.notify_site, u.notify_device), gateways: gatewaysWithSolution(db, u), ...planOf(db, u) })),
   };
 }
 
@@ -394,14 +397,14 @@ export function removeGateway(db, user, site, device, { ip } = {}) {
 }
 
 export function getDashboardFor(db, user, mode) {
-  return resolveDashboard({
+  return annotateDashboard(db, resolveDashboard({
     user,
     devices: listRows(db, user.id),
     mode: mode === 'pro' ? 'pro' : 'simple',
     mqttId: mqttIdFor(db, user.tenant_id, user.notify_site, user.notify_device),
     gateways: gatewaysWithSolution(db, user),
-    ...planOf(user),
-  });
+    ...planOf(db, user),
+  }));   // + trạng thái giấy phép từng thiết bị (miễn phí / đã đăng ký / chưa đăng ký)
 }
 
 export function mountUserDevices(app, { db, requireAuth, sensitiveStrict, authorize }) {

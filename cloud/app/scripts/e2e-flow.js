@@ -40,7 +40,7 @@ if (cmd === 'prep') {
     u = findUserByUsername(db, USER);
   }
   db.prepare('UPDATE users SET setup_complete = 1 WHERE id = ?').run(u.id);
-  grantPlan(db, u.id, 'pro', { expiresAt: null });
+  grantPlan(db, u.id, 'free', { expiresAt: null });
   // gateway thử của lượt trước: thu hồi để lượt này là gateway MỚI TINH
   for (const g of db.prepare("SELECT site, device FROM gateway_pairings WHERE user_id = ? AND status = 'approved' AND site IS NOT NULL").all(u.id)) {
     await j(`/api/admin/hardware/${g.site}/${g.device}?force=1`, { method: 'DELETE' }, adminTok);

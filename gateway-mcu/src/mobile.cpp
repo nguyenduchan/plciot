@@ -196,6 +196,7 @@ void hState() {
   d["SafeMode"] = safeMode(); d["DoOk"] = ioDoOk();
   { JsonObject a = d["Account"].to<JsonObject>(); a["Registered"] = g_cfg.mqttId.length() > 0; a["Site"] = g_cfg.site; a["Device"] = g_cfg.device; a["Pending"] = s_dc.length() > 0; }
   d["Rev"] = g_rev; d["Enabled"] = mobileEnabled(); d["Remote"] = apiRpcCaller().length() > 0;
+  { String w, e; netLan(w, e); JsonObject n = d["Net"].to<JsonObject>(); n["Wifi"] = w; n["Eth"] = e; n["Ap"] = mobileApWanted(); }   // địa chỉ board trong mạng (lần sau vào thẳng)
   { JsonArray t = d["Techs"].to<JsonArray>(); uint32_t now = millis(); for (auto& x : s_tech) if (now - x.last <= kIdleMs) t.add(x.name); }
   if (s_lastRev >= 0) { JsonObject lc = d["LastChange"].to<JsonObject>(); lc["By"] = s_lastBy; lc["What"] = s_lastWhat; lc["Rev"] = s_lastRev; }
   JsonDocument raw; copyRaw(raw);
@@ -521,10 +522,21 @@ void hAccountPoll() {
   o["Status"] = "done"; o["User"] = String(r["user"] | ""); o["Msg"] = msg; sendDoc(o);
 }
 
+/// KTV bấm "Chạy bình thường": KẾT THÚC PHIÊN CÀI ĐẶT — cấu hình đã áp ngay từ lúc lưu; bật lại vòng đọc nếu đang dừng, đóng cửa sổ BOOT, huỷ mọi
+/// phiên KTV → Wi-Fi cài đặt tự tắt sau vài giây (mobileApWanted = false). KHÔNG khoá trang: lần sau nhấn BOOT là vào lại cài đặt.
+/// (Khoá hẳn trang điện thoại — BOOT cũng không mở — chỉ khi chủ trạm/admin chủ động tắt: PUT /api/mobile {Enabled:false}, GatewayAdmin ⏻.)
 void hFinish() {
-  mobileSetEnabled(false, s_who);
+  int n = 0; { JsonDocument d; copyRaw(d); JsonObject dm = d["Devices"]; for (JsonPair kv : dm) { (void)kv; n++; } }
+  String who = s_who;
   s_tech.clear();
-  okMsg("Đã tắt trang cài đặt điện thoại. Muốn mở lại: PC quản trị (GatewayApp) hoặc nhờ hỗ trợ từ xa.");
+  apiCloseWindow();   // (giống mobileEndSetup, nhưng ghi sự kiện kèm số thiết bị bên dưới)
+  if (!g_running) { g_running = true; logf("Gateway chạy (KTV hoàn tất lắp đặt)"); }
+  engineRestart();
+  evLog("setup_done", "Kết thúc cài đặt (" + who + "): " + String(n) + " thiết bị — chuyển sang CHẠY BÌNH THƯỜNG", false);
+  JsonDocument o; o["Ok"] = true; o["Devices"] = n;
+  o["Msg"] = "Board đã chuyển sang CHẠY BÌNH THƯỜNG với " + String(n) + " thiết bị. Wi-Fi cài đặt tắt sau vài giây. "
+             "Muốn cài lại: nhấn nút BOOT trên board. Mất điện có lại board vẫn chạy bình thường.";
+  sendDoc(o);
 }
 
 String offPage() {
@@ -556,17 +568,42 @@ void mobileSetEnabled(bool on, const String& by) {
   evLog(on ? "mobile_on" : "mobile_off", String(on ? "Bật" : "Tắt") + " trang cài đặt điện thoại (" + by + ")", on);
 }
 
+/// Chủ trạm bấm "Kết thúc cài đặt" trên webapp (lệnh server ký) — đã nhấn BOOT mà không cài nữa: về chạy bình thường ngay, không phải ra tủ điện.
+void mobileEndSetup(const String& by) {
+  bool was = mobileApWanted();
+  s_tech.clear();
+  apiCloseWindow();
+  if (was) evLog("setup_end", "Kết thúc cài đặt tại chỗ (" + by + ") — về chạy bình thường", false);
+}
+
+/// Đang lắp đặt tại chỗ: cửa sổ BOOT còn mở hoặc còn KTV đăng nhập (chưa rảnh 30 phút) — và trang cài đặt chưa tắt.
+bool mobileApWanted() {
+  if (!mobileEnabled()) return false;
+  if (apiWindowOpen()) return true;
+  uint32_t now = millis();
+  for (auto& t : s_tech) if (now - t.last <= kIdleMs) return true;
+  return false;
+}
+
 bool mobileHandle(const HttpRequest& q, HttpResponse& r) {
-  bool page = q.path == "/m" || q.path == "/m/";
+  // máy nối hotspot cài đặt hỏi BẤT KỲ trang http nào (điện thoại kiểm "có internet" — /generate_204, /hotspot-detect.html…) → trả trang
+  // dẫn sang cài đặt: điện thoại thấy "mạng cần đăng nhập" và tự bật trang này (captive portal)
+  bool captive = !q.tls && mobileEnabled() && netApClient(q.ip) && !q.path.startsWith("/api/");
+  bool page = q.path == "/m" || q.path == "/m/" || captive;
   if (!page && !q.path.startsWith("/api/m/")) return false;
   q_ = &q; r_ = &r; s_who = "";
-  if (!q.tls) {   // cổng 80: chỉ dẫn sang HTTPS (không gửi token/lệnh qua kênh rõ)
+  // Máy nối hotspot cài đặt (192.168.4.x): phục vụ THẲNG trang + API qua HTTP — cửa sổ "đăng nhập mạng" của iPhone/Android (captive.apple.com…)
+  // không mở được HTTPS chứng chỉ tự ký và không chuyển sang trình duyệt, KTV khỏi phải gõ lại địa chỉ. Chỉ hotspot: chỉ có sau khi nhấn BOOT
+  // (người đứng cạnh board — cùng mức tin cậy với nút BOOT), mạng LAN vẫn bắt buộc HTTPS.
+  bool apHttp = !q.tls && netApClient(q.ip);
+  if (!q.tls && !apHttp) {   // cổng 80 trong LAN: chỉ dẫn sang HTTPS (không gửi token/lệnh qua kênh rõ)
     if (page) {
-      String u = "https://" + netIp().toString() + (API_PORT == 443 ? String("") : ":" + String(API_PORT)) + "/m";
+      String u = "https://" + netIpFor(q.ip).toString() + (API_PORT == 443 ? String("") : ":" + String(API_PORT)) + "/m";
       r.html("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Cài đặt</title>"
              "<body style='font-family:sans-serif;padding:24px;max-width:480px;margin:auto'><h2>Cài đặt bằng điện thoại</h2>"
              "<p><a href='" + u + "' style='display:inline-block;padding:14px 20px;background:#0a7;color:#fff;border-radius:10px;text-decoration:none;font-size:18px'>Mở trang cài đặt (HTTPS)</a></p>"
-             "<p style='color:#555'>Trình duyệt sẽ báo \"kết nối không riêng tư\" vì chứng chỉ do board tự ký → bấm <b>Nâng cao → Tiếp tục</b>.</p>");
+             "<p style='color:#555'>Trình duyệt sẽ báo \"kết nối không riêng tư\" vì chứng chỉ do board tự ký → bấm <b>Nâng cao → Tiếp tục</b>.</p>"
+             "<p style='color:#555'>Nút không mở được (cửa sổ \"đăng nhập mạng\" của điện thoại)? Mở Chrome / Safari, gõ <b>" + u.substring(8) + "</b>.</p>");
     } else send(403, "{\"Ok\":false,\"Err\":\"use_https\"}");
     return true;
   }

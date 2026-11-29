@@ -229,6 +229,8 @@ bool otaWrite(const uint8_t* p, size_t n, String& err) {
   return true;
 }
 
+bool otaBusy() { return s_job.on; }
+
 void otaAbort() { if (s_job.on) { Update.abort(); mbedtls_sha256_free(&s_job.ctx); s_job.on = false; } }
 
 bool otaFinish(String& err) {
@@ -426,6 +428,7 @@ void rollbackNow() {
   esp_app_desc_t desc;
   if (prev && prev != run && esp_ota_get_partition_description(prev, &desc) == ESP_OK && esp_ota_set_boot_partition(prev) == ESP_OK) {
     logf("Trỏ boot về %s (%s) — khởi động lại", prev->label, desc.version);
+    cloudGoingDown("rebooting");
     delay(200);
     esp_restart();
   }
@@ -504,6 +507,7 @@ void healthCheck() {
 void otaLoop() {
   if (s_restartAt && (int32_t)(millis() - s_restartAt) >= 0) {
     s_restartAt = 0;
+    cloudGoingDown("rebooting");   // webapp: "Đang khởi động lại" thay vì "Mất kết nối"
     enterSafeState(s_restartWhy);
     delay(200);
     ESP.restart();

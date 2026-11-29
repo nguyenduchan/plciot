@@ -27,13 +27,13 @@ const u = upsertUser(db, {
   notifySite: 'plantA', notifyDevice: 'plc01',
 });
 ok(resolveSubscriber(db, { site: 'plantA', device: 'plc01' }).ok, 'user site accepted');
-grantPlan(db, u.id, 'pro', { expiresAt: '2020-01-01' });
+grantPlan(db, u.id, 'free', { expiresAt: '2020-01-01' });
 ok(resolveSubscriber(db, { site: 'plantA', device: 'plc01' }).reason === 'user_plan_expired', 'expired user dropped');
 
 createTenant(db, { id: 'acme', name: 'A' });
 provisionDevice(db, 'acme', { site: 'p1', device: 'gw1' });
 ok(resolveSubscriber(db, { ns: 'iot', tenant: 'acme', site: 'p1', device: 'gw1' }).source === 'device', 'device ok');
-grantTenantPlan(db, 'acme', 'factory', { expiresAt: '2020-01-01' });
+grantTenantPlan(db, 'acme', 'free', { expiresAt: '2020-01-01' });
 ok(resolveSubscriber(db, { ns: 'iot', tenant: 'acme', site: 'p1', device: 'gw1' }).reason === 'tenant_plan_expired', 'tenant expired');
 
 console.log(fails ? `FAILED ${fails}` : 'smoke-device-binding OK');

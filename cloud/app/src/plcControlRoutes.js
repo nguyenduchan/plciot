@@ -15,7 +15,8 @@ import { deviceToUiNode, applyWidgetLimit } from './uiContract.js';
 import { controlConfigFor } from './profiles.js';
 import { resolveDeviceForUser } from './tenants.js';
 import { isGatewayLocked } from './hwBlock.js';
-import { mayRemoteControl, planWidgetLimit, planDeviceLimit, takeRpcBudget } from './entitlements.js';
+import { mayRemoteControl, planWidgetLimit, takeRpcBudget } from './entitlements.js';
+import { deviceLimitFn, gatewayEntitlement } from './gatewayLicense.js';
 import { toggleWaitMs, toggleRecord } from './toggleGuard.js';
 
 /** @param security giá trị trả về của mountSecurityRoutes(): { authorize, stationAuth, stationLimit, ... } */
@@ -84,7 +85,7 @@ export function mountPlcControl(app, { db, requireAuth, security }) {
     // {child,key,v}: nút của thiết bị con (bơm, relay…) theo widget của loại thiết bị; còn lại là ghi/đọc thanh ghi D
     // Giới hạn widget của gói tính trên TOÀN BỘ thiết bị (cùng thứ tự với dashboard) rồi mới lọc theo gateway đích
     const rows = req.body?.key != null ? listUserDevices(db, req.user) : [];
-    const limited = applyWidgetLimit(rows.map(deviceToUiNode), planWidgetLimit(req.user), planDeviceLimit(req.user)).nodes;
+    const limited = applyWidgetLimit(rows.map(deviceToUiNode), planWidgetLimit(req.user), deviceLimitFn(db)).nodes;
     const v = req.body?.key != null
       ? validateChildCmd(req.body, limited.filter((_, i) => !gwSel || (rows[i].site === tu.notify_site && rows[i].gatewayDevice === tu.notify_device)))
       : validateCmd(req.body, cfg);
@@ -94,6 +95,11 @@ export function mountPlcControl(app, { db, requireAuth, security }) {
     const ip = clientIp(req);
     let via = 'read';
     if (v.write) {
+      // Giấy phép gateway: gateway C# chưa có giấy phép chỉ được XEM (gatewayLicense.js)
+      if (!gatewayEntitlement(db, tu.notify_site, tu.notify_device).control) {
+        audit(db, 'control_denied', { userId: req.user.id, ip, detail: `license view_only ${tu.notify_site}/${tu.notify_device}` });
+        return out(res, 403, { error: 'license_view_only' });
+      }
       const ent = mayRemoteControl(req.user, { ip });
       if (!ent.ok) {
         audit(db, 'control_denied', { userId: req.user.id, ip, detail: `entitlement ${ent.reason}` });
@@ -202,6 +208,7 @@ export function mountPlcControl(app, { db, requireAuth, security }) {
     const v = validateCmd(req.body, cfg);
     if (v.error) return out(res, 400, v);
     const ip = clientIp(req);
+    if (v.write && !gatewayEntitlement(db, target.notify_site, target.notify_device).control) return out(res, 403, { error: 'license_view_only' });
     if (v.write && v.critical && cfg.physicalBit !== null) {
       const id = crypto.randomBytes(8).toString('hex');
       pendingConfirm.set(id, {

@@ -8,6 +8,7 @@
  *   HẸN GIỜ bật/tắt: chủ trạm tự cài cạnh nút điều khiển (cũng cần Face ID / TOTP), server chỉ thay phần Timer của DO đó.
  * Webapp KHÔNG sửa được phần khác (điều kiện, liên động, khi mất mạng).
  */
+import { gatewayEntitlement } from './gatewayLicense.js';
 import crypto from 'node:crypto';
 import { audit, clientIp, rateLimit } from '@plciot/security';
 import { gatewaysOfUser } from './mqttIds.js';
@@ -395,6 +396,7 @@ export function mountGatewayLogic(app, { db, requireAuth, security, admin }) {
   app.put('/api/v1/gateway-logic/timer', requireAuth, limit, async (req, res) => {
     const g = mine(req, String(req.body?.gw || ''));
     if (!g) return out(res, 403, { error: 'forbidden_gateway' });
+    if (!gatewayEntitlement(db, g.site, g.device).control) return out(res, 403, { error: 'license_view_only' });   // gateway chưa có giấy phép: chỉ xem
     const kind = kindOf(db, g.site, g.device);
     const id = String(req.body?.id ?? req.body?.ch ?? '');
     // board: số DO 1…8 HOẶC đầu ra field (thiết bị RS485/Modbus TCP, firmware ≥ mcu-0.4.0); gateway PC: luôn field

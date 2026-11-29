@@ -5,7 +5,7 @@
 //   GET  /api/challenge                 → {Nonce, Hw}           (thử thách ngẫu nhiên, dùng một lần, 60 giây; không cần đồng hồ)
 //   POST /api/login {Pubkey,Nonce,Sig,Name[,WebToken]}          Sig = ký "admin-login|<Hw board>|<Nonce>" bằng khoá PC
 //        PC đã ghép → vào ngay, bất cứ lúc nào (kể cả board OFFLINE hoàn toàn)
-//        chưa ghép → ghép nếu: đang trong CỬA SỔ CÀI ĐẶT (10 phút sau cấp điện / nhấn BOOT — có mặt cạnh board, chạy được offline)
+//        chưa ghép → ghép nếu: đang trong CỬA SỔ CÀI ĐẶT (nhấn BOOT; tự mở sau cấp điện CHỈ khi board mới tinh — apiFactoryFresh — có mặt cạnh board, chạy được offline)
 //                              hoặc có WebToken (đăng nhập webapp, OTP) và server xác nhận tài khoản đó sở hữu board (cần Internet)
 //        còn lại → 403 not_paired
 //   → {Ok, Token, Paired}; mọi yêu cầu sau gửi "Authorization: Bearer <Token>".
@@ -522,6 +522,8 @@ void udpLoop() {
 }
 }  // namespace
 
+void apiCloseWindow() { if (windowOpen()) logf("Đóng cửa sổ cài đặt tại chỗ"); s_windowUntil = 0; }
+
 void apiOpenWindow(uint32_t ms) {
   if (g_locked) { logf("Thiết bị bị khoá — nút BOOT không mở ghép PC"); return; }
   s_windowUntil = millis() + ms;
@@ -564,11 +566,19 @@ String apiRpcCaller() { return s_rpcAdm; }
 bool apiWindowOpen() { return windowOpen(); }
 void apiApplyChange(const char* why) { applyChange(why); }
 
+/// Board MỚI TINH (từ xưởng / vừa giữ BOOT 10 s): chưa ghép PC, chưa gắn tài khoản, chưa có thiết bị, chưa "Hoàn tất lắp đặt".
+bool apiFactoryFresh() {
+  bool pack; { Lock l; pack = !g_cfg.pack.empty(); }
+  String id; { Lock l; id = g_cfg.mqttId; }   // đã gắn tài khoản = có mqttId (16 hex) server cấp
+  return activeAdmins() == 0 && id.length() != 16 && !pack && mobileEnabled();
+}
+
 void apiBegin() {
-  // Cấp điện chỉ mở cửa sổ ghép khi board CHƯA có PC admin nào (mới mua / vừa reset): người lạ rút điện cắm lại không ghép được.
-  // Đã có PC ghép: muốn ghép PC mới phải nhấn BOOT (trong tủ điện) hoặc chủ board xác nhận bằng webapp.
-  if (activeAdmins() == 0) apiOpenWindow(SETUP_WINDOW_MS);
-  else logf("Đã có PC admin ghép — ghép PC mới: nhấn BOOT trên board hoặc đăng nhập webapp của chủ board");
+  // Mất điện có lại = chạy BÌNH THƯỜNG: KHÔNG tự mở cửa sổ cài đặt (ghép PC / KTV đăng nhập / Wi-Fi cài đặt) — người lạ rút điện cắm lại
+  // không vào được. Chỉ board mới tinh mở sẵn 10 phút sau khi cấp điện (lắp lần đầu); board đã lắp: nhấn BOOT tại chỗ (hoặc chủ board
+  // xác nhận bằng webapp). Trước đây mọi board chưa ghép PC đều mở — board lắp bằng điện thoại (không có PC) mở lại sau MỖI lần mất điện.
+  if (apiFactoryFresh()) { logf("Board mới (chưa lắp đặt): mở cửa sổ cài đặt 10 phút sau khi cấp điện"); apiOpenWindow(SETUP_WINDOW_MS); }
+  else logf("Khởi động bình thường — cài đặt tại chỗ: nhấn BOOT trên board (mở 10 phút)");
 }
 
 void apiLoop() {
@@ -582,5 +592,5 @@ void apiLoop() {
   s_http.handle(dispatch);
   udpLoop();
   tickPending();
-  if (s_restartAt && (int32_t)(millis() - s_restartAt) >= 0) { logf("Khởi động lại (đổi mạng / đổi chủ)"); enterSafeState("khởi động lại"); delay(100); ESP.restart(); }
+  if (s_restartAt && (int32_t)(millis() - s_restartAt) >= 0) { logf("Khởi động lại (đổi mạng / đổi chủ)"); cloudGoingDown("rebooting"); enterSafeState("khởi động lại"); delay(100); ESP.restart(); }
 }

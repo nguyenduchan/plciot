@@ -1,4 +1,28 @@
-# Gói dịch vụ và gợi ý giá (xưởng vừa/nhỏ, trạm bơm tại Việt Nam)
+# Gói dịch vụ: GIẤY PHÉP THEO GATEWAY (từ 2026-11-29)
+
+Đã bỏ các gói tháng theo tài khoản (DK10–DK300). Tính tiền **theo từng gateway, theo số thiết bị con** (`cloud/app/src/gatewayLicense.js`, cấu hình `plans.json` → `gatewayLicense`, sửa file là đổi, không cần build).
+
+| Gateway | Chưa có giấy phép | Có giấy phép |
+|---|---|---|
+| **Board Waveshare** | Miễn phí **2 thiết bị**: xem trực tiếp + điều khiển, **không lưu gì trên VPS** | 2 miễn phí + số thiết bị đã trả; lưu 1 mẫu/phút, giữ 30 ngày |
+| **Gateway PC (C#)** | Chỉ **xem** trực tiếp 2 thiết bị, **không điều khiển**, không lưu | Số thiết bị đã trả (không có suất miễn phí); lưu 1 mẫu/phút, giữ 30 ngày |
+
+- **Luôn được thêm tối đa 2 thiết bị miễn phí**: gateway đã mua N thiết bị dùng được N + 2 (`freeWithLicense`, board và PC). Thiết bị miễn phí chỉ có dữ liệu trực tiếp, **không lưu cloud** (server chỉ lưu phần `d` của N thiết bị đã mua đầu tiên theo thứ tự chủ thêm — `storedChildren`). Vượt N + 2 → thẻ **"Chưa đăng ký"**: không giám sát, không điều khiển, nút **Mua gói / Kích hoạt** mở trang Gói dịch vụ (`annotateDashboard` gắn `lic.state` free | licensed | unregistered cho từng thiết bị).
+- Trang Gói dịch vụ: bộ chọn **thời gian lưu** (30 / 90 / 365 ngày, `retentionOptions`) ở đầu trang áp giá cho mọi gói; không có bộ chọn tần suất (cố định 1 mẫu/phút). Mỗi gateway có **gợi ý mua** (cần mua bao nhiêu để giám sát đủ / để lưu cloud đủ, mốc hoà vốn tháng–năm–trọn đời).
+- Dữ liệu trực tiếp: **1 giây/lần** khi đang mở webapp (`telemetryMinMs`), **1 phút/lần** khi không ai xem (gateway giãn theo `storeEveryMs`).
+- Giá / thiết bị (gợi ý, chưa VAT): **5.000đ/tháng · 50.000đ/năm · 100.000đ trọn đời gateway**.
+- **Trọn đời = vòng đời gateway**: gateway mất kết nối liên tục 365 ngày → giấy phép hết hiệu lực vĩnh viễn (`lapsed_at`, kết nối lại không sống lại). Gateway hỏng: admin chuyển giấy phép sang máy mới **1 lần**.
+- Loại gateway (board / PC) **ghim lần đầu** server thấy phiên bản (`X-Gateway-Version`), không đổi theo header về sau; admin sửa được. Chưa chống giả mạo tuyệt đối (cần khoá chứng thực nạp từ xưởng cho board).
+- Cấp giấy phép: trang admin → tab **Giấy phép** (số thiết bị đã trả + kỳ hạn + số kỳ; cùng kỳ hạn còn hiệu lực thì cộng nối tiếp; 0 = thu hồi). Không thanh toán trong app: khách chat, admin xác nhận rồi cấp (ghi audit `admin_gateway_license`).
+- Người dùng xem giấy phép từng gateway + bảng giá ở *Cài đặt → Gói dịch vụ* (`GET /api/gateway-licenses`).
+- Áp dụng ở: lưu lịch sử (`mqttIngest`), xoá/bù dữ liệu (`retention.js`, `backfill.js`), khoá thiết bị vượt hạn mức theo từng gateway (`applyWidgetLimit` + `deviceLimitFn`), chặn điều khiển (`/api/control/cmd`, `/api/station/cmd`, hẹn giờ) với lỗi `license_view_only`.
+- Chi phí vận hành (VPS 260.000đ/tháng, 15 GiB, 252 byte/dòng): 1 thiết bị lưu 1 mẫu/phút giữ 30 ngày ≈ 10 MiB → ~176đ/tháng (đĩa) + ~173đ/tháng (CPU nhận 1 tin/giây) → ~15–30 nghìn đồng cho 7 năm. Một VPS chứa ~1.500 thiết bị.
+- Test: `node scripts/smoke-gateway-license.js`.
+
+---
+
+# (CŨ) Gói tháng theo tài khoản — đã bỏ, giữ để tham khảo
+
 
 Mọi gói đều có **giám sát + điều khiển**; các gói khác nhau về số widget, độ mịn và thời gian lưu lịch sử. Giá chỉ là **gợi ý cho admin** (khung "Xử lý yêu cầu đổi gói"), **không hiện trong app người dùng**, không tạo đơn, không thanh toán (xem `CHAT-COMPLIANCE.md`).
 

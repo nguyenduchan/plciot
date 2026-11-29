@@ -23,7 +23,7 @@ const u = upsertUser(db, {
   username: 'ent_user', passwordHash: hashPassword('x'), folderPath: 's', version: '1',
 });
 ok(mayRemoteControl(u, { ip: '1.2.3.4' }).ok, 'chưa gán gói = gói miễn phí: có điều khiển');
-ok(subscriptionInfo(u).plan === 'free' && subscriptionInfo(u).widgetLimit === 30 && subscriptionInfo(u).limits.devices === 10 && subscriptionInfo(u).planCode === 'DK10', 'gói miễn phí DK10: 10 thiết bị, 30 widget');
+ok(subscriptionInfo(u).plan === 'free' && subscriptionInfo(u).widgetLimit === null && subscriptionInfo(u).limits.devices === null && subscriptionInfo(u).planCode === 'TK', 'gói tài khoản TK: không giới hạn ở mức tài khoản (giới hạn theo gateway)');
 const { applyWidgetLimit } = await import('../src/uiContract.js');
 const fakeNodes = Array.from({ length: 4 }, (_, i) => ({ id: String(i), widgets: [{ id: 'a' + i }, { id: 'b' + i }] }));
 const lim = applyWidgetLimit(fakeNodes, 5);
@@ -31,22 +31,16 @@ ok(lim.total === 8 && lim.locked === 3, 'vượt 5 widget: 3 widget cuối bị 
 ok(lim.nodes[2].widgets[0].locked !== true && lim.nodes[2].widgets[1].locked === true && lim.nodes[3].widgets.every((w) => w.locked), 'khoá đúng thứ tự (widget thứ 6 trở đi)');
 ok(applyWidgetLimit(fakeNodes, null).locked === 0, 'không giới hạn thì không khoá');
 
-ok(grantPlan(db, u.id, 'monitor').ok, 'grant monitor');
+ok(grantPlan(db, u.id, 'free', { expiresAt: '2099-01-01' }).ok, 'gán gói tài khoản');
 let fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(u.id);
-ok(subscriptionInfo(fresh).remoteControl === true, 'mọi gói đều có điều khiển (monitor)');
-ok(mayRemoteControl(fresh, { ip: '1.2.3.4' }).ok, 'monitor: điều khiển được');
-ok(subscriptionInfo(fresh).widgetLimit === 90 && subscriptionInfo(fresh).limits.devices === 30 && subscriptionInfo(fresh).planCode === 'DK30', 'DK30: 30 thiết bị, 90 widget');
+ok(subscriptionInfo(fresh).remoteControl === true && mayRemoteControl(fresh, { ip: '8.8.8.8' }).ok, 'gói tài khoản: có điều khiển');
+ok(grantPlan(db, u.id, 'monitor').error === 'unknown_plan', 'gói tháng cũ (DK30) đã bỏ');
 
-ok(grantPlan(db, u.id, 'pro', { expiresAt: '2099-01-01' }).ok, 'grant pro');
-fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(u.id);
-ok(mayRemoteControl(fresh, { ip: '8.8.8.8' }).ok, 'pro: control ok');
-ok(fresh.retention_days === PLAN_CATALOG.pro.retention, 'pro retention 30');
-
-ok(grantPlan(db, u.id, 'pro', { expiresAt: '2020-01-01' }).ok, 'expired plan');
+ok(grantPlan(db, u.id, 'free', { expiresAt: '2020-01-01' }).ok, 'expired plan');
 fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(u.id);
 ok(mayRemoteControl(fresh, { ip: '8.8.8.8' }).reason === 'plan_expired', 'expired blocked');
 
-grantPlan(db, u.id, 'pro', { expiresAt: 'never' });
+grantPlan(db, u.id, 'free', { expiresAt: 'never' });
 setRemoteControl(db, u.id, false);
 fresh = db.prepare('SELECT * FROM users WHERE id = ?').get(u.id);
 ok(mayRemoteControl(fresh, { ip: '8.8.8.8' }).reason === 'remote_control_off', 'revoke-control');

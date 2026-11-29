@@ -15,9 +15,11 @@ import { isOpsOpen } from './opsFlags.js';
 import { audit } from '@plciot/security';
 import { noteStatusChange, dupConfig } from './dupDetect.js';
 import { applyGatewayConfig } from './gatewayConfig.js';
-import { planTelemetryMinMs, planStoreEveryMs } from './entitlements.js';
+import { recordGatewayLan } from './gatewayUpdate.js';
+import { planTelemetryMinMs } from './entitlements.js';
+import { gatewayEntitlement, touchGatewayActive, lapseAbandonedLicenses, storedChildren } from './gatewayLicense.js';
 import { createTeleAggregator } from './aggregate.js';
-import { evaluateStatusAlert, parseGatewayAlert, forwardGatewayAlert } from './pushAlerts.js';
+import { evaluateStatusAlert, parseGatewayAlert, forwardGatewayAlert, watchTransientStatus } from './pushAlerts.js';
 import { featureOn } from './serverProfile.js';
 import { onNocodeRaw, onNocodeStatus, onNocodeAckRaw } from './nocode.js';
 
@@ -45,13 +47,8 @@ function ownerPlanMinMs(db, site, device) {
   const o = db.prepare('SELECT u.* FROM hardware_devices h JOIN users u ON u.id = h.claimed_by WHERE h.site = ? AND h.device = ?').get(site, device);
   const v = o ? planTelemetryMinMs(o) : 0;
   if (planMsCache.size > 5000) planMsCache.clear();
-  planMsCache.set(key, { v, at: now, store: o ? planStoreEveryMs(o) : 0 });
+  planMsCache.set(key, { v, at: now });
   return v;
-}
-/** Chu kỳ LƯU vào DB theo gói của chủ gateway (ms; 0 = lưu theo nhịp telemetry như cũ). Dùng chung cache với ownerPlanMinMs. */
-function ownerStoreEveryMs(db, site, device) {
-  ownerPlanMinMs(db, site, device);
-  return planMsCache.get(`${site}/${device}`)?.store || 0;
 }
 
 /**
@@ -191,6 +188,7 @@ export function startMqttIngest(db) {
         let payload;
         try { payload = JSON.parse(text); } catch { recordDeny(db, { reason: 'invalid_json', detail: 'config', site, device, tenantId, kind }); return; }
         const r = applyGatewayConfig(db, { tenantId, site, device, payload });
+        if (payload && typeof payload.lan === 'object') recordGatewayLan(db, site, device, payload.lan);   // địa chỉ LAN → "Mở cài đặt tại chỗ"
         if (payload && typeof payload.logic === 'object') { try { recordReportedLogic(db, { site, device, logic: payload.logic }); } catch (e) { console.error('[logic]', e.message); } }
         if (r.error) {
           recordDeny(db, { reason: 'policy_config_shape', detail: r.error, site, device, tenantId, kind });
@@ -208,9 +206,25 @@ export function startMqttIngest(db) {
         return;   // im lặng: không ghi deny mỗi gói (gateway cũ vẫn có thể gửi)
       }
 
+      // Giấy phép theo gateway (gatewayLicense.js): gateway còn sống → giữ giấy phép trọn đời; gateway không được lưu lịch sử → bỏ phần lưu
+      const lic = (kind === 'telemetry' || kind === 'history') ? (touchGatewayActive(db, site, device, now), gatewayEntitlement(db, site, device, now)) : null;
+      if (kind === 'history' && !lic.history) return;
+
+      // Chỉ thiết bị ĐÃ MUA được lưu cloud (thiết bị miễn phí: chỉ dữ liệu trực tiếp) — bỏ phần d của thiết bị khác trước khi lưu
+      const onlyPaid = (c) => {
+        if (!c?.d || typeof c.d !== 'object') return c;
+        const keep = storedChildren(db, site, device, now);
+        if (!keep) return c;
+        const d = Object.fromEntries(Object.entries(c.d).filter(([k]) => keep.has(k)));
+        return Object.keys(d).length ? { ...c, d } : null;
+      };
+
       if (kind === 'telemetry' && verdict.resolved?.canonical?.bf) {
+        if (!lic.history) return;
+        const bfc = onlyPaid(verdict.resolved.canonical);
+        if (!bfc) return;
         // Gói BÙ dữ liệu offline: đường riêng, không lẫn live (xem backfill.js)
-        const bf = evaluateBackfill(db, { site, device, canonical: verdict.resolved.canonical, now, gapMs: Math.max(minInterval, ownerPlanMinMs(db, site, device)) });
+        const bf = evaluateBackfill(db, { site, device, canonical: bfc, now, gapMs: Math.max(minInterval, ownerPlanMinMs(db, site, device)) });
         if (bf.ok) insert(bf.row);
         return;
       }
@@ -231,29 +245,36 @@ export function startMqttIngest(db) {
         }
 
         const key = `${tenantId}/${site}/${device}`;
-        // Gói có chu kỳ lưu (miễn phí: 1 phút): gộp trung bình/nhỏ nhất/lớn nhất mỗi cửa sổ, chỉ lưu MỘT dòng; xem aggregate.js
-        const storeEvery = canonical.d ? ownerStoreEveryMs(db, site, device) : 0;
+        if (!lic.history) return;   // gateway chưa có giấy phép: chỉ xem trực tiếp, không lưu
+        const paidC = canonical.d ? onlyPaid(canonical) : canonical;
+        if (!paidC) return;          // chỉ có thiết bị miễn phí trong gói này: không lưu
+        const paidText = paidC === canonical ? storeText : JSON.stringify(paidC);
+        // Chu kỳ lưu theo giấy phép gateway (mặc định 1 phút): gộp trung bình/nhỏ nhất/lớn nhất mỗi cửa sổ, chỉ lưu MỘT dòng; xem aggregate.js
+        const storeEvery = canonical.d ? lic.storeEveryMs : 0;
         if (storeEvery > 0) {
-          const row = aggregator.add(key, now, canonical.d, storeEvery, { site, device });
+          const row = aggregator.add(key, now, paidC.d, storeEvery, { site, device });
           if (row) insert({ ts: row.ts, site: row.meta.site, device: row.meta.device, kind: 'telemetry', payload: row.payload, o: null, i: null, a: null, c: null, s: null });
           return;
         }
         const gap = Math.max(minInterval, ownerPlanMinMs(db, site, device));
+        // gói tách theo thiết bị (part/parts): mỗi nhóm thiết bị có nhịp riêng, không để phần 2 bị coi là "quá dày" sau phần 1
+        const gk = paidC.d ? `${key}|${Object.keys(paidC.d).sort().join(',')}` : key;
         if (gap > 0) {
-          const prev = lastTeleStore.get(key) || 0;
+          const prev = lastTeleStore.get(gk) || 0;
           if (now - prev < gap) return;
-          lastTeleStore.set(key, now);
+          if (lastTeleStore.size > 50_000) lastTeleStore.clear();
+          lastTeleStore.set(gk, now);
         }
         if (onChange) {
-          const v = canonical.d ? JSON.stringify(canonical.d) : r ? JSON.stringify(r) : storeText;
-          const last = lastTeleValue.get(key);
+          const v = paidC.d ? JSON.stringify(paidC.d) : r ? JSON.stringify(r) : storeText;
+          const last = lastTeleValue.get(gk);
           if (last && last.v === v && now - last.at < heartbeatMs) return;
           if (lastTeleValue.size > 50_000) lastTeleValue.clear();   // chặn phình bộ nhớ; hệ quả chỉ là lưu thừa một mẫu
-          lastTeleValue.set(key, { v, at: now });
+          lastTeleValue.set(gk, { v, at: now });
         }
 
         insert({
-          ts: now, site, device, kind, payload: storeText,
+          ts: now, site, device, kind, payload: paidText,
           o: r ? (r[1] | 0) : null,
           i: r ? (r[0] | 0) : null,
           a: r ? (r[2] | 0) : null,
@@ -271,6 +292,7 @@ export function startMqttIngest(db) {
       }
 
       if (kind === 'status') onNocodeStatus(db, parsed, text);   // gateway no-code: theo dõi online/offline để server tự báo offline
+      if (kind === 'status') watchTransientStatus(db, { site, device, text, now });   // updating / rebooting: chờ board trở lại, quá hạn mới cảnh báo
       if (kind === 'status' && tenantId) {
         const sk = `${tenantId}/${site}/${device}`;
         const was = prevStatus.get(sk);
@@ -343,8 +365,10 @@ export function startHistoryPurge(db) {
     if (busy) return;
     busy = true;
     try {
+      const lapsed = lapseAbandonedLicenses(db);
+      if (lapsed) console.log(`gateway license: thu hồi ${lapsed} giấy phép của gateway mất kết nối quá lâu`);
       const n = await purgeByPlanAsync(db);
-      if (n) console.log(`history purge: deleted ${n} expired rows (default ${defaultDays()}d, per-plan overrides)`);
+      if (n) console.log(`history purge: deleted ${n} expired rows (theo giấy phép từng gateway; dữ liệu mồ côi ${defaultDays()}d)`);
       const t = await thinOldTelemetryAsync(db);
       if (t) console.log(`history thin: gộp thưa ${t} mẫu cũ của gói không giới hạn`);
     } catch (e) {

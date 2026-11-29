@@ -67,7 +67,7 @@ if (!sols.length) sols.push('aqua', 'hvac', 'tank');
 let u = findUserByUsername(db, uname);
 if (!u) { const c = await j('/api/admin/users', { method: 'POST', body: JSON.stringify({ username: uname, role: 'operator' }) }, adminTok); if (!c.ok) throw new Error('tạo user: ' + JSON.stringify(c.body)); u = findUserByUsername(db, uname); }
 db.prepare('UPDATE users SET setup_complete = 1 WHERE id = ?').run(u.id);
-if (!process.env.MULTI_USER) grantPlan(db, u.id, 'factory', { expiresAt: null });   // user có sẵn: không đổi gói của họ
+if (!process.env.MULTI_USER) grantPlan(db, u.id, 'free', { expiresAt: null });   // user có sẵn: không đổi gói của họ
 const sid = createAppSession(db, u.id, 'e2e');
 const tok = signToken({ uid: u.id, tv: u.token_version | 0, sid }, process.env.APP_JWT_SECRET, 12 * 3600);
 fs.writeFileSync('/tmp/multi-token.json', JSON.stringify({ token: tok, userId: u.id, username: uname }));

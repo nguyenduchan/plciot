@@ -274,17 +274,24 @@ try:
     st, j = rpc('POST', '/api/m/finish', {})
     ok(st == 403, 'GatewayAdmin không bấm hoàn tất thay KTV')
     st, j = req('POST', '/api/m/finish', {})
-    ok(j.get('Ok'), 'hoàn tất lắp đặt')
-    st, txt = req('GET', '/m', raw=True)
-    ok(st == 404 and 'đã tắt' in txt, 'trang /m đã tắt')
-    st, j = req('POST', '/api/m/login', {'Name': 'Người lạ'})
-    ok(st == 403 and j.get('Err') == 'mobile_off', 'đăng nhập bị từ chối sau khi tắt (kể cả trong cửa sổ BOOT)')
+    ok(j.get('Ok') and 'BOOT' in j.get('Msg', ''), 'chạy bình thường: kết thúc phiên cài đặt (nhắc nhấn BOOT để cài lại)')
     st, j = req('GET', '/api/m/state')
-    ok(st == 403, 'phiên cũ không dùng được nữa')
+    ok(st == 401, 'phiên KTV cũ không dùng được nữa')
+    st, j = req('POST', '/api/m/login', {'Name': 'Người lạ'}, token='')
+    ok(st == 403 and j.get('Err') == 'press_boot', f'cửa sổ BOOT đã đóng → đăng nhập phải nhấn BOOT lại: {st} {j.get("Err")}')
+    st, txt = req('GET', '/m', raw=True)
+    ok(st == 200, 'trang /m vẫn bật (không khoá) — nhấn BOOT là vào lại')
+    open(os.path.join(data, 'boot.txt'), 'w').close(); time.sleep(1.5)
+    st, j = req('POST', '/api/m/login', {'Name': 'KTV quay lại'}, token='')
+    ok(st == 200 and j.get('Token'), 'nhấn BOOT → vào lại cài đặt (không cần GatewayAdmin/PC)')
+    # khoá HẲN do chủ/admin chủ động (GatewayAdmin ⏻ / PC): BOOT cũng không mở
+    st, j = rpc('PUT', '/api/mobile', {'Enabled': False})
+    st2, j2 = req('POST', '/api/m/login', {'Name': 'x'}, token='')
+    ok(st == 200 and st2 == 403 and j2.get('Err') == 'mobile_off', 'admin khoá hẳn trang điện thoại → kể cả nhấn BOOT cũng không vào')
     st, rs = rpc('GET', '/api/m/state')
-    ok(st == 200 and rs.get('Enabled') is False, 'sau khi hoàn tất: GatewayAdmin vẫn XEM được')
+    ok(st == 200 and rs.get('Enabled') is False, 'khoá hẳn: GatewayAdmin vẫn XEM được')
     st, j = rpc('POST', '/api/m/device', {'Template': 'xy-md02', 'Unit': 9, 'Title': 'x'})
-    ok(st == 403 and j.get('Err') == 'mobile_off', 'sau khi hoàn tất: GatewayAdmin không sửa được (phải bật lại)')
+    ok(st == 403 and j.get('Err') == 'mobile_off', 'khoá hẳn: GatewayAdmin không sửa được (phải bật lại)')
     st, j = rpc('PUT', '/api/mobile', {'Enabled': True})
     st2, j2 = rpc('POST', '/api/m/device', {'Template': 'xy-md02', 'Unit': 9, 'Title': 'Kho 2'})
     ok(st == 200 and j2.get('Ok'), 'GatewayAdmin bật lại → sửa được')
@@ -292,6 +299,20 @@ try:
     pk = [p for p in cfg['Config']['Pack'] if p['Child'] == gd]
     ok(any(p['Field'] == 'kw' and p['WordSwap'] and p['Params']['fc'] == '3' for p in pk) and any(p['Field'] == 'cmd' and p['Params'].get('wfc') == '16' for p in pk), 'config.json: Params fc/wfc, WordSwap (GatewayApp đọc được)')
     ok(cfg['Devices'][gd]['Title'] == 'Quạt hút xưởng 1' and cfg['Fields'][gd + '.f']['Unit'] == 'Hz', 'config.json: Devices/Fields cho webapp')
+    # MẤT ĐIỆN CÓ LẠI = chạy bình thường: board đã lắp (có thiết bị) KHÔNG tự mở cửa sổ cài đặt; chỉ nhấn BOOT mới mở
+    proc.kill(); proc.wait(); log.close(); time.sleep(1)
+    log = open(os.path.join(data, 'sim2.log'), 'w', encoding='utf-8')
+    proc = subprocess.Popen([EXE], env=env, cwd=data, stdout=log, stderr=subprocess.STDOUT)
+    for _ in range(60):
+        try:
+            if req('GET', '/m', raw=True)[0] == 200: break
+        except Exception: pass
+        time.sleep(0.5)
+    st, j = req('POST', '/api/m/login', {'Name': 'Người lạ sau mất điện'}, token='')
+    ok(st == 403 and j.get('Err') == 'press_boot', f'mất điện có lại: KHÔNG tự mở cửa sổ cài đặt (board đã lắp): {st} {j.get("Err")}')
+    open(os.path.join(data, 'boot.txt'), 'w').close(); time.sleep(1.5)
+    st, j = req('POST', '/api/m/login', {'Name': 'KTV quay lại'}, token='')
+    ok(st == 200 and j.get('Token'), 'nhấn BOOT tại chỗ → mở cửa sổ, KTV đăng nhập được')
 finally:
     proc.kill(); log.close()
     if fails: print('Nhật ký board:', os.path.join(data, 'sim.log'))

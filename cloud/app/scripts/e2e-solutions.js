@@ -85,7 +85,7 @@ for (const id of list) {
     else { check(r, true, `dùng lại tài khoản ${uname}`); }
     u = findUserByUsername(db, uname);
     db.prepare('UPDATE users SET setup_complete = 1 WHERE id = ?').run(u.id);
-    grantPlan(db, u.id, 'factory', { expiresAt: null });
+    grantPlan(db, u.id, 'free', { expiresAt: null });
     const sid = createAppSession(db, u.id, 'e2e');
     const tok = signToken({ uid: u.id, tv: u.token_version | 0, sid }, process.env.APP_JWT_SECRET, 12 * 3600);
     tokens[id] = { token: tok, userId: u.id, username: uname };

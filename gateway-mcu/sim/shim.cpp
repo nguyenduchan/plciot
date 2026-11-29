@@ -57,7 +57,17 @@ static uint8_t simDi() {
 void pinMode(int, int) {}
 int digitalRead(int pin) {
   for (int i = 0; i < 8; i++) if (DI_PINS[i] == pin) { int on = (simDi() >> i) & 1; return DI_ACTIVE_LOW ? !on : on; }
-  return HIGH;   // nút BOOT không nhấn
+  if (pin == 0) {   // nút BOOT: tạo file <SIM_DATA>/boot.txt = "nhấn ngắn" (giữ 150 ms rồi thả) — thử "chỉ nhấn BOOT mới mở cửa sổ cài đặt"
+    static uint32_t until = 0, checked = 0;
+    uint32_t now = millis();
+    if (now - checked > 100) {
+      checked = now;
+      std::string f = dataPath("boot.txt");
+      if (FILE* fp = fopen(f.c_str(), "rb")) { fclose(fp); remove(f.c_str()); until = now + 150; printf("[sim] nhấn nút BOOT\n"); }
+    }
+    return (int32_t)(until - now) > 0 ? LOW : HIGH;
+  }
+  return HIGH;
 }
 void digitalWrite(int, int) {}
 void rgbLedWrite(int, uint8_t r, uint8_t g, uint8_t b) {

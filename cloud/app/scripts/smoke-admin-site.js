@@ -16,7 +16,9 @@ const ADMIN = 'admin.test.local';
 const APP = 'app.test.local';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adminsite-'));
 const env = {
-  PATH: process.env.PATH, PORT: String(PORT), DATA_DIR: dir, SHELL_DIR: process.env.SHELL_DIR || '/app/shell',
+  PATH: process.env.PATH, PORT: String(PORT), DATA_DIR: dir,
+  // Luồng chat nâng gói tài khoản kiểm bằng bộ gói tháng DK cũ (thật đã chuyển sang giấy phép theo gateway — gatewayLicense.js)
+  PLANS_FILE: new URL('./fixtures/plans-legacy-dk.json', import.meta.url).pathname, SHELL_DIR: process.env.SHELL_DIR || '/app/shell',
   APP_JWT_SECRET: 'x'.repeat(40), ADMIN_HOST: ADMIN, ADMIN_USERNAMES: 'boss', ADMIN_DASHBOARD_USERS: 'boss',
   ADMIN_ONLY_CIDRS: '127.0.0.1/32', ADMIN_INTERNET_USERS: 'boss', ADMIN_REQUIRE_TOTP: 'true', ADMIN_REQUIRE_FACEID: 'false',
   WEBAPP_PUBLIC_URL: `https://${APP}`, MQTT_SHARDS: '1', NODE_ENV: 'test', SUPPORT_USER_PER_MIN: '500', SUPPORT_IP_PER_MIN: '500',

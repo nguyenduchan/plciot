@@ -1,27 +1,17 @@
-// Giá theo bảng gói DK10/DK20/DK30/DK100/DK300: gói theo tháng là TRỌN GÓI cố định (PLAN_CATALOG.priceVndMonth), gói DK300 trả một lần 10 năm theo widget.
-import { priceByDays, pricesByDays, quoteForPlan } from '../src/pricing.js';
+// Giá: gói tài khoản miễn phí (TK) + giấy phép theo gateway (VND / thiết bị theo tháng / năm / trọn đời — plans.json → gatewayLicense.prices).
+import { priceByDays, pricesByDays } from '../src/pricing.js';
+import { licensePrices } from '../src/gatewayLicense.js';
 let fails = 0;
 const ok = (c, m) => { if (!c) fails++; console.log(`${c ? 'ok  ' : 'FAIL'} ${m}`); };
 
-let q = priceByDays('monitor', 11, 30);
-ok(q.eligible && q.kind === 'monthly' && q.total === 199000 && q.code === 'DK30', `DK30 trọn gói ${q.total}đ/tháng`);
-q = priceByDays('monitor', 30, 90);
-ok(q.eligible && q.total === 199000, 'DK30: giá không đổi theo số widget, lưu tới 120 ngày');
-q = priceByDays('monitor', 11, 365);
-ok(!q.eligible && /tối đa 120 ngày/.test(q.reason), 'DK30 không cho lưu 365 ngày');
-q = priceByDays('monitor', 100, 30);
-ok(!q.eligible && /tối đa 90 widget/.test(q.reason), 'DK30 không quá 90 widget');
-q = priceByDays('plus', 15, 90);
-ok(q.eligible && q.total === 99000 && q.code === 'DK20', 'DK20: 99.000đ/tháng, lưu 90 ngày');
-q = priceByDays('pro', 100, 365);
-ok(q.eligible && q.total === 799000 && q.perYear === 7990000, 'DK100: 799.000đ/tháng, trả cả năm 10 tháng');
-q = priceByDays('pro', 100, 730);
-ok(!q.eligible, 'DK100 không lưu quá 365 ngày');
-q = priceByDays('factory', 11, 7);
-ok(q.eligible && q.kind === 'one_time' && q.days === null && q.total > 0, `DK300: ${q.total} một lần, không phụ thuộc số ngày`);
-q = priceByDays('free', 3, 365);
-ok(q.total === 0 && q.days === 30 && q.code === 'DK10', 'DK10: 0đ, lưu 30 ngày');
-ok(quoteForPlan('monitor', 5).perYear === 199000 * 10, 'trả cả năm giảm 2 tháng');
-ok(Object.keys(pricesByDays(11, 30)).length === 7, 'pricesByDays trả đủ 7 gói');
+const q = priceByDays('free', 3, 365);
+ok(q.total === 0 && q.code === 'TK', 'gói tài khoản TK: 0đ');
+ok(Object.keys(pricesByDays(11, 30)).join() === 'free', 'chỉ còn một gói tài khoản');
+const p = licensePrices();
+ok(p.month === 5000 && p.year === 50000 && p.lifetime === 100000, `giá / thiết bị: ${p.month} tháng, ${p.year} năm, ${p.lifetime} trọn đời`);
+ok(p.year < p.month * 12 && p.lifetime > p.year, 'trả năm rẻ hơn 12 tháng; trọn đời đắt hơn một năm');
+ok(p.freeDevices.mcu === 2 && p.freeDevices.pc === 0, 'board miễn phí 2 thiết bị, PC không có suất miễn phí');
+ok(p.unlicensed.mcu.history === false && p.unlicensed.pc.history === false && p.unlicensed.pc.control === false, 'chưa có giấy phép: không lưu lịch sử; PC chỉ xem');
+ok(p.licensed.retentionDays === 30 && p.licensed.storeEveryMs === 60000, 'có giấy phép: 1 mẫu/phút, giữ 30 ngày');
 console.log(fails ? `${fails} lỗi` : 'smoke-pricing OK');
 process.exit(fails ? 1 : 0);

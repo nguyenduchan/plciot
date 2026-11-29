@@ -306,11 +306,24 @@
   /** HTML một thẻ thiết bị. readonly = xem thử: không nút gỡ, không điều khiển được. */
   // Thiết bị mà MỌI widget đều bị khoá theo gói: gộp vào một dòng thu gọn thay vì kéo dài màn hình bằng hàng chục thẻ "Đã khoá".
   const allLocked = (d) => d.widgets.length > 0 && d.widgets.every((w) => w.locked);
-  function lockedGroup(devs) {
-    if (!devs.length) return '';
-    const n = devs.reduce((a, d) => a + d.widgets.length, 0);
-    return `<details class="locked-group"><summary>🔒 ${devs.length} thiết bị (${n} widget) đang bị khoá theo gói — bấm để xem</summary><div class="gw-cards">${devs.map((d) => cardHtml(d, false)).join('')}</div></details>`;
+  // Giấy phép theo gateway (server gắn d.lic): mỗi gateway miễn phí tối đa 2 thiết bị; thiết bị vượt → "Chưa đăng ký" + nút mua / kích hoạt
+  const isUnreg = (d) => (d.lic ? d.lic.state === 'unregistered' : allLocked(d));
+  function unregCard(d) {
+    const L = d.lic || {};
+    const icon = window.PlcIcons ? `<span class="dev-ic" aria-hidden="true">${window.PlcIcons.device(iconFor(d), { on: false })}</span>` : '';
+    return `<article class="dev-card unreg" data-id="${esc(d.id)}" data-child="${esc(d.childId)}" data-type="${esc(d.type)}">
+      <header>${icon}<h3>${esc(d.title)}</h3><span class="lic-tag unreg">Chưa đăng ký</span></header>
+      <p class="help">Thiết bị thứ ${L.slot || '?'} trên gateway này${L.freeDevices ? ` — miễn phí tối đa ${L.freeDevices} thiết bị` : ''}. Thiết bị chưa đăng ký đang bị tắt: không nhận số liệu, không điều khiển, không lưu lịch sử.</p>
+      <div class="row"><button type="button" class="primary fit lic-buy">Mua gói / Kích hoạt</button></div>
+    </article>`;
   }
+  function licTag(d) {
+    const L = d.lic;
+    if (!L || L.state !== 'free') return '';
+    const t = L.control ? 'Miễn phí · không lưu dữ liệu cloud' : 'Miễn phí · chỉ xem · không lưu dữ liệu cloud';
+    return `<span class="lic-tag free" title="Thiết bị miễn phí: chỉ có số liệu trực tiếp (1 giây/lần khi mở app). Muốn lưu lịch sử trên cloud thì mua gói cho gateway.">${t}</span>`;
+  }
+
 
   /** Nhãn loại ở góc thẻ: bỏ khi nó chỉ lặp lại tiêu đề ("Băng tải" + "BĂNG TẢI"). */
   function typeTag(d) {
@@ -325,7 +338,7 @@
     const st = devState(d);
     const icon = window.PlcIcons ? `<span class="dev-ic" aria-hidden="true">${window.PlcIcons.device(iconFor(d), { on: st.on, speed: st.spin })}</span>` : '';
     return `<article class="dev-card${window.PlcIcons?.category ? ` cat-${window.PlcIcons.category(iconFor(d))}` : ''}${d.color ? ` acc-${esc(d.color)}` : ''}${readonly ? ' readonly' : ''}${st.on ? '' : ' is-off'}" data-id="${esc(d.id)}" data-child="${esc(d.childId)}" data-type="${esc(d.type)}">
-      <header>${icon}<h3>${esc(d.title)}</h3>${typeTag(d)}
+      <header>${icon}<h3>${esc(d.title)}</h3>${typeTag(d)}${licTag(d)}
       </header>
       <div class="dev-widgets">${d.widgets.map((w) => widgetHtml(d, w)).join('')}</div>
     </article>`;
@@ -418,7 +431,7 @@
   function structSig(order, byId, banner) {
     return JSON.stringify([banner, dashboard?.gateways?.length || 0, activeGw, order.map((id) => {
       const d = byId[id];
-      return d && [d.id, d.title, d.icon, d.color, d.type, d.gw, d.widgets.map((w) => [w.id, w.kind, w.label, w.locked, w.unit, w.min, w.max, w.step, w.low, w.high, w.onText, w.offText, w.cmd, w.fb, w.toggleMs])];
+      return d && [d.id, d.title, d.icon, d.color, d.type, d.gw, d.lic?.state, d.lic?.control, d.widgets.map((w) => [w.id, w.kind, w.label, w.locked, w.unit, w.min, w.max, w.step, w.low, w.high, w.onText, w.offText, w.cmd, w.fb, w.toggleMs])];
     })]);
   }
 
@@ -497,12 +510,30 @@
     const count = (g) => (dashboard?.devices || []).filter((d) => d.gw && d.gw.site === g.site && d.gw.device === g.device);
     const html = l.length ? l.map((g) => {
       const devs = count(g), nw = devs.reduce((n, d) => n + d.widgets.length, 0);
-      return `<div class="gw-set-row"><div class="gw-title"><b>${esc(g.name || g.device)}</b><small>ID ${esc(g.device)} · ${esc(g.site)} · ${devs.length ? `${devs.length} thiết bị · ${nw} widget` : 'chưa có thiết bị'}</small></div>
+      // địa chỉ board trong mạng nội bộ (board tự báo — trình duyệt không quét LAN được): điện thoại cùng mạng mở thẳng trang cài đặt tại chỗ
+      // đang cài đặt tại chỗ (ai đó đã nhấn BOOT trên board / KTV đăng nhập): chủ trạm kết thúc từ xa → board về chạy bình thường
+      const active = g.lan?.active ? `<small class="gw-setup">🔧 Đang cài đặt tại chỗ (đã nhấn BOOT trên board · Wi-Fi cài đặt đang bật)</small>
+        <button type="button" class="fit gw-setup-end" data-site="${esc(g.site)}" data-device="${esc(g.device)}">⏹ Kết thúc cài đặt</button>` : '';
+      const lan = g.lan && (g.lan.wifi || g.lan.eth) ? g.lan : null;
+      const lanIp = lan ? (lan.wifi || lan.eth) : '';
+      const lanHtml = lan ? `<small class="gw-lan">Trong mạng nội bộ: ${[lan.wifi ? `Wi-Fi ${esc(lan.wifi)}` : '', lan.eth ? `dây ${esc(lan.eth)}` : ''].filter(Boolean).join(' · ')}</small>
+        <a class="fit gw-local" href="https://${esc(lanIp)}/m" target="_blank" rel="noopener" title="Điện thoại phải cùng mạng với board; đăng nhập cần nhấn BOOT trên board. Hoặc nhấn BOOT rồi bắt Wi-Fi PLCIOT-… của board.">📱 Mở cài đặt tại chỗ</a>` : '';
+      return `<div class="gw-set-row"><div class="gw-title"><b>${esc(g.name || g.device)}</b><small>ID ${esc(g.device)} · ${esc(g.site)} · ${devs.length ? `${devs.length} thiết bị · ${nw} widget` : 'chưa có thiết bị'}</small>${active}${lanHtml}</div>
         <div class="gw-set-act"><button type="button" class="fit gw-ren" data-site="${esc(g.site)}" data-device="${esc(g.device)}" title="Đổi tên hiển thị (ID không đổi)">✎ Đổi tên</button>
         <button type="button" class="fit danger gw-rm" data-site="${esc(g.site)}" data-device="${esc(g.device)}" data-n="${devs.length}" title="Gỡ cả gateway khỏi tài khoản">Gỡ gateway</button></div></div>`;
     }).join('') : '<p class="muted">Chưa có gateway. Bấm <b>+ Thêm</b> ở màn hình Thiết bị để quét QR trên tem.</p>';
     if (host.__h === html) return;   // gọi mỗi lần vẽ (telemetry): không đổi thì không đụng DOM
     host.__h = html; host.innerHTML = html;
+    host.querySelectorAll('.gw-setup-end').forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true;
+        const r = await api('POST', '/api/v1/gateway/setup-end', { gw: `${b.dataset.site}/${b.dataset.device}` });
+        b.disabled = false;
+        if (!r.ok) return toast(`Không kết thúc được cài đặt. ${window.ErrText(r.data?.error, r.status)}`, true);
+        toast('Đã gửi lệnh — board kết thúc cài đặt, về chạy bình thường (Wi-Fi cài đặt tắt).');
+        setTimeout(() => load().catch(() => {}), 4000);
+      };
+    });
     host.querySelectorAll('.gw-ren').forEach((b) => {
       b.onclick = async () => {
         const gw = { site: b.dataset.site, device: b.dataset.device };
@@ -576,9 +607,12 @@
     const multiGw = gwList().length > 1, curKey = currentGw()?.key;
     const order = multiGw ? allOrder.filter((id) => byId[id] && gwKey(byId[id]) === curKey) : allOrder;   // chỉ thiết bị của gateway đang chọn
     const pl = dashboard.plan;
-    const banner = pl && pl.locked > 0
-      ? `<div class="plan-banner" id="plan-banner">🔒 <span>Gói ${esc(pl.label || 'Miễn phí')} chỉ dùng ${pl.widgetLimit} widget — ${pl.locked} widget đang bị khoá (làm mờ, không cập nhật dữ liệu).</span><button type="button" class="primary" id="plan-up">Chat để nâng cấp</button></div>`
-      : '';
+    const nUnreg = order.filter((id) => byId[id] && isUnreg(byId[id])).length;
+    const banner = nUnreg > 0
+      ? `<div class="plan-banner" id="plan-banner">🔒 <span>${nUnreg} thiết bị chưa đăng ký — mỗi gateway miễn phí tối đa 2 thiết bị, thiết bị thêm cần mua gói.</span><button type="button" class="primary" id="plan-up">Mua gói / Kích hoạt</button></div>`
+      : pl && pl.locked > 0 && !pl.perGateway
+        ? `<div class="plan-banner" id="plan-banner">🔒 <span>Gói ${esc(pl.label || 'Miễn phí')} chỉ dùng ${pl.widgetLimit} widget — ${pl.locked} widget đang bị khoá (làm mờ, không cập nhật dữ liệu).</span><button type="button" class="primary" id="plan-up">Chat để nâng cấp</button></div>`
+        : '';
     const sig = structSig(order, byId, banner);
     if (sig === lastSig && host.querySelector('.dev-card')) { patchLive(host, order, byId); return; }   // chỉ số liệu đổi: vá tại chỗ
     lastSig = sig;
@@ -598,7 +632,7 @@
       <section class="gw-group" data-gw="${esc(g.key)}">
         <div class="gw-head"${g.gw ? '' : ' hidden'}><span class="gw-ic" aria-hidden="true">${window.PlcIcons ? window.PlcIcons.device('gear', { on: false }) : ''}</span>
           <div class="gw-title"><b>${esc(g.gw ? gwName(g.gw) : 'Thiết bị')}</b><small>${g.devs.length} thiết bị · ${g.devs.reduce((n, d) => n + d.widgets.length, 0)} widget${g.gw ? ` · ID ${esc(g.gw.device)}` : ''}</small></div></div>
-        <div class="gw-cards">${g.devs.filter((d) => !allLocked(d)).map((d) => cardHtml(d, false)).join('')}${lockedGroup(g.devs.filter(allLocked))}</div>
+        <div class="gw-cards">${g.devs.filter((d) => !isUnreg(d)).map((d) => cardHtml(d, false)).join('')}${g.devs.filter(isUnreg).map(unregCard).join('')}</div>
       </section>`).join('');
 
     host.querySelectorAll('.dw.locked').forEach((el) => {
@@ -606,6 +640,7 @@
       el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); window.PlanUi?.show('widget_locked'); } };
     });
     host.querySelector('#plan-up')?.addEventListener('click', () => window.PlanUi?.goUpgrade());
+    host.querySelectorAll('.lic-buy').forEach((b) => { b.onclick = () => window.PlanUi?.goUpgrade(); });
     host.querySelectorAll('.dw-star').forEach((b) => {
       b.onclick = async () => {
         const want = b.dataset.crit !== '1';
@@ -702,7 +737,7 @@
           live[lk(dev)] = { ...live[lk(dev)], [w.bind]: prev };
           render();
           if (r?.error === 'cancelled') return toast('Đã huỷ lệnh, thiết bị không thay đổi.');
-          if (/^sub_|^widget_locked$/.test(r?.error || '')) window.PlanUi?.show(r.error);   // lỗi do gói: hộp giải thích + nút "Nâng gói"
+          if (/^sub_|^widget_locked$|^license_/.test(r?.error || '')) window.PlanUi?.show(r.error);   // lỗi do gói: hộp giải thích + nút "Nâng gói"
           else toast(`Lệnh chưa được gửi, thiết bị không thay đổi. ${window.ErrText(r?.error || 'network', r?.status)}`, true);
         }).finally(() => { btn.textContent = 'Gửi lệnh'; });
       };
@@ -734,7 +769,7 @@
             live[lk(dev)] = { ...live[lk(dev)], [w.bind]: prev };
             render();
             if (r?.error === 'cancelled') return toast('Đã huỷ lệnh, thiết bị không thay đổi.');
-            if (/^sub_|^widget_locked$/.test(r?.error || ""))window.PlanUi?.show(r.error);   // lỗi do gói: hộp giải thích + nút "Nâng gói"
+            if (/^sub_|^widget_locked$|^license_/.test(r?.error || ""))window.PlanUi?.show(r.error);   // lỗi do gói: hộp giải thích + nút "Nâng gói"
             else toast(`Lệnh chưa được gửi, thiết bị không thay đổi. ${window.ErrText(r?.error || "network", r?.status)}`, true);
           }).finally(() => { b.disabled = false; });
         } else {

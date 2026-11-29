@@ -18,7 +18,7 @@ public enum CloudState { Disabled, Disconnected, Connecting, Connected }
 /// </summary>
 public sealed class CloudBridge : IAsyncDisposable
 {
-    const int MaxPayload = 4096;     // khớp max_packet_size của broker cloud (telemetry/status/ack/history)
+    const int MaxPayload = 4096;     // khớp max_packet_size của broker cloud (telemetry/status/ack/history); telemetry lớn hơn → tách (TelemetrySplit)
     const int MaxConfigPayload = 16384;   // bản tin config (khai báo thiết bị) lớn hơn; broker cloud cho phép 16 KB
 
     readonly ScadaConfig _cfg;
@@ -156,7 +156,9 @@ public sealed class CloudBridge : IAsyncDisposable
         if (!_cfg.CloudSendData && (topic.EndsWith("/telemetry", StringComparison.Ordinal) || topic.EndsWith("/history", StringComparison.Ordinal))) return;
         var isConfig = topic.EndsWith("/config", StringComparison.Ordinal);
         if (!_cfg.CloudEnabled) return;
-        if (payload.Length > (isConfig ? MaxConfigPayload : MaxPayload))
+        var isTele = topic.EndsWith("/telemetry", StringComparison.Ordinal);
+        // Telemetry lớn KHÔNG bị bỏ: SendAsync tách theo thiết bị con (TelemetrySplit) — vẫn qua cổng chống dồn như MỘT gói
+        if (!isTele && payload.Length > (isConfig ? MaxConfigPayload : MaxPayload))
         {
             if (isConfig) Log?.Invoke($"Bản tin setting {payload.Length} byte vượt giới hạn {MaxConfigPayload} — KHÔNG đồng bộ được lên server, hãy bớt thiết bị/field");
             return;
@@ -223,12 +225,17 @@ public sealed class CloudBridge : IAsyncDisposable
     /// <summary>Gửi một gói bù dữ liệu (telemetry có ts gốc, bf=1) với QoS 1, không retain. false = chưa gửi được (mất kết nối) → giữ lại gửi sau.</summary>
     public async Task<bool> SendBackfillAsync(byte[] payload, CancellationToken ct)
     {
-        if (State != CloudState.Connected || !_client.IsConnected || payload.Length > MaxPayload) return false;
+        if (State != CloudState.Connected || !_client.IsConnected) return false;
         try
         {
-            var r = await _client.PublishAsync(new MqttApplicationMessageBuilder().WithTopic(_cfg.BaseTopic + "/telemetry").WithPayload(payload)
-                .WithRetainFlag(false).WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce).Build(), ct);
-            return r.IsSuccess;
+            // gói lớn: tách theo thiết bị con, cùng ts (server nhận từng phần, bỏ trùng theo nội dung)
+            foreach (var part in TelemetrySplit.Split(payload, MaxPayload, Log))
+            {
+                var r = await _client.PublishAsync(new MqttApplicationMessageBuilder().WithTopic(_cfg.BaseTopic + "/telemetry").WithPayload(part)
+                    .WithRetainFlag(false).WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce).Build(), ct);
+                if (!r.IsSuccess) return false;
+            }
+            return true;
         }
         catch (Exception ex) { Log?.Invoke($"Gửi bù dữ liệu lỗi: {ex.Message}"); return false; }
     }
@@ -238,8 +245,13 @@ public sealed class CloudBridge : IAsyncDisposable
         try
         {
             if (!_client.IsConnected) return;
-            await _client.PublishAsync(new MqttApplicationMessageBuilder().WithTopic(topic).WithPayload(payload)
-                .WithRetainFlag(retain).WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtMostOnce).Build(), ct);
+            // telemetry > MaxPayload: gửi thành nhiều phần (part/parts) ngay liền nhau; phần retain cuối giữ trên broker,
+            // các phần còn lại tới trong ≤ 1 giây khi có người mở webapp (server báo sys:live)
+            var parts = topic.EndsWith("/telemetry", StringComparison.Ordinal) && payload.Length > MaxPayload
+                ? TelemetrySplit.Split(payload, MaxPayload, Log) : new List<byte[]> { payload };
+            foreach (var part in parts)
+                await _client.PublishAsync(new MqttApplicationMessageBuilder().WithTopic(topic).WithPayload(part)
+                    .WithRetainFlag(retain).WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtMostOnce).Build(), ct);
         }
         catch (Exception ex) { Log?.Invoke($"Gửi {topic} lỗi: {ex.Message}"); }
     }

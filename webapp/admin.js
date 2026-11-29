@@ -123,7 +123,7 @@
   const debounce = (fn, ms = 300) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
   const qs = (st) => `limit=${PAGE}&offset=${st.off}&q=${encodeURIComponent(st.q)}`;
 
-  const TABS = ['gw', 'add', 'find', 'users', 'sol', 'cap'];
+  const TABS = ['gw', 'add', 'find', 'users', 'lic', 'sol', 'cap'];
   let solTimer = null;
   let curTab = 'gw';
   function showAdminTab(name) {
@@ -136,6 +136,7 @@
     clearInterval(solTimer);
     if (name === 'sol') { loadSolutions().catch((e) => msg(e.message, 'err')); solTimer = setInterval(() => { if (!document.hidden) loadSolutions().catch(() => {}); }, 20000); }   // thư mục mới chép lên server tự vào ô chọn
     if (name === 'cap') loadCapacity().catch(() => {});
+    if (name === 'lic') window.AdminLicense?.load();   // giấy phép theo gateway (admin-license.js)
     if (name === 'gw') { loadHw().catch(() => {}); loadDup().catch(() => {}); loadHwBlocks().catch(() => {}); }
   }
   document.querySelector('.adm-tabs')?.addEventListener('click', (e) => { const b = e.target.closest('button[data-at]'); if (b) showAdminTab(b.dataset.at); });

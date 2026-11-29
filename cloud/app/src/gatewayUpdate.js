@@ -1,3 +1,4 @@
+import { recordGatewayKind } from './gatewayLicense.js';
 import fs from 'fs';
 import path from 'path';
 
@@ -48,6 +49,32 @@ export function mountGatewayUpdate(app, { releasesDir }) {
   });
 }
 
+const PRIVATE_V4 = /^(10\.\d{1,3}|172\.(1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}$/;
+/** Địa chỉ trong mạng nội bộ do board báo trong gói config: {wifi, eth, setup}. Chỉ nhận IPv4 riêng (không lộ/nhận gì khác). */
+export function cleanLan(lan) {
+  if (!lan || typeof lan !== 'object') return null;
+  const ip = (v) => (typeof v === 'string' && PRIVATE_V4.test(v) && v.split('.').every((x) => Number(x) <= 255) ? v : '');
+  const o = { wifi: ip(lan.wifi), eth: ip(lan.eth), setup: lan.setup === true, active: lan.active === true };
+  return o.wifi || o.eth ? o : { wifi: '', eth: '', setup: o.setup, active: o.active };
+}
+export function recordGatewayLan(db, site, device, lan) {
+  const c = cleanLan(lan);
+  if (!c || !site || !device) return;
+  try {
+    db.prepare(`INSERT INTO gateway_clients (site, device, version, first_seen, last_seen, lan, lan_at) VALUES (?, ?, NULL, ?, ?, ?, ?)
+      ON CONFLICT(site, device) DO UPDATE SET lan = excluded.lan, lan_at = excluded.lan_at`).run(site, device, Date.now(), Date.now(), JSON.stringify(c), Date.now());
+  } catch { /* chỉ để hiện cho tiện — không làm hỏng việc nhận cấu hình */ }
+}
+/** {wifi, eth, setup, at} hoặc null (chưa báo / báo quá 30 ngày). */
+export function gatewayLan(db, site, device) {
+  try {
+    const r = db.prepare('SELECT lan, lan_at FROM gateway_clients WHERE site = ? AND device = ?').get(site, device);
+    if (!r?.lan || !(Date.now() - Number(r.lan_at) < 30 * 86_400_000)) return null;
+    const c = cleanLan(JSON.parse(r.lan));
+    return c && (c.wifi || c.eth || c.active) ? { ...c, at: Number(r.lan_at) } : null;
+  } catch { return null; }
+}
+
 /**
  * Ghi lại phiên bản gateway đang nối (gateway gửi X-Gateway-Version / X-Gateway-Api khi lấy cấu hình).
  * Cho biết còn gateway nào chạy bản/mức tương thích cũ để server giữ hành vi cũ cho đến khi tất cả đã cập nhật.
@@ -64,5 +91,6 @@ export function recordGatewayClient(db, site, device, headers) {
       ON CONFLICT(site, device) DO UPDATE SET version = excluded.version, api_level = COALESCE(excluded.api_level, gateway_clients.api_level), last_seen = excluded.last_seen,
         last_backup_at = COALESCE(excluded.last_backup_at, gateway_clients.last_backup_at)`)
       .run(String(site), String(device), v, Number.isFinite(api) ? api : null, now, now, backupMs);
+    recordGatewayKind(db, String(site), String(device), v);   // ghim loại gateway (board / PC) lần đầu — quyết định suất miễn phí
   } catch { /* chỉ thống kê: không bao giờ làm hỏng việc cấp cấu hình */ }
 }

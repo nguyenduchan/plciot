@@ -15,7 +15,7 @@ h3{margin:0 0 10px;font-size:16px}label{display:block;color:var(--mu);font-size:
 select,input{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:#0b0f14;color:var(--tx);font-size:16px}
 input.err{border-color:var(--bad)}.errtx{color:var(--bad);font-size:13px;margin-top:4px}
 button{padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:#24303c;color:var(--tx);font-size:15px;cursor:pointer}
-button.pri{background:var(--ac);border-color:var(--ac);color:#04201d;font-weight:600}button.big{width:100%;padding:16px;font-size:17px}
+button.pri{background:var(--ac);border-color:var(--ac);color:#04201d;font-weight:600}button.danger{background:#c0392b;border-color:#c0392b;color:#fff;font-weight:600}button.big{width:100%;padding:16px;font-size:17px}
 button.sel{background:var(--ac);color:#04201d;border-color:var(--ac)}button.dan{color:#fca5a5}button:disabled{opacity:.5}
 .row{display:flex;gap:8px;align-items:center}.row>*{flex:1}
 .stepper{display:flex;gap:8px}.stepper button{width:64px;font-size:24px;flex:none}.stepper input{text-align:center;font-size:22px}
@@ -37,7 +37,7 @@ button.sel{background:var(--ac);color:#04201d;border-color:var(--ac)}button.dan{
 <header><b>Cài đặt gateway</b> <span id="hdr" class="sub"></span>
 <div class="tabs" id="tabs" style="display:none"><button id="tb-rs" class="sel" onclick="tab('rs')">RS485</button><button id="tb-io" onclick="tab('io')">DI / DO</button><button id="tb-ac" onclick="tab('ac')">Tài khoản</button></div></header>
 <main id="main"></main>
-<div class="foot" id="foot" style="display:none"><button onclick="finish()">✓ Hoàn tất lắp đặt</button><button onclick="logout()">Đăng xuất</button></div>
+<div class="foot" id="foot" style="display:none"><button class="pri" onclick="finish()">▶ Chạy bình thường (kết thúc cài đặt)</button><button onclick="logout()">Đăng xuất</button></div>
 <div class="sheet" id="sheet" onclick="if(event.target===this)closeSheet()"><div class="in" id="sheetIn"></div></div>
 <div class="toast" id="toast"></div>
 <script>
@@ -104,10 +104,15 @@ const tplName=id=>(CAT&&CAT.find(t=>t.id===id)||{}).name||id||'';
 async function savePort(){const j=await mut('PUT','/api/m/port',{Baud:+$('pb').value,Parity:$('pp').value,PollMs:[500,1000,2000,5000,10000][$('pr').value]});toast(j.Ok?(j.Msg||'Đã lưu'):(j.Msg||j.Err),j.Ok?'ok':'bad');await refresh();render()}
 async function probe(c){PR[c]={Ok:true,Items:[],Msg:''};const e=document.querySelector(`#v-${c}`);toast('Đang đọc thử…');
   const j=await api('POST','/api/m/probe',{Child:c});PR[c]=j;render();toast(j.Ok?'Đọc được — đấu dây đúng':'Không đọc được: '+(j.Msg||''),j.Ok?'ok':'bad')}
-async function removeDev(c){const d=S.Devices.find(x=>x.Child===c);if(!confirm(`Xoá "${d.Title}"? Thông số của thiết bị này sẽ không còn hiện trên app.`))return;
+async function removeDev(c){const d=S.Devices.find(x=>x.Child===c);if(!(await ask(`Xoá "${d.Title}"? Thông số của thiết bị này sẽ không còn hiện trên app.`,'Xoá',true)))return;
   const j=await mut('POST','/api/m/remove',{Child:c});toast(j.Msg||j.Err,j.Ok?'ok':'bad');render()}
 function openSheet(h){SH=1;$('sheetIn').innerHTML=h;$('sheet').className='sheet open'}
 function closeSheet(){SH=null;$('sheet').className='sheet'}
+// Hỏi lại TRONG TRANG: cửa sổ "đăng nhập mạng" (captive.apple.com / Android) không hiện confirm()/alert() — confirm() trả false ngay, nút như "chết"
+let ASKF=null;
+function ask(msg,ok,danger){return new Promise(res=>{ASKF=res;openSheet(`<p style="white-space:pre-wrap;font-size:16px">${esc(msg)}</p>
+  <div class="acts"><button class="${danger?'danger':'pri'}" onclick="askDone(true)">${esc(ok||'Đồng ý')}</button><button onclick="askDone(false)">Huỷ</button></div>`)})}
+function askDone(v){const f=ASKF;ASKF=null;closeSheet();if(f)f(v)}
 async function loadCat(){toast('Đang tải danh sách thiết bị mẫu…');const j=await api('POST','/api/m/catalog',{});if(j.Ok){CAT=j.Templates||[];if(j.Msg)toast(j.Msg,'bad');else $('toast').style.display='none'}else toast(j.Msg||'Lỗi','bad');return CAT||[]}
 let F={};
 async function devSheet(child){
@@ -164,7 +169,7 @@ function ioHtml(){
   return h+'</div></div>';
 }
 async function doT(ch,on){const j=await api('POST','/api/m/do',{Ch:ch,On:!!on});if(!j.Ok)toast(j.Msg||j.Err,'bad');await refresh();render()}
-async function rmDio(c){const d=S.Devices.find(x=>x.Child===c);if(!confirm(`Bỏ "${d.Title}" khỏi app?`))return;const j=await mut('POST','/api/m/remove',{Child:c});toast(j.Msg||j.Err,j.Ok?'ok':'bad');render()}
+async function rmDio(c){const d=S.Devices.find(x=>x.Child===c);if(!(await ask(`Bỏ "${d.Title}" khỏi app?`,'Bỏ',true)))return;const j=await mut('POST','/api/m/remove',{Child:c});toast(j.Msg||j.Err,j.Ok?'ok':'bad');render()}
 function dioSheet(kind,ch){const d=chOwner(kind,ch);let fb=0;
   if(d&&kind==='do'){const f=d.Fields.find(x=>x.Field==='fb');if(f){const m=/DI(\d)/.exec(f.Label);fb=m?+m[1]:0}}
   F={kind,ch,child:d?d.Child:'',icon:d?d.Icon:(kind==='do'?'bulb':'di')};
@@ -184,16 +189,19 @@ function acHtml(){const a=S.Account||{};
   return`<div class="card"><h3>Tài khoản chủ trạm</h3>${a.Registered?`<p><span class="dot on"></span>Đã gắn tài khoản · <b>${esc(a.Site)}/${esc(a.Device)}</b> · Cloud: ${esc(S.Cloud)}</p>
    <p class="muted">Gắn sang tài khoản khác: chủ cũ phải đồng ý trên webapp.</p><button onclick="acStart()">Gắn sang tài khoản khác</button>`:
    `<p class="muted">Board chưa gắn tài khoản nào nên chưa lên app. Bấm lấy mã → chủ trạm duyệt trên webapp → thiết bị đã cài hiện trên app của chủ trạm.</p>
-   <button class="pri big" onclick="acStart()">Lấy mã gắn tài khoản</button>`}</div>`}
+   <button class="pri big" onclick="acStart()">Lấy mã gắn tài khoản</button>`}</div>${netHtml()}`}
+function netHtml(){const n=S.Net||{},l=[];if(n.Wifi)l.push(`Wi-Fi <b>${esc(n.Wifi)}</b>`);if(n.Eth)l.push(`dây <b>${esc(n.Eth)}</b>`);
+  return`<div class="card"><h3>Địa chỉ board</h3><p>${l.length?l.join(' · '):'Chưa nối mạng nội bộ (chỉ Wi-Fi cài đặt)'}</p>
+   <p class="muted">${location.hostname==='192.168.4.1'?'Bạn đang nối Wi-Fi cài đặt của board (không có internet). Link duyệt tài khoản: gửi mã cho chủ trạm, hoặc tắt Wi-Fi để mở bằng 4G. ':''}Lần sau: nhấn BOOT → bắt Wi-Fi <b>PLCIOT-…</b> của board, hoặc cùng mạng thì mở https://${esc(n.Wifi||n.Eth||'IP-board')}/m.</p></div>`}
 async function acStart(){const j=await api('POST','/api/m/account/start',{});if(!j.Ok){toast(j.Msg||j.Err,'bad');return}
   AC=j;render();clearInterval(acT);acT=setInterval(acPoll,3000)}
 function acStop(){clearInterval(acT);AC=null;render()}
 async function acPoll(){const j=await api('POST','/api/m/account/poll',{});
   if(j.Ok&&j.Status==='pending')return;
   clearInterval(acT);AC=null;await refresh();render();toast(j.Ok?(j.Msg||'Đã gắn tài khoản '+j.User):(j.Msg||j.Err),j.Ok?'ok':'bad')}
-async function finish(){if(S&&S.Account&&!S.Account.Registered&&!confirm('Board CHƯA gắn tài khoản chủ trạm (chưa lên app). Vẫn hoàn tất?'))return;
-  if(!confirm('Hoàn tất lắp đặt?\n\nTrang cài đặt bằng điện thoại sẽ TẮT HẲN (kể cả khi nhấn BOOT). Muốn mở lại phải dùng PC quản trị hoặc nhờ hỗ trợ từ xa.'))return;
-  const j=await api('POST','/api/m/finish',{});if(j.Ok){TOKEN='';sessionStorage.removeItem('mtok');clearInterval(timer);$('tabs').style.display='none';$('foot').style.display='none';$('main').innerHTML=`<div class="card"><h3>✓ Đã hoàn tất</h3><p>${esc(j.Msg)}</p></div>`}else toast(j.Msg||j.Err,'bad')}
+async function finish(){if(S&&S.Account&&!S.Account.Registered&&!(await ask('Board CHƯA gắn tài khoản chủ trạm (chưa lên app). Vẫn chuyển sang chạy bình thường?','Vẫn chạy',true)))return;
+  if(!(await ask('Kết thúc cài đặt và chuyển board sang CHẠY BÌNH THƯỜNG?\n\n• Cấu hình đã lưu được giữ, board đọc/điều khiển thiết bị như thường.\n• Phiên cài đặt kết thúc, Wi-Fi cài đặt tắt. Muốn cài lại: nhấn nút BOOT trên board.','▶ Chạy bình thường',false)))return;
+  const j=await api('POST','/api/m/finish',{});if(j.Ok){TOKEN='';sessionStorage.removeItem('mtok');clearInterval(timer);$('tabs').style.display='none';$('foot').style.display='none';$('main').innerHTML=`<div class="card"><h3>▶ Board đang chạy bình thường</h3><p>${esc(j.Msg)}</p><p class="muted">Có thể đóng trang này. Điện thoại sẽ tự rời Wi-Fi cài đặt.</p></div>`}else toast(j.Msg||j.Err,'bad')}
 async function logout(){await api('POST','/api/m/logout',{});TOKEN='';sessionStorage.removeItem('mtok');login()}
 if(TOKEN)start();else login();
 </script></body></html>)HTML";

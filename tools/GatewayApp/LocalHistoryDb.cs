@@ -159,8 +159,8 @@ public sealed class LocalHistoryDb : IDisposable
             {
                 if (ct.IsCancellationRequested || !stillOnline()) return sent;
                 var payload = Build(g.Key, g);
-                // gói quá lớn (nhiều field hơn một bản tin chứa được) không gửi được → bỏ qua, không kẹt hàng đợi
-                var ok = payload.Length > 4096 || await send(payload);
+                // gói lớn được CloudBridge.SendBackfillAsync tách theo thiết bị con (TelemetrySplit); thiết bị quá lớn thì bị bỏ ở đó
+                var ok = await send(payload);
                 if (!ok) return sent;
                 lock (_gate) { try { Exec(Open(), "UPDATE samples SET sent = 1 WHERE ts = @t AND sent = 0", ("@t", g.Key)); } catch (Exception e) when (e is SqliteException or IOException) { return sent; } }
                 sent++;

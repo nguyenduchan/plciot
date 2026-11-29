@@ -25,24 +25,30 @@ void savePos() { File f = LittleFS.open(FPOS, "w"); if (f) { f.print((unsigned l
 
 String dPart(const String& tele) {
   int i = tele.indexOf("\"d\":");
-  return i < 0 || !tele.endsWith("}") ? "" : tele.substring(i + 4, tele.length() - 1);
+  if (i < 0 || !tele.endsWith("}")) return "";
+  int end = tele.lastIndexOf(",\"part\":");   // phần của gói đã tách: bỏ đuôi ,"part":i,"parts":n
+  return tele.substring(i + 4, end > i ? end : tele.length() - 1);
 }
 }  // namespace
 
-void backfillRecord(const String& tele, bool cloudOk) {
+void backfillRecord(const std::vector<String>& parts, bool cloudOk) {
   bool needSync;
   { Lock l; needSync = g_cfg.cloudOn() && g_cfg.sendData && g_cfg.mqttId.length(); }
-  if (!needSync || cloudOk || tele.length() == 0 || !timeSynced()) return;
+  if (!needSync || cloudOk || parts.empty() || !timeSynced()) return;
   int64_t step = (int64_t)g_cfg.histIntervalSec * 1000, now = nowMs();
   int64_t slot = now - now % step;
   if (slot == s_lastStep) return;
   s_lastStep = slot;
-  String d = dPart(tele);
-  if (d.length() == 0) return;
   File f1 = LittleFS.open(F1, "a");
   if (!f1) return;
   size_t size = f1.size();
-  f1.printf("%lld\t", (long long)slot); f1.print(d); f1.print('\n'); f1.close();
+  // gói lớn đã tách theo thiết bị: mỗi phần một dòng cùng mốc ts (server nhận từng phần, bỏ trùng theo nội dung)
+  for (auto& tele : parts) {
+    String d = dPart(tele);
+    if (d.length() == 0) continue;
+    f1.printf("%lld\t", (long long)slot); f1.print(d); f1.print('\n');
+  }
+  f1.close();
   if (size > kFileCap) {   // xoay: bỏ mốc cũ nhất (bf0) — giống giới hạn số ngày giữ, nhưng theo dung lượng flash
     bool dropped = LittleFS.exists(F0);
     if (LittleFS.exists(F0)) LittleFS.remove(F0);

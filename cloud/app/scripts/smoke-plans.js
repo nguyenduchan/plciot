@@ -1,5 +1,5 @@
 /**
- * Smoke test bộ gói DK10 / DK20 / DK30 / DK100 / DK300: mã gói, giới hạn, ngân sách lệnh, gộp telemetry 1 phút, giới hạn thiết bị.
+ * Smoke test gói tài khoản (tính tiền theo gateway): mã gói, giới hạn, ngân sách lệnh, gộp telemetry 1 phút, giới hạn thiết bị theo gateway.
  * Chạy: node scripts/smoke-plans.js (DB tạm trong bộ nhớ, không đụng dữ liệu thật).
  */
 import Database from 'better-sqlite3';
@@ -15,59 +15,41 @@ import path from 'node:path';
 let fail = 0;
 const ok = (c, m) => { if (!c) fail++; console.log(`${c ? 'OK  ' : 'FAIL'} ${m}`); };
 
-// ---- mã gói: DK + số thiết bị tối đa
-const codes = Object.fromEntries(Object.entries(PLAN_CATALOG).map(([id, p]) => [id, p.code]));
-ok(JSON.stringify(codes) === JSON.stringify({ free: 'DK10', plus: 'DK20', monitor: 'DK30', sme: 'DK50', pro: 'DK100', bizplus: 'DK200', factory: 'DK300' }), 'mã gói DK10/20/30/50/100/200/300 đúng thứ tự thấp → cao');
-ok(Object.values(PLAN_CATALOG).every((p) => p.code === `DK${p.devices}`), 'số trong mã = số thiết bị tối đa của gói');
-ok(new Set(Object.values(codes)).size === 7, 'mã gói không trùng nhau');
-ok(Object.values(PLAN_CATALOG).every((p) => p.label && p.description && p.audience), 'mọi gói có tên, mô tả, đối tượng');
-ok(resolvePlanId('dk30') === 'monitor' && resolvePlanId('DK-100') === 'pro' && resolvePlanId('dk 20') === 'plus', 'nhập mã không phân biệt hoa thường / dấu cách / gạch nối');
-ok(resolvePlanId('monitor') === 'monitor' && resolvePlanId('FREE') === 'free', 'id nội bộ vẫn nhận');
-ok(resolvePlanId('DK999') === null && resolvePlanId('') === null, 'mã lạ → null');
-ok(planTitle('monitor').startsWith('DK30 · '), 'tên hiển thị có mã');
-ok(listPlans().length === 7 && listPlans().every((p) => p.code && p.title), 'listPlans có mã + tên');
-
-// ---- thang giới hạn tăng dần
+// ---- gói tài khoản: chỉ còn MỘT gói (tính tiền theo gateway — gatewayLicense.js)
+ok(Object.keys(PLAN_CATALOG).join() === 'free' && PLAN_CATALOG.free.code === 'TK', 'chỉ một gói tài khoản (TK)');
+ok(resolvePlanId('tk') === 'free' && resolvePlanId('FREE') === 'free' && resolvePlanId('DK30') === null, 'mã gói tháng cũ không còn');
+ok(planTitle('free').startsWith('TK · ') && listPlans().length === 1, 'tên hiển thị có mã');
 const L = (id) => PLAN_CATALOG[id];
-const ids = Object.keys(PLAN_CATALOG);
-const inc = (k) => ids.every((id, i) => i === 0 || (L(id)[k] ?? Infinity) >= (L(ids[i - 1])[k] ?? Infinity));
-ok(['devices', 'gateways', 'members', 'rpcPerMin', 'widgets'].every(inc), 'thiết bị / gateway / nhân viên / lệnh / widget tăng dần theo gói');
-ok(ids.every((id, i) => i === 0 || (L(id).retention === 0 ? Infinity : L(id).retention) > (L(ids[i - 1]).retention === 0 ? Infinity : L(ids[i - 1]).retention)), 'thời hạn lưu tăng dần (gói trả phí luôn dài hơn gói miễn phí)');
-ok(ids.every((id, i) => i === 0 || L(id).storeEveryMs <= L(ids[i - 1]).storeEveryMs), 'chu kỳ lưu càng gói cao càng mau');
-ok(L('free').storeEveryMs === 60000 && L('free').telemetryMinMs === 2000 && L('free').retention === 30, 'DK10: gửi 2 giây, lưu 1 phút/lần, giữ 30 ngày');
-ok(L('free').devices === 10 && L('free').gateways === 1 && L('free').members === 2 && L('free').rpcPerMin === 60 && L('free').exportDays === 7, 'DK10: 1 gateway + 10 thiết bị + 2 nhân viên + 60 lệnh/phút + xuất 7 ngày');
-ok(!L('free').integrations && !L('free').advancedRules && !L('free').whiteLabel, 'DK10 khoá Webhook/API, quy tắc nâng cao, logo riêng');
-ok(L('pro').integrations && !L('sme').integrations && L('bizplus').whiteLabel && !L('pro').whiteLabel, 'Webhook/API bắt đầu từ DK100, logo riêng từ DK200');
-ok(L('plus').exportDays == null && L('monitor').exportDays == null, 'từ DK20 trở lên xuất báo cáo không giới hạn');
-ok(ids.filter((id) => L(id).priceVndMonth != null).every((id, i, a) => i === 0 || L(id).priceVndMonth > L(a[i - 1]).priceVndMonth) && L('free').priceVndMonth === 0, 'giá tăng dần từng nấc');
+ok(L('free').telemetryMinMs === 1000 && L('free').storeEveryMs === 60000, 'trực tiếp 1 giây, không ai xem 1 phút');
+ok(L('free').devices == null && L('free').gateways == null && L('free').widgets == null, 'không giới hạn thiết bị/gateway ở mức tài khoản');
 
-// ---- giới hạn theo user (hết hạn → quay về DK10)
+// ---- giới hạn theo user
 const free = { id: 1 };
-ok(planLimits(free).plan === 'free' && planLimits(free).devices === 10, 'chưa gán gói → DK10');
-const starter = { id: 2, sub_plan: 'monitor' };
-ok(planLimits(starter).devices === 30 && planLimits(starter).gateways === 2 && planLimits(starter).exportDays === null, 'DK30: 30 thiết bị, 2 gateway, xuất không giới hạn');
-const expired = { id: 3, sub_plan: 'pro', sub_expires_at: Date.now() - 1000 };
-ok(planLimits(expired).plan === 'free' && planLimits(expired).integrations === false, 'gói hết hạn quay về DK10 (khoá API)');
+ok(planLimits(free).plan === 'free' && planLimits(free).devices === null, 'chưa gán gói → gói tài khoản');
+const old = { id: 2, sub_plan: 'monitor' };
+ok(planLimits(old).plan === 'free', 'gói tháng cũ trong DB (monitor) → coi như gói tài khoản');
 
-// ---- ngân sách lệnh 60/phút (cửa sổ trượt)
+// ---- ngân sách lệnh (cửa sổ trượt)
 const t0 = 1_000_000;
+const max = L('free').rpcPerMin;
 let allowed = 0;
-for (let i = 0; i < 100; i++) if (takeRpcBudget(free, t0 + i * 100).ok) allowed++;   // 100 lệnh trong 10 giây
-ok(allowed === 60, `DK10 cho đúng 60 lệnh/phút (đạt ${allowed})`);
+for (let i = 0; i < max + 40; i++) if (takeRpcBudget(free, t0 + i * 50).ok) allowed++;
+ok(allowed === max, `cho đúng ${max} lệnh/phút (đạt ${allowed})`);
 const blocked = takeRpcBudget(free, t0 + 10_000);
-ok(!blocked.ok && blocked.retryAfterSec >= 1 && blocked.max === 60, 'lệnh thứ 61 bị chặn kèm thời gian chờ');
+ok(!blocked.ok && blocked.retryAfterSec >= 1 && blocked.max === max, 'lệnh vượt ngân sách bị chặn kèm thời gian chờ');
 ok(takeRpcBudget(free, t0 + 61_000).ok, 'sau 60 giây được gửi lại');
-let a2 = 0; for (let i = 0; i < 100; i++) if (takeRpcBudget(starter, t0 + i * 100).ok) a2++;
-ok(a2 === 90, `DK30 cho đúng 90 lệnh/phút (đạt ${a2})`);
 
-// ---- khoá thiết bị vượt hạn mức
-const node = (n) => ({ id: `d${n}`, widgets: [{ id: `w${n}a` }, { id: `w${n}b` }] });
+// ---- khoá thiết bị vượt hạn mức (số cố định, và theo TỪNG GATEWAY)
+const node = (n, gw) => ({ id: `d${n}`, ...(gw ? { gw: { site: 's', device: gw } } : {}), widgets: [{ id: `w${n}a` }, { id: `w${n}b` }] });
 const nodes = Array.from({ length: 12 }, (_, i) => node(i));
 const lim = applyWidgetLimit(nodes, 30, 10);
 ok(lim.nodes.slice(0, 10).every((d) => d.widgets.every((w) => !w.locked)), '10 thiết bị đầu mở');
 ok(lim.nodes.slice(10).every((d) => d.widgets.every((w) => w.locked)), 'thiết bị thứ 11, 12 bị khoá');
 ok(lim.locked === 4, 'đếm đúng widget bị khoá');
 ok(applyWidgetLimit(nodes, null, null).locked === 0, 'không giới hạn thì không khoá');
+const mixed = [node(0, 'A'), node(1, 'B'), node(2, 'A'), node(3, 'A'), node(4, 'B')];
+const per = applyWidgetLimit(mixed, null, (n) => (n.gw.device === 'A' ? 2 : 1));
+ok(per.nodes.map((d) => d.widgets[0].locked === true).join() === 'false,false,false,true,true', 'giới hạn theo gateway: A dùng 2 (thứ 3 khoá), B dùng 1 (thứ 2 khoá)');
 
 // ---- gộp telemetry 1 phút: trung bình / nhỏ nhất / lớn nhất
 const agg = createTeleAggregator();
@@ -121,16 +103,12 @@ ok(agg.add('x', base, { a: { s: 'text', n: NaN } }, 60000) === null && agg.sweep
 const db = new Database(':memory:');
 db.exec('CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, sub_plan TEXT, sub_expires_at INTEGER, remote_control INTEGER, retention_days INTEGER, sub_next_plan TEXT)');
 db.prepare("INSERT INTO users (id, username) VALUES (1, 'a')").run();
-const g = grantPlan(db, 1, 'DK30', { expiresAt: 'never' });
-ok(g.ok && db.prepare('SELECT sub_plan, retention_days FROM users WHERE id = 1').get().sub_plan === 'monitor', 'cấp gói bằng mã DK30 → lưu id nội bộ monitor');
-ok(db.prepare('SELECT retention_days FROM users WHERE id = 1').get().retention_days === 120, 'DK30 giữ 120 ngày');
+const g = grantPlan(db, 1, 'TK', { expiresAt: 'never' });
+ok(g.ok && db.prepare('SELECT sub_plan FROM users WHERE id = 1').get().sub_plan === 'free', 'cấp gói bằng mã TK → lưu id nội bộ free');
 ok(grantPlan(db, 1, 'DK999').error === 'unknown_plan', 'mã lạ bị từ chối');
 const info = subscriptionInfo(db.prepare('SELECT * FROM users WHERE id = 1').get());
-ok(info.planCode === 'DK30' && info.limits.devices === 30 && info.planTitle.startsWith('DK30'), 'subscriptionInfo trả mã + giới hạn cho app');
-grantPlan(db, 1, 'DK10', { expiresAt: 'never' });
-ok(db.prepare('SELECT retention_days FROM users WHERE id = 1').get().retention_days === freePlan().retention, 'DK10 giữ số ngày đúng cấu hình');
-ok(planRank('free') < planRank('plus') && planRank('plus') < planRank('monitor'), 'thứ hạng gói');
-
+ok(info.planCode === 'TK' && info.planTitle.startsWith('TK'), 'subscriptionInfo trả mã cho app');
+ok(freePlan().id === 'free' && planRank('free') === 0, 'thứ hạng gói');
 
 // ---- cấu hình trong file, không hard-code: validate + đổi file là đổi gói (nạp lại nóng)
 const bad = (cfg, re, m) => { try { validatePlansConfig(cfg); ok(false, m); } catch (e) { ok(re.test(e.message), `${m} → ${e.message}`); } };
@@ -163,7 +141,7 @@ fs.writeFileSync(file, JSON.stringify(cfgOf(11, 'ZZ1')) + ' ');
 ok(loadPlans().changed === true || loadPlans().changed === false, 'nạp theo mtime không lỗi');
 delete process.env.PLANS_FILE;
 loadPlans({ force: true });
-ok(PLAN_CATALOG.free?.code === 'DK10' && Object.keys(PLAN_CATALOG).length === 7, 'bỏ PLANS_FILE → quay về file mặc định/chạy thật');
+ok(PLAN_CATALOG.free?.code === 'TK' && Object.keys(PLAN_CATALOG).length === 1, 'bỏ PLANS_FILE → quay về file mặc định/chạy thật');
 fs.rmSync(dir, { recursive: true, force: true });
 void keepRoot;
 console.log(fail ? `\n${fail} lỗi` : '\nTất cả đạt');

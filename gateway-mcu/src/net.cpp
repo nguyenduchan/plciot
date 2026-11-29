@@ -90,6 +90,21 @@ IPAddress netIp() {
 }
 bool netEthUp() { return ethUp(); }
 bool netUp() { return netIp() != IPAddress(0, 0, 0, 0); }
+void netLan(String& wifi, String& eth) {
+  eth = ethUp() ? ETH.localIP().toString() : String("");
+#ifndef GW_SIM
+  wifi = wifiUp() ? WiFi.localIP().toString() : String("");
+#else
+  wifi = "";
+#endif
+}
+bool netApClient(const IPAddress& peer) {
+#ifndef GW_SIM
+  return (WiFi.getMode() & WIFI_AP) && sameNet(peer, WiFi.softAPIP(), IPAddress(255, 255, 255, 0));
+#else
+  (void)peer; return false;
+#endif
+}
 IPAddress netIpFor(const IPAddress& peer) {
 #ifndef GW_SIM
   if ((WiFi.getMode() & WIFI_AP) && sameNet(peer, WiFi.softAPIP(), IPAddress(255, 255, 255, 0))) return WiFi.softAPIP();

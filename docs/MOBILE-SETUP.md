@@ -23,11 +23,21 @@ board ──GET /api/v1/device-templates?since=<rev> (304 nếu không đổi)�
 - Xoá mẫu trên GatewayAdmin = ẩn khỏi danh sách (lưu lại để dùng lại).
 - Mẫu khởi đầu (nháp, kiểm lại theo tài liệu hãng): `tools/GatewayAdmin/templates/*.json` → nút **⇩ Nhập JSON**.
 
+## Tìm board (không cần biết IP)
+
+- **Nhấn BOOT → board phát Wi-Fi cài đặt `PLCIOT-xxxx`** (mở, 192.168.4.1) suốt cửa sổ BOOT 10 phút và khi còn KTV đăng nhập; board vẫn giữ Wi-Fi/dây đang dùng (AP+STA).
+  DNS của hotspot trả mọi tên về board (captive portal) → điện thoại tự bật cửa sổ "đăng nhập mạng" (captive.apple.com / Android) và hiện THẲNG trang cài đặt:
+  với máy nối hotspot, board phục vụ trang + `/api/m/*` qua **HTTP** (cửa sổ đó không mở được HTTPS tự ký, không chuyển sang trình duyệt). Trong LAN vẫn bắt buộc HTTPS.
+  Hết lắp đặt → tắt hotspot; mất điện có lại KHÔNG phát (`mobileApWanted`, `wifi.cpp`). Board không có Wi-Fi nối mà không dây → hotspot như cũ (cài Wi-Fi bằng GatewayApp).
+- **Webapp chủ trạm**: board báo địa chỉ LAN trong gói `config` (`lan: {wifi, eth, setup}`, gửi lại khi IP đổi) → server `gateway_clients.lan` (v11) →
+  Cài đặt → Gateway: "Trong mạng nội bộ: Wi-Fi … · dây …" + nút **📱 Mở cài đặt tại chỗ** (`https://<IP>/m`). Trình duyệt không tự quét LAN được (Private Network Access, mixed content, chứng chỉ tự ký).
+- Tab "Tài khoản" trên trang điện thoại hiện địa chỉ board trong mạng để lần sau vào thẳng.
+
 ## Đăng nhập + bảo mật
 
 - Chỉ qua **HTTPS** (chứng chỉ tự ký của board → trình duyệt cảnh báo một lần, bấm *Nâng cao → Tiếp tục*). Cổng 80: trang trạng thái có nút
   "📱 Cài đặt bằng điện thoại" dẫn sang HTTPS; `/api/m/*` qua cổng 80 bị từ chối.
-- **Nhấn nút BOOT** trên board (cửa sổ cài đặt 10 phút; board mới chưa có PC quản trị thì mở sẵn 10 phút sau khi cấp điện) → nhập tên → **phiên kỹ thuật viên**
+- **Nhấn nút BOOT** trên board (cửa sổ cài đặt 10 phút). **Mất điện có lại = chạy bình thường**, KHÔNG tự mở cửa sổ; chỉ board mới tinh (chưa ghép PC, chưa gắn tài khoản, chưa có thiết bị, chưa hoàn tất — `apiFactoryFresh`) mở sẵn 10 phút sau khi cấp điện. Giữ BOOT lúc cắm điện = chế độ nạp USB của chip (không chạy firmware) → nhập tên → **phiên kỹ thuật viên**
   (tối đa 3, rảnh 30 phút thì hết). Khác ghép PC: KHÔNG xoá dữ liệu chủ cũ, nhưng phạm vi hẹp — chỉ `/api/m/*`: cổng RS485, thiết bị RS485/DI/DO, đọc/ghi thử.
   Không thấy/đổi cloud, chương trình logic, PC quản trị, mạng, firmware, nhật ký (`/api/config`… trả 401).
 - Mỗi lần kỹ thuật viên đăng nhập → cảnh báo đỏ về điện thoại chủ trạm (`sec.tech_login`); mọi thay đổi ghi nhật ký sự kiện kèm tên kỹ thuật viên.
@@ -42,7 +52,7 @@ Giản lược "Đăng ký" của GatewayApp — điện thoại KHÔNG nhập m
    (Face ID / TOTP) rồi **Duyệt**.
 3. Board hỏi `login/poll` → token đăng ký 30 phút → tự ký `register|uid|ts` bằng khoá của board (giống GatewayApp đăng ký board) → server cấp tem +
    MQTT, bật cloud; thiết bị KTV đã cài hiện trên app chủ trạm. Board đang thuộc tài khoản khác → server tạo yêu cầu chuyển chủ (chủ cũ duyệt).
-- Chỉ KTV tại chỗ (không qua GatewayAdmin). "Hoàn tất lắp đặt" khi chưa gắn tài khoản → hỏi lại.
+- Chỉ KTV tại chỗ (không qua GatewayAdmin). "▶ Chạy bình thường" khi chưa gắn tài khoản → hỏi lại.
 - Cài đặt chuyên sâu (logic biên, cloud, mạng, cấu hình field tự do): GatewayApp (LAN) và GatewayAdmin (từ xa) như cũ.
 
 ## GatewayAdmin cài cùng kỹ thuật viên (📱 Cài đặt hiện trường)
@@ -56,12 +66,14 @@ DI/DO + trạng thái, giá trị, KTV nào đang đăng nhập, ai sửa gần 
   bên kia tải lại rồi làm lại. Điện thoại tự vẽ lại + báo "… vừa sửa: …" khi thấy `Rev` đổi; `LastChange` trong `/api/m/state`.
 - Thêm loại thiết bị mới lên server: **📚 Thiết bị mẫu** (ở trên).
 
-## Tắt khi chạy thật
+## Kết thúc cài đặt → chạy bình thường
 
-- Kỹ thuật viên bấm **✓ Hoàn tất lắp đặt** → NVS `m_off`: `/m` hiện "đã tắt", đăng nhập bị từ chối **kể cả khi nhấn BOOT**, phiên đang mở bị huỷ.
-- Bật lại: PC quản trị `PUT /api/mobile {"Enabled":true}` qua LAN, hoặc **GatewayAdmin → 📱 Cài đặt hiện trường → ⏻ Bật** (relay, chủ trạm phải bật
-  "Cho phép hỗ trợ từ xa"). `GET /api/mobile` xem trạng thái. Bật/tắt ghi nhật ký sự kiện (bật lại = cảnh báo chủ trạm).
-- Reset board (giữ BOOT 10 giây) KHÔNG đổi cờ này.
+- KTV bấm **▶ Chạy bình thường (kết thúc cài đặt)** (hộp xác nhận vẽ trong trang — cửa sổ "đăng nhập mạng" không hiện `confirm()`): giữ cấu hình đã lưu, bật lại vòng đọc,
+  đóng cửa sổ BOOT, huỷ mọi phiên KTV → Wi-Fi cài đặt tắt sau vài giây. Trang KHÔNG bị khoá: **lần sau nhấn BOOT là vào lại cài đặt** (không cần PC/GatewayAdmin).
+- Đã nhấn BOOT mà không cài nữa → về bình thường bằng: **khởi động lại board** (mất điện có lại không tự mở cài đặt), hoặc chủ trạm bấm **⏹ Kết thúc cài đặt** trên webapp
+  (Cài đặt → Gateway hiện "🔧 Đang cài đặt tại chỗ" khi board báo `lan.active`) → `POST /api/v1/gateway/setup-end` → lệnh ký `{sys:"setup_end"}` (không cần TOTP: chỉ thu hẹp quyền).
+- **Khoá hẳn** trang điện thoại (BOOT cũng không mở) chỉ khi chủ/admin chủ động: PC quản trị `PUT /api/mobile {"Enabled":false}` hoặc GatewayAdmin → 📱 Cài đặt hiện trường → ⏻.
+  Bật lại cùng chỗ đó. Bật/tắt ghi nhật ký sự kiện. Reset board (giữ BOOT 10 giây) KHÔNG đổi cờ này.
 
 ## Định dạng mẫu (`cloud/app/src/deviceLibrary.js`)
 
@@ -97,8 +109,8 @@ DI/DO + trạng thái, giá trị, KTV nào đang đăng nhập, ai sửa gần 
 
 ## Thử
 
-- Firmware (bản giả lập, không cần board): `.\gateway-mcu\build.ps1 -Sim` rồi `python tools\mobile_setup_test.py` (59 kiểm tra: HTTPS/cổng 80, BOOT, phạm vi phiên,
-  tải mẫu/304/offline, GatewayAdmin qua relay + xung đột Rev, gắn tài khoản, FC03/04/06/16, CDAB, đảo byte, địa chỉ 0x3000, Chạy/Dừng ghi 1/5 + đọc 2100H, GatewayAdmin lưu cấu hình đầy đủ giữ thông số cloud, trùng ID/kênh, ẩn/hiện, DI/DO, hoàn tất → tắt).
+- Firmware (bản giả lập, không cần board): `.\gateway-mcu\build.ps1 -Sim` rồi `python tools\mobile_setup_test.py` (61 kiểm tra: HTTPS/cổng 80, BOOT, phạm vi phiên,
+  tải mẫu/304/offline, GatewayAdmin qua relay + xung đột Rev, gắn tài khoản, FC03/04/06/16, CDAB, đảo byte, địa chỉ 0x3000, Chạy/Dừng ghi 1/5 + đọc 2100H, GatewayAdmin lưu cấu hình đầy đủ giữ thông số cloud, mất điện có lại không tự mở cửa sổ / nhấn BOOT mới mở, trùng ID/kênh, ẩn/hiện, DI/DO, chạy bình thường → BOOT vào lại, khoá hẳn do admin).
 - Server: `node cloud/app/scripts/smoke-device-library.js`.
 - Trọn vòng thật (2026-11-28, biến tần GD20 giả `python tools/gd20_sim.py --port 5490` + gw-sim `SIM_RS485_TCP=127.0.0.1:5490` nối VPS thật):
   GatewayAdmin `--templateput KQ.txt --file templates/invt-gd20.json` (qua bảng 📚) → board tải mẫu từ server → KTV (API của trang `/m`) đặt cổng 19200 8E1, đọc thử,

@@ -7,8 +7,9 @@
  */
 import { recordGatewayClient } from './gatewayUpdate.js';
 import { shardOf } from './shards.js';
-import { effectiveDays, defaultDays } from './retention.js';
-import { planTelemetryMinMs, freeTelemetryMinMs, planStoreEveryMs, freePlan } from './entitlements.js';
+import { defaultDays } from './retention.js';
+import { planTelemetryMinMs, freeTelemetryMinMs } from './entitlements.js';
+import { gatewayEntitlement } from './gatewayLicense.js';
 import {
   decodeClaimQr, bindGatewayHardware, parseHardwareId, verifyClaimSignature, hashClaimSecret, rateLimit, clientIp, audit, getHardwareDeviceQr,
 } from '@plciot/security';
@@ -262,15 +263,12 @@ function failsOf(key) {
 const noteEnrollFail = (key) => { const a = failsOf(key); a.push(Date.now()); enrollFails.set(key, a); if (enrollFails.size > 5000) enrollFails.delete(enrollFails.keys().next().value); };
 export function resetEnrollFails() { enrollFails.clear(); }
 
-/** Chu kỳ lưu (ms) theo gói của chủ gateway; gateway gửi bằng tốc độ này khi không ai xem webapp. */
+/** Nhịp gửi khi KHÔNG ai xem webapp = chu kỳ lưu của giấy phép gateway (mặc định 1 phút; gatewayLicense.js). */
 function storeEveryMsFor(db, hw) {
-  try {
-    const owner = hw.claimed_by ? db.prepare('SELECT * FROM users WHERE id = ?').get(hw.claimed_by) : null;
-    return owner ? planStoreEveryMs(owner) : Number(freePlan().storeEveryMs || 0);
-  } catch { return 0; }
+  try { return gatewayEntitlement(db, hw.site, hw.device).storeEveryMs; } catch { return 60000; }
 }
 
-/** Khoảng cách tối thiểu giữa hai bản telemetry theo gói của chủ gateway (chưa claim → gói miễn phí). */
+/** Khoảng cách tối thiểu giữa hai bản telemetry khi có người xem (gói tài khoản của chủ, mặc định 1 giây). */
 function telemetryMinMsFor(db, hw) {
   try {
     const owner = hw.claimed_by ? db.prepare('SELECT * FROM users WHERE id = ?').get(hw.claimed_by) : null;
@@ -278,12 +276,15 @@ function telemetryMinMsFor(db, hw) {
   } catch { return freeTelemetryMinMs(); }
 }
 
-/** Số ngày lưu theo gói của chủ gateway (0 = không giới hạn; chưa có chủ → mặc định). */
+/**
+ * Số ngày cloud lưu data của gateway (gateway chỉ bù dữ liệu offline trong khoảng này). Gateway không có quyền lưu lịch sử
+ * → 1 (bù tối thiểu; server cũng bỏ gói bù) — KHÔNG gửi 0 vì 0 nghĩa là "không giới hạn" với gateway.
+ */
 function retentionDaysFor(db, hw) {
   try {
-    const owner = hw.claimed_by ? db.prepare('SELECT * FROM users WHERE id = ?').get(hw.claimed_by) : null;
-    const d = owner ? effectiveDays(owner) : defaultDays();
-    return Number.isFinite(d) ? d : 0;
+    const e = gatewayEntitlement(db, hw.site, hw.device);
+    if (!e.history) return 1;
+    return e.retentionDays > 0 ? e.retentionDays : 0;
   } catch { return defaultDays(); }
 }
 

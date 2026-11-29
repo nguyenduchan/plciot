@@ -140,6 +140,22 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
    * TOTP). Server gửi {sys:"reboot", by, id} ký cmd1; board TẮT mọi DO rồi khởi động lại sau ~3 s, ghi sự kiện + cảnh báo đỏ.
    * Chỉ board Waveshare (gateway PC là máy tính — khởi động lại bằng cách khác).
    */
+  /**
+   * Chủ trạm KẾT THÚC CÀI ĐẶT TẠI CHỖ từ webapp: {gw}. Ai đó đã nhấn BOOT (board phát Wi-Fi cài đặt, KTV đăng nhập được) mà không cài nữa →
+   * board về chạy bình thường ngay (đóng cửa sổ, huỷ phiên KTV, tắt Wi-Fi cài đặt). Lệnh chỉ THU HẸP quyền nên không cần Face ID/TOTP.
+   */
+  app.post('/api/v1/gateway/setup-end', requireAuth, limit, (req, res) => {
+    const gw = typeof req.body?.gw === 'string' ? req.body.gw.trim() : '';
+    const g = mine(req, gw);
+    if (!g) return out(res, 403, { error: 'forbidden_gateway' });
+    const cl = db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(g.site, g.device);
+    if (kindOf(cl?.version) !== 'mcu') return out(res, 400, { error: 'not_mcu' });
+    const by = String(req.user.username || `user${req.user.id}`).slice(0, 40);
+    notifyGateway(db, g.site, g.device, 'setup_end', { by, id: `se-${crypto.randomBytes(6).toString('hex')}` });
+    audit(db, 'gateway_setup_end', { userId: req.user.id, ip: clientIp(req), detail: `${g.site}/${g.device}` });
+    res.json({ ok: true });
+  });
+
   app.post('/api/v1/gateway/reboot', requireAuth, limit, (req, res) => {
     const gw = typeof req.body?.gw === 'string' ? req.body.gw.trim() : '';
     const g = mine(req, gw);
@@ -192,7 +208,7 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
     const events = [];
     const key = `${g.site}/${g.device}`;
     for (const r of db.prepare(`SELECT ts, event, detail FROM audit_log
-        WHERE (event IN ('ota_approve', 'ota_relay', 'ota_mqtt', 'gateway_reboot','logic_propose', 'logic_approve', 'logic_reject', 'logic_timer', 'radmin_rpc', 'radmin_consent_on', 'radmin_consent_off', 'gateway_lost_report'))
+        WHERE (event IN ('ota_approve', 'ota_relay', 'ota_mqtt', 'gateway_reboot', 'gateway_setup_end', 'logic_propose', 'logic_approve', 'logic_reject', 'logic_timer', 'radmin_rpc', 'radmin_consent_on', 'radmin_consent_off', 'gateway_lost_report'))
           AND (detail LIKE ? OR detail LIKE ?) ORDER BY ts DESC LIMIT 60`).all(`% ${key} %`, `%${key}%`)) {
       events.push({ ts: Number(r.ts), src: 'server', type: r.event, text: r.detail });
     }

@@ -302,6 +302,14 @@ String configMessage() {
   JsonDocument d(&s_alloc);
   d["gw"] = g_cfg.device;
   d["solution"] = g_cfg.solution;
+  {   // địa chỉ trong mạng nội bộ: webapp chủ trạm hiện "Mở cài đặt tại chỗ" (trình duyệt không tự quét LAN được)
+    String w, e; netLan(w, e);
+    JsonObject lan = d["lan"].to<JsonObject>();
+    if (w.length()) lan["wifi"] = w;
+    if (e.length()) lan["eth"] = e;
+    lan["setup"] = mobileEnabled();
+    lan["active"] = mobileApWanted();   // đang cài đặt tại chỗ (đã nhấn BOOT / KTV đăng nhập) → webapp hiện + nút "Kết thúc cài đặt"
+  }
   JsonArray devs = d["devices"].to<JsonArray>();
   JsonObjectConst fm = g_raw["Fields"], dm = g_raw["Devices"];
   std::vector<String> order;

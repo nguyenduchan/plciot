@@ -170,6 +170,17 @@ db.prepare("UPDATE gateway_clients SET version = 'mcu-0.3.6' WHERE site = 'siteA
   ok(rb.status === 200 && q?.opts.mqttId === MQ && q.payload.sys === 'reboot' && q.payload.by === 'owner1' && /^rb-[0-9a-f]{12}$/.test(q.payload.id), 'khởi động lại: gửi {sys:"reboot", by, id} (id chống phát lại) tới đúng board');
   const h4 = await call('owner1', 'GET', '/api/v1/system-history?gw=siteA/gw01');
   ok(h4.j.events.some((e) => e.type === 'gateway_reboot'), 'lịch sử: khởi động lại từ xa');
+  // chủ trạm kết thúc cài đặt tại chỗ (đã nhấn BOOT mà không cài nữa): lệnh chỉ thu hẹp quyền → không cần Face ID/TOTP
+  stepUp = false;
+  ok((await call('other1', 'POST', '/api/v1/gateway/setup-end', { gw: 'siteA/gw01' })).j.error === 'forbidden_gateway', 'kết thúc cài đặt: người khác → forbidden_gateway');
+  ok((await call('owner1', 'POST', '/api/v1/gateway/setup-end', { gw: 'siteA/pc01' })).j?.error === 'not_mcu', 'kết thúc cài đặt: gateway PC → not_mcu');
+  const se = await call('owner1', 'POST', '/api/v1/gateway/setup-end', { gw: 'siteA/gw01' });
+  await new Promise((r) => setTimeout(r, 50));
+  const qs = published.at(-1);
+  ok(se.status === 200 && qs?.opts.mqttId === MQ && qs.payload.sys === 'setup_end' && qs.payload.by === 'owner1' && /^se-[0-9a-f]{12}$/.test(qs.payload.id), 'kết thúc cài đặt: gửi {sys:"setup_end", by, id} tới đúng board, không cần TOTP');
+  const h5 = await call('owner1', 'GET', '/api/v1/system-history?gw=siteA/gw01');
+  ok(h5.j.events.some((e) => e.type === 'gateway_setup_end'), 'lịch sử: kết thúc cài đặt tại chỗ');
+  stepUp = true;
 }
 
 const { forwardGatewayAlert } = await import('../src/pushAlerts.js');

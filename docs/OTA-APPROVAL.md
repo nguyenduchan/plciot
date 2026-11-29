@@ -85,6 +85,13 @@ Sự cố 2026-11-27 (u15/gw03, board ở nhà, người ở văn phòng): board
 - **Lưu ý:** board chạy bản cũ hơn 0.4.16-dev chưa có các phần trên. Bản đầu tiên có chúng phải vào board bằng đường cũ (HTTPS chạy, hoặc LAN qua GatewayApp).
 - Sau khi deploy server phải dựng lại ACL broker: `docker exec plciot-app node scripts/sync-mqtt-acl.js`, cho các quyền `fwq`/`fw`.
 
+## Trạng thái cho webapp (từ mcu-0.4.30-dev)
+
+- Board báo `status` = **`updating`** khi đang tải/cài firmware (`otaBusy`), **`rebooting`** ngay trước khi khởi động lại (cài xong, lệnh khởi động lại từ xa, đổi mạng,
+  quay về bản cũ) rồi ngắt MQTT GỌN (`cloudGoingDown`) → broker không phát di chúc `offline`. Webapp: "⟳ Đang cập nhật firmware" / "⟳ Đang khởi động lại" (không phải "Mất kết nối").
+- Server (`pushAlerts.watchTransientStatus`): không cảnh báo ngay; board không báo trạng thái khác trong 5 phút (`rebooting`) / 15 phút (`updating`) → push "không trở lại…".
+- Webapp Lịch sử hệ thống: đã duyệt mà board chưa cài → "Đang cập nhật lên …" (ẩn nút), tự làm mới 15 s đến khi board báo bản mới; server 409 `already_latest` nếu đã mới nhất.
+
 ## Nhật ký & cảnh báo đỏ
 
 - Board: `/events.log` (LittleFS, vòng ~24 KB), `GET /api/events` (LAN; GatewayAdmin đọc được qua cloud), `GET /api/ota` (phiên bản, đang được duyệt không, ai duyệt, chờ xác nhận).

@@ -38,7 +38,7 @@ if (!u) {
   u = findUserByUsername(db, uname);
 }
 db.prepare('UPDATE users SET setup_complete = 1 WHERE id = ?').run(u.id);
-grantPlan(db, u.id, 'factory', { expiresAt: null });
+grantPlan(db, u.id, 'free', { expiresAt: null });
 const sid = createAppSession(db, u.id, 'sim');
 const appToken = signToken({ uid: u.id, tv: u.token_version | 0, sid }, process.env.APP_JWT_SECRET, 12 * 3600);
 const regToken = signToken({ uid: u.id, tv: u.token_version | 0, scope: 'gateway_register' }, process.env.APP_JWT_SECRET, 1800);

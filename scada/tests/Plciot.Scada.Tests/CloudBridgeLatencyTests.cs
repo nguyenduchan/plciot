@@ -2,7 +2,10 @@ using System.Text;
 
 namespace Plciot.Scada.Tests;
 
-/// <summary>Telemetry gửi lên cloud: đổi → gửi ngay (cách nhau CloudTelemetryFastMs); không đổi → chỉ nhịp tim CloudTelemetryMinMs.</summary>
+/// <summary>
+/// Nhịp gửi telemetry lên cloud theo <see cref="TelemetryGate"/> (KHÔNG xét dữ liệu đổi hay không):
+/// có người xem webapp (SetLive) → cách nhau CloudTelemetryMinMs; không ai xem → max(CloudIdleTelemetryMs, MinMs); vừa có lệnh (Expedite) → ngay.
+/// </summary>
 public class CloudBridgeLatencyTests
 {
     static byte[] Tele(int v) => Encoding.UTF8.GetBytes($"{{\"r\":[{v}]}}");
@@ -27,18 +30,25 @@ public class CloudBridgeLatencyTests
     static int Count(FakeCloud c, string payload) => c.Snapshot().Count(m => m.Topic.EndsWith("/telemetry") && m.Payload == payload);
 
     [Fact]
-    public async Task Changed_telemetry_is_forwarded_within_fast_interval_not_heartbeat_interval()
+    public async Task Live_viewer_gets_send_interval_not_idle_store_interval()
     {
         var (cfg, cloud, bridge, cts) = await StartAsync();
         try
         {
             var t = cfg.BaseTopic + "/telemetry";
+            cfg.CloudTelemetryMinMs = 50;                                   // tần suất gửi khi có người xem
+            cfg.CloudIdleTelemetryMs = 5000;                                // không ai xem: theo tần suất lưu
             bridge.Forward(t, Tele(1), true);
             Assert.True(await Net.WaitFor(() => Count(cloud, "{\"r\":[1]}") == 1, 3000));
+            bridge.Forward(t, Tele(2), true);                               // không ai xem → giữ lại, chưa tới 5 s
+            await Task.Delay(400);
+            Assert.Equal(0, Count(cloud, "{\"r\":[2]}"));
             var start = DateTime.UtcNow;
-            bridge.Forward(t, Tele(2), true);                               // đổi → không phải chờ 5 s
-            Assert.True(await Net.WaitFor(() => Count(cloud, "{\"r\":[2]}") == 1, 3000));
+            bridge.SetLive(30);                                             // server báo có người mở webapp
+            Assert.True(await Net.WaitFor(() => Count(cloud, "{\"r\":[2]}") == 1, 3000));   // gói đang chờ được gửi theo nhịp nhanh
             Assert.True((DateTime.UtcNow - start).TotalMilliseconds < 1500);
+            bridge.Forward(t, Tele(3), true);
+            Assert.True(await Net.WaitFor(() => Count(cloud, "{\"r\":[3]}") == 1, 1500));
         }
         finally { cts.Cancel(); await cloud.DisposeAsync(); await bridge.DisposeAsync(); }
     }
@@ -65,7 +75,7 @@ public class CloudBridgeLatencyTests
         try
         {
             var t = cfg.BaseTopic + "/telemetry";
-            cfg.CloudTelemetryFastMs = 5000;                                // chống dồn dài, chỉ Expedite mới vượt được
+            // CloudTelemetryMinMs = 5000 (StartAsync), không ai xem: chỉ Expedite mới vượt được khoảng chống dồn
             bridge.Forward(t, Tele(1), true);
             Assert.True(await Net.WaitFor(() => Count(cloud, "{\"r\":[1]}") == 1, 3000));
             bridge.Expedite(2000);

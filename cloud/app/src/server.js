@@ -25,7 +25,9 @@ import { adminSiteGate, mountAdminSite, adminHost } from './adminSite.js';
 import { startBackups } from './dbBackup.js';
 import { initSupport, mountSupport } from './supportChat.js';
 import { adoptSolution, listUsers, createUser, updateUser, deleteUser, applyBootstrapAdmins, purgeIncompleteUsers, ROLES, MONITOR_SCOPES, listSolutions, defaultSolution } from './adminUsers.js';
-import { retentionInfo, retentionFloor, defaultDays } from './retention.js';
+import { retentionInfo, defaultDays } from './retention.js';
+import { gatewayRetentionFloor, gatewayRetentionInfo } from './gatewayLicense.js';
+import { mountLicenseRoutes } from './licenseRoutes.js';
 import { mountPlcControl } from './plcControlRoutes.js';
 import { mountHwReports } from './hwReports.js';
 import { mountMcuOta } from './mcuOta.js';
@@ -329,6 +331,10 @@ mountAdminOps(app, {
   }),
 });
 
+mountLicenseRoutes(app, {
+  db, requireAuth, requireAdmin, reauth,
+  adminWrite: rateLimit({ windowMs: 60_000, max: Number(process.env.RATE_LIMIT_ADMIN || 30), keyFn: (req) => `${clientIp(req)}:admin-license:${req.user?.id || 'na'}` }),
+});
 mountCapacity(app, { db, requireAuth, requireAdmin, dataDir: DATA_DIR });
 app.get('/api/admin/server-profile', requireAuth, requireAdmin, (_req, res) => res.json(serverProfileInfo()));
 
@@ -342,7 +348,7 @@ app.get('/api/history/telemetry', requireAuth, (req, res) => {
 
   const until = Number(req.query.until || Date.now());
   const limit = Number(req.query.limit || 5000);
-  const since = Math.max(Number(req.query.since || 0), retentionFloor(req.user)); // plan window
+  const since = Math.max(Number(req.query.since || 0), gatewayRetentionFloor(db, site, device)); // thời hạn lưu theo giấy phép gateway
   if (!Number.isFinite(since) || !Number.isFinite(until)) {
     return res.status(400).json({ error: 'bad_range' });
   }
@@ -356,7 +362,7 @@ app.get('/api/history/telemetry', requireAuth, (req, res) => {
     samples: samples.map(({ t, o, i, a, c, s }) => ({ t, o, i, a, c, s })),
     nextSince: last,
     done: samples.length < Math.min(Math.max(1, limit | 0), 10000),
-    ...retentionInfo(req.user),
+    ...gatewayRetentionInfo(db, site, device),
   });
 });
 
@@ -382,7 +388,7 @@ app.get('/api/history/export', requireAuth, (req, res) => {
   // Gói miễn phí (DK10) chỉ xuất 7 ngày gần nhất; gói trả phí không giới hạn (vẫn trong thời hạn lưu)
   const exportDays = planExportDays(req.user);
   const exportFloor = exportDays == null ? 0 : Date.now() - exportDays * 86_400_000;
-  const since = Math.max(Number(req.query.since || 0), retentionFloor(req.user), exportFloor);
+  const since = Math.max(Number(req.query.since || 0), gatewayRetentionFloor(db, site, device), exportFloor);
   if (!Number.isFinite(since) || !Number.isFinite(until)) return res.status(400).json({ error: 'bad_range' });
   const fmtQ = String(req.query.format || 'csv').toLowerCase();
   const fmt = ['json', 'tsv'].includes(fmtQ) ? fmtQ : 'csv';   // csv | tsv (txt, cột cách nhau bằng Tab) | json
@@ -415,7 +421,8 @@ app.get('/api/history/export', requireAuth, (req, res) => {
 app.get('/api/history/events', requireAuth, (req, res) => {
   const site = req.user.notify_site;
   const device = req.user.notify_device;
-  const since = Math.max(Number(req.query.since || 0), retentionFloor(req.user));
+  // Sự kiện (trạng thái, cảnh báo) vẫn giữ tối thiểu defaultDays kể cả gateway không lưu lịch sử telemetry
+  const since = Math.max(Number(req.query.since || 0), Math.min(gatewayRetentionFloor(db, site, device), Date.now() - defaultDays() * 86_400_000));
   const until = Number(req.query.until || Date.now());
   const kinds = String(req.query.kinds || 'status,history')
     .split(',').map((k) => k.trim()).filter(Boolean)

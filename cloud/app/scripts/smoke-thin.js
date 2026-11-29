@@ -1,25 +1,29 @@
-// Gói không giới hạn: telemetry cũ hơn 30 ngày được gộp còn 1 mẫu / 5 phút; dữ liệu mới và gói khác không bị đụng.
+// Giấy phép gateway lưu KHÔNG giới hạn (licensed.retentionDays = 0): telemetry cũ hơn 30 ngày được gộp còn 1 mẫu / 5 phút;
+// dữ liệu mới và gateway khác không bị đụng.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { openDb } from '../src/db.js';
-import { insertEvent } from '../src/historyStore.js';
-import { thinOldTelemetry, thinOldTelemetryAsync, purgeByPlanAsync } from '../src/retention.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'thin-'));
+// plans.json thử: giấy phép lưu không giới hạn
+const plans = JSON.parse(fs.readFileSync(new URL('../config/plans.json', import.meta.url), 'utf8'));
+plans.gatewayLicense.licensed.retentionDays = 0;
+fs.writeFileSync(path.join(dir, 'plans.json'), JSON.stringify(plans));
+process.env.PLANS_FILE = path.join(dir, 'plans.json');
+const { openDb } = await import('../src/db.js');
+const { insertEvent } = await import('../src/historyStore.js');
+const { thinOldTelemetry, thinOldTelemetryAsync, purgeByPlanAsync } = await import('../src/retention.js');
+const { grantLicense } = await import('../src/gatewayLicense.js');
 const db = openDb(dir);
 let fails = 0;
 const ok = (c, m) => { if (!c) fails++; console.log(`${c ? 'ok  ' : 'FAIL'} ${m}`); };
 
-const cols = db.prepare('PRAGMA table_info(users)').all();
-function addUser(name, site, device, retention) {
-  const row = { username: name, notify_site: site, notify_device: device, retention_days: retention, role: 'operator', setup_complete: 1, disabled: 0 };
-  for (const c of cols) if (c.notnull && c.dflt_value == null && !(c.name in row) && !c.pk) row[c.name] = typeof c.type === 'string' && /INT/i.test(c.type) ? 0 : 'x';
-  const keys = Object.keys(row).filter((k) => cols.some((c) => c.name === k));
-  db.prepare(`INSERT INTO users (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).run(...keys.map((k) => row[k]));
+function addGw(site, device, licensed) {
+  db.prepare("INSERT INTO hardware_devices (site, device, claim_hash, created_at) VALUES (?, ?, 'x', 1)").run(site, device);
+  if (licensed) grantLicense(db, site, device, { devices: 2, term: 'lifetime' });
 }
-addUser('big', 'siteA', 'gw1', 0);        // không giới hạn
-addUser('small', 'siteB', 'gw2', 30);     // gói 30 ngày: không gộp thưa
+addGw('siteA', 'gw1', true);     // có giấy phép (lưu không giới hạn)
+addGw('siteB', 'gw2', false);    // chưa có giấy phép: không gộp thưa
 
 const now = Date.now(); const DAY = 86400000;
 const old0 = now - 60 * DAY;
@@ -31,10 +35,10 @@ const cnt = (site, lt) => db.prepare("SELECT COUNT(*) AS n FROM mqtt_events WHER
 const before = cnt('siteA', true);
 const deleted = thinOldTelemetry(db, now);
 const after = cnt('siteA', true);
-ok(before === 3600 && after >= 12 && after <= 14, `gói không giới hạn: 3600 mẫu (1 giờ) → ${after} mẫu (1 mẫu/5 phút)`);
+ok(before === 3600 && after >= 12 && after <= 14, `giấy phép không giới hạn: 3600 mẫu (1 giờ) → ${after} mẫu (1 mẫu/5 phút)`);
 ok(deleted === before - after, 'số dòng xoá khớp');
 ok(cnt('siteA', false) === 600, 'dữ liệu mới (< 30 ngày) giữ nguyên');
-ok(cnt('siteB', true) === 3600, 'gói lưu 30 ngày: không bị gộp thưa');
+ok(cnt('siteB', true) === 3600, 'gateway chưa có giấy phép: không bị gộp thưa');
 ok(thinOldTelemetry(db, now + 1000) === 0, 'chạy lại ngay: không xử lý lại khoảng đã gộp');
 
 // Lô nhỏ: xoá/gộp nhiều dòng bằng nhiều lệnh ngắn, nhường vòng lặp sự kiện giữa các lô.
@@ -47,7 +51,7 @@ clearInterval(timer);
 ok(purged >= 5500, `xoá hết ${purged} dòng quá hạn theo lô 1000`);
 ok(ticks >= 5, `vòng lặp sự kiện được nhường giữa các lô (${ticks} lượt)`);
 ok(db.prepare("SELECT COUNT(*) n FROM mqtt_events WHERE site='orphan'").get().n === 0, 'không còn dòng quá hạn');
-addUser('big2', 'siteC', 'gw3', 0);
+addGw('siteC', 'gw3', true);
 // Gộp thưa nhiều cửa sổ 6 giờ: 2 ngày dữ liệu 1 mẫu/10 giây → 1 mẫu/5 phút
 const t0 = now - 45 * DAY;
 const ins2 = db.transaction(() => { for (let i = 0; i < 17280; i++) insertEvent(db, { ts: t0 + i * 10000, site: 'siteC', device: 'gw3', kind: 'telemetry', payload: '{}', o: 1, i: 1, a: 0, c: 1, s: 1 }); });

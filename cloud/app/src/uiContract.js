@@ -283,10 +283,19 @@ export function deviceToUiNode(row) {
  */
 export function applyWidgetLimit(nodes, limit, deviceLimit = null) {
   let n = 0; let locked = 0;
+  // deviceLimit là HÀM (node) → số thiết bị tối đa của gateway chứa node đó (giấy phép theo gateway): đếm thứ tự RIÊNG từng gateway
+  const perGw = typeof deviceLimit === 'function';
+  const seen = new Map();
+  const idx = nodes.map((d, di) => {
+    if (!perGw) return di;
+    const k = d.gw ? `${d.gw.site}/${d.gw.device}` : '';
+    const i = seen.get(k) || 0; seen.set(k, i + 1); return i;
+  });
   const out = nodes.map((d, di) => ({
     ...d,
     widgets: d.widgets.map((w) => {
-      if (deviceLimit != null && di >= deviceLimit) { n += 1; locked += 1; return { ...w, locked: true }; }
+      const lim = perGw ? deviceLimit(d) : deviceLimit;
+      if (lim != null && idx[di] >= lim) { n += 1; locked += 1; return { ...w, locked: true }; }
       n += 1;
       if (limit != null && n > limit) { locked += 1; return { ...w, locked: true }; }
       return w;
@@ -320,8 +329,8 @@ export function resolveDashboard({ user, devices, mode = 'simple', mqttId = null
       topicAck: base ? `${base}/ack` : null,
     },
     devices: nodes,
-    plan: { id: planId, label: planLabel, widgetLimit, deviceLimit, widgetCount: lim.total, locked: lim.locked },
-    gateways: (gateways || []).map((g) => ({ site: g.site, device: g.device, name: g.name || '', solution: g.solution || '', mqttId: g.mqttId || null, base: g.mqttId ? `gw/${g.mqttId}` : null })),
+    plan: { id: planId, label: planLabel, widgetLimit, deviceLimit: typeof deviceLimit === 'function' ? null : deviceLimit, perGateway: typeof deviceLimit === 'function', widgetCount: lim.total, locked: lim.locked },
+    gateways: (gateways || []).map((g) => ({ site: g.site, device: g.device, name: g.name || '', solution: g.solution || '', mqttId: g.mqttId || null, base: g.mqttId ? `gw/${g.mqttId}` : null, ...(g.lan ? { lan: g.lan } : {}) })),
     layout: {
       simple: { columns: 2, order },
       pro: {

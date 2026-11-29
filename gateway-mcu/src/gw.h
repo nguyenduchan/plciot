@@ -124,6 +124,8 @@ IPAddress netIp();
 bool netUp();
 IPAddress netIpFor(const IPAddress& peer);       // IP của giao diện cùng mạng con với peer (Wi-Fi hay Ethernet) — cho gói tìm thiết bị
 String netMaskFor(const IPAddress& peer);
+void netLan(String& wifi, String& eth);          // địa chỉ LAN đang dùng ("" = không có) — báo server để webapp chủ trạm hiện "Mở cài đặt tại chỗ"
+bool netApClient(const IPAddress& peer);         // gói đến từ máy đang nối Wi-Fi cài đặt (hotspot PLCIOT-xxxx, 192.168.4.x)
 String netMask();                                // subnet đang dùng (cho gói tìm thiết bị)
 
 // ---------------------------------------------------------------- crypto.cpp: danh tính ECDSA P-256 (khớp GatewayIdentity.cs)
@@ -188,6 +190,7 @@ void engineRestart();                            // cấu hình đổi: bỏ gi�
 String engineWrite(const String& child, const String& key, double v, bool byWire, bool byLogic = false);
 void engineValues(JsonObject out);               // "child.field" → số (cho GET /api/state)
 String engineTelemetry();                        // {"schema":2,"d":{child:{khoá:số}}}; rỗng = chưa có giá trị
+std::vector<String> engineTelemetryParts(size_t budget = 3800);   // gói để gửi: 1 gói chung, vượt budget thì tách theo thiết bị (part/parts)
 void engineAges(JsonObject out);                 // "child.field" → ms từ lần đọc được gần nhất (field chưa đọc được lần nào: không có)
 int32_t engineAgeMs(const String& key);
 bool engineValue(const String& key, double& v);  // giá trị mới nhất "child.field" (false = vòng đọc gần nhất không có)          // -1 = chưa từng đọc được (logic dùng: tuổi quá lớn → coi như mất cảm biến)
@@ -197,7 +200,7 @@ void engineProbe(const std::vector<Field>& fs, std::vector<double>& out, std::ve
 // ---------------------------------------------------------------- alert.cpp: cảnh báo ngưỡng tính tại gateway (AlertEngine.cs)
 void alertEvaluate(const String& telemetry, std::vector<String>& fired);
 // ---------------------------------------------------------------- backfill.cpp: dữ liệu lúc mất cloud → gửi bù khi nối lại (LocalHistoryDb.cs)
-void backfillRecord(const String& telemetry, bool cloudOk);   // gọi mỗi chu kỳ đọc; tự lấy mẫu theo LocalHistoryIntervalSec
+void backfillRecord(const std::vector<String>& parts, bool cloudOk);   // gọi mỗi chu kỳ đọc (các phần của engineTelemetryParts); tự lấy mẫu theo LocalHistoryIntervalSec
 bool backfillNext(String& payload);                           // gói bù kế tiếp {"schema":2,"bf":1,"ts":…,"d":…}; false = hết
 void backfillAck();                                           // gói vừa lấy đã gửi xong → bỏ khỏi hàng đợi
 size_t backfillPending();
@@ -211,10 +214,16 @@ void apiApplyChange(const char* why);            // lưu g_raw → áp dụng �
 // Phiên "kỹ thuật viên": nhấn BOOT, chỉ chạm được thiết bị RS485/DI/DO (không thấy cloud/logic/PC quản trị). Tắt hẳn khi chạy thật (NVS m_off).
 bool mobileHandle(const HttpRequest& q, HttpResponse& r);   // true = đã xử lý (đường /m, /api/m/*)
 bool mobileEnabled();
+bool mobileApWanted();
+void mobileEndSetup(const String& by);            // kết thúc phiên cài đặt tại chỗ (KTV "Chạy bình thường" / chủ trạm trên webapp)
+bool otaBusy();                                  // ota.cpp: đang tải/cài firmware → status "updating" cho webapp
+void cloudGoingDown(const char* st);             // cloud.cpp: sắp khởi động lại → status "rebooting" + ngắt MQTT GỌN (không bắn "offline" oan)                           // đang lắp đặt (nhấn BOOT / có KTV đăng nhập) → phát Wi-Fi cài đặt PLCIOT-xxxx
 void mobileSetEnabled(bool on, const String& by);
 void apiBegin();
+bool apiFactoryFresh();                          // board mới tinh: chưa PC, chưa tài khoản, chưa thiết bị, chưa hoàn tất lắp đặt
 void apiLoop();
 bool apiStarted();                               // cổng HTTPS/HTTP + tìm thiết bị đã mở (đường nạp firmware qua LAN còn dùng được)
+void apiCloseWindow();                           // kết thúc cài đặt tại chỗ (KTV bấm "Chạy bình thường")
 void apiOpenWindow(uint32_t ms);                 // mở ghép PC admin mới trong khoảng này (nút BOOT / lúc khởi động)
 void apiForgetAdmins();                          // reset: xoá danh sách PC admin đã ghép
 /// Cài đặt từ xa (gw/<id>/rpc đã kiểm chữ ký server): chạy một route API LAN được phép từ xa. Trả mã HTTP, resp = thân trả lời.

@@ -190,7 +190,7 @@ function validatePayload(kind, text, bufLen, resolved = null) {
     if (data.r.length > 512) return { reason: 'policy_telemetry_shape', detail: 'r too long' };
   }
   if (kind === 'status') {
-    const ok = ['online', 'offline', 'plc_fault', 'fault'].includes(String(text).trim())
+    const ok = ['online', 'offline', 'plc_fault', 'fault', 'updating', 'rebooting'].includes(String(text).trim())
       || (text.startsWith('{') && text.length < 200);
     if (!ok && text.length > 64) return { reason: 'policy_status_shape', detail: 'bad status' };
   }

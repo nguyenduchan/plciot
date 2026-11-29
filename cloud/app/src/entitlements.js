@@ -73,14 +73,21 @@ export function validatePlansConfig(raw) {
   }
   const freePlan = String(raw.freePlan || ids[0]);
   if (!plans[freePlan]) throw new Error(`freePlan "${freePlan}" không có trong danh sách gói`);
-  return { plans, freePlan };
+  const gl = raw.gatewayLicense;
+  if (gl != null && (typeof gl !== 'object' || Array.isArray(gl))) throw new Error('"gatewayLicense" phải là object');
+  return { plans, freePlan, gatewayLicense: gl || null };
 }
 
-function applyPlans({ plans, freePlan }) {
+let gatewayLicenseRaw = null;
+function applyPlans({ plans, freePlan, gatewayLicense = null }) {
   for (const k of Object.keys(PLAN_CATALOG)) delete PLAN_CATALOG[k];
   Object.assign(PLAN_CATALOG, plans);
   freePlanId = freePlan;
+  gatewayLicenseRaw = gatewayLicense;
 }
+
+/** Mục "gatewayLicense" của plans.json (giấy phép theo gateway — gatewayLicense.js chuẩn hoá và đặt mặc định). */
+export function gatewayLicenseConfig() { refreshPlans(); return gatewayLicenseRaw; }
 
 /** Nạp file gói. force=false: chỉ nạp khi file đổi. Trả { ok, file, error?, changed }. Lần đầu lỗi → ném lỗi (không có gì để giữ). */
 export function loadPlans({ force = false } = {}) {

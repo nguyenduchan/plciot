@@ -120,11 +120,9 @@ function applySubscription(sub) {
   if (!sub) { panel.hidden = true; return; }
   panel.hidden = false;
   const exp = sub.expiresAt ? new Date(sub.expiresAt).toLocaleDateString() : 'không hết hạn';
-  info.textContent = `Gói ${sub.planTitle || sub.planLabel || sub.plan} · ${sub.remoteControl ? 'có giám sát + điều khiển' : 'điều khiển đang bị tắt cho tài khoản này'}`
-    + (sub.widgetLimit != null ? ` · tối đa ${sub.widgetLimit} widget` : ' · không giới hạn widget')
-    + ` · hết hạn: ${exp}`
-    + (sub.nextPlanLabel ? ` · sẽ chuyển sang gói “${sub.nextPlanLabel}” sau ngày hết hạn` : '')
-    + (sub.unlimited ? ' · lưu ∞' : (sub.retentionDays != null ? ` · lưu ${sub.retentionDays} ngày` : ''));
+  void exp;
+  // Tính tiền THEO GATEWAY: chi tiết từng gateway do PlanUi (plan.js) tải từ /api/gateway-licenses
+  info.textContent = `Tính theo gateway: board Waveshare miễn phí 2 thiết bị (chỉ dữ liệu trực tiếp); gateway PC và thiết bị thêm mua theo tháng, năm hoặc trọn đời gateway.${sub.remoteControl ? '' : ' Điều khiển đang bị tắt cho tài khoản này.'}`;
   window.PlanUi?.update(sub, null);
 }
 /* Đã đăng nhập: lệnh đi qua app server để kiểm tra Passkey/TOTP (control.js). */
@@ -268,7 +266,9 @@ function onRegs(r) {
 }
 function onStatus(s) {
   if (s !== S.status && S.statusSeen) {
-    if (s === 'online') logEvent('Đã kết nối lại', 'ok');
+    if (s === 'online') logEvent(S.status === 'updating' || S.status === 'rebooting' ? 'Gateway đã chạy lại' : 'Đã kết nối lại', 'ok');
+    else if (s === 'updating') logEvent('Gateway đang cập nhật firmware', 'info');
+    else if (s === 'rebooting') logEvent('Gateway đang khởi động lại', 'info');
     else if (S.status === 'online') logEvent(s === 'plc_fault' ? 'PLC mất liên lạc' : 'Mất kết nối', 'warn');
   }
   S.statusSeen = true; S.status = s; render();
@@ -318,7 +318,10 @@ function renderAlarmBar() {
   let cls = 'ok', icon = '✔', text = 'Bình thường';
   if (st !== 'online') {
     cls = 'comm'; icon = '■';
-    text = { plc_fault: 'PLC mất liên lạc: số liệu không còn đáng tin.' + last, connecting: 'Đang kết nối…', offline: 'Mất kết nối máy chủ: số liệu không còn đáng tin.' + last }[st] || st;
+    text = { plc_fault: 'PLC mất liên lạc: số liệu không còn đáng tin.' + last, connecting: 'Đang kết nối…', offline: 'Mất kết nối máy chủ: số liệu không còn đáng tin.' + last,
+      // trạng thái tạm do board báo (firmware 0.4.30+): không phải sự cố — board tự trở lại; quá lâu server mới cảnh báo
+      updating: 'Gateway đang tải và cài firmware mới — điều khiển tạm khoá, sau đó board tự khởi động lại (~20 giây).',
+      rebooting: 'Gateway đang khởi động lại (~20–30 giây) — các đầu ra tạm TẮT, board tự kết nối lại.' }[st] || st;
   } else if (isStale()) {
     cls = 'comm'; icon = '■'; text = `Dữ liệu không cập nhật ${ageText(dataAge() ?? 0)}: số liệu không còn đáng tin.` + last;
   }
@@ -346,7 +349,7 @@ function renderStatusCard() {
   let cls = 'idle', icon = '■', title = 'Máy đã dừng', hint = 'Bấm Chạy để khởi động máy.';
   if (S.status !== 'online' || isStale()) {
     cls = 'comm'; icon = '■';
-    title = S.status === 'connecting' ? 'Đang kết nối…' : S.status === 'plc_fault' ? 'PLC mất liên lạc' : S.status !== 'online' ? 'Mất kết nối' : 'Dữ liệu không cập nhật';
+    title = S.status === 'connecting' ? 'Đang kết nối…' : S.status === 'plc_fault' ? 'PLC mất liên lạc' : S.status === 'updating' ? 'Gateway đang cập nhật firmware' : S.status === 'rebooting' ? 'Gateway đang khởi động lại' : S.status !== 'online' ? 'Mất kết nối' : 'Dữ liệu không cập nhật';
     hint = 'Số liệu bên dưới có thể đã cũ.' + (S.ts ? ` Lần cuối nhận dữ liệu: ${clock(S.ts)}.` : '');
   } else if (act.length) {
     const crit = act.some((a) => a[2] === 'crit');
@@ -372,8 +375,8 @@ function renderStatusCard() {
 function renderStatus() {
   const pill = $('#pill'), st = S.status, stale = isStale(), age = dataAge();
   document.body.classList.toggle('stale', stale);
-  const pc = 'pill ' + (st === 'online' && !stale ? 'on' : st === 'plc_fault' || st === 'online' ? 'warn' : 'off');
-  const base = { online: '● Trực tuyến', plc_fault: '▲ PLC mất liên lạc', connecting: '■ Đang kết nối', offline: '■ Mất kết nối' }[st] || st;
+  const pc = 'pill ' + (st === 'online' && !stale ? 'on' : st === 'plc_fault' || st === 'online' || st === 'updating' || st === 'rebooting' ? 'warn' : 'off');
+  const base = { online: '● Trực tuyến', plc_fault: '▲ PLC mất liên lạc', connecting: '■ Đang kết nối', offline: '■ Mất kết nối', updating: '⟳ Đang cập nhật firmware', rebooting: '⟳ Đang khởi động lại' }[st] || st;
   const pt = st === 'online' && stale ? `▲ Dữ liệu cũ${age != null ? ' · ' + ageText(age) : ''}` : st === 'online' && age != null ? `${base} · ${ageText(age)} trước` : base;
   if (pill.className !== pc) pill.className = pc;
   if (pill.textContent !== pt) pill.textContent = pt;   // chỉ ghi khi chữ đổi (mỗi giây gọi một lần)

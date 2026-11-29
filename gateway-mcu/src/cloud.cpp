@@ -244,6 +244,12 @@ void onMessage(char* topic, uint8_t* payload, unsigned int len) {
       if (!trusted || !id.length()) { logf("Bỏ lệnh reboot không có chữ ký server / id"); return; }
       sendAck(ack(id, true));
       otaRemoteReboot(String(r["by"] | ""));
+    } else if (sys == "setup_end") {
+      // chủ trạm bấm "Kết thúc cài đặt" trên webapp: đã nhấn BOOT nhưng không cài nữa → đóng cửa sổ, huỷ phiên KTV, tắt Wi-Fi cài đặt
+      if (!trusted || !id.length()) { logf("Bỏ lệnh setup_end không có chữ ký server / id"); return; }
+      sendAck(ack(id, true));
+      mobileEndSetup("chủ trạm " + String(r["by"] | "") + " trên webapp");
+      s_republish = true;
     } else if (sys == "live") {
       int ttl = constrain((int)(r["ttl"] | 60), 5, 600);
       if (!live()) logf("Có người xem webapp — gửi dữ liệu nhanh");
@@ -633,7 +639,7 @@ void cloudLoop() {
     String tele = engineTelemetry();
     if (tele.length()) {
       s_telePending = true;
-      backfillRecord(tele, s_state == St::Connected);
+      backfillRecord(engineTelemetryParts(), s_state == St::Connected);
       std::vector<String> fired; alertEvaluate(tele, fired);
       for (auto& a : fired) { logf("Cảnh báo: %s", a.c_str()); publish("alert", a, false); }   // cảnh báo tính tại gateway, server chỉ chuyển tiếp
     }
@@ -676,14 +682,28 @@ void cloudLoop() {
     if (due) askServerTime();
   }
 
-  // status đổi (online ↔ plc_fault)
-  String st = g_status == "plc_fault" ? "plc_fault" : "online";
+  // status đổi (online ↔ plc_fault ↔ updating): đang tải/cài firmware → "updating" (webapp hiện "Đang cập nhật firmware")
+  String st = otaBusy() ? "updating" : g_status == "plc_fault" ? "plc_fault" : "online";
   if (st != s_lastStatus) { s_lastStatus = st; publish("status", st, true); }
+
+  // địa chỉ LAN (DHCP đổi, cắm/rút dây) hoặc bật/tắt cài đặt hiện trường đổi → gửi lại config cho webapp biết
+  {
+    static uint32_t s_lanAt = 0; static String s_lan;
+    if (millis() - s_lanAt >= 10000) {
+      s_lanAt = millis();
+      String w, e; netLan(w, e);
+      String k = w + "|" + e + "|" + (mobileEnabled() ? "1" : "0") + (mobileApWanted() ? "1" : "0");
+      if (s_lan.length() && k != s_lan) s_republish = true;
+      s_lan = k;
+    }
+  }
 
   // telemetry theo TelemetryGate; chưa có user → chỉ setting, không data
   if (s_telePending && g_cfg.sendData && !g_locked && millis() - s_lastTele >= gapMs()) {
-    String tele = engineTelemetry();
-    if (tele.length() && tele.length() <= 4096) { publish("telemetry", tele, true); s_lastTele = millis(); }
+    // MỘT gói chung cho cả gateway; vượt giới hạn bản tin (4096) thì tách theo thiết bị con (part/parts) — gửi liền nhau, cùng một nhịp
+    auto parts = engineTelemetryParts();
+    for (auto& p : parts) publish("telemetry", p, true);
+    if (!parts.empty()) s_lastTele = millis();
     s_telePending = false;
   }
 
@@ -710,6 +730,18 @@ void cloudLoop() {
 }
 
 /// GET HTTPS cho ota.cpp (thông tin bản firmware mới trên server).
+/// Sắp khởi động lại (cài firmware xong, lệnh khởi động lại từ xa, đổi mạng, quay về bản cũ): báo status (giữ lại trên broker) rồi NGẮT
+/// MQTT GỌN — broker không phát di chúc "offline", webapp hiện "Đang khởi động lại", server không cảnh báo mất kết nối oan
+/// (server vẫn cảnh báo nếu board không trở lại sau vài phút — pushAlerts.js).
+void cloudGoingDown(const char* st) {
+  if (!s_mqtt.connected()) return;
+  publish("status", st, true);
+  for (int i = 0; i < 5; i++) { s_mqtt.loop(); delay(20); }
+  s_mqtt.disconnect();
+  s_lastStatus = st;
+  logf("Báo cloud: %s", st);
+}
+
 int httpsGet(const String& url, String& resp) { return httpsJson(url, "", "", resp, true); }
 int httpsPost(const String& path, const String& body, String& resp) { return httpsJson(apiBase("") + path, body, "", resp); }   // POST JSON tới server cloud (đường dẫn /api/…)
 String httpsLastError() { return s_httpsErr; }
