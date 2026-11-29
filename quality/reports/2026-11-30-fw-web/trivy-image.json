@@ -1,0 +1,9 @@
+{
+ "fixable": [],
+ "misconfig": [],
+ "secrets": [],
+ "unfixed_by_severity": {
+  "CRITICAL:debian": 1,
+  "HIGH:debian": 115
+ }
+}

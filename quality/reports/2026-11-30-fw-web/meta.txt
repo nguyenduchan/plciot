@@ -1,0 +1,4 @@
+﻿version=2026-11-30-fw-web
+commit=817dc41+dirty
+date=2026-11-30T01:09:58.8998558+07:00
+host=HAN

@@ -1,0 +1,7 @@
+﻿ĐẠT  compile
+ĐẠT  fanalyzer
+ĐẠT  cppcheck
+ĐẠT  clang-tidy
+ĐẠT  flawfinder
+ĐẠT  cpplint
+ĐẠT: mọi công cụ phân tích tĩnh không còn phát hiện nào trong src/

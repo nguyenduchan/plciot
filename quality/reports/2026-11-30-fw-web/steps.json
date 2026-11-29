@@ -1,0 +1,29 @@
+﻿{
+    "Gitleaks":  {
+                     "exit":  0,
+                     "log":  "gitleaks.log"
+                 },
+    "Firmware: phân tích tĩnh (analyze.ps1)":  {
+                                                   "exit":  0,
+                                                   "log":  "firmware-analyze.log"
+                                               },
+    "Firmware: build giả lập":  {
+                                    "exit":  0,
+                                    "log":  "firmware-sim-build.log"
+                                },
+    "Firmware: sanity/ổn định (sim/stability_test.py)":  {
+                                                             "exit":  0,
+                                                             "log":  "firmware-stability.log"
+                                                         },
+    "C#":  {
+               "skip":  "bỏ qua theo -Skip"
+           },
+    "Server/webapp: ESLint + Semgrep + Trivy (VPS)":  {
+                                                          "exit":  0,
+                                                          "log":  "web-scan.log"
+                                                      },
+    "Server: sanity (mọi smoke test, container cô lập)":  {
+                                                              "exit":  0,
+                                                              "log":  "sanity-server.log"
+                                                          }
+}
