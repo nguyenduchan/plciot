@@ -442,6 +442,16 @@ void pullFromServer() {
 
 // ------------------------------------------------------------------ khởi động / vòng lặp
 namespace {
+/// Hạn kiểm tra sức khoẻ bản mới (quá hạn chưa đạt → quay về). Bản giả lập: SIM_OTA_GIVEUP_MS rút ngắn cho sanity test (stability_test.py rollback).
+uint32_t otaGiveUpMs() {
+#ifdef GW_SIM
+  // flawfinder: ignore — CHỈ bản giả lập (GW_SIM) — cấu hình thử nghiệm, không có trên board
+  const char* e = getenv("SIM_OTA_GIVEUP_MS");
+  const int32_t v = e != nullptr ? static_cast<int32_t>(String(e).toInt()) : 0;
+  if (v > 0) { return static_cast<uint32_t>(v); }
+#endif
+  return kOtaGiveUpMs;
+}
 /// Quay về bản cũ NGAY: tắt đầu ra, trỏ boot về phân vùng OTA còn lại (bản trước) rồi khởi động lại. Trả về = không có bản cũ hợp lệ.
 void rollbackNow() {
   enterSafeState("quay về firmware cũ");
@@ -490,7 +500,7 @@ void otaBegin() {
   } else if (s_pending) {
     s_from = from; s_byPrev = std::move(by); s_netBefore = net.length() ? net.toInt() : -1; s_seq0 = engineSeq();
     logf("Firmware %s mới cài (từ %s) — kiểm tra sức khoẻ (mạng như trước: %d, còn cập nhật được, I/O) trong %u s, không đạt thì quay về bản cũ",
-         FW_VERSION, from.c_str(), s_netBefore, static_cast<unsigned>(kOtaGiveUpMs / 1000));
+         FW_VERSION, from.c_str(), s_netBefore, static_cast<unsigned>(otaGiveUpMs() / 1000));
   } else if (tried.length()) {
     nvs().remove("try"); nvs().remove("from"); nvs().remove("by"); nvs().remove("why"); nvs().remove("net"); nvs().remove("boots");
   }
@@ -548,10 +558,10 @@ void otaLoop() {
 #endif
       evLog("ota_ok", "Cập nhật thành công " + s_from + " → " + String(FW_VERSION) + " (duyệt: " + s_byPrev + "; mạng, đường cập nhật, I/O đều đạt)");
       nvs().remove("try"); nvs().remove("from"); nvs().remove("by"); nvs().remove("why"); nvs().remove("net"); nvs().remove("boots");
-    } else if (up >= kOtaGiveUpMs) {
+    } else if (up >= otaGiveUpMs()) {
       s_pending = false;
       nvs().putString("why", s_chkWhy);   // bản cũ đọc lại để báo lý do
-      evLog("ota_rollback", "Firmware " + String(FW_VERSION) + " không đạt kiểm tra sau " + String(kOtaGiveUpMs / 60000) + " phút: " + s_chkWhy + " — quay về bản " + s_from, true);
+      evLog("ota_rollback", "Firmware " + String(FW_VERSION) + " không đạt kiểm tra sau " + String(otaGiveUpMs() / 1000) + " giây: " + s_chkWhy + " — quay về bản " + s_from, true);
       rollbackNow();
       logf("Không có bản cũ để quay về — giữ bản đang chạy");
     }

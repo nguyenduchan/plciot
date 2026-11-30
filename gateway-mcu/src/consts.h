@@ -122,7 +122,9 @@ const uint16_t kMqttSocketSec = 5;           // PubSubClient: chờ phần còn 
 const uint16_t kMqttKeepAliveSec = 30;
 const uint32_t kMqttLockMs = 3000;           // task khác chờ khoá MQTT để gửi tối đa ngần này rồi bỏ qua
 const uint32_t kMqttGoingDownLockMs = 2000;  // báo "rebooting" trước khi khởi động lại
-const uint32_t kMqttBackoffMinMs = 2000, kMqttBackoffMaxMs = 30000;   // nối lại: 2 s, gấp đôi mỗi lần, tối đa 30 s
+const uint32_t kMqttBackoffMinMs = 2000, kMqttBackoffMaxMs = 30000;   // nối lại: 2 s, gấp đôi mỗi lần, tối đa 30 s (mỗi lần ngẫu nhiên ±50%)
+const uint32_t kMqttRejoinMaxMs = 30000;     // mất kết nối giữa chừng: chờ ngẫu nhiên 0–30 s rồi mới nối lại (chống bão nối lại)
+const uint32_t kMqttBootJitterMaxMs = 15000; // khởi động: lần nối đầu chờ ngẫu nhiên 0–15 s (cả khu vực có điện lại cùng lúc)
 const uint32_t kMqttResolveMs = 4000;        // DNS tên broker (thường 0: broker theo IP / đã đệm)
 const uint16_t kMqttBufferBytes = 16384 + 512;   // bản tin config tối đa 16 KB (max_packet_size của broker)
 // HTTPS tới server

@@ -31,16 +31,20 @@ namespace {
 /// socket GẮN địa chỉ nguồn của cổng đó (lwIP ESP-IDF định tuyến theo địa chỉ nguồn) → thử được dây mà KHÔNG phải đổi đường mặc định.
 /// Gateway chỉ nói chuyện với máy chủ của hệ thống — không thăm dò máy chủ bên thứ ba. Chưa cài cloud: coi như thông.
 bool reachableVia(const IPAddress& src) {
-  if (!g_cfg.cloudHost.length() || g_cfg.cloudPort <= 0) return true;
+  // thử tới đúng máy chủ board nối: broker WSS (443 qua Cloudflare); chưa có địa chỉ WSS (vừa lên từ bản MQTTS) → broker MQTTS cũ
+  const bool ws = g_cfg.cloudWsHost.length() > 0;
+  const String host = ws ? g_cfg.cloudWsHost : g_cfg.cloudHost;
+  const int port = ws ? g_cfg.cloudWsPort : g_cfg.cloudPort;
+  if (!host.length() || port <= 0) return true;
   IPAddress dst;
-  if (!netResolve(g_cfg.cloudHost, dst, kReachResolveMs)) return false;   // có hạn: task lan không treo theo DNS
+  if (!netResolve(host, dst, kReachResolveMs)) return false;   // có hạn: task lan không treo theo DNS
   int s = lwip_socket(AF_INET, SOCK_STREAM, 0);
   if (s < 0) return false;
   bool ok = false;
   sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_addr.s_addr = static_cast<uint32_t>(src);
   if (lwip_bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0) {
     lwip_fcntl(s, F_SETFL, lwip_fcntl(s, F_GETFL, 0) | O_NONBLOCK);
-    sockaddr_in d = {}; d.sin_family = AF_INET; d.sin_port = htons(static_cast<uint16_t>(g_cfg.cloudPort)); d.sin_addr.s_addr = static_cast<uint32_t>(dst);
+    sockaddr_in d = {}; d.sin_family = AF_INET; d.sin_port = htons(static_cast<uint16_t>(port)); d.sin_addr.s_addr = static_cast<uint32_t>(dst);
     if (lwip_connect(s, reinterpret_cast<sockaddr*>(&d), sizeof(d)) == 0) ok = true;
     else if (errno == EINPROGRESS) {
       fd_set w; FD_ZERO(&w); FD_SET(s, &w);

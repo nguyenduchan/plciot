@@ -1,5 +1,5 @@
 // Cầu nối cloud — chạy ĐỘC LẬP trên board, cùng logic với gateway C#:
-//   CloudBridge.cs  : MQTTS (TLS, ghim chứng chỉ CloudPinSha256), LWT "offline" retain, đồng bộ lại status/config khi nối,
+//   CloudBridge.cs  : MQTT qua WSS (ws.cpp; TLS kiểm CA + tên miền — board chỉ dùng kênh này, bản ≤ mcu-0.4.x dùng MQTTS ghim chứng chỉ), LWT "offline" retain, đồng bộ lại status/config khi nối,
 //                     telemetry theo TelemetryGate (có người xem / không ai xem / vừa có lệnh), chưa có user thì không gửi data.
 //   ScadaHost.cs    : lệnh cloud phải có chữ ký server (CloudCmdKey), chống phát lại (ts ± CmdMaxAgeSec, id đã thấy),
 //                     sys:claimed/unclaimed/live, lệnh theo khoá {id,child,key,v}, giới hạn RemoteCmdPerSec, ack lên <base>/ack.
@@ -8,6 +8,7 @@
 #include <ETH.h>
 #include <NetworkClientSecure.h>
 #include <PubSubClient.h>
+#include "ws.h"
 #include <esp_http_client.h>
 #include <esp_crt_bundle.h>
 #include <mbedtls/base64.h>
@@ -21,7 +22,8 @@
 
 namespace {
 NetworkClientSecure s_tls;
-PubSubClient s_mqtt(s_tls);
+WsClient s_ws(s_tls);            // MQTT qua WebSocket (wss://) — kênh cloud duy nhất
+PubSubClient s_mqtt(s_ws);
 enum class St : uint8_t { Disabled, Disconnected, Connecting, Connected };
 volatile St s_state = St::Disabled;
 volatile bool s_restart = false;
@@ -54,6 +56,13 @@ uint32_t s_refreshDueAt = 0, s_lastCmdAt = 0;   // hoãn đồng bộ cấu hìn
 std::map<String, uint32_t> s_seenIds;   // id lệnh → millis (chặn phát lại)
 uint32_t s_rateSec = 0; int s_rateCount = 0;
 
+/// Số ngẫu nhiên đều trong [0, maxMs] (giãn lần nối lại giữa các board).
+uint32_t jitterMs(uint32_t maxMs) {
+  if (maxMs == 0U) { return 0U; }
+  uint32_t r = 0U;
+  esp_fill_random(&r, sizeof r);
+  return r % (maxMs + 1U);
+}
 String base() { const Lock l; return "gw/" + g_cfg.mqttId; }   // dưới g_lock: g_cfg bị thay từ task khác (KHÔNG gọi khi đang giữ khoá MQTT)
 }  // namespace
 /// Logic tại biên vừa đổi đầu ra: gửi telemetry ngay (không chờ chu kỳ gửi chậm khi không ai xem webapp).
@@ -64,7 +73,7 @@ String s_connKey;
 volatile bool s_republish = false;
 String connKey() {
   const String pw = cloudPassword();
-  return g_cfg.mobile + "|" + g_cfg.cloudHost + "|" + String(g_cfg.cloudPort) + "|" + g_cfg.cloudUser + "|" + g_cfg.cloudPin + "|" + g_cfg.mqttId + "|" + sha256Hex(reinterpret_cast<const uint8_t*>(pw.c_str()), pw.length());
+  return g_cfg.mobile + "|" + g_cfg.cloudWsHost + "|" + String(g_cfg.cloudWsPort) + "|" + g_cfg.cloudWsPath + "|" + g_cfg.cloudUser + "|" + g_cfg.mqttId + "|" + sha256Hex(reinterpret_cast<const uint8_t*>(pw.c_str()), pw.length());
 }
 bool live() { return static_cast<int32_t>(s_liveUntil - millis()) > 0; }
 
@@ -494,6 +503,8 @@ bool siteDeviceOfQr(const String& qr, String& site, String& device) {
   return site.length() && device.length();
 }
 
+// Ghim chứng chỉ MQTTS: firmware này KHÔNG dùng (chỉ WSS) nhưng vẫn LƯU như bản cũ — quay về bản ≤ mcu-0.4.x (OTA tự quay về)
+// thì bản cũ còn cấu hình MQTTS hợp lệ để nối cloud.
 /// Một dấu vân tay SHA-256: bỏ ":"/khoảng trắng, chữ thường; không đúng 64 hex → rỗng.
 static String normPin(String p) {
   p.replace(":", ""); p.replace(" ", ""); p.trim(); p.toLowerCase();
@@ -514,16 +525,17 @@ static String pinsOfKit(JsonObjectConst m) {
   return out;
 }
 
-/// Hash chứng chỉ (hex thường) có nằm trong danh sách ghim "a,b,…" không.
-static bool pinMatches(const String& pins, const String& hash) {
-  if (hash.length() != 64) { return false; }
-  int from = 0;
-  while (from <= static_cast<int>(pins.length())) {
-    int comma = pins.indexOf(',', static_cast<unsigned>(from)); if (comma < 0) { comma = static_cast<int>(pins.length()); }
-    if (normPin(strRange(pins, from, comma)) == hash) { return true; }
-    from = comma + 1;
-  }
-  return false;
+/// Địa chỉ broker WebSocket của kit ("wss://host[:port]/path") → host, cổng (mặc định 443), đường dẫn. Chỉ nhận wss:// (firmware chỉ nối WSS).
+static bool parseWss(const String& url, String& host, int& port, String& path) {
+  if (!url.startsWith("wss://")) { return false; }
+  const String rest = strFrom(url, 6);
+  const int slash = rest.indexOf('/');
+  const String hp = slash < 0 ? rest : strRange(rest, 0, slash);
+  path = slash < 0 ? String("/") : strFrom(rest, slash);
+  const int colon = hp.lastIndexOf(':');
+  host = colon < 0 ? hp : strRange(hp, 0, colon);
+  port = colon < 0 ? 443 : strFrom(hp, colon + 1).toInt();
+  return host.length() > 0U && port > 0 && port <= 65535;
 }
 
 /// Áp kit server trả (ApplyKitAsync của GatewayApp): site/device, id MQTT, tài khoản MQTT, ghim chứng chỉ, khoá ký lệnh, gói cloud.
@@ -557,12 +569,14 @@ bool applyKitMain(JsonObjectConst kit, const String& qr, const String& api, Stri
     if (!m.isNull()) {
       if (m["username"].is<const char*>()) { c["CloudUser"] = String(m["username"].as<const char*>()); }
       if (m["password"].is<const char*>()) { setCloudPassword(m["password"].as<const char*>()); }
-      const String pins = pinsOfKit(m); if (pins.length()) { c["CloudPinSha256"] = pins;   // đang dùng + dự phòng
-      }
+      // Board CHỈ nối WSS (ô CloudWs*). Ô MQTTS + ghim vẫn ghi như bản cũ: OTA quay về bản ≤ mcu-0.4.x thì bản đó nối lại được.
+      const String pins = pinsOfKit(m); if (pins.length()) { c["CloudPinSha256"] = pins; }
       String u = m["mqtts"] | "";   // mqtts://host:port
       const int s = u.indexOf("://"); if (s >= 0) { u = strFrom(u, s + 3); }
       const int colon = u.lastIndexOf(':');
       if (colon > 0) { c["CloudHost"] = strRange(u, 0, colon); c["CloudPort"] = strFrom(u, colon + 1).toInt(); c["CloudTransport"] = "mqtts"; }
+      String wh, wp; int wport = 0;
+      if (parseWss(m["wss"] | "", wh, wport, wp)) { c["CloudWsHost"] = wh; c["CloudWsPort"] = wport; c["CloudWsPath"] = wp; }
     }
     c["Mobile"] = "Control";
     // Pack: đã tự khai báo đủ (thanh ghi + giao thức) trước khi đăng ký → giữ nguyên; chưa thì lấy danh sách field từ tem (để admin khai báo sau)
@@ -671,7 +685,7 @@ void refreshConfig() {
 void refreshApply(JsonDocument& k) {
   if (g_locked) { setLocked(false, "");   // server không còn chặn máy này → mở khoá
   }
-  bool changed = false;
+  bool changed = false, endpoint = false;
   {
     const Lock l;
     JsonObject c = g_raw["Config"];
@@ -687,60 +701,74 @@ void refreshApply(JsonDocument& k) {
     if (k["retentionDays"].is<int>() && k["retentionDays"].as<int>() >= 0) { setIf("CloudRetentionDays", k["retentionDays"]); }
     if (k["claimed"].is<bool>()) { setIf("CloudSendData", k["claimed"]); }
     if (k["solution"].is<const char*>()) { setIf("Solution", k["solution"]); }
-    // Danh sách chứng chỉ broker được ghim (server đổi chứng chỉ MQTTS → không phải đăng ký lại). Chỉ nhận qua https (đã kiểm CA),
-    // và chỉ khi đang ghim (broker tự ký); đổi danh sách → connKey đổi → nối lại MQTT với danh sách mới.
+    // Địa chỉ broker WSS (board lên bản chỉ-WSS từ bản MQTTS cũ, hoặc server đổi tên miền / nhóm broker). Chỉ nhận qua https (đã kiểm CA).
     const JsonObjectConst m = k["mqtt"];
+    String wh, wp; int wport = 0;
+    if (!m.isNull() && apiBase("").startsWith("https://") && parseWss(m["wss"] | "", wh, wport, wp)) {
+      if (String(c["CloudWsHost"] | "") != wh || (c["CloudWsPort"] | 0) != wport || String(c["CloudWsPath"] | "") != wp) {
+        c["CloudWsHost"] = wh; c["CloudWsPort"] = wport; c["CloudWsPath"] = wp;
+        endpoint = true; changed = true;
+      }
+    }
+    // ghim chứng chỉ MQTTS: chỉ giữ cho bản cũ khi quay về (như bản ≤ mcu-0.4.x: chỉ khi đang ghim)
     const String cur = c["CloudPinSha256"] | "";
     if (!m.isNull() && cur.length() && apiBase("").startsWith("https://")) {
       const String pins = pinsOfKit(m);
       if (pins.length() && pins != cur) { c["CloudPinSha256"] = pins; changed = true; }
     }
   }
-  if (changed) { storeSave(); storeApply(); g_rev++; logf("Cấu hình từ server đã đổi (gói / khoá ký / user)"); }
+  if (changed) { storeSave(); storeApply(); g_rev++; logf("Cấu hình từ server đã đổi (gói / khoá ký / user%s)", endpoint ? " / địa chỉ broker WSS" : ""); }
+  if (endpoint) { cloudRestart(); }
 }
 
-// ---------------------------------------------------------------- MQTTS
-String certSha256() {
-  const mbedtls_x509_crt* crt = s_tls.getPeerCertificate();
-  return crt ? sha256Hex(crt->raw.p, crt->raw.len) : String("");
-}
-
-/// Nối MQTTS. Mỗi bước có hạn và báo sống giữa các bước: DNS ≤ 4 s (thường 0: broker theo IP / đã đệm) · TCP ≤ 5 s · bắt tay TLS ≤ 8 s ·
+// ---------------------------------------------------------------- MQTT qua WebSocket (wss://, CHỈ kênh này)
+/// Nối MQTT qua WSS. TLS kiểm CA (bộ chứng chỉ gốc của ESP-IDF) + tên miền — không ghim chứng chỉ (Cloudflare đổi chứng chỉ định kỳ).
+/// Mỗi bước có hạn và báo sống giữa các bước: DNS ≤ 4 s · TCP ≤ 5 s · bắt tay TLS ≤ 8 s · bắt tay WebSocket ≤ 5 s ·
 /// mỗi lần gửi/nhận ≤ 5 s (SO_SNDTIMEO/RCVTIMEO = hạn nối) — không bước nào chạm hạn watchdog 15 s của task cloud.
+/// Cấu hình còn của bản MQTTS cũ (chưa có địa chỉ WSS) → hỏi server qua HTTPS trước (refreshApply ghi địa chỉ WSS).
 bool connectMqtt() {
+  bool wss = false;
+  { const Lock lk; wss = g_cfg.cloudWsHost.length() && g_cfg.cloudWsPort > 0; }
+  if (!wss) {
+    logf("Cloud: chưa có địa chỉ broker WSS — hỏi server");
+    refreshConfig();
+    { const Lock lk; wss = g_cfg.cloudWsHost.length() && g_cfg.cloudWsPort > 0; }
+    if (!wss) { logf("Cloud: server chưa cấp địa chỉ WSS — thử lại sau"); return false; }
+    s_restart = false;   // vừa nhận địa chỉ mới: nối luôn lượt này
+  }
   // bản sao cấu hình (dưới g_lock): task lan có thể thay g_cfg bất cứ lúc nào — không đọc String của g_cfg khi đang nối
-  String host, user, pin, site, device, b; int port = 0;
-  { const Lock lk; host = g_cfg.cloudHost; port = g_cfg.cloudPort; user = g_cfg.cloudUser; pin = g_cfg.cloudPin; site = g_cfg.site; device = g_cfg.device; b = "gw/" + g_cfg.mqttId; }
+  String host, path, user, site, device, b; int port = 0;
+  { const Lock lk; host = g_cfg.cloudWsHost; port = g_cfg.cloudWsPort; path = g_cfg.cloudWsPath; user = g_cfg.cloudUser; site = g_cfg.site; device = g_cfg.device; b = "gw/" + g_cfg.mqttId; }
   const String pass = cloudPassword();
-  if (!pin.length()) { logf("Cloud: thiếu dấu vân tay chứng chỉ broker (CloudPinSha256) — đăng ký lại để server cấp"); return false; }
   { IPAddress ip; String de; if (!netResolve(host, ip, kMqttResolveMs, &de)) { logf("Cloud: %s (%s)", de.c_str(), host.c_str()); return false; } }
   wdtFeedSelf();
   const String cfgMsg = configMessage();   // lấy g_lock TRƯỚC khoá MQTT: khoá MQTT luôn là khoá trong cùng (không vòng khoá)
   const String st0 = engineStatus() == "plc_fault" ? "plc_fault" : "online";
   const String key = connKey();
   const MqLock l;
-  s_tls.stop();
-  s_tls.setInsecure();                    // kiểm bằng ghim chứng chỉ ngay sau bắt tay (broker tự ký), như ValidateServerCert của C#
+  s_ws.stop();
   s_tls.setHandshakeTimeout(kMqttHandshakeSec);
-  // Thời gian chờ nối TCP: mặc định của thư viện 30 s → mất internet thì MỖI lần thử nối chặn task 30 s. Broker trong nước: bắt tay TCP
-  // vài chục ms → 5 s là dư. Hạn này cũng là SO_SNDTIMEO/RCVTIMEO của socket (mỗi lần gửi/nhận sau đó ≤ 5 s).
-  if (!s_tls.connect(host.c_str(), static_cast<uint16_t>(port), kMqttConnectMs)) { logf("Cloud: không nối được %s:%d", host.c_str(), port); return false; }
+  // Thời gian chờ nối TCP: mặc định của thư viện 30 s → mất internet thì MỖI lần thử nối chặn task 30 s. Hạn này cũng là
+  // SO_SNDTIMEO/RCVTIMEO của socket (mỗi lần gửi/nhận sau đó ≤ 5 s).
+  String werr;
+  if (!s_ws.open(host, static_cast<uint16_t>(port), path, static_cast<int32_t>(kMqttConnectMs), werr)) {
+    logf("Cloud: wss://%s%s — %s", host.c_str(), path.c_str(), werr.c_str()); return false;
+  }
   wdtFeedSelf();
-  if (!pinMatches(pin, certSha256())) { logErr("Cloud: chứng chỉ broker KHÔNG khớp dấu vân tay đã ghim — ngắt"); s_tls.stop(); return false; }
   const String id = "scada-" + site + "-" + device + "-" + String(static_cast<uint32_t>(ESP.getEfuseMac()), HEX);
   const String will = b + "/status";
   // PubSubClient chỉ giữ CON TRỎ tới tên host: dùng bản sao tĩnh, không trỏ vào g_cfg (bị thay khi cấu hình đổi)
   s_mqttHost = host;   // PubSubClient chỉ giữ CON TRỎ tới tên host → biến sống suốt chương trình (thread cloud)
   s_mqtt.setServer(s_mqttHost.c_str(), static_cast<uint16_t>(port));
   if (!s_mqtt.connect(id.c_str(), user.c_str(), pass.c_str(), will.c_str(), 1, true, "offline", true)) {
-    logf("Cloud từ chối: mã %d", s_mqtt.state()); s_tls.stop(); return false;
+    logf("Cloud từ chối: mã %d", s_mqtt.state()); s_ws.stop(); return false;
   }
   wdtFeedSelf();
   s_mqtt.subscribe((b + "/cmd").c_str(), 0);
   s_mqtt.subscribe((b + "/rpc").c_str(), 1);   // cài đặt từ xa (GatewayAdmin): chương trình logic, xem trạng thái/nhật ký
   s_mqtt.subscribe((b + "/fw").c_str(), 0);    // firmware qua MQTT khi HTTPS hỏng (board hỏi lại khi mất gói)
   s_connKey = key;
-  logf("Đã nối cloud %s:%d (mqtts, TLS, chứng chỉ đã ghim)", host.c_str(), port);
+  logf("Đã nối cloud wss://%s%s (TLS, kiểm CA + tên miền)", host.c_str(), path.c_str());
   // đồng bộ lại trạng thái hiện tại lên cloud (các bản tin retain)
   s_lastStatus = st0;
   s_link = true;
@@ -774,7 +802,7 @@ void cloudWait() {
 #ifndef GW_SIM
   if (s_link) {
     int fd = -1;
-    { MqLock l; if (s_tls.available() > 0) return; fd = s_tls.fd(); }
+    { MqLock l; if (s_ws.available() > 0) return; fd = s_tls.fd(); }
     if (fd >= 0) {
       fd_set r; FD_ZERO(&r); FD_SET(fd, &r);
       timeval tv = {0, static_cast<int32_t>(kCloudWaitMs) * 1000};
@@ -802,6 +830,9 @@ String cloudStateName() {
 }
 
 void cloudBegin() {
+  s_tls.useBuiltinCACertBundle();             // wss: kiểm chứng chỉ theo bộ CA gốc của ESP-IDF + tên miền (không setInsecure)
+  // Cả khu vực có điện lại → mọi board khởi động cùng lúc: lần nối đầu cũng chờ ngẫu nhiên
+  s_nextTry = millis() + jitterMs(kMqttBootJitterMaxMs);
   s_mqtt.setBufferSize(kMqttBufferBytes);    // bản tin config tối đa 16 KB (max_packet_size của broker)
   s_mqtt.setKeepAlive(kMqttKeepAliveSec);
   s_mqtt.setSocketTimeout(kMqttSocketSec);           // chờ phần còn lại của một gói ≤ 5 s (gói dở dang không giữ task cloud lâu)
@@ -865,7 +896,8 @@ void cloudLoop() {
     s_restart = false;
     const MqLock l;
     if (s_mqtt.connected()) { publish("status", "offline", true); s_mqtt.disconnect(); }
-    s_tls.stop(); s_nextTry = 0; s_backoff = kMqttBackoffMinMs; s_link = false;
+    s_ws.stop(); s_nextTry = 0; s_backoff = kMqttBackoffMinMs; s_link = false;
+    s_state = St::Disconnected;   // tự ngắt có chủ đích (đổi cấu hình / đổi đường mạng): nối lại NGAY, không chờ ngẫu nhiên như khi rớt
   }
   if (s_republish) { s_republish = false; if (s_link) { publish("config", configMessage(), true); s_telePending = true; } }
   if (!want) {
@@ -878,12 +910,18 @@ void cloudLoop() {
   bool up = false;
   { const MqLock l; up = s_mqtt.connected(); if (!up) { s_link = false; } }
   if (!up) {
-    if (s_state == St::Connected) { logf("Mất kết nối cloud"); }
+    // Mất kết nối giữa chừng (VPS khởi động lại, Cloudflare/nhà mạng chập chờn): hàng nghìn board rớt CÙNG LÚC → chờ ngẫu nhiên
+    // trước lần nối đầu để không dồn bắt tay TLS vào cùng một giây (bão nối lại).
+    if (s_state == St::Connected) { const uint32_t w = jitterMs(kMqttRejoinMaxMs); logf("Mất kết nối cloud — nối lại sau %u ms", static_cast<unsigned>(w)); s_nextTry = millis() + w; }
     s_state = St::Disconnected;
     if (static_cast<int32_t>(millis() - s_nextTry) < 0) { return; }
     s_state = St::Connecting;
     if (connectMqtt()) { s_state = St::Connected; s_backoff = kMqttBackoffMinMs; s_nextRefresh = millis() + kFirstRefreshMs; wdtFeedSelf(); cmdMacWarmup(g_cfg.mqttId, g_cfg.cmdKey); }   // khoá HMAC lệnh tính sẵn: lệnh đầu cũng nhanh
-    else { s_state = St::Disconnected; s_link = false; s_nextTry = millis() + s_backoff; s_backoff = min<uint32_t>(s_backoff * 2, kMqttBackoffMaxMs); }
+    else {   // lùi dần (gấp đôi, tối đa 30 s) + ngẫu nhiên ±50%: các board cùng rớt không thử lại đồng loạt
+      s_state = St::Disconnected; s_link = false;
+      s_nextTry = millis() + s_backoff / 2U + jitterMs(s_backoff);
+      s_backoff = min<uint32_t>(s_backoff * 2, kMqttBackoffMaxMs);
+    }
     return;
   }
   { const MqLock l; s_mqtt.loop(); s_link = s_mqtt.connected(); }

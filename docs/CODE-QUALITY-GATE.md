@@ -38,7 +38,7 @@ nhóm script dev/test (không áp quy tắc bảo mật ESLint, vẫn áp quy t�
 
 | Chương trình | Bộ test | Kiểm |
 |---|---|---|
-| Firmware | `gateway-mcu/sim/stability_test.py` (bản giả lập biên dịch từ chính `src/`) | không tác vụ treo > 15 s, watchdog cứng/mềm khởi động lại, không rò bộ nhớ, chịu slowloris/đồng thời, idle ít CPU |
+| Firmware | `gateway-mcu/sim/stability_test.py` (bản giả lập biên dịch từ chính `src/`) | không tác vụ treo > 15 s, watchdog cứng/mềm khởi động lại, không rò bộ nhớ, chịu slowloris/đồng thời, idle ít CPU, **cập nhật firmware tự quay về** (bản mới không nối được server trong hạn / khởi động lại liên tục → quay về; cấu hình MQTTS của bản cũ còn nguyên; bản khoẻ được xác nhận) |
 | Server | `quality/sanity-server.list` → `quality/sanity-server.sh`: MỌI smoke test chạy hết (không dừng ở lỗi đầu) trên mã snapshot, container `--network none`, không docker.sock, `MQTT_CONFIG_DIR` tạm → không đụng broker/ACL/DB thật | bảo mật phiên/step-up, ghép cặp + mqttId, lệnh ký, duyệt logic / OTA của chủ trạm, giấy phép theo gateway, no-code, cài đặt hiện trường, DB chỉ thêm cột (`smoke-db-compat`), hợp đồng UI/telemetry |
 | C# | `scada/tests/Plciot.Scada.Tests`, `tools/GatewayApp.Tests`, `tools/GatewayLicense.Tests` (xunit) | binding gói, cấu hình/migration, sao lưu, cập nhật + rollback, giấy phép |
 

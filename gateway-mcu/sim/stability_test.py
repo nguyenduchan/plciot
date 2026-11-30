@@ -8,6 +8,8 @@ Các phần:
              API LAN (cổng HTTP, route /sim/rpc → dispatch thật) phải trả lời nhanh suốt thời gian đó (trước: đứng theo mỗi lần nối 5–15 s).
   slowloris  mở nhiều kết nối không gửi gì / gửi dở / rác vào cổng HTTP + HTTPS → không task nào quá hạn watchdog, API trả lời lại ngay sau đó.
   leak       hàng nghìn yêu cầu (HTTP, bắt tay TLS, JSON hỏng, rpc) → bộ nhớ riêng + số handle của tiến trình không tăng dần.
+  rollback   bản mới vừa cài: không nối được server trong hạn → TỰ QUAY VỀ (lý do "không nối lại được cloud"), cấu hình MQTTS của bản cũ còn nguyên;
+             khởi động lại liên tục → quay về ngay; bản cũ sau khi quay về báo lý do; đối chứng: bản khoẻ được xác nhận.
   hang       SIM_HANG=<task>:20 cho từng task (loop, lan, cloud, poll) → watchdog phát hiện ≤ 15 s (+ chu kỳ giám sát), tự khởi động lại,
              lần sau lý do khởi động = wdt:<task>, chạy tiếp bình thường không treo lại.
 Kết quả: in PASS/FAIL từng phần; mã thoát 0 = tất cả đạt. Log của bản giả lập: <thư mục tạm>/sim-*.log
@@ -26,11 +28,13 @@ def free_port():
 
 
 class Sim:
-    def __init__(self, name, cfg=None, env=None):
+    def __init__(self, name, cfg=None, env=None, nvs=None):
         self.dir = tempfile.mkdtemp(prefix=f'gwsim-{name}-')
         self.http, self.https, self.mbs = free_port(), free_port(), free_port()
         if cfg is not None:
             with open(os.path.join(self.dir, 'config.json'), 'w', encoding='utf-8') as f: json.dump(cfg, f)
+        for k, v in (nvs or {}).items():   # NVS giả: <SIM_DATA>/nvs-<khoá>.txt (sim/shim.cpp)
+            with open(os.path.join(self.dir, f'nvs-{k}.txt'), 'w', encoding='utf-8') as f: f.write(v)
         e = dict(os.environ, SIM_DATA=self.dir, SIM_API_PORT=str(self.https), SIM_HTTP_PORT=str(self.http), SIM_MBS_PORT=str(self.mbs), SIM_RPC_TEST='1')
         e.update(env or {})
         self.log_path = os.path.join(tempfile.gettempdir(), f'sim-{name}-{int(time.time())}.log')
@@ -243,6 +247,71 @@ def test_hang():
         finally: sim.stop()
 
 
+# ------------------------------------------------------------------ cập nhật firmware → kiểm tra sức khoẻ → TỰ QUAY VỀ
+# Bản giả lập coi chính nó là "bản mới vừa cài" (NVS try = FW_VERSION của bản giả lập "mcu-sim", như bản cũ ghi trước khi khởi động lại).
+# Không có phân vùng OTA nên rollbackNow() chỉ tắt đầu ra rồi trả về — test xét QUYẾT ĐỊNH quay về (sự kiện ota_rollback + lý do).
+SIM_VER = 'mcu-sim'
+
+
+def wait_log(sim, needle, timeout):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if needle in sim.text(): return round(time.time() - t0, 1)
+        time.sleep(0.5)
+    return None
+
+
+def test_rollback():
+    giveup_ms = 45000
+    # 1. bản mới KHÔNG nối được server (broker hố đen, server API không phân giải được) mà trước khi cập nhật đang có cloud → quay về
+    kill_all_sims()
+    cfg = cloud_cfg('10.255.255.1')
+    sim = Sim('rollback-cloud', cfg, env={'SIM_OTA_GIVEUP_MS': str(giveup_ms)}, nvs={'try': SIM_VER, 'from': 'mcu-old-test', 'by': 'sanity', 'net': '2'})
+    try:
+        up = sim.wait_up()
+        pend = False
+        if up:
+            try: pend = sim.rpc('GET', '/api/ota').get('PendingVerify') is True
+            except Exception: pass
+        t = wait_log(sim, 'SỰ KIỆN [ota_rollback]', giveup_ms / 1000 + 40)
+        log = sim.text()
+        line = next((l for l in log.splitlines() if 'SỰ KIỆN [ota_rollback]' in l), '')
+        ok = up and pend and t is not None and 'không nối lại được cloud' in line and 'mcu-old-test' in line and 'SỰ KIỆN [ota_ok]' not in log
+        check('rollback/không-nối-được-server', ok, f'chờ xác nhận lúc đầu: {pend}; quyết định quay về sau {t} s (hạn {giveup_ms / 1000:.0f} s): {line.strip()[-160:] or "KHÔNG CÓ"}')
+        # bản cũ đọc lại cấu hình sau khi quay về: firmware chỉ-WSS không được ghi đè các ô MQTTS / ghim chứng chỉ của bản cũ
+        with open(os.path.join(sim.dir, 'config.json'), encoding='utf-8') as f: c = json.load(f).get('Config', {})
+        keep = all(c.get(k) == cfg['Config'][k] for k in ('CloudHost', 'CloudPort', 'CloudPinSha256')) and c.get('CloudTransport', 'mqtts') == 'mqtts'
+        check('rollback/cấu-hình-cho-bản-cũ', keep, f"CloudHost={c.get('CloudHost')} CloudPort={c.get('CloudPort')} CloudTransport={c.get('CloudTransport', 'mqtts')} ghim={'giữ' if c.get('CloudPinSha256') == cfg['Config']['CloudPinSha256'] else 'MẤT'}")
+    finally: sim.stop()
+
+    # 2. bản mới khởi động lại liên tục (crash / watchdog) chưa qua kiểm tra → lần thứ kOtaMaxBoots quay về NGAY, không chờ hạn
+    kill_all_sims()
+    sim = Sim('rollback-boots', cloud_cfg('10.255.255.1'), nvs={'try': SIM_VER, 'from': 'mcu-old-test', 'net': '2', 'boots': '2'})
+    try:
+        t = wait_log(sim, 'chưa xác nhận — quay về bản cũ', 20)
+        check('rollback/khởi-động-lại-liên-tục', t is not None, f'quay về ngay khi khởi động lần thứ 3: sau {t} s' if t is not None else 'KHÔNG quay về')
+    finally: sim.stop()
+
+    # 3. bản cũ chạy lại sau khi quay về (NVS try = bản khác) → báo chủ trạm sự kiện ota_rollback kèm lý do, xoá dấu "đang thử"
+    kill_all_sims()
+    sim = Sim('rollback-report', cloud_cfg('10.255.255.1'), nvs={'try': 'mcu-9.9.9-test', 'from': SIM_VER, 'net': '2', 'why': 'không nối lại được cloud'})
+    try:
+        t = wait_log(sim, 'đã TỰ QUAY VỀ bản', 20)
+        time.sleep(1)
+        gone = not os.path.exists(os.path.join(sim.dir, 'nvs-try.txt'))
+        check('rollback/bản-cũ-báo-lý-do', t is not None and 'không nối lại được cloud' in sim.text() and gone, f'báo sau {t} s, xoá dấu đang thử: {gone}')
+    finally: sim.stop()
+
+    # 4. đối chứng: bản mới KHOẺ (không cài cloud, trước đó cũng không có mạng cloud) → XÁC NHẬN sau ~60 s, không quay về
+    kill_all_sims()
+    off = cloud_cfg('10.255.255.1'); off['Config']['Mobile'] = 'Off'
+    sim = Sim('rollback-ok', off, env={'SIM_OTA_GIVEUP_MS': '120000'}, nvs={'try': SIM_VER, 'from': 'mcu-old-test', 'net': '0'})
+    try:
+        t = wait_log(sim, 'SỰ KIỆN [ota_ok]', 100)
+        check('rollback/bản-khoẻ-được-xác-nhận', t is not None and 'SỰ KIỆN [ota_rollback]' not in sim.text(), f'xác nhận sau {t} s' if t is not None else 'KHÔNG được xác nhận')
+    finally: sim.stop()
+
+
 # ------------------------------------------------------------------ CPU lúc rảnh (không yêu cầu, không thiết bị, cloud không nối được)
 def proc_cpu_seconds(pid):
     import ctypes
@@ -342,7 +411,7 @@ def test_ctlheap():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--minutes', type=int, default=3)
-    ap.add_argument('--only', default='idle,ctlheap,blocking,slowloris,concurrent,leak,hang')
+    ap.add_argument('--only', default='idle,ctlheap,blocking,slowloris,concurrent,leak,hang,rollback')
     a = ap.parse_args()
     if not os.path.exists(EXE): sys.exit(f'Chưa có {EXE} — chạy .\\build.ps1 -Sim')
     parts = a.only.split(',')
@@ -354,6 +423,7 @@ def main():
         if 'concurrent' in parts: test_concurrent()
         if 'leak' in parts: test_leak(a.minutes)
         if 'hang' in parts: test_hang()
+        if 'rollback' in parts: test_rollback()
     finally: kill_all_sims()
     bad = [r for r in results if not r[1]]
     print(f"\n{len(results) - len(bad)}/{len(results)} đạt")

@@ -109,7 +109,10 @@ export function mqttPublicEndpoints(shard = 0) {
     /** Mọi chứng chỉ được ghim (đang phục vụ + dự phòng): gateway mới ghim cả danh sách và cập nhật mỗi lần đồng bộ cấu hình (HTTPS). */
     pins: mqttPins().length ? mqttPins() : null,
     mqtts: host ? `mqtts://${host}:${mqttsPort}` : (process.env.MQTT_PUBLIC_MQTTS || null),
-    wss: process.env.MQTT_PUBLIC_WSS || (host ? `wss://${host}/mqtt${wssSuffix}` : null),
+    // MQTT_PUBLIC_WSS = địa chỉ nhóm 0 (vd wss://plc-mqtt.example.com/mqtt); nhóm k thêm "-k" (HAProxy định tuyến /mqtt-k)
+    // Không tự ghép wss:// từ IP trần: không có chứng chỉ CA cho IP → board (kiểm CA + tên miền) không bao giờ nối được
+    wss: process.env.MQTT_PUBLIC_WSS ? `${process.env.MQTT_PUBLIC_WSS.replace(/\/$/, '')}${wssSuffix}`
+      : (host && !/^[\d.]+$|:/.test(host) ? `wss://${host}/mqtt${wssSuffix}` : null),
     /** Listener nội bộ Docker — không đưa cho thiết bị ngoài. */
     internalPlain: process.env.MQTT_URL || 'mqtt://mqtt:1883',
     internalControl: process.env.MQTT_CONTROL_URL || 'mqtt://mqtt:1884',

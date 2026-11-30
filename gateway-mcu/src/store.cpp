@@ -155,7 +155,8 @@ void storeApply() {
   n.pollMs = max(100, static_cast<int>(c["PollMs"] | 1000));
   n.mobile = c["Mobile"] | "Off";
   n.cloudHost = c["CloudHost"] | ""; n.cloudPort = c["CloudPort"] | CLOUD_DEFAULT_PORT; n.cloudTransport = c["CloudTransport"] | "mqtts";
-  n.cloudUser = c["CloudUser"] | CLOUD_DEFAULT_USER; n.cloudPin = c["CloudPinSha256"] | ""; n.cmdKey = c["CloudCmdKey"] | "";
+  n.cloudWsHost = c["CloudWsHost"] | ""; n.cloudWsPort = c["CloudWsPort"] | 443; n.cloudWsPath = c["CloudWsPath"] | "";
+  n.cloudUser = c["CloudUser"] | CLOUD_DEFAULT_USER; n.cmdKey = c["CloudCmdKey"] | "";
   n.apiUrl = c["CloudApiUrl"] | ""; n.qr = c["GatewayQr"] | "";
   n.sendData = c["CloudSendData"] | true;
   n.teleMinMs = max(200, static_cast<int>(c["CloudTelemetryMinMs"] | 1000)); n.idleMs = c["CloudIdleTelemetryMs"] | 0;
@@ -281,8 +282,6 @@ String storeValidate(JsonObjectConst c) {
   }
   if (useRtu && !hasRtu) { return "Thiếu kết nối cho giao thức Modbus RTU (RS485)."; }
   if (useTcp && !hasTcp) { return "Thiếu kết nối cho giao thức Modbus TCP."; }
-  const String mob = c["Mobile"] | "Off";
-  if (mob != "Off" && String(c["CloudTransport"] | "mqtts") != "mqtts") { return "Gateway Waveshare chỉ nối cloud bằng MQTTS (không WSS)."; }
   return "";
 }
 

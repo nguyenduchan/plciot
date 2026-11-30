@@ -61,7 +61,9 @@ struct Cfg {
   String site = "factory1", device = "plc01", mqttId, solution;
   int pollMs = 1000;
   String mobile = "Off";             // Off | MonitorOnly | Control (ScadaConfig.Mobile)
-  String cloudHost, cloudTransport = "mqtts", cloudUser = CLOUD_DEFAULT_USER, cloudPin, cmdKey, apiUrl, qr;
+  String cloudHost, cloudTransport = "mqtts", cloudUser = CLOUD_DEFAULT_USER, cmdKey, apiUrl, qr;   // cloudHost/Port: MQTTS — chỉ để biết đã đăng ký + giữ cho bản cũ khi quay về
+  String cloudWsHost, cloudWsPath;   // broker WSS (kênh cloud DUY NHẤT của firmware này) — server cấp qua kit / hỏi cấu hình
+  int cloudWsPort = 443;
   int cloudPort = CLOUD_DEFAULT_PORT;
   bool sendData = true;
   int teleMinMs = 1000, idleMs = 0, cmdMaxAgeSec = 10, remoteCmdPerSec = 5;

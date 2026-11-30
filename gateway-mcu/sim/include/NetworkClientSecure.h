@@ -17,6 +17,8 @@ class NetworkClientSecure : public Client {
   void setHandshakeTimeout(unsigned long sec) { hsTimeoutMs_ = sec * 1000; }
   /// Kiểm chứng chỉ server theo kho chứng chỉ gốc của Windows (dùng cho HTTPS; MQTTS của firmware dùng setInsecure + ghim).
   void useSystemRoots() { insecure_ = false; }
+  /// Arduino-ESP32: bộ CA gốc dựng sẵn của ESP-IDF (MQTT qua wss) — bản giả lập dùng kho chứng chỉ gốc của Windows.
+  void useBuiltinCACertBundle() { insecure_ = false; }
   int connect(IPAddress ip, uint16_t port) override { return connect(ip.toString().c_str(), port); }
   int connect(const char* host, uint16_t port) override;
   int connect(const char* host, uint16_t port, int32_t /*timeoutMs*/) { return connect(host, port); }   // Arduino-ESP32 3.x: có thời gian chờ

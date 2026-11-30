@@ -6,6 +6,8 @@
  *   ota    : cho phép cập nhật 15 phút (audit ota_approve + {sys:"ota_allow"} ký) → chờ board tải, cài, khởi động lại,
  *            nối lại cloud, qua kiểm tra sức khoẻ (GET /api/ota).
  *   status : chỉ đọc /api/ota, /api/offline, /api/events.
+ *   cmd    : lệnh điều khiển CÓ CHỮ KÝ như nút webapp (signCmd → gw/<id>/cmd) — bật rồi tắt <thiết bị con>.<khoá> (mặc định do2.on), chờ ack + telemetry
+ *   get    : GET các đường dẫn API của board (sau chế độ), in nguyên trả lời — vd. get /api/errors /api/log
  *
  *   docker exec -w /app plciot-app node scripts/live-board-internet.js <site/device> <status|logic|ota> [--by ndhan1]
  */
@@ -15,6 +17,9 @@ import { onRpcReply, callGateway } from '../src/remoteAdmin.js';
 import { notifyGateway } from '../src/gatewayNotify.js';
 import { readMcuRelease } from '../src/mcuOta.js';
 import { audit } from '@plciot/security';
+import crypto from 'node:crypto';
+import { signCmd } from '../src/cmdSign.js';
+import { publishSigned } from '../src/controlPublisher.js';
 
 const [gw, mode = 'status'] = process.argv.slice(2);
 const byArg = process.argv.indexOf('--by');
@@ -195,6 +200,28 @@ cli.once('connect', async () => {
     if (mode === 'status') await status();
     else if (mode === 'logic') await logic();
     else if (mode === 'ota') await ota();
+    else if (mode === 'cmd') {
+      check(Boolean(await waitOnline(60_000)), 'board trả lời rpc qua internet');
+      const [child, key] = (process.argv.slice(4).find((a) => a.includes('.')) || 'do2.on').split('.');
+      for (const v of [1, 0]) {
+        const id = crypto.randomBytes(6).toString('hex');
+        const t1 = Date.now();
+        await publishSigned(ID, 'cmd', signCmd(ID, { id, child, key, v, ts: Date.now() }));
+        let ack = null;
+        for (let i = 0; i < 100 && !ack; i++) { await sleep(100); ack = seen.find((x) => x.kind === 'ack' && x.m?.id === id)?.m; }
+        check(ack?.ok === true, `lệnh có chữ ký ${child}.${key}=${v} → ack ok sau ${ack ? Date.now() - t1 : '?'} ms ${JSON.stringify(ack)}`);
+        let tel = false;
+        for (let i = 0; i < 60 && !tel; i++) { await sleep(100); tel = seen.some((x) => x.t >= t1 && x.kind === 'telemetry' && Number(x.m?.d?.[child]?.[key]) === v); }
+        check(tel, `telemetry báo ${child}.${key}=${v}`);
+      }
+    }
+    else if (mode === 'get') {
+      check(Boolean(await waitOnline(60_000)), 'board trả lời rpc qua internet');
+      for (const p of process.argv.slice(4).filter((a) => a.startsWith('/'))) {
+        const r = await rpc('GET', p);
+        log(`GET ${p} → ${r.st}`); console.log(typeof r.b === 'string' ? r.b : JSON.stringify(r.b, null, 1));
+      }
+    }
     else console.error('chế độ không rõ');
   } catch (e) { fail++; console.error(e); }
   log(`KẾT QUẢ: ${pass} đạt, ${fail} lỗi`);

@@ -105,6 +105,7 @@ Sự cố 2026-11-27 (u15/gw03, board ở nhà, người ở văn phòng): board
 - Server: `node cloud/app/scripts/smoke-mcu-ota.js` (51 kiểm tra, gồm đường chuyển tiếp qua gateway PC, tải qua MQTT, khởi động lại từ xa).
 - Tải qua MQTT + khởi động lại trên gw-sim (HTTPS cố ý hỏng): `node cloud/app/scripts/sim-ota-mqtt-e2e.js --fw <firmware.bin đã ký, có .bin.json>`.
   Script tự chạy bản sao gw-sim + broker thử. Lần chạy ngày 2026-11-27: 22/22, 199 đoạn trong 48 s, SHA-256 đúng.
+- Sanity firmware (cổng phát hành): `python gateway-mcu/sim/stability_test.py --only rollback` — bản giả lập đóng vai bản vừa cài (NVS `try`), `SIM_OTA_GIVEUP_MS` rút hạn: không nối được server → `ota_rollback` "không nối lại được cloud", khởi động lại liên tục → quay về ngay, bản cũ báo lý do, bản khoẻ → `ota_ok`.
 - Board thật qua internet (chạy trong container VPS): `docker exec -w /app plciot-app node scripts/live-board-internet.js <site/device> status|logic|ota`.
 - Board (gw-sim hoặc board thật, bản Debug): `GatewayApp.exe --otatest KQ.txt --noauth --lan-target IP:CỔNG --fw firmware.bin [--io-data SIM_DATA]` — không chữ ký / sai chữ ký / file cụt / có chủ chưa duyệt bị từ chối, nhật ký có sự kiện, chưa có chủ + đúng chữ ký thì nạp được.
 - Bản giả lập không chạy được firmware mới: sau "khởi động lại" nó báo `ota_rollback` (đúng — phiên bản không đổi). Xác nhận / quay về thật chỉ kiểm được trên board.

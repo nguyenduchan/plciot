@@ -240,6 +240,8 @@ function buildGatewayKit(db, hw, mqttResult, { includePassword = true } = {}) {
       host: mqtt.host || null,
       port,
       tls: true,
+      // Board Waveshare từ mcu-0.5.0 CHỈ nối wss:// (qua Cloudflare) — luôn kèm địa chỉ WSS của đúng nhóm broker
+      wss: mqtt.wss || endpoints.wss || null,
     },
     tenantId: tenant?.id || DEFAULT_TENANT,
     enroll: {
