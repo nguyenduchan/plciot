@@ -65,6 +65,7 @@ struct Cfg {
   String cloudWsHost, cloudWsPath;   // broker WSS (kênh cloud DUY NHẤT của firmware này) — server cấp qua kit / hỏi cấu hình
   int cloudWsPort = 443;
   int cloudPort = CLOUD_DEFAULT_PORT;
+  String modemPort = "Off";          // Off | Rs485 (modem owns UART1)
   bool sendData = true;
   int teleMinMs = 1000, idleMs = 0, cmdMaxAgeSec = 10, remoteCmdPerSec = 5;
   int retentionDays = 1, histIntervalSec = 10;   // gửi bù dữ liệu offline: thời hạn lưu của gói cloud, chu kỳ một mẫu

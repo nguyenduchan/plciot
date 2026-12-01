@@ -6,7 +6,7 @@ Bộ quy tắc: **CERT C++** (áp dụng đầy đủ những gì công cụ ki�
 
 ## 1. Cổng phân tích tĩnh CHÍNH THỨC — `.\gateway-mcu\analyze.ps1`
 
-Tuân thủ quy tắc được quyết định bằng **công cụ**, không bằng review thủ công. `analyze.ps1` phải **ĐẠT (0 phát hiện trong `src/`)** trước khi commit / phát hành firmware. Toàn bộ là công cụ miễn phí:
+Tuân thủ quy tắc được quyết định bằng **công cụ**, không bằng review thủ công. `analyze.ps1` phải **ĐẠT (0 phát hiện trong `src/`)** trước khi phát hành firmware lên VPS; không bắt buộc cho từng commit. Toàn bộ là công cụ miễn phí:
 
 | # | Công cụ | Bắt gì | Cấu hình |
 |---|---|---|---|

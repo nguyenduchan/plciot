@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-  CỔNG PHÂN TÍCH TĨNH CHÍNH THỨC của firmware Waveshare (miễn phí, không công cụ bản quyền). Phải ĐẠT trước khi commit / phát hành.
+  CỔNG PHÂN TÍCH TĨNH CHÍNH THỨC của firmware Waveshare (miễn phí, không công cụ bản quyền). Phải ĐẠT trước khi phát hành firmware lên VPS, không bắt buộc cho từng commit.
 .DESCRIPTION
   1. compile    g++ cờ nghiêm ngặt + -Werror (chuyển kiểu, ép kiểu C, shadow, format…)          — MISRA/AUTOSAR phần trình biên dịch kiểm được
   2. fanalyzer  GCC Static Analyzer (-fanalyzer -O1): double-free, use-after-free, rò, null, tràn bộ đệm

@@ -125,6 +125,11 @@ void modbusBegin() { modbusReconfigure(); }
 
 void modbusReconfigure() {
   const BusLock b; const Lock l;
+  if (g_cfg.modemPort == "Rs485") {
+    if (s_baud != 0) { Serial1.end(); }
+    s_baud = 0; s_parity = "";
+    return;
+  }
   if (!g_cfg.rtu.has) { return; }
   const int baud = g_cfg.rtu.port > 0 ? g_cfg.rtu.port : kRtuDefaultBaud;
   if (baud == s_baud && g_cfg.rtu.parity == s_parity) { return; }

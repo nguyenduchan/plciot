@@ -224,6 +224,9 @@ bool wireOk(const String& s) {
 String storeValidate(JsonObjectConst c) {
   if (!safeName(c["Site"] | "", 48) || !safeName(c["Device"] | "", 48)) { return "Site/Device chỉ gồm chữ, số, '_' và '-'."; }
   if (static_cast<int>(c["PollMs"] | 1000) < 100) { return "Chu kỳ đọc tối thiểu 100 ms."; }
+  const String modemPort = c["ModemPort"] | "Off";
+  if (modemPort != "Off" && modemPort != "Rs485") { return "ModemPort phải là Off hoặc Rs485."; }
+  if (modemPort != "Off") { return "Chế độ modem 4G chưa hoàn thiện và chưa thể bật."; }
   bool useRtu = false, useTcp = false;
   std::map<String, String> seenWire;
   for (JsonObjectConst p : c["Pack"].as<JsonArrayConst>()) {
@@ -235,6 +238,7 @@ String storeValidate(JsonObjectConst c) {
     if (proto != "ModbusRtu" && proto != "ModbusTcp") {
       return what + ": gateway Waveshare chỉ chạy Modbus RTU (RS485) và Modbus TCP" + (proto.length() ? " — không chạy " + proto + "." : " — field chưa gán giao thức.");
     }
+    if (modemPort == "Rs485" && proto == "ModbusRtu" && String(p["Params"]["unit"] | "1") != "0") { return "Modem dùng RS485: không thể khai báo thiết bị Modbus RTU ngoài trên cùng bus."; }
     Field tmp; tmp.type = typeOf(p["DataType"]);
     const String unit = p["Params"]["unit"] | "";
     if (unit.length() == 0 || unit.toInt() < 0 || (unit.toInt() == 0 && unit != "0")) { return what + ": thiếu Unit ID."; }
