@@ -196,7 +196,7 @@ const Dash = (() => {
       : 'Trình duyệt không cho lưu cơ sở dữ liệu (chế độ riêng tư?). Biểu đồ chỉ hoạt động khi app đang mở.';
   }
 
-  function onPanelClick(e) {
+  async function onPanelClick(e) {
     const id = e.target.id; if (!id || !id.startsWith('db-')) return;
     if (id === 'db-bk') DB.exportAll().then((o) => save(JSON.stringify(o), `plc-sao-luu-${cfg.site}-${cfg.dev}-${new Date().toISOString().slice(0, 10)}.json`, 'application/json'));
     else if (id === 'db-csv' && lastData) {
@@ -208,7 +208,7 @@ const Dash = (() => {
       f.onchange = async () => { try { const n = await DB.importAll(JSON.parse(await f.files[0].text())); toast(`Đã khôi phục ${n} bản ghi`); refresh(true); } catch (err) { toast('Không đọc được tệp sao lưu. Hãy chọn đúng tệp .json đã xuất từ ứng dụng này.', true); } };
       f.click();
     } else if (id === 'db-keep') DB.persist().then((r) => toast(r === true ? 'Đã yêu cầu giữ dữ liệu bền vững' : r === false ? 'Trình duyệt chưa cho phép; hãy cài app vào Màn hình chính' : 'Trình duyệt không hỗ trợ'));
-    else if (id === 'db-clr' && confirm('Xoá toàn bộ lịch sử lưu trên thiết bị này? (Không ảnh hưởng PLC)')) {
+    else if (id === 'db-clr' && await window.IosUI.confirm('Xoá toàn bộ lịch sử lưu trên thiết bị này? (Không ảnh hưởng PLC)')) {
       DB.clearAll().then(() => { hist = []; alog = []; LS.set('alog', alog); toast('Đã xoá'); refresh(true); });
     }
   }

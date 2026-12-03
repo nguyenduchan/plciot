@@ -44,7 +44,7 @@ async function withReauth(method, path, body) {
 }
 const wipeHistory = document.querySelector('#wp-go');
 if (wipeHistory) wipeHistory.onclick = async () => {
-  if (!confirm('Xoá toàn bộ lịch sử trên máy chủ? Không thể hoàn tác.')) return;
+  if (!await window.IosUI.confirm('Xoá toàn bộ lịch sử trên máy chủ? Không thể hoàn tác.')) return;
   const result = await withReauth('POST', '/api/account/data/wipe', {});
   const message = document.querySelector('#acct-msg');
   if (message) message.textContent = result.ok ? `Đã xoá ${result.body.deleted} bản ghi.` : window.Security.errText(result.body.error);
@@ -67,8 +67,8 @@ if (dataExport) dataExport.onclick = async () => {
 };
 const acctDelete = document.querySelector('#acct-delete');
 if (acctDelete) acctDelete.onclick = async () => {
-  if (!confirm('Xoá vĩnh viễn tài khoản và dữ liệu gắn với bạn? Không thể hoàn tác.')) return;
-  if (!confirm('Xác nhận lần nữa: bạn sẽ bị đăng xuất và không đăng nhập lại được bằng tài khoản này.')) return;
+  if (!await window.IosUI.confirm('Xoá vĩnh viễn tài khoản và dữ liệu gắn với bạn? Không thể hoàn tác.')) return;
+  if (!await window.IosUI.confirm('Xác nhận lần nữa: bạn sẽ bị đăng xuất và không đăng nhập lại được bằng tài khoản này.')) return;
   const result = await withReauth('POST', '/api/account/delete', {});
   const message = document.querySelector('#acct-msg');
   if (!result.ok) {
@@ -80,7 +80,7 @@ if (acctDelete) acctDelete.onclick = async () => {
 };
 const rcGen = document.querySelector('#rc-gen');
 if (rcGen) rcGen.onclick = async () => {
-  if (!confirm('Tạo bộ mã khôi phục mới? Bộ mã cũ sẽ mất hiệu lực.')) return;
+  if (!await window.IosUI.confirm('Tạo bộ mã khôi phục mới? Bộ mã cũ sẽ mất hiệu lực.')) return;
   const result = await withReauth('POST', '/api/account/recovery-codes', {});
   const message = document.querySelector('#acct-msg');
   if (!result.ok) { if (message) message.textContent = window.Security.errText(result.body.error); return; }

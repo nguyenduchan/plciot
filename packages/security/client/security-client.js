@@ -1579,7 +1579,8 @@
     document.addEventListener('ctl-changed', () => { refresh.prompted = true; refresh(); });
     $('#ctl-review').onclick = () => reviewDevices();
     $('#ctl-logout-all').onclick = async () => {
-      if (!confirm('Đăng xuất mọi máy (kể cả máy này) và thu hồi mọi phiên điều khiển?')) return;
+      const q = 'Đăng xuất mọi máy (kể cả máy này) và thu hồi mọi phiên điều khiển?';
+      if (!(window.IosUI ? await window.IosUI.confirm(q) : confirm(q))) return;
       let r = await api('POST', '/api/account/logout-all', {});
       if (r.status === 401 && r.body.error === 'step_up_required' && await unlock(r.body)) r = await api('POST', '/api/account/logout-all', {});
       if (r.ok) { LS.del('session'); LS.del('ctl'); await window.BackNav?.settle?.(); location.replace('login.html?revoked=1'); } else msg(errText(r.body.error), true);

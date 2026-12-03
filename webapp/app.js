@@ -24,6 +24,9 @@ const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 let evlog = LS.get('evlog', []);       // [ts, nội dung, loại] lệnh của người dùng + kết nối + kết quả
 function logEvent(text, kind = 'info') { evlog.push([Date.now(), text, kind]); evlog = evlog.slice(-60); LS.set('evlog', evlog); }
 const STALE_MS = 15000;                // quá ngần này không có dữ liệu mới thì coi là cũ
+const STATUS_GRACE_MS = 4000;          // vừa nối máy chủ: chờ status của gateway đang chọn ngần này rồi mới kết luận offline
+const LIVE_MS = 75000;                 // gateway "đang gửi dữ liệu": có gói telemetry mới trong ngần này (không ai xem: 1 phút/lần; đang xem: 1 giây/lần)
+const NODATA_GRACE_MS = 10000;         // vừa nối: chờ gói dữ liệu đầu tiên ngần này rồi mới ghi "không có dữ liệu"
 const ageText = (ms) => (ms < 60000 ? `${Math.max(1, Math.round(ms / 1000))} giây` : ms < 3600000 ? `${Math.round(ms / 60000)} phút` : `${Math.round(ms / 3600000)} giờ`);
 const dataAge = () => (S.ts ? Date.now() - S.ts : null);
 const isStale = () => S.status !== 'online' || dataAge() == null || dataAge() > STALE_MS;
@@ -45,10 +48,14 @@ class MqttLink {
       : (cfg.topicBase ? [cfg.topicBase] : []);
     this.base = this.bases[0] || '';
     this.c = new MqttLite({ url: cfg.url, user: cfg.user, pass: cfg.pass })
-      .on('connect', () => { if (!this.stopped) h.status('connecting'); })
-      .on('close', () => { if (!this.stopped) h.status('offline'); })
-      .on('error', () => { if (!this.stopped) h.status('offline'); })
-      .on('message', (t, p) => this.msg(t, p));
+      .on('connect', () => {
+        if (this.stopped) return;
+        this.upAt = Date.now(); h.status('connecting');
+        clearTimeout(this.settle); this.settle = setTimeout(() => this.restatus(), STATUS_GRACE_MS + 50);
+      })
+      .on('close', () => { if (!this.stopped) { this.drop(); h.status('offline'); } })
+      .on('error', () => { if (!this.stopped) { this.drop(); h.status('offline'); } })
+      .on('message', (t, p, retained) => this.msg(t, p, retained));
     this.bases.forEach((b) => {
       ['telemetry', 'status', 'ack', 'history', 'config'].forEach((k) => this.c.subscribe(`${b}/${k}`));
     });
@@ -57,32 +64,84 @@ class MqttLink {
    * Trạng thái của GATEWAY ĐANG CHỌN (tab), không phải tin `status` đến sau cùng: tài khoản nhiều gateway nhận `status` của tất cả —
    * trước đây một gateway khác đang offline (vd. u15/gw02) ghi đè làm cả app báo "Mất kết nối máy chủ" và khoá điều khiển dù gateway
    * đang xem vẫn online (sự cố 2026-11-27, ndhan1 + Waveshare). Chưa biết tab nào: một gateway → của nó; nhiều → online nếu có cái online.
+   * Ngay sau khi nối, status giữ lại (retained) của các gateway về LẦN LƯỢT: chưa tới lượt cái đang chọn thì là "đang kết nối",
+   * không phải offline (trước đây nháy "Gateway offline" mỗi lần nối lại, 2026-12-03).
    */
   effStatus() {
-    const st = this.gwSt || {}, keys = Object.keys(st);
-    if (!keys.length) return null;
-    const cur = window.DevicesUi?.activeBase?.();
-    if (cur && st[cur]) return st[cur];
-    if (cur && this.bases.includes(cur)) return 'offline';   // tab đang chọn chưa từng báo online
-    return keys.length === 1 ? st[keys[0]] : (keys.some((k) => st[k] === 'online') ? 'online' : st[keys[keys.length - 1]]);
+    const settling = Date.now() - (this.upAt || 0) < STATUS_GRACE_MS;
+    const cur = this.curBase();
+    if (cur) return this.stateOf(cur) || (settling ? 'connecting' : 'offline');   // hết thời gian chờ mà chưa từng báo → offline
+    const known = this.bases.map((b) => this.stateOf(b)).filter(Boolean);
+    if (!known.length) return null;
+    if (known.includes('online')) return 'online';
+    return this.bases.length > 1 && settling ? 'connecting' : known[known.length - 1];
   }
-  /** Đổi tab gateway → tính lại trạng thái (MQTT đang nối mới có nghĩa; đang mất máy chủ thì giữ "offline"/"connecting"). */
-  restatus() { if (!this.stopped && this.c.ready) { const s = this.effStatus(); if (s) this.h.status(s); } }
-  start() { this.h.status('offline'); this.c.connect(); }
+  /**
+   * Trạng thái THẬT của một gateway: "online" chỉ khi nó đang gửi dữ liệu. status "online" broker giữ lại mà không có dữ liệu mới
+   * (gateway đã tắt nhưng không kịp để lại di chúc, vd. PLC Xinje giả lập 2026-12-03) → "nodata".
+   */
+  stateOf(base) {
+    const s = this.gwSt?.[base];
+    const live = Date.now() - (this.rxAt?.[base] || 0) < LIVE_MS;
+    if (live && (!s || s === 'online' || s === 'offline')) return 'online';   // offline cũ mà dữ liệu mới vẫn tới = còn sống
+    if (s !== 'online') return s;
+    return Date.now() - (this.upAt || 0) < NODATA_GRACE_MS ? 'connecting' : 'nodata';
+  }
+  /** Báo trạng thái của một gateway cho danh sách tab (chấm xanh); trả true khi vừa đổi. */
+  announce(base) {
+    const status = this.stateOf(base);
+    if (!status || (this.told ||= {})[base] === status) return false;
+    this.told[base] = status;
+    document.dispatchEvent(new CustomEvent('gw-status', { detail: { base, status } }));
+    return true;
+  }
+  /** Dữ liệu ngừng tới thì không có tin nào báo: tự xét lại định kỳ. */
+  sweep() {
+    if (this.stopped || !this.c.ready) return;
+    let changed = false;
+    this.bases.forEach((b) => { changed = this.announce(b) || changed; });
+    if (changed) this.restatus();
+  }
+  /** Mất máy chủ: không còn biết gateway nào đang gửi → tắt hết chấm xanh. */
+  drop() {
+    this.rxAt = {};
+    Object.keys(this.told || {}).forEach((base) => document.dispatchEvent(new CustomEvent('gw-status', { detail: { base, status: 'offline' } })));
+    this.told = {};
+  }
+  /** Topic gốc của gateway đang chọn; '' khi danh sách thiết bị chưa tải. */
+  curBase() { const c = window.DevicesUi?.activeBase?.(); return c && this.bases.includes(c) ? c : ''; }
+  /** Gateway đang chọn đổi → lấy mốc dữ liệu và trạng thái của NÓ (đang mất máy chủ thì giữ "offline"/"connecting"). */
+  restatus() {
+    if (this.stopped || !this.c.ready) return;
+    const cur = this.curBase();
+    if (cur) this.h.seen(this.rxAt?.[cur] || 0);
+    const s = this.effStatus(); if (s) this.h.status(s);
+  }
+  start() { this.h.status('offline'); this.c.connect(); this.beat = setInterval(() => this.sweep(), 2000); }
   kick() { this.c.kick(); }
-  stop() { this.stopped = true; this.c.close(); }   // link đã dừng thì không được ghi đè trạng thái của link mới
-  msg(t, p) {
+  stop() { this.stopped = true; clearTimeout(this.settle); clearInterval(this.beat); this.c.close(); }   // link đã dừng thì không được ghi đè trạng thái của link mới
+  msg(t, p, retained) {
     if (this.stopped) return;
     const base = this.bases.find((b) => t === b || t.startsWith(b + '/')) || this.base;
     if (!base) return;
     const k = t.slice(base.length + 1);
     try {
-      if (k === 'status') { (this.gwSt ||= {})[base] = String(p); document.dispatchEvent(new CustomEvent('gw-status', { detail: { base, status: String(p) } })); this.h.status(this.effStatus()); }
+      if (k === 'status') {
+        (this.gwSt ||= {})[base] = String(p);
+        if (String(p) === 'offline') delete this.rxAt?.[base];
+        this.announce(base); this.h.status(this.effStatus());
+      }
       else if (k === 'telemetry') {
         const j = JSON.parse(p);
-        if (Array.isArray(j.r)) this.h.regs(j.r);   // schema:2 chỉ có `d` (không có `r`) — không được gọi regs(undefined) làm đứt onTelemetry
-        else if (this.h.tick) this.h.tick();         // có dữ liệu mới → làm mới mốc "dữ liệu còn tươi"
+        if (!retained) (this.rxAt ||= {})[base] = Date.now();   // bản giữ lại chỉ để hiện số cũ, không chứng minh gateway đang gửi
+        const cur = this.curBase();
+        if (!cur || cur === base) {   // "còn tươi" chỉ tính dữ liệu của gateway đang chọn, không lấy của gateway khác
+          if (Array.isArray(j.r)) this.h.regs(j.r);   // schema:2 chỉ có `d` (không có `r`) — không được gọi regs(undefined) làm đứt onTelemetry
+          else if (!retained) this.h.tick();           // có dữ liệu mới → làm mới mốc "dữ liệu còn tươi"
+          if (retained) this.h.seen(this.rxAt?.[base] || 0);
+        }
         window.DevicesUi?.onTelemetry?.(j, base);
+        if (!retained && this.announce(base)) this.restatus();
       }
       else if (k === 'ack') { const a = JSON.parse(p); this.h.ack(a); window.DevicesUi?.onAck?.(a); }
       else if (k === 'history') this.h.history(JSON.parse(p));
@@ -154,22 +213,8 @@ function armPending(id, desc) {
     delete pendDesc[id];
   }, 4000);
 }
-/** Hộp xác nhận trước hành động tác động vật lý (chạy/dừng máy, đổi chế độ, bật/tắt đầu ra). Nút xác nhận là nút đậm. */
-function confirmAction(title, text, okLabel) {
-  return new Promise((resolve) => {
-    const back = document.createElement('div'); back.className = 'cf-back';
-    const box = document.createElement('div'); box.className = 'cf-box'; box.setAttribute('role', 'alertdialog'); box.setAttribute('aria-modal', 'true');
-    const h = document.createElement('h3'); h.textContent = title;
-    const p = document.createElement('p'); p.textContent = text;
-    const row = document.createElement('div'); row.className = 'row';
-    const no = document.createElement('button'); no.type = 'button'; no.className = 'ctl-btn idle'; no.textContent = 'Huỷ';
-    const yes = document.createElement('button'); yes.type = 'button'; yes.className = 'ctl-btn act'; yes.textContent = okLabel;
-    const done = (v) => { back.remove(); resolve(v); };
-    no.onclick = () => done(false); yes.onclick = () => done(true);
-    back.onclick = (e) => { if (e.target === back) done(false); };
-    row.append(no, yes); box.append(h, p, row); back.append(box); document.body.append(back); no.focus();
-  });
-}
+/** Hộp xác nhận trước hành động tác động vật lý (chạy/dừng máy, đổi chế độ, bật/tắt đầu ra) — hộp thoại kiểu iPhone (ios-ui.js). */
+function confirmAction(title, text, okLabel) { return window.IosUI.confirm(text, { title, ok: okLabel }); }
 /** Gửi lệnh điều khiển có xác nhận. cf = [tiêu đề, nội dung, chữ nút]; desc = mô tả ghi vào sự kiện. */
 async function command(desc, a, v, cf) {
   if (cf && !(await confirmAction(cf[0], cf[1], cf[2]))) return;
@@ -321,7 +366,7 @@ function renderAlarmBar() {
   let cls = 'ok', icon = '✔', text = 'Bình thường';
   if (st !== 'online') {
     cls = 'comm'; icon = '■';
-    text = { plc_fault: 'PLC mất liên lạc: số liệu không còn đáng tin.' + last, connecting: 'Đang kết nối…', offline: (serverUp() ? `${gwLabel()} đang mất kết nối: số liệu không còn đáng tin.` : 'Mất kết nối máy chủ: số liệu không còn đáng tin.') + last,
+    text = { nodata: `${gwLabel()} không gửi dữ liệu: số liệu không còn đáng tin.` + last, plc_fault: 'PLC mất liên lạc: số liệu không còn đáng tin.' + last, connecting: 'Đang kết nối…', offline: (serverUp() ? `${gwLabel()} đang mất kết nối: số liệu không còn đáng tin.` : 'Mất kết nối máy chủ: số liệu không còn đáng tin.') + last,
       // trạng thái tạm do board báo (firmware 0.4.30+): không phải sự cố — board tự trở lại; quá lâu server mới cảnh báo
       updating: 'Gateway đang tải và cài firmware mới — điều khiển tạm khoá, sau đó board tự khởi động lại (~20 giây).',
       rebooting: 'Gateway đang khởi động lại (~20–30 giây) — các đầu ra tạm TẮT, board tự kết nối lại.' }[st] || st;
@@ -352,7 +397,7 @@ function renderStatusCard() {
   let cls = 'idle', icon = '■', title = 'Máy đã dừng', hint = 'Bấm Chạy để khởi động máy.';
   if (S.status !== 'online' || isStale()) {
     cls = 'comm'; icon = '■';
-    title = S.status === 'connecting' ? 'Đang kết nối…' : S.status === 'plc_fault' ? 'PLC mất liên lạc' : S.status === 'updating' ? 'Gateway đang cập nhật firmware' : S.status === 'rebooting' ? 'Gateway đang khởi động lại' : S.status !== 'online' ? (serverUp() ? 'Gateway mất kết nối' : 'Mất kết nối máy chủ') : 'Dữ liệu không cập nhật';
+    title = S.status === 'connecting' ? 'Đang kết nối…' : S.status === 'nodata' ? 'Gateway không gửi dữ liệu' : S.status === 'plc_fault' ? 'PLC mất liên lạc' : S.status === 'updating' ? 'Gateway đang cập nhật firmware' : S.status === 'rebooting' ? 'Gateway đang khởi động lại' : S.status !== 'online' ? (serverUp() ? 'Gateway mất kết nối' : 'Mất kết nối máy chủ') : 'Dữ liệu không cập nhật';
     hint = 'Số liệu bên dưới có thể đã cũ.' + (S.ts ? ` Lần cuối nhận dữ liệu: ${clock(S.ts)}.` : '');
   } else if (act.length) {
     const crit = act.some((a) => a[2] === 'crit');
@@ -379,8 +424,8 @@ function renderStatus() {
   const pill = $('#pill'), st = S.status, stale = isStale(), age = dataAge();
   document.body.classList.toggle('stale', stale);
   const pc = 'pill ' + (st === 'online' && !stale ? 'on' : st === 'plc_fault' || st === 'online' || st === 'updating' || st === 'rebooting' ? 'warn' : 'off');
-  const base = { online: '● Trực tuyến', plc_fault: '▲ PLC mất liên lạc', connecting: '■ Đang kết nối', offline: serverUp() ? '■ Gateway offline' : '■ Mất kết nối', updating: '⟳ Đang cập nhật firmware', rebooting: '⟳ Đang khởi động lại' }[st] || st;
-  const pt = st === 'online' && stale ? `▲ Dữ liệu cũ${age != null ? ' · ' + ageText(age) : ''}` : st === 'online' && age != null ? `${base} · ${ageText(age)} trước` : base;
+  const base = { nodata: '■ Không có dữ liệu', online: '● Trực tuyến', plc_fault: '▲ PLC mất liên lạc', connecting: '■ Đang kết nối', offline: serverUp() ? '■ Gateway offline' : '■ Mất kết nối', updating: '⟳ Đang cập nhật firmware', rebooting: '⟳ Đang khởi động lại' }[st] || st;
+  const pt = st === 'online' && stale ? (age != null ? `▲ Dữ liệu cũ · ${ageText(age)}` : '▲ Chờ dữ liệu') : st === 'online' && age != null ? `${base} · ${ageText(age)} trước` : base;
   if (pill.className !== pc) pill.className = pc;
   if (pill.textContent !== pt) pill.textContent = pt;   // chỉ ghi khi chữ đổi (mỗi giây gọi một lần)
   renderAlarmBar();
@@ -649,7 +694,7 @@ function connect() {
   if (window.AppLock?.isLocked()) return;
   if (link) link.stop();
   S.status = 'offline';
-  const h = { status: onStatus, regs: onRegs, ack: onAck, history: onHist, tick: () => { S.ts = Date.now(); } };
+  const h = { status: onStatus, regs: onRegs, ack: onAck, history: onHist, tick: () => { S.ts = Date.now(); }, seen: (t) => { S.ts = t; } };
   link = new MqttLink(h);
   if (!connect.gwEv) { connect.gwEv = true; document.addEventListener('gw-active-changed', () => link?.restatus?.()); }
   link.start();
@@ -693,7 +738,7 @@ $('#cum-range').onclick = (e) => { if (e.target.dataset.h) { cumH = +e.target.da
 $('#c-start').onclick = () => command('Chạy máy', R.RUN_REQ, 1, RUN_CF);
 $('#c-stop').onclick = () => command('Dừng máy', R.RUN_REQ, 0, STOP_CF);
 $('#c-set').onclick = () => { const v = parseInt($('#target').value || '0', 10); if (v >= 0 && v <= 65535) sendReg(R.TARGET, v); else toast('Giá trị không hợp lệ. Hãy nhập số từ 0 đến 65535.', true); };
-$('#c-reset').onclick = () => { if (confirm('Xoá số đếm hiện tại về 0?')) sendReg(R.RESET, 1); };
+$('#c-reset').onclick = async () => { if (await window.IosUI.confirm('Xoá số đếm hiện tại về 0?')) sendReg(R.RESET, 1); };
 $('#save').onclick = () => {
   const session = LS.get('session', null);
   const locked = Boolean(session?.token);
@@ -709,11 +754,10 @@ $('#save').onclick = () => {
   LS.set('cfg', cfg); openDb().then(() => { connect(); DB.compact().then(showStorage); showTab('dash'); toast('Đã lưu'); });
 };
 $('#storage-clear').onclick = async () => {
-  if (!confirm('Xoá toàn bộ dữ liệu lịch sử lưu trên thiết bị này? (dữ liệu trên máy chủ không bị ảnh hưởng)')) return;
+  if (!await window.IosUI.confirm('Xoá toàn bộ dữ liệu lịch sử lưu trên thiết bị này? (dữ liệu trên máy chủ không bị ảnh hưởng)')) return;
   await DB.clearAll(); hist = []; showStorage(); toast('Đã xoá dữ liệu trên thiết bị');
 };
 $('#logout').onclick = async () => {
-  // Hộp xác nhận trong trang (không dùng confirm() của trình duyệt: ở một số app/PWA nó bị chặn và nút "không làm gì")
   if (!(await confirmAction('Đăng xuất?', 'Bạn sẽ phải đăng nhập lại để xem và điều khiển thiết bị.', 'Đăng xuất'))) return;
   toast('Đang đăng xuất…');
   const session = LS.get('session', null);
@@ -768,7 +812,7 @@ applyRole(LS.get('session', null)?.role);
 // MQTT (số liệu trực tiếp) KHÔNG được chờ IndexedDB/đồng bộ lịch sử: trên icon Màn hình chính iPhone (bộ nhớ trống, IndexedDB chậm/lỗi) bước này có thể treo
 // và khi đó webapp mãi mãi "Mất kết nối". Nối ngay; lịch sử mở song song, lỗi chỉ ghi cảnh báo.
 let dashShown = false;
-const showDash = () => { if (dashShown) return; dashShown = true; try { showTab('dash'); } catch (e) { console.warn('showTab', e); } };
+const showDash = () => { if (dashShown) return; dashShown = true; try { showTab('dash'); } catch (e) { console.warn('showTab', e); } window.IosUI?.ready?.('app'); };
 alignSiteDevFromSession()
   .catch((e) => console.warn('align', e))
   .then(() => {

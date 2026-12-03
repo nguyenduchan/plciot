@@ -1,6 +1,6 @@
 /* Per-user cache-first shell. Active bundle name lives in cache "plc-meta". */
 const META = 'plc-meta';
-const AUTH_SHELL = new Set(['/login.html', '/auth-app.js', '/security/login.js', '/security/login.css', '/security/account.js', '/security/boot.js', '/security/device-proof.js', '/security/security-client.js', '/security/session.js', '/security/debug-trace.js', '/style.css', '/ios-app.css', '/ios-app.js', '/theme.js', '/easy-login.js', '/easy-login.css', '/errors.js', '/no-zoom.js']);
+const AUTH_SHELL = new Set(['/login.html', '/auth-app.js', '/security/login.js', '/security/login.css', '/security/account.js', '/security/boot.js', '/security/device-proof.js', '/security/security-client.js', '/security/session.js', '/security/debug-trace.js', '/style.css', '/ios-app.css', '/ios-app.js', '/login-update.js', '/ios-ui.js', '/ios-ui.css', '/theme.js', '/easy-login.js', '/account-login.js', '/easy-login.css', '/errors.js', '/no-zoom.js']);
 
 async function activeCacheName() {
   try {

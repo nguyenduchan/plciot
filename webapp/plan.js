@@ -26,7 +26,6 @@
   }
 
   /* ---------- Gói theo số tag mỗi gateway + điểm SMS / gọi (trả trước) ---------- */
-  const PROVIDER = { phone: 'Số điện thoại', google: 'Google', facebook: 'Facebook' };
   const REASON = { send: 'gửi cảnh báo', refund: 'hoàn điểm', grant: 'nạp điểm' };
   function planRow(g) {
     const p = g.plan;
@@ -37,9 +36,6 @@
   }
   function renderPlans(host) {
     const b = data.billing; const gp = data.plans || { gateways: [], plans: [] };
-    const mine = new Map((data.easy?.mine?.identities || []).map((i) => [i.provider, i]));
-    const cfg = data.easy?.cfg || {};
-    const ways = ['phone', 'google', 'facebook'].filter((p) => (p === 'phone' ? cfg.sms : cfg[p]) || mine.has(p));
     const gateways = gp.gateways.map(planRow).join('') || '<p class="help">Chưa có gateway nào.</p>';
     const prices = `<details class="plan-row"><summary><b>Bảng giá gói</b> (mỗi gateway, chưa VAT)</summary>${gp.plans.map((p) => `<small style="display:block">${esc(p.label)}: ${p.vndMonth ? `${p.id === 'factory' ? 'từ ' : ''}${vnd(p.vndMonth)}/tháng · ${vnd(p.price.year)}/năm` : '0đ'} · ${p.tags} tag${p.extraTagVnd ? `, thêm ${vnd(p.extraTagVnd)}/tag` : ''} · ${p.historyDays ? `lịch sử ${p.historyDays} ngày` : 'lịch sử vĩnh viễn'} · ${p.members ? `${p.members} người dùng` : 'nhiều người dùng'}</small>`).join('')}<small style="display:block">1 tag = 1 giá trị đo hoặc 1 điểm điều khiển. Mua hoặc gia hạn: bấm "Chat để mua".</small></details>`;
     const sms = !b ? '' : `<div class="plan-row cur"><b style="font-size:20px">SMS / cuộc gọi: còn ${b.points} điểm</b>
@@ -47,44 +43,10 @@
         ${b.points <= b.lowPoints ? '<small class="plan-advice" style="display:block">Sắp hết điểm: hãy nạp thêm.</small>' : ''}</div>
       ${b.packs.length ? `<details class="plan-row"><summary><b>Nạp điểm</b></summary>${b.packs.map((p) => `<small style="display:block">${p.points} điểm: ${vnd(p.vnd)} (${vnd(p.vnd / p.points)} / điểm)</small>`).join('')}<small style="display:block">Bấm "Chat để mua" để nạp.</small></details>` : ''}
       ${b.pointHistory.length ? `<details class="plan-row"><summary>Lịch sử điểm</summary>${b.pointHistory.map((h) => `<small style="display:block">${new Date(h.ts).toLocaleString('vi-VN')} · ${h.delta > 0 ? '+' : ''}${h.delta} · ${esc(REASON[h.reason] || h.reason)}</small>`).join('')}</details>` : ''}`;
-    const easy = ways.length ? `<div class="plan-row"><b>Đăng nhập dễ</b>${ways.map((p) => `<small style="display:block">${PROVIDER[p]}: ${mine.has(p) ? `đã liên kết${mine.get(p).hint ? ` (…${esc(mine.get(p).hint)})` : ''}` : `<button type="button" class="fit" data-link="${p}">Liên kết</button>`}</small>`).join('')}<small id="ez-link-msg" style="display:block"></small></div>` : '';
-    host.innerHTML = gateways + prices + sms + easy;
+    host.innerHTML = gateways + prices + sms;
     document.getElementById('plan-days-box')?.remove();
     window.dispatchEvent(new Event('plan-table-rendered'));
   }
-  const linkSay = (t) => { const m = document.getElementById('ez-link-msg'); if (m) m.textContent = t; else if (t) alert(t); };
-  const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  async function linkIdentity(provider) {
-    if (provider === 'phone') {
-      const phone = prompt('Nhập số di động để nhận mã đăng nhập:');
-      if (!phone) return;
-      let r = await window.withReauth('POST', '/api/account/identities/phone/send', { phone });
-      if (!r.ok) return linkSay(window.Security.errText(r.body.error));
-      const code = prompt('Nhập mã 6 số vừa nhận qua tin nhắn:');
-      if (!code) return;
-      r = await window.Security.api('POST', '/api/account/identities/phone/verify', { phone, code });
-      if (!r.ok) return linkSay(window.Security.errText(r.body.error));
-      return load();
-    }
-    const secret = b64u(crypto.getRandomValues(new Uint8Array(32)));
-    sessionStorage.setItem('oauth-secret', secret);
-    const challenge = b64u(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)));
-    const r = await window.withReauth('POST', '/api/account/identities/oauth/start', { provider, challenge });
-    if (!r.ok) return linkSay(window.Security.errText(r.body.error));
-    location.href = r.body.url;
-  }
-  document.addEventListener('click', (e) => { const b = e.target.closest?.('#plan-table [data-link]'); if (b) linkIdentity(b.dataset.link); });
-  /** Quay về từ Google / Facebook sau khi bấm Liên kết. */
-  window.addEventListener('load', async () => {
-    const hash = new URLSearchParams(location.hash.slice(1));
-    const ticket = hash.get('oauth'); const bad = hash.get('oauth_error');
-    if (!ticket && !bad) return;
-    history.replaceState(null, '', location.pathname);
-    if (bad) return alert('Không liên kết được. Thử lại.');
-    const r = await window.Security.api('POST', '/api/login/oauth/finish', { ticket, secret: sessionStorage.getItem('oauth-secret') || '' });
-    sessionStorage.removeItem('oauth-secret');
-    return alert(r.ok ? 'Đã liên kết. Lần sau bấm nút đó ở trang đăng nhập.' : 'Không liên kết được. Thử lại.');
-  });
 
   async function load() {
     let session = null; try { session = JSON.parse(localStorage.getItem('session')); } catch { /* */ }
@@ -94,7 +56,6 @@
       if (!r.ok) return;
       data = await r.json();
       if (data.prices && !data.prices.enabled) { data.billing = await get('/api/billing', session); data.plans = await get('/api/gateway-plans', session); }
-      if (data.prices && !data.prices.enabled) data.easy = { cfg: await get('/api/login/easy/config', session), mine: await get('/api/account/identities', session) };
       render();
       window.dispatchEvent(new Event('plan-prices'));
     } catch { /* không tải được: giữ bảng cũ */ }
@@ -178,6 +139,7 @@
     document.getElementById('plan-sheet')?.remove();
     if (typeof window.showTab === 'function') window.showTab('set');
     window.SettingsTabs?.show('plan');
+    window.SettingsTabs?.expand('sub-panel');
     const p = document.getElementById('sub-panel');
     if (p) {
       p.hidden = false;

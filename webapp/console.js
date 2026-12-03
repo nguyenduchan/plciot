@@ -149,7 +149,7 @@
 
   $('#home-pc-list')?.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-revoke-home]');
-    if (!b || !confirm('Gỡ PC nhà này?')) return;
+    if (!b || !await window.IosUI.confirm('Gỡ PC nhà này?')) return;
     try {
       await api(`/api/admin/ops/home-pc/${encodeURIComponent(b.dataset.revokeHome)}`, 'DELETE');
       msg('Đã gỡ.', 'ok');
@@ -294,7 +294,7 @@
 
   async function runDeploy(mode) {
     const label = mode === 'full' ? 'pull + rebuild container app' : 'git pull + sync bundle';
-    if (!confirm(`Chạy ${label}?\nCần Passkey. Người dùng sẽ nhận bản mới khi tải lại.`)) return;
+    if (!await window.IosUI.confirm(`Chạy ${label}?\nCần Passkey. Người dùng sẽ nhận bản mới khi tải lại.`)) return;
     try {
       msg('Đang đồng bộ…', '');
       const r = await api('/api/admin/ops/deploy', 'POST', { mode });
@@ -328,7 +328,7 @@
         const open = set.dataset.open === '1';
         const key = set.dataset.flagSet;
         if (!open && key === 'login_open'
-          && !confirm('Tắt đăng nhập sẽ khoá OTP/Passkey cho mọi người (kể cả bạn). Chỉ bật lại được qua Console nếu còn session, hoặc SSH. Tiếp tục?')) {
+          && !await window.IosUI.confirm('Tắt đăng nhập sẽ khoá OTP/Passkey cho mọi người (kể cả bạn). Chỉ bật lại được qua Console nếu còn session, hoặc SSH. Tiếp tục?')) {
           return;
         }
         await api(`/api/admin/ops/flags/${encodeURIComponent(key)}`, 'PATCH', { open });
@@ -444,7 +444,7 @@
 
   $('#dev-list')?.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-rev]');
-    if (!b || !confirm('Thu hồi thiết bị này?')) return;
+    if (!b || !await window.IosUI.confirm('Thu hồi thiết bị này?')) return;
     const [tenant, site, device] = b.dataset.rev.split('|');
     try {
       await api(`/api/admin/ops/devices/${encodeURIComponent(tenant)}/${encodeURIComponent(site)}/${encodeURIComponent(device)}`, 'DELETE');

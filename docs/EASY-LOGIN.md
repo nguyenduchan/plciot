@@ -1,12 +1,13 @@
 # Đăng nhập dễ: mã SMS, Google, Facebook
 
-Mã: `cloud/app/src/easyLogin.js`, `webapp/easy-login.js`, phần liên kết trong `webapp/plan.js` (Cài đặt → Gói dịch vụ). Test: `node cloud/app/scripts/smoke-easy-login.js`.
+Mã: `cloud/app/src/easyLogin.js`, `webapp/easy-login.js`, phần liên kết trong `webapp/account-login.js` (Cài đặt → Thông tin tài khoản; `oauth-return.js` giữ vé khi app khoá lúc quay về). Test: `node cloud/app/scripts/smoke-easy-login.js`.
 
 ## Quy tắc
 
 - Không lưu số điện thoại: chỉ HMAC + 3 số cuối. Google / Facebook: chỉ mã định danh.
 - Không tự gộp tài khoản. Người đã có tài khoản: đăng nhập như cũ rồi **Liên kết**; nếu bấm đăng nhập kiểu mới trước thì sẽ thành tài khoản mới (trống).
 - Tài khoản quản trị không dùng được.
+- Lỡ đăng nhập kiểu mới trước rồi mới liên kết: tài khoản sinh ra còn RỖNG (không mật khẩu / vân tay, không gateway, thiết bị, điểm) thì định danh được chuyển sang tài khoản đang đăng nhập và tài khoản rỗng bị khoá; có dữ liệu thì từ chối (`identity_taken`).
 - **Điều khiển thiết bị vẫn cần vân tay / Face ID hoặc TOTP** như trước. Các thao tác nhạy cảm (xuất / xoá tài khoản, liên kết) cần xác thực lại; tài khoản tạo bằng SMS / Google / Facebook không có mật khẩu nên phải thêm vân tay / Face ID trước — chưa thử trên điện thoại thật.
 - Rủi ro của SMS: bị chiếm SIM thì kẻ gian xem được dữ liệu (không điều khiển được nếu không có vân tay).
 

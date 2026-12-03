@@ -12,9 +12,10 @@
 <link rel="icon" href="icon.svg?v=3">
 <link rel="apple-touch-icon" href="icon-180.png?v=3">
 <link rel="stylesheet" href="style.css?v=742a500b">
-<link rel="stylesheet" href="security/login.css?v=8478e9b0">
-<link rel="stylesheet" href="ios-app.css?v=53b3125a">
-<link rel="stylesheet" href="easy-login.css?v=756f1b5d">
+<link rel="stylesheet" href="security/login.css?v=65bea000">
+<link rel="stylesheet" href="ios-app.css?v=8a51f43f">
+<link rel="stylesheet" href="ios-ui.css?v=ed4b76ec">
+<link rel="stylesheet" href="easy-login.css?v=1069b6e0">
 
 </head>
 <body>
@@ -35,14 +36,16 @@
     <p id="ok-msg" class="ok" role="status" hidden></p>
 
     <div id="pane-login" role="tabpanel" aria-labelledby="tab-login">
-    <div id="step-creds" class="step">
+    <div id="step-creds" class="step pw-closed">
       <p class="hint" id="flow-hint">Đăng nhập để tiếp tục.</p>
+      <div class="login-actions" id="alt-login">
+        <button type="button" id="btn-passkey" class="fit">Đăng nhập bằng vân tay / Face ID</button>
+      </div>
+      <button type="button" id="btn-show-pw" class="fit" aria-controls="username-row pw-row" aria-expanded="false">Đăng nhập bằng tên đăng nhập</button>
       <label id="username-row">Tên đăng nhập<input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Tên đăng nhập"></label>
       <label id="pw-row">Mật khẩu<input id="password" type="password" autocomplete="current-password" placeholder="Mật khẩu"></label>
       <div class="login-actions">
         <button type="button" id="btn-login" class="primary">Đăng nhập bằng mật khẩu</button>
-        <p class="or-sep" id="or-sep" hidden><span>hoặc</span></p>
-        <button type="button" id="btn-passkey" class="fit" hidden>Đăng nhập bằng vân tay / Face ID</button>
         <button type="button" id="btn-next" class="fit" hidden>Tiếp tục</button>
         <button type="button" id="btn-otp" class="fit" hidden></button>
         <button type="button" id="lnk-use-pw" class="fit" hidden>Hiện ô mật khẩu</button>
@@ -115,11 +118,14 @@
 <script src="no-zoom.js?v=1"></script>
 <script src="security/debug-trace.js?v=eabfb146"></script>
 <script src="security/device-proof.js?v=f550410e"></script>
-<script src="security/security-client.js?v=e5b4bef5"></script>
+<script src="security/security-client.js?v=f10b0bdb"></script>
+<script src="ios-ui.js?v=fcd0ce6c"></script>
 <script src="theme.js?v=8b37d5f1"></script>
-<script src="auth-app.js?v=bd486ba5"></script>
-<script src="easy-login.js?v=303037a1"></script>
+<script src="auth-app.js?v=ba9e229d"></script>
+<script src="account-login.js?v=fb1d28f9"></script>
+<script src="easy-login.js?v=590bc13c"></script>
 <script src="ios-app.js?v=63552e10"></script>
-<script src="security/login.js?v=c5207da6"></script>
+<script src="login-update.js?v=d71f1f18"></script>
+<script src="security/login.js?v=77e5a8bd"></script>
 </body>
 </html>

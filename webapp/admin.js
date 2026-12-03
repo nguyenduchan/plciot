@@ -92,7 +92,7 @@
       try { localStorage.removeItem('ctl'); } catch {}
       if (await window.Ctl.unlock(data)) return api(path, method, body, true);
     }
-    if (r.ok && Array.isArray(data.capacityWarnings) && data.capacityWarnings.length) alert('⚠ Cảnh báo năng lực server:\n\n' + data.capacityWarnings.join('\n\n'));
+    if (r.ok && Array.isArray(data.capacityWarnings) && data.capacityWarnings.length) await window.IosUI.alert('⚠ Cảnh báo năng lực server:\n\n' + data.capacityWarnings.join('\n\n'));
     if (!r.ok) throw new Error(ERR[data.error] || (window.ErrText ? window.ErrText(data.error, r.status) : (data.error || `Lỗi ${r.status}`)));
     return data;
   }
@@ -254,7 +254,7 @@
       </div>`).join('') : '<p class="help">Chưa có báo cáo mất nào.</p>';
     el.querySelectorAll('[data-rep]').forEach((btn) => btn.addEventListener('click', async () => {
       const approve = btn.dataset.rep === 'approve';
-      const note = prompt(approve ? 'Ghi chú duyệt (đã xác minh thế nào?):' : 'Lý do từ chối (vd. khách đã tìm thấy máy):', '');
+      const note = await window.IosUI.prompt(approve ? 'Ghi chú duyệt (đã xác minh thế nào?):' : 'Lý do từ chối (vd. khách đã tìm thấy máy):', '');
       if (note === null) return;
       try { await api(`/api/admin/hw-reports/${btn.dataset.id}/${btn.dataset.rep}`, 'POST', { note }); msg(approve ? 'Đã duyệt: máy tiếp tục bị khoá.' : 'Đã từ chối: máy được mở khoá.'); await loadHwBlocks(); } catch (e) { msg(e.message, 'err'); }
     }));
@@ -270,14 +270,14 @@
         <button class="fit" data-unblock="${esc(b.hw)}">Mở khoá</button>
       </div>`).join('') : '<p class="help">Chưa khoá thiết bị nào.</p>';
     el.querySelectorAll('[data-unblock]').forEach((btn) => btn.addEventListener('click', async () => {
-      if (!confirm(`Mở khoá thiết bị ${btn.dataset.unblock}? Board nhận lệnh mở khoá và hoạt động lại.`)) return;
+      if (!await window.IosUI.confirm(`Mở khoá thiết bị ${btn.dataset.unblock}? Board nhận lệnh mở khoá và hoạt động lại.`)) return;
       try { await api(`/api/admin/hw-blocks/${encodeURIComponent(btn.dataset.unblock)}`, 'DELETE'); msg('Đã mở khoá thiết bị.'); await loadHwBlocks(); } catch (e) { msg(e.message, 'err'); }
     }));
   }
   $('#hwb-go')?.addEventListener('click', async () => {
     const hw = $('#hwb-hw').value.trim(), reason = $('#hwb-reason').value.trim();
     if (!hw) return msg('Nhập mã phần cứng của thiết bị.', 'err');
-    if (!confirm(`Khoá thiết bị ${hw}?\n\nMáy ngừng hoạt động và không đăng ký / cài đặt lại được cho tới khi mở khoá.`)) return;
+    if (!await window.IosUI.confirm(`Khoá thiết bị ${hw}?\n\nMáy ngừng hoạt động và không đăng ký / cài đặt lại được cho tới khi mở khoá.`)) return;
     try {
       const r = await api('/api/admin/hw-blocks', 'POST', { hw, reason });
       msg(r.devices.length ? `Đã khoá ${r.hw} — gửi lệnh khoá tới ${r.devices.map((d) => `${d.site}/${d.device}`).join(', ')}.` : `Đã khoá ${r.hw} (chưa gắn tem nào — máy bị chặn khi đăng ký).`);
@@ -334,7 +334,7 @@
         r = await call(false);
       } catch (e) {
         if (!/đã được kích hoạt cho một máy khác/.test(e.message)) throw e;
-        if (!confirm(`${sel} đã kích hoạt cho một máy khác${d?.activatedHw ? ` (ID ${d.activatedHw.slice(0, 12)}…)` : ''}.\nTiếp tục sẽ chuyển sang máy mới; máy cũ vẫn giữ mã cũ cho tới khi hết hạn. Tiếp tục?`)) throw new Error('Đã huỷ, chưa thay đổi gì.');
+        if (!await window.IosUI.confirm(`${sel} đã kích hoạt cho một máy khác${d?.activatedHw ? ` (ID ${d.activatedHw.slice(0, 12)}…)` : ''}.\nTiếp tục sẽ chuyển sang máy mới; máy cũ vẫn giữ mã cũ cho tới khi hết hạn. Tiếp tục?`)) throw new Error('Đã huỷ, chưa thay đổi gì.');
         r = await call(true);
       }
       $('#act-code').value = r.code;
@@ -511,9 +511,9 @@
     const val = f === 'enabled' ? e.target.checked : e.target.value.trim();
     run(async () => { await api(`/api/admin/solutions/${encodeURIComponent(row.dataset.id)}`, 'PATCH', { [f]: val }); await loadSolutions(); }, 'Đã lưu.');
   });
-  $('#sol-list')?.addEventListener('click', (e) => {
+  $('#sol-list')?.addEventListener('click', async (e) => {
     const b = e.target.closest('button[data-sa="del"]'); const row = e.target.closest('.sol'); if (!b || !row) return;
-    if (!confirm(`Xoá mục “${row.dataset.id}” khỏi ô chọn? (không xoá thư mục webapp)`)) return;
+    if (!await window.IosUI.confirm(`Xoá mục “${row.dataset.id}” khỏi ô chọn? (không xoá thư mục webapp)`)) return;
     run(async () => { await api(`/api/admin/solutions/${encodeURIComponent(row.dataset.id)}`, 'DELETE'); await loadSolutions(); }, 'Đã xoá mục.');
   });
 
@@ -524,22 +524,22 @@
   window.AdminCore = { api, msg, esc, run, showQr, fmtTs };   // cho admin-find.js (tab Tìm kiếm)
 
   // Đặt kiểu giao diện: phải GÕ LẠI tên tài khoản chủ gateway để xác nhận (chống chọn nhầm khi nhiều gateway cùng ghép)
-  $('#hw-list').addEventListener('change', (e) => {
+  $('#hw-list').addEventListener('change', async (e) => {
     const sel = e.target.closest('select[data-hw-sol]'); if (!sel) return;
     const row = sel.closest('.hw'); const site = row.dataset.site, device = row.dataset.device;
     const d = hwDevices.find((x) => x.site === site && x.device === device);
     const want = sel.value, title = hwSolutions.find((s) => s.id === want)?.title || 'Cơ bản';
     const who = d?.claimedUsername || d?.label || `${site}/${device}`;
-    const typed = prompt(`ĐẶT KIỂU GIAO DIỆN "${title}" cho:\n\n  Tài khoản: ${who}\n  Gateway: ${site}/${device}${d?.activatedHw ? `\n  ID máy: …${String(d.activatedHw).slice(-4)}` : ''}\n  Hiện tại: ${d?.solutionTitle || 'Cơ bản'}\n\nChỉ đổi cách hiển thị (không điều khiển được thiết bị). Thiết bị cần khai báo lại theo kiểu mới; chủ gateway sẽ được báo.\n\nGõ lại "${who}" để xác nhận:`);
+    const typed = await window.IosUI.prompt(`ĐẶT KIỂU GIAO DIỆN "${title}" cho:\n\n  Tài khoản: ${who}\n  Gateway: ${site}/${device}${d?.activatedHw ? `\n  ID máy: …${String(d.activatedHw).slice(-4)}` : ''}\n  Hiện tại: ${d?.solutionTitle || 'Cơ bản'}\n\nChỉ đổi cách hiển thị (không điều khiển được thiết bị). Thiết bị cần khai báo lại theo kiểu mới; chủ gateway sẽ được báo.\n\nGõ lại "${who}" để xác nhận:`);
     if (typed === null) { sel.value = d?.solution || ''; return; }
     run(async () => {
       const r = await api(`/api/admin/hardware/${encodeURIComponent(site)}/${encodeURIComponent(device)}`, 'PATCH', { solution: want, confirm: typed });
       const need = r?.solutionResult?.required || [];
-      if (need.length) alert(`Đã đặt "${title}".\nGateway cần khai báo các field sau (tên field → ý nghĩa):\n${need.map((n) => `• ${n.fields.join(' / ')} → ${n.label}`).join('\n')}\n\n${r.solutionResult.why || ''}`);
+      if (need.length) await window.IosUI.alert(`Đã đặt "${title}".\nGateway cần khai báo các field sau (tên field → ý nghĩa):\n${need.map((n) => `• ${n.fields.join(' / ')} → ${n.label}`).join('\n')}\n\n${r.solutionResult.why || ''}`);
       await loadHw();
     }, 'Đã đặt kiểu giao diện.').then(() => loadHw());   // lỗi (vd. gõ sai tên) thì vẽ lại ô chọn về giá trị thật trên server
   });
-  $('#hw-list').addEventListener('click', (e) => {
+  $('#hw-list').addEventListener('click', async (e) => {
     const b = e.target.closest('button[data-hw]');
     const row = e.target.closest('.hw');
     if (!b || !row) return;
@@ -553,7 +553,7 @@
       }, '');
     } else if (b.dataset.hw === 'revoke') {
       const who = d?.claimedUsername ? `tài khoản "${d.claimedUsername}"` : 'tài khoản đang dùng';
-      if (!confirm(`Thu hồi ${site}/${device}?
+      if (!await window.IosUI.confirm(`Thu hồi ${site}/${device}?
 
 • Gỡ thiết bị khỏi ${who} (người đó mất quyền xem/điều khiển).
 • QR cũ và kit gateway cũ hết hiệu lực.
@@ -564,20 +564,20 @@
         await showQr(r);
       }, 'Đã thu hồi: thiết bị đã gỡ khỏi tài khoản đang dùng và QR cũ hết hiệu lực. QR mới đang hiện trong hộp QR.');
     } else if (b.dataset.hw === 'unbind') {
-      if (!confirm(`Gỡ ràng buộc máy của ${site}/${device}?\n\nTem và tài khoản MQTT giữ nguyên. Máy đang dùng vẫn chạy cho tới khi bị ngắt; máy KHÁC (hoặc máy mới) sẽ gắn được lần kế tiếp.`)) return;
+      if (!await window.IosUI.confirm(`Gỡ ràng buộc máy của ${site}/${device}?\n\nTem và tài khoản MQTT giữ nguyên. Máy đang dùng vẫn chạy cho tới khi bị ngắt; máy KHÁC (hoặc máy mới) sẽ gắn được lần kế tiếp.`)) return;
       run(async () => {
         await api(`/api/admin/hardware/${encodeURIComponent(site)}/${encodeURIComponent(device)}/unbind`, 'POST', {});
         await loadHw();
       }, 'Đã gỡ ràng buộc máy. Tem này gắn được với máy mới.');
     } else if (b.dataset.hw === 'reissue') {
-      if (!confirm('Tem cũ sẽ hết hiệu lực. Tiếp tục?')) return;
+      if (!await window.IosUI.confirm('Tem cũ sẽ hết hiệu lực. Tiếp tục?')) return;
       run(async () => {
         const r = await api(`/api/admin/hardware/${encodeURIComponent(site)}/${encodeURIComponent(device)}/reissue`, 'POST', {});
         await loadHw();
         await showQr(r);
       }, 'Đã phát hành tem mới.');
     } else if (b.dataset.hw === 'del') {
-      if (!confirm(`Xoá đăng ký ${site}/${device}? Người dùng sẽ không claim được tem cũ.`)) return;
+      if (!await window.IosUI.confirm(`Xoá đăng ký ${site}/${device}? Người dùng sẽ không claim được tem cũ.`)) return;
       run(async () => {
         await api(`/api/admin/hardware/${encodeURIComponent(site)}/${encodeURIComponent(device)}${d?.claimed ? '?force=1' : ''}`, 'DELETE');
         await loadHw();
@@ -643,23 +643,23 @@
     run(() => api(`/api/admin/users/${row.dataset.id}`, 'PATCH', { role: e.target.value }), 'Đã đổi vai trò.');
   });
 
-  $('#list').addEventListener('click', (e) => {
+  $('#list').addEventListener('click', async (e) => {
     const b = e.target.closest('button[data-act]');
     const row = e.target.closest('.u');
     if (!b || !row) return;
     const id = row.dataset.id;
     const u = users.find((x) => String(x.id) === id);
     if (b.dataset.act === 'toggle') {
-      if (!u.disabled && !confirm(`Khoá ${u.username}? Họ bị đăng xuất và mất quyền MQTT ngay.`)) return;
+      if (!u.disabled && !await window.IosUI.confirm(`Khoá ${u.username}? Họ bị đăng xuất và mất quyền MQTT ngay.`)) return;
       run(() => api(`/api/admin/users/${id}`, 'PATCH', { disabled: !u.disabled }), u.disabled ? 'Đã mở khoá.' : 'Đã khoá.');
     } else if (b.dataset.act === 'logout') {
-      if (confirm(`Đăng xuất ${u.username} khỏi mọi thiết bị?`)) run(() => api(`/api/admin/users/${id}`, 'PATCH', { revokeSessions: true }), 'Đã đăng xuất mọi máy.');
+      if (await window.IosUI.confirm(`Đăng xuất ${u.username} khỏi mọi thiết bị?`)) run(() => api(`/api/admin/users/${id}`, 'PATCH', { revokeSessions: true }), 'Đã đăng xuất mọi máy.');
     } else if (b.dataset.act === 'site') {
-      const site = prompt('Nhà máy mới:', u.site); if (!site) return;
-      const device = prompt('Thiết bị mới:', u.device); if (!device) return;
+      const site = await window.IosUI.prompt('Nhà máy mới:', u.site); if (!site) return;
+      const device = await window.IosUI.prompt('Thiết bị mới:', u.device); if (!device) return;
       run(() => api(`/api/admin/users/${id}`, 'PATCH', { site, device }), 'Đã đổi site/thiết bị.');
     } else if (b.dataset.act === 'del') {
-      if (!confirm(`Xoá vĩnh viễn ${u.username}? Không thể hoàn tác (nên dùng Khoá nếu chỉ tạm dừng).`)) return;
+      if (!await window.IosUI.confirm(`Xoá vĩnh viễn ${u.username}? Không thể hoàn tác (nên dùng Khoá nếu chỉ tạm dừng).`)) return;
       run(() => api(`/api/admin/users/${id}`, 'DELETE'), 'Đã xoá.');
     }
   });

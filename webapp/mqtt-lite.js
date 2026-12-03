@@ -108,7 +108,7 @@ class MqttLite {
       const topic = new TextDecoder().decode(body.subarray(2, 2 + tl));
       let pos = 2 + tl;
       if (qos) { if (qos === 1) this._send(new Uint8Array([0x40, 2, body[pos], body[pos + 1]])); pos += 2; }
-      this._emit('message', topic, new TextDecoder().decode(body.subarray(pos)));
+      this._emit('message', topic, new TextDecoder().decode(body.subarray(pos)), Boolean(first & 1));   // true = bản broker giữ lại (cũ), không phải vừa gửi
     }
   }
   static _str(s) { const b = new TextEncoder().encode(s); return [b.length >> 8, b.length & 255, ...b]; }

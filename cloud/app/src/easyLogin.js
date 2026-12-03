@@ -51,7 +51,7 @@ export function mountEasyLogin(app, {
   const asyncRoute = (h) => (req, res, next) => Promise.resolve().then(() => h(req, res)).catch(next);
   const hmac = (label, s) => crypto.createHmac('sha256', Buffer.from(crypto.hkdfSync('sha256', cfg.secret, 'plciot-login', label, 32))).update(String(s)).digest('hex');
   const smsOn = () => Boolean(cfg.smsEnabled && sms);
-  const verifyLimit = rateLimit({ windowMs: 60_000, max: 10, keyFn: (req) => `${clientIp(req)}:easy-verify` });
+  const verifyLimit = rateLimit({ windowMs: 60_000, max: num(env.LOGIN_VERIFY_PER_MIN, 10), keyFn: (req) => `${clientIp(req)}:easy-verify` });
 
   const identity = (provider, subject) => db.prepare('SELECT * FROM login_identities WHERE provider = ? AND subject = ?').get(provider, subject);
   const userById = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
@@ -100,17 +100,36 @@ export function mountEasyLogin(app, {
     return long ? { ...payload, token: long, keep: true } : payload;
   }
 
+  /**
+   * Tài khoản RỖNG sinh ra khi lỡ bấm "Đăng nhập bằng Google" trước khi liên kết: do đăng nhập dễ tạo, không mật khẩu / vân tay /
+   * Authenticator, không cách đăng nhập nào khác, không gateway, thiết bị hay điểm. Chỉ loại này mới cho chuyển định danh đi.
+   */
+  function emptyEasyAccount(u, provider) {
+    const none = (sql, ...a) => !db.prepare(sql).get(...a);
+    return u.username.startsWith('kh_') && u.role === 'operator' && !u.login_password_hash && !u.totp_enabled
+      && none('SELECT 1 FROM passkeys WHERE user_id = ?', u.id)
+      && none('SELECT 1 FROM login_identities WHERE user_id = ? AND provider != ?', u.id, provider)
+      && none('SELECT 1 FROM user_devices WHERE user_id = ?', u.id)
+      && none('SELECT 1 FROM hardware_devices WHERE claimed_by = ?', u.id)
+      && none("SELECT 1 FROM devices WHERE site = ? AND status = 'active'", u.notify_site)
+      && none('SELECT 1 FROM bill_points WHERE user_id = ?', u.id);
+  }
+
   function link(provider, subject, hint, userId, req) {
     const user = userById(userId);
     if (!user || blocked(user)) return { error: 'easy_login_not_allowed', status: 403 };
     const other = linkedUser(provider, subject);
-    if (other && other.id !== userId) return { error: 'identity_taken', status: 409 };
+    const taken = other && other.id !== userId;
+    if (taken && !emptyEasyAccount(other, provider)) return { error: 'identity_taken', status: 409 };
     db.transaction(() => {
       db.prepare('DELETE FROM login_identities WHERE provider = ? AND user_id = ?').run(provider, userId);
       db.prepare('INSERT OR REPLACE INTO login_identities (provider, subject, user_id, hint, created_at) VALUES (?, ?, ?, ?, ?)').run(provider, subject, userId, hint, Date.now());
+      // tài khoản rỗng không còn cách vào: khoá và thu hồi phiên (không xoá)
+      if (taken) db.prepare('UPDATE users SET disabled = 1, token_version = token_version + 1 WHERE id = ?').run(other.id);
     })();
+    if (taken) audit(db, 'identity_moved', { userId: other.id, ip: clientIp(req), detail: `${provider} -> user ${userId}` });
     audit(db, 'identity_linked', { userId, ip: clientIp(req), detail: provider });
-    return { ok: true, linked: provider };
+    return { ok: true, linked: provider, username: user.username, ...(taken ? { replacedEmpty: true } : {}) };
   }
 
   app.get('/api/login/easy/config', (_req, res) => res.json({ sms: smsOn(), google: Boolean(cfg.google), facebook: Boolean(cfg.facebook) && cfg.facebookButton }));

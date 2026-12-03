@@ -17,7 +17,8 @@
 <link rel="stylesheet" href="vendor/uPlot.min.css">
 <link rel="stylesheet" href="vendor/gridstack.min.css">
 <link rel="stylesheet" href="style.css?v=20261129lic">
-<link rel="stylesheet" href="ios-app.css?v=20261203z">
+<link rel="stylesheet" href="ios-app.css?v=20261203ui4">
+<link rel="stylesheet" href="ios-ui.css?v=20261203splash">
 <script src="theme.js?v=20261203t"></script>
 <!-- Chat hỗ trợ: vùng riêng (toàn màn hình trên điện thoại, ngăn kéo bên phải trên máy tính), mở bằng nút 💬 trên đỉnh -->
 <div id="chat-view" class="chat-view" hidden role="dialog" aria-label="Chat với quản trị viên">
@@ -51,13 +52,23 @@
   </div>
 </div>
 <script src="errors.js?v=20261129lic"></script>
+<script src="ios-ui.js?v=20261203splash"></script>
+<script src="oauth-return.js?v=20261203g"></script>
 <script src="security/session.js"></script>
 <script src="update.js?v=20261203"></script>
 <script src="security/boot.js"></script>
 <script src="no-zoom.js?v=1"></script>
 <script src="ios-app.js?v=20261203z" defer></script>
 </head>
-<body>
+<body class="ui-simple">
+<!-- Màn đợi (như màn khởi động app iPhone): che giao diện chưa có dữ liệu; ios-ui.js gỡ khi trang chính và danh sách thiết bị sẵn sàng -->
+<div id="splash" role="status" aria-live="polite">
+  <img src="icon.svg?v=3" alt="" width="76" height="76">
+  <b>Giám sát PLC</b>
+  <i class="ios-spin" aria-hidden="true"></i>
+  <span>Đang tải dữ liệu…</span>
+  <a href="index.html">Chờ lâu quá? Tải lại</a>
+</div>
 <div class="app">
   <nav id="nav">
     <div class="brand"><img src="icon.svg?v=3" alt="" width="32" height="32"><span>Giám sát PLC</span></div>
@@ -169,7 +180,7 @@
           <p class="muted">Đổi tên hiển thị, gỡ gateway (kể cả gateway chưa có thiết bị). Màn hình Thiết bị chỉ để giám sát, điều khiển và hẹn giờ.</p>
           <div id="gw-set-list" class="gw-set-list"></div>
         </div>
-        <div class="panel form" style="margin-top:12px">
+        <div class="panel form" id="gw-cfg" style="margin-top:12px">
           <h2>Cài đặt gateway</h2>
           <details class="sec" id="gl-sec">
             <summary>Logic điều khiển gateway</summary>
@@ -220,6 +231,13 @@
         </details>
         <div class="panel form" id="acct" style="margin-top:12px">
           <h2>Tài khoản &amp; bảo mật</h2>
+
+          <details class="sec" id="li-sec" hidden>
+            <summary>Đăng nhập bằng Google</summary>
+            <p class="muted">Liên kết để lần sau bấm "Đăng nhập bằng Google" là vào đúng tài khoản này. Điều khiển thiết bị vẫn cần vân tay / Face ID / Authenticator.</p>
+            <div id="li-list"></div>
+            <p class="muted" id="li-msg" role="status"></p>
+          </details>
 
           <details class="sec" id="ctl-sec" hidden>
             <summary>Xác thực điều khiển</summary>
@@ -283,18 +301,19 @@
         </div>
         </div>
         <div class="set-pane" data-pane="ui" hidden>
-        <div class="panel form">
+        <div class="panel form" id="color-panel">
           <h2>Chế độ màu</h2>
           <div class="seg" id="color-mode" role="group" aria-label="Chế độ màu"></div>
         </div>
-        <div class="panel form" style="margin-top:12px">
+        <div class="panel form" id="ver-panel" style="margin-top:12px">
           <h2>Phiên bản ứng dụng</h2>
           <p class="muted" id="app-version"></p>
           <div class="row"><button id="app-update-check" type="button" class="fit">Kiểm tra cập nhật</button></div>
           <p class="muted" id="app-update-msg" role="status"></p>
         </div>
-        <div class="panel form" style="margin-top:12px">
-          <label>Kiểu giao diện<select id="uiMode"><option value="simple">Điện thoại</option><option value="pro">Kỹ thuật (SCADA)</option></select></label>
+        <div class="panel form" id="uimode-panel" style="margin-top:12px">
+          <h2>Kiểu giao diện</h2>
+          <label><select id="uiMode" aria-label="Kiểu giao diện"><option value="simple">Điện thoại</option><option value="pro">Kỹ thuật (SCADA)</option></select></label>
           <div class="pro-only">
           <label>Máy chủ MQTT<input id="url" placeholder="wss://plc-mqtt.dieukhientudong.net" autocapitalize="off" autocorrect="off"></label>
           <label>Tên đăng nhập<input id="user" autocapitalize="off" autocorrect="off"></label>
@@ -324,7 +343,7 @@
           <div class="ic-swatches" id="ic-colors"></div>
           <p class="muted"><a href="icons-preview.html">Xem tất cả icon →</a></p>
         </details>
-        <div class="panel form pro-only" style="margin-top:12px">
+        <div class="panel form pro-only" id="q-panel" style="margin-top:12px">
           <h2>Truy vấn dữ liệu PLC</h2>
           <p class="muted" style="margin-top:0">Chỉ đọc, địa chỉ 0–299.</p>
           <div class="row"><input id="q-a" type="number" min="0" max="299" inputmode="numeric" placeholder="Địa chỉ, ví dụ 100"><input id="q-n" type="number" min="1" max="20" value="4" inputmode="numeric" style="max-width:84px" aria-label="Số lượng"><button id="q-go" class="fit primary">Đọc</button></div>
@@ -423,15 +442,15 @@
 <script src="vendor/qrcode-generator.js"></script>
 <script src="vendor/qr-canvas.js"></script>
 <script src="vendor/gridstack-all.js"></script>
-<script src="mqtt-lite.js?v=20261125k"></script>
+<script src="mqtt-lite.js?v=20261203live"></script>
 <script src="db.js"></script>
-<script src="dash.js"></script>
+<script src="dash.js?v=20261203ui"></script>
 <script src="security/device-proof.js"></script>
 <script src="security/debug-trace.js"></script>
 <script src="security/security-client.js"></script>
-<script src="auth-app.js?v=20261125d"></script>
+<script src="auth-app.js?v=20261203ui"></script>
 <script src="control.js?v=20261125u"></script>
-<script src="site.js?v=20261125a"></script>
+<script src="site.js?v=20261203ui"></script>
 <script src="push.js"></script>
 <script src="metric-icons.js?v=20261125c"></script>
 <script src="icons.js?v=20261203ios"></script>
@@ -442,18 +461,19 @@
 <script src="icons-real.js?v=3"></script>
 <script src="chat-image.js?v=2"></script>
 <script src="support.js?v=20keep"></script>
-<script src="alert-settings.js?v=20261203"></script>
-<script src="plan.js?v=20261203points"></script>
-<script src="settings-tabs.js?v=20261127gwset"></script>
+<script src="alert-settings.js?v=20261203ui"></script>
+<script src="account-login.js?v=20261203ui"></script>
+<script src="plan.js?v=20261203ui"></script>
+<script src="settings-tabs.js?v=20261203motion"></script>
 <script src="export-data.js?v=20261118a"></script>
 <script src="viewing.js?v=20261125b"></script>
 <script src="sol-multi.js?v=5"></script>
-<script src="devices.js?v=20261203r"></script>
-<script src="lost.js?v=20261127name"></script>
-<script src="remote-support.js?v=20261127name"></script>
-<script src="system-history.js?v=20261128setup"></script>
-<script src="gateway-logic.js?v=20261128alarm"></script>
-<script src="app.js?v=20261203out"></script>
+<script src="devices.js?v=20261203splash"></script>
+<script src="lost.js?v=20261203ui"></script>
+<script src="remote-support.js?v=20261203ui"></script>
+<script src="system-history.js?v=20261203ui"></script>
+<script src="gateway-logic.js?v=20261203ui"></script>
+<script src="app.js?v=20261203splash"></script>
 <script src="security/account.js"></script>
 <script src="back-nav.js?v=3"></script>
 </body>

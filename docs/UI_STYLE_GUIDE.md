@@ -72,3 +72,22 @@ Cài đặt "Kiểu giao diện" (`cfg.uiMode`: `simple` | `pro`, mặc định 
 - [ ] Cảnh báo có mức, cách xử lý, thông báo đẩy; có danh sách sự kiện.
 - [ ] Phông hệ thống, số tabular + slashed-zero.
 - [ ] Kiểm tra sáng / tối, 375 px và ≥ 900 px, ánh nắng ngoài trời.
+
+## 11. Chỉ dùng thành phần kiểu iPhone (yêu cầu 2026-12-03, áp dụng mọi trang webapp)
+Chỉ dùng loại thành phần mà công cụ lập trình app iPhone (UIKit / SwiftUI) có. Kiểu chung nằm ở `webapp/ios-ui.css` + `webapp/ios-ui.js`
+(trang mới phải nạp cả hai).
+
+| Cần | Dùng | Không dùng |
+|---|---|---|
+| Hỏi / báo / nhập một giá trị | `await IosUI.confirm()` · `IosUI.alert()` · `IosUI.prompt()` (UIAlertController) | `confirm()`, `alert()`, `prompt()` của trình duyệt |
+| Bật / tắt | `input[type=checkbox]` → công tắc (UISwitch) | ô vuông đánh dấu |
+| Chọn một trong vài | thanh `.seg` (segmented control) hoặc `select` (pull-down) | nút radio tròn |
+| Ngày / giờ | `input[type=date|time]` (viên xám kiểu date picker) | lịch tự chế |
+| Mục dài trong Cài đặt | khung có `h2` đầu tiên → tự thành hàng thu gọn / mở rộng (`settings-tabs.js`); mục con dùng `details.sec` | trang cuộn dài mở sẵn hết |
+
+Mỗi mục mới trong Cài đặt: đặt `id` cho khung (để nhớ đang mở hay đóng). Nơi khác dẫn tới mục đó thì gọi `SettingsTabs.expand(id)`.
+
+**Chuyển động** cũng phải như app iPhone (nằm sẵn trong `ios-ui.*` / `ios-app.css`): mở/thu mục chạy chiều cao (`IosUI.morph`),
+bảng đóng thì trượt xuống, hộp thoại mờ dần, chuyển trang đẩy từ phải / quay lại trượt ngược, nhập sai thì lắc (`IosUI.shake`).
+Tôn trọng `prefers-reduced-motion`. Trang đăng nhập: "Đăng nhập bằng tên đăng nhập" là nút mở rộng / thu hẹp ô tên đăng nhập + mật khẩu ngay tại chỗ.
+Face ID / vân tay luôn hiện ngang hàng Google và tên đăng nhập. Màn đăng nhập tự lên bản webapp mới (`webapp/login-update.js`).

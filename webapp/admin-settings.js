@@ -67,9 +67,9 @@
     } catch (e) { msg(e.message, 'err'); }
   });
 
-  $('#faces')?.addEventListener('click', (e) => {
+  $('#faces')?.addEventListener('click', async (e) => {
     const b = e.target.closest('button[data-face-del]');
-    if (!b || !confirm('Xoá Face ID của máy này?')) return;
+    if (!b || !await window.IosUI.confirm('Xoá Face ID của máy này?')) return;
     run(async () => { await api(`/api/admin-site/faceid/${b.dataset.faceDel}`, 'DELETE'); msg('Đã xoá.', 'ok'); await load(); })();
   });
 

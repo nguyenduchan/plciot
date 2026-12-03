@@ -119,7 +119,7 @@
     body.innerHTML = html || '<span class="muted">Chưa có gateway nào báo logic (cần firmware board 0.3.9+ hoặc phần mềm gateway PC mới).</span>';
     body.querySelectorAll('[data-gl-ok]').forEach((b) => b.addEventListener('click', async () => {
       const gw = b.dataset.glOk;
-      if (!confirm(`Áp dụng logic mới cho gateway ${nameOf(gw)}?\n\nCác hàng tô màu sẽ thay đổi cách gateway tự bật/tắt thiết bị (kể cả khi mất mạng).`)) return;
+      if (!await window.IosUI.confirm(`Áp dụng logic mới cho gateway ${nameOf(gw)}?\n\nCác hàng tô màu sẽ thay đổi cách gateway tự bật/tắt thiết bị (kể cả khi mất mạng).`)) return;
       b.disabled = true;
       const r = await withStepUp('POST', '/api/v1/gateway-logic/approve', { gw, id: Number(b.dataset.id) }, 'Xác nhận duyệt logic gateway');
       b.disabled = false;
@@ -129,7 +129,7 @@
     }));
     body.querySelectorAll('[data-gl-no]').forEach((b) => b.addEventListener('click', async () => {
       const gw = b.dataset.glNo;
-      if (!confirm(`Từ chối đề xuất đổi logic của gateway ${gw}? Gateway giữ nguyên logic đang chạy.`)) return;
+      if (!await window.IosUI.confirm(`Từ chối đề xuất đổi logic của gateway ${gw}? Gateway giữ nguyên logic đang chạy.`)) return;
       const r = await api('POST', '/api/v1/gateway-logic/reject', { gw, id: Number(b.dataset.id) });
       if (!r.ok) return msg(S.errText(r.body.error), true);
       msg('Đã từ chối đề xuất.');

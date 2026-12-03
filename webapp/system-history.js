@@ -86,7 +86,7 @@
     if (hs.some((h) => h.ok && h.body.pending)) pollT = setTimeout(() => { if (sec.open) load(true); }, 15000);
     body.querySelectorAll('[data-ota]').forEach((b) => b.addEventListener('click', async () => {
       const gw = b.dataset.ota;
-      if (!confirm(`Cho phép gateway ${gw} cập nhật firmware trong 15 phút tới?\n\nGateway sẽ tự tải bản mới, kiểm chữ ký nhà phát triển rồi cài. Các đầu ra (bơm, van…) được TẮT trong lúc khởi động lại (~20 giây).`)) return;
+      if (!await window.IosUI.confirm(`Cho phép gateway ${gw} cập nhật firmware trong 15 phút tới?\n\nGateway sẽ tự tải bản mới, kiểm chữ ký nhà phát triển rồi cài. Các đầu ra (bơm, van…) được TẮT trong lúc khởi động lại (~20 giây).`)) return;
       b.disabled = true;
       const r = await withStepUp('POST', '/api/v1/ota/approve', { gw });
       b.disabled = false;
@@ -96,7 +96,7 @@
     }));
     body.querySelectorAll('[data-reboot]').forEach((b) => b.addEventListener('click', async () => {
       const gw = b.dataset.reboot;
-      if (!confirm(`Khởi động lại gateway ${gw}?
+      if (!await window.IosUI.confirm(`Khởi động lại gateway ${gw}?
 
 Các đầu ra (bơm, van…) được TẮT, board khởi động lại khoảng 20 giây rồi chạy lại chương trình logic.`)) return;
       b.disabled = true;

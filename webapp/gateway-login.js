@@ -63,7 +63,7 @@
     }
   }
   async function decideTransfer(t, approve, no, yes) {
-    if (approve && !confirm(`Chuyển gateway ${t.site}/${t.device} sang tài khoản "${t.toUser}"? Bạn sẽ mất quyền xem và điều khiển gateway này.`)) return;
+    if (approve && !await window.IosUI.confirm(`Chuyển gateway ${t.site}/${t.device} sang tài khoản "${t.toUser}"? Bạn sẽ mất quyền xem và điều khiển gateway này.`)) return;
     no.disabled = yes.disabled = true; msg('');
     const r = await api('POST', `/api/v1/gateway/transfers/${encodeURIComponent(t.id)}/${approve ? 'approve' : 'reject'}`);
     if (r.status === 401 && r.body?.error !== 'otp_required') { location.replace(LOGIN); return; }

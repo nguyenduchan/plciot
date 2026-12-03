@@ -88,7 +88,7 @@
     if (act === 'reload') { load(); return; }
     const box = b.closest('.al-gw'); const g = data[Number(box.dataset.g)];
     const base = `/api/alerts/${encodeURIComponent(g.site)}/${encodeURIComponent(g.device)}`;
-    if (act === 'test' && !confirm('Gọi / nhắn thử tới danh sách đã lưu? Mỗi lượt trừ 1 điểm.')) return;
+    if (act === 'test' && !await window.IosUI.confirm('Gọi / nhắn thử tới danh sách đã lưu? Mỗi lượt trừ 1 điểm.')) return;
     b.disabled = true;
     const body = act === 'save' ? readForm(box) : act === 'snooze' ? { minutes: Number(b.dataset.min) } : act === 'ack' ? { id: Number(b.dataset.id) } : {};
     const r = await call('POST', `${base}/${act === 'save' ? 'settings' : act}`, body);

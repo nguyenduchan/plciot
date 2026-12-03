@@ -15,5 +15,41 @@
   let saved = 'acct'; try { saved = localStorage.getItem(KEY) || 'acct'; } catch { /* */ }
   show(saved, { remember: false });
   document.getElementById('support-open')?.addEventListener('click', () => window.SupportChat?.support?.());
-  window.SettingsTabs = { show };
+
+  /* Mỗi mục (khung có tiêu đề h2) là một hàng thu gọn / mở rộng để trang Cài đặt không dài; nhớ mục đang mở trên máy này.
+     Khung <details> vốn đã thu gọn. Tab "Gói dịch vụ" chỉ có một mục nên mở sẵn. */
+  const OPEN_KEY = 'setOpen';
+  const tab = document.getElementById('tab-set');
+  let opened = {}; try { opened = JSON.parse(localStorage.getItem(OPEN_KEY) || '{}') || {}; } catch { /* */ }
+  const head = (p) => { const h = p.firstElementChild; return h && h.tagName === 'H2' ? h : null; };
+  function setOpen(p, on, { remember = true, animate = false } = {}) {
+    const set = (v) => { p.classList.toggle('open', v); head(p)?.setAttribute('aria-expanded', v ? 'true' : 'false'); };
+    if (animate && window.IosUI) window.IosUI.morph(p, set, on); else set(on);
+    if (remember && p.id) { opened[p.id] = on; try { localStorage.setItem(OPEN_KEY, JSON.stringify(opened)); } catch { /* */ } }
+  }
+  function decorate() {
+    tab?.querySelectorAll('.set-pane > .panel:not(details)').forEach((p) => {
+      const h = head(p);
+      if (!h) return;
+      if (!p.classList.contains('set-fold')) {
+        p.classList.add('set-fold');
+        setOpen(p, opened[p.id] ?? p.parentElement.dataset.pane === 'plan', { remember: false });
+      }
+      if (!h.hasAttribute('aria-expanded')) {   // tiêu đề mới (khung được vẽ lại)
+        h.tabIndex = 0; h.setAttribute('role', 'button'); h.setAttribute('aria-expanded', p.classList.contains('open') ? 'true' : 'false');
+      }
+    });
+  }
+  const foldOf = (t) => { const h = t.closest?.('.set-fold > h2:first-child'); return h ? h.parentElement : null; };
+  const flip = (p) => setOpen(p, p.classList.contains('ios-closing') || !p.classList.contains('open'), { animate: true });
+  tab?.addEventListener('click', (e) => { const p = foldOf(e.target); if (p) flip(p); });
+  tab?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const p = foldOf(e.target); if (p) { e.preventDefault(); flip(p); }
+  });
+  decorate();
+  if (tab) new MutationObserver(decorate).observe(tab, { childList: true, subtree: true });   // alert-settings.js vẽ nội dung sau
+  /** Mở sẵn một mục khi nơi khác dẫn người dùng tới đó. */
+  const expand = (id) => { const p = document.getElementById(id); if (p?.classList.contains('set-fold')) setOpen(p, true, { remember: false }); };
+  window.SettingsTabs = { show, expand };
 }());

@@ -472,13 +472,20 @@
   const gwState = {};   // base → 'online' | 'offline' | … (app.js báo khi nhận tin status)
   const isOn = (g) => gwState[g.base] === 'online';
   /** Chủ đã tự chọn tab thì giữ; chưa chọn thì mở gateway đang trực tuyến. */
-  function currentGw() { const l = gwList(); return l.length ? (l.find((g) => g.key === activeGw) || l.find(isOn) || l[0]) : null; }
-  let autoKey = '';
+  function currentGw() { const l = gwList(); return l.length ? (l.find((g) => g.key === activeGw) || l.find(isOn) || l.find((g) => g.key === autoKey) || l[0]) : null; }
+  var autoKey = '';   // gateway hiện hành lần gần nhất đã báo cho app.js
+  /** Gateway hiện hành đổi mà không qua bấm tab (có tin status, danh sách thiết bị vừa tải) → app.js tính lại nhãn trạng thái. */
+  function syncActive() {
+    const key = currentGw()?.key || '';
+    if (key === autoKey) return false;
+    autoKey = key;
+    setTimeout(() => document.dispatchEvent(new Event('gw-active-changed')), 200);
+    return true;
+  }
   document.addEventListener('gw-status', (e) => {
     if (gwState[e.detail.base] === e.detail.status) return;
     gwState[e.detail.base] = e.detail.status;
-    const key = currentGw()?.key || '';
-    if (key !== autoKey) { autoKey = key; lastSig = ''; scheduleRender(); setTimeout(() => document.dispatchEvent(new Event('gw-active-changed')), 200); }
+    if (syncActive()) { lastSig = ''; scheduleRender(); }
     else { renderGwTabs(); renderGwLine(); }
   });
   /** Một dòng nhỏ dưới thanh chọn thay cho khối cảnh báo lớn (giao diện Đơn giản). */
@@ -486,8 +493,8 @@
     const el = document.querySelector('.dev-head h2'); if (!el) return;
     const g = currentGw();
     const st = g ? gwState[g.base] : null;
-    const text = !g ? 'Thiết bị' : st === 'online' ? 'Trực tuyến' : st === 'updating' ? 'Đang cập nhật' : st === 'rebooting' ? 'Đang khởi động lại' : st === 'plc_fault' ? 'Mất liên lạc PLC' : 'Mất kết nối · số liệu cũ';
-    const cls = st === 'online' ? 'gw-line on' : st && st !== 'offline' ? 'gw-line warn' : 'gw-line';
+    const text = !g ? 'Thiết bị' : st === 'online' ? 'Trực tuyến' : st === 'updating' ? 'Đang cập nhật' : st === 'rebooting' ? 'Đang khởi động lại' : st === 'plc_fault' ? 'Mất liên lạc PLC' : st === 'connecting' ? 'Đang kết nối' : st === 'nodata' ? 'Không có dữ liệu · số liệu cũ' : 'Mất kết nối · số liệu cũ';
+    const cls = st === 'online' ? 'gw-line on' : st && st !== 'offline' && st !== 'nodata' ? 'gw-line warn' : 'gw-line';
     if (el.className !== cls) el.className = cls;
     if (el.textContent !== text) el.textContent = text;
   }
@@ -559,7 +566,7 @@
       b.onclick = async () => {
         const gw = { site: b.dataset.site, device: b.dataset.device };
         const cur = gwName(gw);
-        const name = prompt(`Tên hiển thị của gateway (ID ${gw.device} do hệ thống cấp, không đổi).\nĐể trống = hiện ID.`, cur === gw.device ? '' : cur);
+        const name = await window.IosUI.prompt(`Tên hiển thị của gateway (ID ${gw.device} do hệ thống cấp, không đổi).\nĐể trống = hiện ID.`, cur === gw.device ? '' : cur);
         if (name == null) return;
         b.disabled = true;
         const r = await api('PUT', `/api/gateways/${encodeURIComponent(gw.site)}/${encodeURIComponent(gw.device)}/name`, { name });
@@ -574,7 +581,7 @@
       b.onclick = async () => {
         const name = `${gwName({ site: b.dataset.site, device: b.dataset.device })} (${b.dataset.device})`;
         const n = Number(b.dataset.n) || 0;
-        if (!confirm(`Gỡ gateway ${name} khỏi tài khoản?\n${n ? `Toàn bộ ${n} thiết bị của gateway này sẽ bị gỡ cùng lúc (không gỡ lẻ từng thiết bị). ` : 'Gateway này chưa có thiết bị. '}Thêm lại bằng cách quét QR.`)) return;
+        if (!await window.IosUI.confirm(`Gỡ gateway ${name} khỏi tài khoản?\n${n ? `Toàn bộ ${n} thiết bị của gateway này sẽ bị gỡ cùng lúc (không gỡ lẻ từng thiết bị). ` : 'Gateway này chưa có thiết bị. '}Thêm lại bằng cách quét QR.`)) return;
         b.disabled = true;
         const r = await api('DELETE', `/api/gateways/${encodeURIComponent(b.dataset.site)}/${encodeURIComponent(b.dataset.device)}`);
         if (!r.ok) { b.disabled = false; return toast(`Không gỡ được gateway. ${window.ErrText(r.data?.error, r.status)}`, true); }
@@ -583,7 +590,7 @@
       };
     });
   }
-  function render() { clearTimeout(renderQ); renderQ = 0; renderGrid(); renderGwLine(); renderGwTabs(); renderGwSettings(); announceGw(); }
+  function render() { clearTimeout(renderQ); renderQ = 0; renderGrid(); renderGwLine(); renderGwTabs(); renderGwSettings(); announceGw(); syncActive(); }
   // Telemetry nhiều gateway đến dồn (mỗi gói một lần vẽ): gộp lại tối đa ~6 lần/giây. App ở nền / lưới không hiện (tab khác)
   // thì không vẽ gì — chỉ đánh dấu, hiện lại thì vẽ một lần với số liệu mới nhất.
   var renderQ = 0, renderLate = false;   // var: render() có thể được gọi trước dòng này lúc khởi động
@@ -808,6 +815,7 @@
     if (!s?.token ) {
       dashboard = { devices: [], layout: { simple: { order: [] } } };
       render();
+      window.IosUI?.ready?.('devices');
       return;
     }
     const mode = (LS.get('cfg', {})?.uiMode === 'pro') ? 'pro' : 'simple';
@@ -817,6 +825,7 @@
       // Không im lặng hiện "trống": báo rõ lý do + nút thử lại; thử lại tự động một lần (iOS hay mở app lúc mạng/phiên chưa sẵn sàng).
       loadErr = { code: r.data?.error || `http_${r.status || 0}`, status: r.status || 0 };
       if (!loadRetried) { loadRetried = true; setTimeout(() => { load().catch(() => {}); }, 1500); }
+      else window.IosUI?.ready?.('devices');   // đã thử lại vẫn lỗi: mở ra để người dùng thấy lý do + nút thử lại
       dashboard = { devices: [] };
       render();
       return;
@@ -825,6 +834,7 @@
     dashboard = r.data;
     window.PlanUi?.update(null, dashboard.plan);
     render();
+    window.IosUI?.ready?.('devices');
   }
 
   const TYPE_VI = { env: 'Môi trường', pump: 'Bơm', switch: 'Công tắc', relay: 'Rơ-le', energy: 'Điện năng', tank: 'Bồn chứa', motor: 'Động cơ', conveyor: 'Băng tải', sensor: 'Cảm biến', valve: 'Van', light: 'Đèn', fan: 'Quạt', di: 'Đầu vào số', do: 'Đầu ra số', inverter: 'Inverter', battery: 'Pin lưu trữ', 'grid-meter': 'Công tơ' };

@@ -27,6 +27,27 @@
 /* Máy đã tin cậy (returning): ẩn QR claim / demo; giữ mật khẩu + Face ID */
 .returning #claim-row,.returning #btn-claim,.returning #btn-invite,.returning #demo,.returning #btn-next,.returning #btn-otp,.returning #lnk-use-pw,.returning #btn-setup-passkey,.returning #try-passkey-row{display:none!important}
 .returning #tg-hint{display:none!important}
+/* "Đăng nhập bằng tên đăng nhập" là nút mở rộng / thu hẹp: bấm để hiện ô tên đăng nhập + mật khẩu ngay bên dưới, bấm lại để thu */
+.pw-closed #username-row,.pw-closed #pw-row,.pw-closed #btn-login{display:none!important}
+#btn-show-pw::after{content:"›";font-size:22px;line-height:1;transform:rotate(90deg);transition:transform .3s cubic-bezier(.32,.72,0,1)}
+.pw-closed #btn-show-pw::after,.ios-closing #btn-show-pw::after{transform:none}
+/* Các cách đăng nhập xếp chồng, cùng cỡ như màn đăng nhập app iPhone: Face ID / vân tay, Google…, cuối cùng là tên đăng nhập
+   (ô nhập mở ra BÊN DƯỚI nên các cách khác vẫn nằm yên trên màn hình) */
+#alt-login{margin:0}
+#alt-login:has(>[hidden]:only-child){display:none}
+#step-creds #easy-login{gap:10px;margin:10px 0 0}
+#step-creds #btn-passkey,#step-creds #easy-login .ez-btn,#step-creds #btn-show-pw{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:52px;margin:0;border-radius:14px;font-size:17px;font-weight:600}
+#step-creds #btn-passkey[hidden],#step-creds #easy-login .ez-btn[hidden]{display:none}
+#step-creds #easy-login .ez-btn b{font-weight:inherit;margin-left:-5px}
+#step-creds #btn-show-pw{margin-top:10px}
+#step-creds:not(.pw-closed) #btn-show-pw{margin-bottom:14px}
+#btn-passkey::before,#btn-show-pw::before,#ez-google::before,#ez-facebook::before{content:"";width:20px;height:20px;flex:none;background:currentColor;-webkit-mask:var(--ic) center/contain no-repeat;mask:var(--ic) center/contain no-repeat}
+#btn-passkey{--ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M9 9v2M15 9v2M12 9v4h-1M9 15.5c1.8 1.5 4.2 1.5 6 0'/%3E%3C/svg%3E")}
+#btn-show-pw{--ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 20c1.5-4 4.5-5.5 8-5.5s6.5 1.5 8 5.5'/%3E%3C/svg%3E")}
+#step-creds #ez-google::before{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath fill='%23EA4335' d='M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.2C12.4 13.7 17.7 9.5 24 9.5z'/%3E%3Cpath fill='%234285F4' d='M47 24.5c0-1.6-.1-3.1-.4-4.5H24v9h13c-.6 3-2.3 5.5-4.8 7.2l7.7 6C44.4 38 47 31.8 47 24.5z'/%3E%3Cpath fill='%23FBBC05' d='M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C1 16.4 0 20.1 0 24s1 7.6 2.6 10.8z'/%3E%3Cpath fill='%2334A853' d='M24 48c6.5 0 11.900-2.100 15.900-5.800l-7.7-6c-2.1 1.4-4.9 2.300-8.2 2.300-6.3 0-11.600-4.200-13.500-9.900l-7.900 6.200C6.500 42.600 14.600 48 24 48z'/%3E%3C/svg%3E") center/contain no-repeat;-webkit-mask:none;mask:none}
+#ez-facebook::before{--ic:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M24 12a12 12 0 1 0-13.9 11.9v-8.400H7.100V12h3V9.400c0-3 1.800-4.700 4.5-4.700 1.300 0 2.700.2 2.700.2v3h-1.500c-1.5 0-2 .9-2 1.900V12h3.3l-.5 3.5h-2.8v8.400A12 12 0 0 0 24 12z'/%3E%3C/svg%3E")}
+/* canh trên: mở / thu ô nhập thì các nút phía trên không nhảy chỗ */
+@media (max-width:899px){.login-wrap{justify-content:flex-start}html body .login-wrap,html body.ui-simple .login-wrap{padding-top:calc(6vh + env(safe-area-inset-top))}}
 .row-btns{display:flex;gap:8px;margin:8px 0}.row-btns button{flex:1}
 
 /* Tab Đăng nhập / Đăng ký */
@@ -51,6 +72,4 @@
 .reg-steps li.on{color:var(--fg);font-weight:600}
 .reg-steps li.on::before{background:var(--acc);border-color:var(--acc);color:var(--bg)}
 
-.or-sep{display:flex;align-items:center;gap:10px;margin:2px 0;color:var(--mut);font-size:13px}
-.or-sep::before,.or-sep::after{content:"";flex:1;height:1px;background:var(--line)}
-.or-sep[hidden]{display:none}
+

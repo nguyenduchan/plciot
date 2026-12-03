@@ -9,3 +9,10 @@
 #ez-msg:empty { display: none; }
 #ez-msg.good { color: #7fd48a; }
 .ez-sep { text-align: center; opacity: .75; margin: 6px 0 0; }
+
+/* cập nhật webapp ngay ở màn đăng nhập (login-update.js) */
+#login-ver { text-align: center; margin-top: 14px; }
+#login-ver button, body.ui-simple #login-ver button { background: transparent; border: 0; box-shadow: none; color: var(--acc); font-size: 15px; min-height: 44px; padding: 0 16px; }
+#login-ver p { margin: 2px 0 0; font-size: 13px; color: var(--mut); }
+#login-ver p:empty { display: none; }
+.login-wrap ~ #update-bar { bottom: calc(16px + env(safe-area-inset-bottom)); }

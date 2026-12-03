@@ -197,7 +197,7 @@ ${g.text}` : g.text;
           : 'Chưa cấu hình tài khoản ngân hàng nên chưa tự gửi. Đã soạn nội dung vào ô tin nhắn bên dưới: điền chỗ [ ] rồi bấm Gửi.', true);
       }
       if (g.amount == null) return msg(g.priceReason || 'Gói hoặc số ngày lưu này chưa tính được giá: đổi gói hoặc số ngày rồi thử lại.', true);
-      if (!confirm(`Gửi hướng dẫn thanh toán gói "${label}" cho ${current.username} vào chat?`)) return;
+      if (!await window.IosUI.confirm(`Gửi hướng dẫn thanh toán gói "${label}" cho ${current.username} vào chat?`)) return;
       await api(`/api/admin/support/threads/${current.userId}/payment-guide`, 'POST', { plan, days: d || undefined });
       setTab('upgrade'); await poll(false); loadThreads().catch(() => {});
       msg('Đã gửi hướng dẫn thanh toán cho khách. Bạn có thể chat thêm.');
@@ -251,7 +251,7 @@ ${g.text}` : g.text;
     if (($('#pf-rc').checked ? '1' : '0') !== box.dataset.rc) body.remoteControl = $('#pf-rc').checked;
     if ($('#pf-note').value !== box.dataset.note) body.note = $('#pf-note').value;
     if (!Object.keys(body).length) return msg('Chưa có gì thay đổi.');
-    if (planChanged && !confirm(`Gán gói "${$('#pf-plan').selectedOptions[0].textContent}" cho ${current.username} NGAY${exp ? ` đến ${dmy(exp)}` : ' (không hết hạn)'}?`)) return;
+    if (planChanged && !await window.IosUI.confirm(`Gán gói "${$('#pf-plan').selectedOptions[0].textContent}" cho ${current.username} NGAY${exp ? ` đến ${dmy(exp)}` : ' (không hết hạn)'}?`)) return;
     try { const r = await api(`/api/admin/support/threads/${current.userId}/profile`, 'POST', body); await poll(true); msg('Đã cập nhật.', false); void r; } catch (e) { msg(e.message, true); }
   });
 

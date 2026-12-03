@@ -21,11 +21,11 @@
     if (!gws.length) { body.innerHTML = '<span class="muted">Chưa có gateway nào.</span>'; return; }
     body.innerHTML = gws.map((g) => `<label class="row" style="justify-content:space-between;gap:8px;border-top:1px solid var(--line,#333);padding:8px 0;cursor:pointer">
         <span><b>${esc(g.name || g.device)}</b><span class="muted" style="display:block">ID ${esc(g.device)} · ${g.allowed ? 'Đang cho phép hỗ trợ từ xa' : 'Không cho phép'}</span></span>
-        <input type="checkbox" data-gw="${esc(`${g.site}/${g.device}`)}" ${g.allowed ? 'checked' : ''} style="width:22px;height:22px">
+        <input type="checkbox" data-gw="${esc(`${g.site}/${g.device}`)}" ${g.allowed ? 'checked' : ''}>
       </label>`).join('');
     body.querySelectorAll('[data-gw]').forEach((cb) => cb.addEventListener('change', async () => {
       const [site, device] = cb.dataset.gw.split('/');
-      if (cb.checked && !confirm(`Cho phép quản trị viên cài đặt gateway ${cb.dataset.gw} từ xa?\n\nQuản trị viên sẽ xem và sửa được cấu hình gateway (thiết bị, logic khi mất mạng…) như kỹ thuật viên tại chỗ. Bạn tắt lại lúc nào cũng được, có hiệu lực ngay.`)) { cb.checked = false; return; }
+      if (cb.checked && !await window.IosUI.confirm(`Cho phép quản trị viên cài đặt gateway ${cb.dataset.gw} từ xa?\n\nQuản trị viên sẽ xem và sửa được cấu hình gateway (thiết bị, logic khi mất mạng…) như kỹ thuật viên tại chỗ. Bạn tắt lại lúc nào cũng được, có hiệu lực ngay.`)) { cb.checked = false; return; }
       cb.disabled = true;
       const p = await api('PUT', '/api/v1/remote-support', { site, device, allowed: cb.checked });
       cb.disabled = false;

@@ -10,7 +10,7 @@ import express from 'express';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-'));
 Object.assign(process.env, {
-  DATA_DIR: path.join(tmp, 'data'), MQTT_CONFIG_DIR: path.join(tmp, 'mqtt'), APP_JWT_SECRET: 'x'.repeat(32), RATE_LIMIT_AUTH: '100',
+  DATA_DIR: path.join(tmp, 'data'), MQTT_CONFIG_DIR: path.join(tmp, 'mqtt'), APP_JWT_SECRET: 'x'.repeat(32), RATE_LIMIT_AUTH: '100', RATE_LIMIT_SENSITIVE: '100', LOGIN_VERIFY_PER_MIN: '100',
   SHARD_CONTAINER: 'easy-smoke-no-such-container', LOGIN_SMS_ENABLED: 'true', REAUTH_DISABLED: 'true',
   LOGIN_GOOGLE_CLIENT_ID: 'gid', LOGIN_GOOGLE_CLIENT_SECRET: 'gsec', LOGIN_FACEBOOK_APP_ID: 'fid', LOGIN_FACEBOOK_APP_SECRET: 'fsec',
   WEBAPP_PUBLIC_URL: 'https://app.example.test',
@@ -23,10 +23,12 @@ await import('../src/securityAdapter.js');
 const { configure, mountAuthentication, PRIVACY_NOTICE_VERSION } = await import('@plciot/security');
 const { mountEasyLogin, easyLoginConfig } = await import('../src/easyLogin.js');
 const { mountBilling } = await import('../src/billing.js');
+const { migrateUserDevices } = await import('../src/userDevices.js');
 
 let fails = 0;
 const ok = (c, m) => { if (c) console.log('OK', m); else { fails++; console.error('FAIL', m); } };
 const db = openDb(process.env.DATA_DIR);
+migrateUserDevices(db);
 configure({ secret: () => process.env.APP_JWT_SECRET, publicUrl: () => process.env.WEBAPP_PUBLIC_URL, canControl: () => true, brand: { rpName: 't' } });
 const app = express();
 app.use(express.json());
@@ -105,6 +107,23 @@ r = await call('/api/login/oauth/finish', { ticket: cb.location.split('#oauth=')
 ok(cb.location.startsWith('/index.html#oauth=') && r.body.linked === 'facebook' && !r.body.token, 'liên kết Facebook');
 o = await start('facebook');
 ok((await call('/api/login/oauth/finish', { ticket: o.ticket, secret })).body.userId === uid, 'Facebook vào tài khoản đã liên kết');
+
+// lỡ đăng nhập Google trước khi liên kết → tài khoản rỗng gUser; liên kết từ tài khoản chính thì chuyển sang
+const linkGoogle = async () => {
+  const s = await call('/api/account/identities/oauth/start', { provider: 'google', challenge }, token);
+  const u = new URL(s.body.url); nonce = u.searchParams.get('nonce') || '';
+  const back = await call(`/api/login/oauth/google/callback?state=${u.searchParams.get('state')}&code=abc`);
+  return call('/api/login/oauth/finish', { ticket: back.location.split('#oauth=')[1], secret });
+};
+db.prepare('INSERT INTO bill_points (user_id, delta, reason, ts) VALUES (?, 1, ?, ?)').run(gUser, 'grant', Date.now());
+r = await linkGoogle();
+ok(r.body.error === 'identity_taken', 'Google của tài khoản đã có dữ liệu: không cho lấy');
+db.prepare('DELETE FROM bill_points WHERE user_id = ?').run(gUser);
+r = await linkGoogle();
+ok(r.body.linked === 'google' && r.body.replacedEmpty, 'Google của tài khoản rỗng: chuyển sang tài khoản đang đăng nhập');
+ok(db.prepare('SELECT disabled FROM users WHERE id = ?').get(gUser).disabled === 1, 'tài khoản rỗng bị khoá');
+o = await start('google');
+ok((await call('/api/login/oauth/finish', { ticket: o.ticket, secret })).body.userId === uid, 'Google vào tài khoản đã liên kết');
 
 db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(uid);
 o = await start('facebook');

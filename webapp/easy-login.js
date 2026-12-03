@@ -93,9 +93,9 @@
       ${cfg.google ? '<button type="button" id="ez-google" class="ez-btn">Đăng nhập bằng <b>Google</b></button>' : ''}
       ${cfg.facebook ? '<button type="button" id="ez-facebook" class="ez-btn">Đăng nhập bằng <b>Facebook</b></button>' : ''}
       <label id="ez-consent-row" class="privacy-consent" hidden><input id="ez-consent" type="checkbox"><span>Tôi đã đọc <a href="/privacy.html" target="_blank" rel="noopener">Thông báo bảo vệ dữ liệu cá nhân</a> và đồng ý.</span></label>
-      <p id="ez-msg" role="status"></p>
-      <p class="ez-sep">hoặc dùng tên đăng nhập</p>`;
-    pane.prepend(box);
+      <p id="ez-msg" role="status"></p>`;
+    const slot = $('#alt-login');   // dưới Face ID, trên nút "Đăng nhập bằng tên đăng nhập"
+    if (slot) slot.after(box); else pane.prepend(box);
     $('#ez-send')?.addEventListener('click', sendCode);
     $('#ez-verify')?.addEventListener('click', verify);
     $('#ez-code')?.addEventListener('input', (e) => { if (e.target.value.replace(/\D/g, '').length === 6) verify(); });
@@ -110,6 +110,9 @@
     privacyVersion = auth.body.privacyVersion || '';
     build(cfg.body);
     if (!box) return;
+    // vừa bấm Liên kết rồi quay về khi app đã khoá: hoàn tất ở đây, người dùng đăng nhập sau đó
+    const linked = await window.AccountLogin?.finishPending();
+    if (linked) say(linked, true);
     if (hash.get('oauth') || hash.get('oauth_error')) history.replaceState(null, '', location.pathname);
     if (hash.get('oauth_error')) fail(hash.get('oauth_error'));
     else if (hash.get('oauth')) finishOauth(hash.get('oauth'));

@@ -32,14 +32,16 @@
     <p id="ok-msg" class="ok" role="status" hidden></p>
 
     <div id="pane-login" role="tabpanel" aria-labelledby="tab-login">
-    <div id="step-creds" class="step">
+    <div id="step-creds" class="step pw-closed">
       <p class="hint" id="flow-hint">Đăng nhập để tiếp tục.</p>
+      <div class="login-actions" id="alt-login">
+        <button type="button" id="btn-passkey" class="fit">Đăng nhập bằng vân tay / Face ID</button>
+      </div>
+      <button type="button" id="btn-show-pw" class="fit" aria-controls="username-row pw-row" aria-expanded="false">Đăng nhập bằng tên đăng nhập</button>
       <label id="username-row">Tên đăng nhập<input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Tên đăng nhập"></label>
       <label id="pw-row">Mật khẩu<input id="password" type="password" autocomplete="current-password" placeholder="Mật khẩu"></label>
       <div class="login-actions">
         <button type="button" id="btn-login" class="primary">Đăng nhập bằng mật khẩu</button>
-        <p class="or-sep" id="or-sep" hidden><span>hoặc</span></p>
-        <button type="button" id="btn-passkey" class="fit" hidden>Đăng nhập bằng vân tay / Face ID</button>
         <button type="button" id="btn-next" class="fit" hidden>Tiếp tục</button>
         <button type="button" id="btn-otp" class="fit" hidden></button>
         <button type="button" id="lnk-use-pw" class="fit" hidden>Hiện ô mật khẩu</button>

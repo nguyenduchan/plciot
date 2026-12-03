@@ -88,7 +88,7 @@
       if (box.querySelector('[data-f="keep"]')?.value) body.retentionDays = Number(f('keep'));
       if (f('kind')) body.kind = f('kind');
       const what = devices === 0 ? 'THU HỒI giấy phép' : `cấp ${devices} thiết bị · ${TERM[body.term]}${body.term === 'lifetime' ? '' : ` × ${body.periods}`}${body.retentionDays ? ` · lưu ${body.retentionDays} ngày` : ''}`;
-      if (!confirm(`${site}/${device}: ${what}?`)) return;
+      if (!await window.IosUI.confirm(`${site}/${device}: ${what}?`)) return;
       await C().run(() => C().api(`/api/admin/gateway-licenses/${encodeURIComponent(site)}/${encodeURIComponent(device)}`, 'PUT', body), 'Đã cập nhật giấy phép.');
       load();
       return;
@@ -97,7 +97,7 @@
       const sp = (s) => { const [site, device] = String(s || '').trim().split('/'); return { site, device }; };
       const from = sp($('#lic-from').value); const to = sp($('#lic-to').value);
       if (!from.device || !to.device) return C().msg('Nhập dạng site/gateway cho cả hai ô.', 'err');
-      if (!confirm(`Chuyển giấy phép ${from.site}/${from.device} → ${to.site}/${to.device}? (giới hạn số lần chuyển)`)) return;
+      if (!await window.IosUI.confirm(`Chuyển giấy phép ${from.site}/${from.device} → ${to.site}/${to.device}? (giới hạn số lần chuyển)`)) return;
       await C().run(() => C().api('/api/admin/gateway-licenses/transfer', 'POST', { from, to }), 'Đã chuyển giấy phép.');
       load();
     }

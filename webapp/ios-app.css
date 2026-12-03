@@ -29,11 +29,6 @@ body.ui-simple button.primary,body.ui-simple .row>button{min-height:48px;border-
 body.ui-simple button.primary{font-size:17px}
 body.ui-simple input:not([type=checkbox]):not([type=radio]):not([type=range]),body.ui-simple select{min-height:46px;font-size:17px;background:var(--fill)}
 
-/* công tắc kiểu iOS cho ô chọn trong Cài đặt */
-body.ui-simple input[type=checkbox]:not(.privacy-consent input):not(#privacy-consent):not(#reg-privacy-consent):not(#ez-consent){-webkit-appearance:none;appearance:none;width:51px;height:31px;flex:none;border-radius:31px;background:#e9e9ea;position:relative;margin:0;cursor:pointer;transition:background .2s;vertical-align:middle}
-body.ui-simple input[type=checkbox]:not(.privacy-consent input):not(#privacy-consent):not(#reg-privacy-consent):not(#ez-consent)::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 3px 8px #00000026,0 1px 1px #0000001a;transition:transform .2s}
-body.ui-simple input[type=checkbox]:checked:not(.privacy-consent input):not(#privacy-consent):not(#reg-privacy-consent):not(#ez-consent){background:#34c759}
-body.ui-simple input[type=checkbox]:checked:not(.privacy-consent input):not(#privacy-consent):not(#reg-privacy-consent):not(#ez-consent)::after{transform:translateX(20px)}
 
 /* thanh tab dưới đáy */
 body.ui-simple nav{background:#ffffffeb;border-top:.5px solid var(--hair);padding-top:7px}
@@ -59,7 +54,6 @@ body.ui-simple .login-wrap{padding-top:calc(24px + env(safe-area-inset-top));pad
   body.ui-simple{--bg:#000;--card:#1c1c1e;--fg:#fff;--mut:#98989f;--acc:#0a84ff;--accbg:#0a84ff26;--hair:#54545899;--line:#54545866;--fill:#2c2c2e;--ios-card:none}
   body.ui-simple .content>header{background:#000000e0}
   body.ui-simple nav{background:#121214eb}
-  body.ui-simple input[type=checkbox]:not(:checked):not(#privacy-consent):not(#reg-privacy-consent):not(#ez-consent){background:#39393d}
 }
 @media (prefers-reduced-motion:reduce){body.ui-simple .tab:not([hidden]){animation:none}body.ui-simple button{transition:none}}
 
@@ -245,6 +239,13 @@ body.ui-simple .panel .seg button.sel{background:var(--card);color:var(--fg);fon
 body.ui-simple .dev-card.dev-card :is(.rg-wrap,.tank3d){color:var(--fg)}
 body.ui-simple .dev-card.dev-card .dw:not(.low):not(.high) .rg-val b{color:var(--fg)}
 body.ui-simple .dev-card.dev-card .dw-star:not(.on){color:#8e8e93}
+/* bồn 3D vẽ bằng nét trắng trong suốt (cho thẻ tối) → trên thẻ trắng mất thân bồn: tô lại cho chế độ sáng */
+@media (prefers-color-scheme:light){
+  body.ui-simple .dev-card.dev-card .t3-svg [stroke^="rgba(255"]{stroke:#8e8e93}
+  body.ui-simple .dev-card.dev-card .t3-svg>ellipse:first-of-type{fill:#c7c7cc}
+  body.ui-simple .dev-card.dev-card .t3-svg>path[fill^="rgba(255"]{fill:#f2f2f7}
+  body.ui-simple .dev-card.dev-card .t3-svg>ellipse[fill^="rgba(255"]{fill:#e5e5ea}
+}
 /* ThingsBoard trên nền đen: chữ widget theo màu nền, bỏ ô trắng quanh icon, nét khoét theo màu thẻ */
 body.ui-simple .dev-card.dev-card .dev-widgets .dw{color:var(--fg)}
 html[data-ic-style=thingsboard] body.ui-simple .dev-card.dev-card .dev-ic:not(:has(.icr)):not(:has(.ic3)){background:none}

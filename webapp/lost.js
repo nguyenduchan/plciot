@@ -56,15 +56,15 @@
     }).join('');
     body.querySelectorAll('[data-lost]').forEach((b) => b.addEventListener('click', async () => {
       const gw = b.dataset.lost;
-      if (!confirm(`Báo mất gateway ${gw}?\n\nGateway bị KHOÁ NGAY: dừng đọc/điều khiển, từ chối mọi đăng nhập và ghép PC. Admin sẽ xem xét; bạn có thể huỷ nếu tìm lại được máy.`)) return;
-      const reason = prompt('Lý do / hoàn cảnh (vd. mất ở kho, bị trộm ngày…):', '');
+      if (!await window.IosUI.confirm(`Báo mất gateway ${gw}?\n\nGateway bị KHOÁ NGAY: dừng đọc/điều khiển, từ chối mọi đăng nhập và ghép PC. Admin sẽ xem xét; bạn có thể huỷ nếu tìm lại được máy.`)) return;
+      const reason = await window.IosUI.prompt('Lý do / hoàn cảnh (vd. mất ở kho, bị trộm ngày…):', '');
       if (reason === null) return;
       const r = await withStepUp('POST', '/api/gateway/lost', { gw, reason });
       if (r.ok) msg('Đã báo mất: gateway bị khoá tạm, chờ admin duyệt.'); else if (r.body.error !== 'cancelled') msg(S.errText(r.body.error), true);
       load().catch(() => {});
     }));
     body.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', async () => {
-      if (!confirm('Bạn đã tìm thấy gateway? Huỷ báo mất sẽ mở khoá gateway.')) return;
+      if (!await window.IosUI.confirm('Bạn đã tìm thấy gateway? Huỷ báo mất sẽ mở khoá gateway.')) return;
       const r = await withStepUp('POST', `/api/gateway/lost/${b.dataset.cancel}/cancel`, {});
       if (r.ok) msg('Đã huỷ báo mất: gateway được mở khoá.'); else if (r.body.error !== 'cancelled') msg(S.errText(r.body.error), true);
       load().catch(() => {});

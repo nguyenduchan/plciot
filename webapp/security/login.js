@@ -69,6 +69,7 @@ function setError(codeOrMsg) {
   const raw = String(codeOrMsg || '');
   if (!raw) { $('#error').textContent = ''; return; }
   const coreMessage = window.Security?.errText?.(raw);
+  window.IosUI?.shake?.($('#pw-row'));   // sai thì ô mật khẩu lắc như iPhone
   $('#error').textContent = ERR[raw] || (coreMessage && coreMessage !== raw ? coreMessage : /^[a-z][a-z0-9_]+$/.test(raw) ? `Có lỗi (${raw}). Thử lại hoặc dùng phương thức khác.` : raw);
 }
 
@@ -334,10 +335,11 @@ async function passkeyLogin() {
     if (data.error || !data.token) {
       if (data.error === 'second_factor_required' || data.error === 'password_invalid') {
         if ($('#pw-row')) $('#pw-row').hidden = false;
+        openPasswordForm();
         $('#password')?.focus();
         setError(data.error === 'password_invalid'
           ? 'Mật khẩu chưa đúng. Nhập lại mật khẩu rồi bấm Face ID.'
-          : 'Máy mới (hoặc icon Màn hình chính) chưa được tin cậy: nhập mật khẩu vào ô bên dưới rồi bấm lại nút Face ID.');
+          : 'Máy mới (hoặc icon Màn hình chính) chưa được tin cậy: nhập mật khẩu rồi bấm lại nút Face ID.');
       } else {
         setError(data.error || 'webauthn_failed');
       }
@@ -398,20 +400,45 @@ async function passwordLogin() {
   }
 }
 
-/** Luôn cho chọn một trong hai cách như app ngân hàng: nhập tên + mật khẩu, hoặc bấm Face ID / vân tay (không cần gõ tên: passkey tự nhận tài khoản). */
+/** Ô tên đăng nhập + mật khẩu: mặc định thu gọn dưới nút "Đăng nhập bằng tên đăng nhập" (bấm mở, bấm lại thu). */
+function showPasswordForm(open) {
+  const box = $('#step-creds');
+  if (!box) return;
+  const set = (on) => { box.classList.toggle('pw-closed', !on); $('#btn-show-pw')?.setAttribute('aria-expanded', String(on)); };
+  if (window.IosUI?.morph) window.IosUI.morph(box, set, open); else set(open);
+}
+/** Mở ra khi trang cần người dùng nhập (không thu lại nếu đang mở). */
+function openPasswordForm() {
+  const box = $('#step-creds');
+  if (box?.classList.contains('pw-closed') || box?.classList.contains('ios-closing')) showPasswordForm(true);
+}
+if ($('#btn-show-pw')) {
+  $('#btn-show-pw').onclick = () => {
+    const box = $('#step-creds');
+    const open = box.classList.contains('pw-closed') || box.classList.contains('ios-closing');
+    showPasswordForm(open);
+    if (!open) return;
+    const field = $('#username')?.value && !$('#pw-row').hidden ? $('#password') : $('#username');
+    field?.focus({ preventScroll: true });
+  };
+}
+
+/**
+ * Face ID / vân tay luôn nằm NGANG HÀNG với các cách đăng nhập khác (không cần gõ tên: passkey tự nhận tài khoản). Máy không có
+ * cảm biến vẫn bấm được (passkey trên điện thoại khác); trình duyệt không hỗ trợ thì nói rõ phải làm gì.
+ */
 async function showFaceIdOption() {
-  if (!window.Security?.passkeySupported()) return;
-  let bio;
-  try { bio = await window.Security.bioInfo(); } catch { return; }
-  if (!bio.supported) return;
-  $('#btn-passkey').textContent = `Đăng nhập bằng ${bio.label}`;
-  $('#btn-passkey').className = 'fit'; // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_password -- nhãn nút passkey, không phải mật khẩu
-  $('#btn-passkey').hidden = false;
-  $('#btn-passkey').onclick = () => passkeyLogin();
-  if ($('#or-sep')) $('#or-sep').hidden = $('#btn-login').hidden;
-  if (!document.body.classList.contains('returning')) {
-    $('#flow-hint').textContent = '';
-  }
+  const btn = $('#btn-passkey');
+  if (!btn) return;
+  let label = 'vân tay / Face ID';
+  try { const bio = await window.Security.bioInfo(); if (bio.supported) label = bio.label; } catch { /* giữ nhãn chung */ }
+  btn.textContent = `Đăng nhập bằng ${label}`;
+  btn.className = 'fit'; // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_password -- nhãn nút passkey, không phải mật khẩu
+  btn.hidden = false;
+  btn.onclick = () => (window.Security?.passkeySupported()
+    ? passkeyLogin()
+    : setError('Trình duyệt này không hỗ trợ vân tay / Face ID. Mở trang bằng Safari hoặc Chrome, hoặc chọn cách đăng nhập khác.'));
+  if (!document.body.classList.contains('returning')) $('#flow-hint').textContent = '';
 }
 
 /** Màn hình mặc định: mật khẩu là chính; Face ID chỉ khi máy tin cậy. QR tem gắn sau đăng nhập. */
@@ -451,12 +478,6 @@ async function returningView() {
     ? ''
     : `Đăng nhập ${username} bằng mật khẩu.`;
   if ($('#btn-invite')) $('#btn-invite').hidden = true;
-  $('#btn-passkey').hidden = !canBio;
-  if (canBio) {
-    $('#btn-passkey').className = 'fit'; // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_password -- nhãn nút passkey, không phải mật khẩu
-    $('#btn-passkey').textContent = `Đăng nhập bằng ${bio.label}`;
-    $('#btn-passkey').onclick = () => passkeyLogin();
-  }
   $('#pw-row').hidden = !plan.hasPassword;
   $('#btn-login').hidden = !plan.hasPassword;
   if (plan.hasPassword) {
@@ -549,6 +570,7 @@ $('#reg-username')?.addEventListener('keydown', (event) => {
 $('#btn-invite').onclick = () => redeemInvite();
 $('#btn-login').onclick = () => passwordLogin();
 $('#lnk-use-pw').onclick = () => {
+  openPasswordForm();
   $('#username-row').hidden = false;
   $('#pw-row').hidden = false;
   $('#btn-login').hidden = false;
