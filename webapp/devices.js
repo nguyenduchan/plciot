@@ -608,6 +608,9 @@
     if (!host) return;
     if (loadErr && !dashboard?.devices?.length) {
       const why = ({ unauthorized: 'phiên đăng nhập hết hạn — hãy đăng nhập lại', session_revoked: 'phiên đã bị thu hồi — hãy đăng nhập lại', app_locked: 'ứng dụng đang khoá — mở khoá rồi thử lại', login_step_up_required: 'cần xác thực thêm — đăng nhập lại', network: 'không có kết nối mạng' })[loadErr.code] || (window.ErrInfo && window.ErrInfo(loadErr.code, loadErr.status).reason.replace(/\.$/, '').toLowerCase()) || `lỗi ${loadErr.code}`;
+      // chỉ vẽ khi nội dung đổi: vẽ lại liên tục theo dữ liệu đến sẽ thay mất nút ngay giữa lúc ngón tay đang chạm → "bấm không ăn"
+      if (host.dataset.err === why && $('#dev-relogin')) return;
+      host.dataset.err = why;
       host.innerHTML = `<div class="dev-empty muted">Không tải được danh sách thiết bị (${esc(why)}).<br><button type="button" class="primary" id="dev-retry">Thử lại</button> <button type="button" id="dev-relogin">Đăng nhập lại</button></div>`;
       $('#dev-retry')?.addEventListener('click', () => { loadRetried = false; load().catch(() => {}); });
       $('#dev-relogin')?.addEventListener('click', () => { try { localStorage.removeItem('session'); } catch { /* */ } location.replace('login.html'); });

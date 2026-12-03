@@ -671,8 +671,9 @@ if ($('#rc-go')) {
     if ($('#more-device')) $('#more-device').open = true;
     if ($('#invite-code')) $('#invite-code').value = invite;
     redeemInvite();
-  } else if (returned && LS.get('hasPasskey', false) && localTrusted() && !q.get('out')) {
+  } else if (returned && LS.get('hasPasskey', false) && localTrusted() && !q.get('out') && navigator.userActivation?.isActive !== false) {
     // Chỉ tự Face ID trên máy đã tin cậy (returning) — không tự thử trên máy mới.
+    // Vừa mở trang thì chưa có cử chỉ chạm: tự gọi chỉ bật thêm một bảng che trang và khoá mọi nút → để người dùng bấm nút Face ID.
     await new Promise((r) => setTimeout(r, 400));
     if (!loginBusy && !LS.get('session', null)?.token) passkeyLogin();
   }

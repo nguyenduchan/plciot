@@ -35,9 +35,14 @@
   const say = (text, good) => { const m = $('#ez-msg'); if (m) { m.textContent = text; m.className = good ? 'good' : ''; } };
   const fail = (code) => say(MSG[code] || window.Security?.errText?.(code) || `Có lỗi (${code}). Thử lại.`);
   const consent = () => ($('#ez-consent')?.checked ? { consent: true, privacyVersion } : {});
-  function needConsent() {
-    $('#ez-consent-row').hidden = false;
-    say('Lần đầu dùng: hãy đánh dấu ô đồng ý bên dưới rồi bấm lại.');
+  /** Lần đầu dùng: đưa ô đồng ý tới NGAY dưới nút vừa bấm và cuộn tới đó (để cuối khung thì khuất, người dùng tưởng nút không ăn); đánh dấu là đi tiếp. */
+  function needConsent(after, retry) {
+    const row = $('#ez-consent-row');
+    after?.after(row, $('#ez-msg'));
+    row.hidden = false;
+    say('Lần đầu dùng: đánh dấu ô đồng ý ở trên để tiếp tục.');
+    $('#ez-consent').onchange = (e) => { if (e.target.checked) { say(''); retry(); } };
+    row.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
   async function enter(data) {
     say('Đăng nhập thành công, đang mở…', true);
@@ -56,7 +61,7 @@
   async function verify() {
     const r = await call('/api/login/otp/verify', { phone: $('#ez-phone').value, code: $('#ez-code').value, ...consent() });
     if (r.ok) return enter(r.body);
-    return r.body.error === 'privacy_consent_required' ? needConsent() : fail(r.body.error);
+    return r.body.error === 'privacy_consent_required' ? needConsent($('#ez-verify'), verify) : fail(r.body.error);
   }
 
   /* ---------- Google / Facebook ---------- */
@@ -71,9 +76,7 @@
     const r = await call('/api/login/oauth/finish', { ticket, secret: sessionStorage.getItem('oauth-secret') || '', ...consent() });
     if (r.ok) { sessionStorage.removeItem('oauth-secret'); return enter(r.body); }
     if (r.body.error !== 'privacy_consent_required') return fail(r.body.error);
-    needConsent();
-    $('#ez-continue').hidden = false;
-    $('#ez-continue').onclick = () => finishOauth(ticket);
+    needConsent($('#ez-facebook') || $('#ez-google'), () => finishOauth(ticket));
     return null;
   }
 
@@ -90,7 +93,6 @@
       ${cfg.google ? '<button type="button" id="ez-google" class="ez-btn">Đăng nhập bằng <b>Google</b></button>' : ''}
       ${cfg.facebook ? '<button type="button" id="ez-facebook" class="ez-btn">Đăng nhập bằng <b>Facebook</b></button>' : ''}
       <label id="ez-consent-row" class="privacy-consent" hidden><input id="ez-consent" type="checkbox"><span>Tôi đã đọc <a href="/privacy.html" target="_blank" rel="noopener">Thông báo bảo vệ dữ liệu cá nhân</a> và đồng ý.</span></label>
-      <button type="button" id="ez-continue" class="ez-btn primary" hidden>Tiếp tục</button>
       <p id="ez-msg" role="status"></p>
       <p class="ez-sep">hoặc dùng tên đăng nhập</p>`;
     pane.prepend(box);

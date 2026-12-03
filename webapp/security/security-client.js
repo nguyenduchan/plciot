@@ -1583,7 +1583,7 @@
       if (!confirm('Đăng xuất mọi máy (kể cả máy này) và thu hồi mọi phiên điều khiển?')) return;
       let r = await api('POST', '/api/account/logout-all', {});
       if (r.status === 401 && r.body.error === 'step_up_required' && await unlock(r.body)) r = await api('POST', '/api/account/logout-all', {});
-      if (r.ok) { LS.del('session'); LS.del('ctl'); location.replace('login.html?revoked=1'); } else msg(errText(r.body.error), true);
+      if (r.ok) { LS.del('session'); LS.del('ctl'); await window.BackNav?.settle?.(); location.replace('login.html?revoked=1'); } else msg(errText(r.body.error), true);
     };
     refresh();
     // máy đang mở khoá: cứ 30 giây hỏi xem có thiết bị mới xin vào không

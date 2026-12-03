@@ -87,6 +87,15 @@
     else if (!sub && tabPushed) { tabPushed = false; popOwn(); }
   }
 
+  /** Chờ các mục lịch sử của hộp thoại vừa đóng được gỡ xong. Gọi TRƯỚC khi chuyển trang: history.back() chạy đua với
+   *  location.replace() sẽ huỷ mất lần chuyển trang (bấm "Đăng xuất" mà trang đứng yên, đã mất phiên nên bấm gì cũng không ăn). */
+  window.BackNav = {
+    async settle() {
+      const until = Date.now() + 1000;
+      do { await new Promise((r) => setTimeout(r, 60)); } while ((ignorePop > 0 || queued) && Date.now() < until);
+    },
+  };
+
   window.addEventListener('popstate', () => {
     if (ignorePop > 0) { ignorePop--; return; }
     const top = stack[stack.length - 1];

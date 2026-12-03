@@ -7,11 +7,13 @@
   const seen = () => { try { return localStorage.getItem(KEY) === '1'; } catch { return false; } };
   if (!ios || standalone || seen()) return;
   window.addEventListener('load', () => {
+    if (document.querySelector('.login-wrap')) return;   // trang đăng nhập: khung nằm đè lên nút Face ID → chỉ hiện sau khi đã vào app
     const box = document.createElement('div');
     box.id = 'a2hs';
     box.innerHTML = '<span>Dùng như ứng dụng: bấm nút <b>Chia sẻ</b> rồi chọn <b>Thêm vào MH chính</b>.</span><button type="button">Đã hiểu</button>';
-    box.querySelector('button').addEventListener('click', () => { try { localStorage.setItem(KEY, '1'); } catch { /* chế độ riêng tư */ } box.remove(); });
+    box.querySelector('button').addEventListener('click', () => { try { localStorage.setItem(KEY, '1'); } catch { /* chế độ riêng tư */ } box.remove(); document.body.classList.remove('has-a2hs'); });
     document.body.appendChild(box);
+    document.body.classList.add('has-a2hs');
   });
 }());
 

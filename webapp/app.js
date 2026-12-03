@@ -733,6 +733,7 @@ $('#logout').onclick = async () => {
   LS.set('session', null);
   // token điều khiển, vé đăng ký và yêu cầu thiết bị dở dang không được ở lại sau khi đăng xuất
   try { ['session', 'ctl', 'enroll', 'devReq'].forEach((k) => localStorage.removeItem(k)); } catch {}
+  await window.BackNav?.settle();   // hộp xác nhận vừa đóng đang gỡ mục lịch sử: chờ xong mới chuyển trang
   location.replace('login.html?out=1'); // out=1: người dùng chủ động đăng xuất → không tự đăng nhập lại bằng vân tay
 };
 let hideTimer = null, hiddenAt = 0, visSyncAt = 0, visConnectAt = 0;   // hidden tab for 5 min -> release the broker connection; reconnect on return

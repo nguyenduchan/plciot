@@ -259,3 +259,4 @@ html[data-ic-style=thingsboard] body.ui-simple .dev-card.dev-card .rg-track{stro
 #update-bar button,body.ui-simple #update-bar button{flex:none;border:0;min-height:40px;border-radius:12px;font-weight:600;cursor:pointer}
 #update-bar .go,body.ui-simple #update-bar .go{background:#0a84ff;color:#fff;padding:0 16px}
 #update-bar .later,body.ui-simple #update-bar .later{background:transparent;color:#fff;opacity:.65;padding:0 10px}
+body.has-a2hs main{padding-bottom:96px}   /* cuộn được nút cuối trang ra khỏi khung gợi ý */
