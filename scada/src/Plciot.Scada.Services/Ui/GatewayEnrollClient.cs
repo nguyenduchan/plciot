@@ -87,6 +87,18 @@ public sealed class GatewayEnrollClient
         return (await ReadAsync(res, ct).ConfigureAwait(false)).Clone();
     }
 
+    /// <summary>
+    /// Cảnh báo gọi tự động / SMS (cloud/app/src/alertCalls.js, docs/ALERT-CALL-SMS.md). op: send | fallback | info.
+    /// Ký "alert-{op}-{sha256 của payload}": chữ ký gắn với đúng nội dung (người nhận, sự kiện).
+    /// </summary>
+    public async Task<JsonElement> AlertAsync(string op, string site, string device, GatewayIdentity id, string payload, CancellationToken ct = default)
+    {
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+        var (ts, sig) = id.RequestProof($"alert-{op}-{hash}", site, device);
+        using var res = await _http.PostAsJsonAsync($"/api/v1/gateway/alert/{op}", new { site, device, pubkey = id.PublicKey, ts, sig, payload }, JsonOpts, ct).ConfigureAwait(false);
+        return (await ReadAsync(res, ct).ConfigureAwait(false)).Clone();
+    }
+
     /// <summary>Lỗi do QR trên máy đã cũ (server không còn nhận) — gọi RefreshQrAsync rồi thử lại.</summary>
     public static bool IsStaleQr(Exception ex) => ex is InvalidOperationException { Message: "invalid_claim_signature" or "invalid_claim_secret" or "invalid_claim_payload" };
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import './fixtures/license-enabled.js';   // mô hình giấy phép theo thiết bị (mặc định đã tắt)
 /**
  * Smoke: vòng đời id MQTT khi cấp / đổi QR cho gateway (đi đúng các thao tác của route admin):
  *   A. cấp mới                          → id mới, ACL + ingest nhận id đó

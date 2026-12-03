@@ -1,0 +1,78 @@
+/* ======================= Cảm giác ứng dụng iPhone, nền TRẮNG chủ đạo. Nạp SAU style.css; chỉ giao diện "Đơn giản" (body.ui-simple).
+   Chế độ tối vẫn theo cài đặt của máy (như ứng dụng gốc). Giao diện kỹ thuật (pro) không đổi. ======================= */
+body.ui-simple{--bg:#fff;--card:#fff;--fg:#000;--mut:#6c6c70;--acc:#007aff;--accbg:#007aff14;--hair:#3c3c4333;--line:#3c3c431f;--fill:#f2f2f7;--r:16px;
+  --ios-card:0 0 0 .5px #3c3c4326,0 2px 12px #0000000d;
+  font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Segoe UI Variable Text","Segoe UI",system-ui,Roboto,sans-serif;
+  background:var(--bg);-webkit-font-smoothing:antialiased;font-size:17px;letter-spacing:-.01em}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body.ui-simple{overscroll-behavior-y:none;-webkit-tap-highlight-color:transparent}
+body.ui-simple button,body.ui-simple a,body.ui-simple summary,body.ui-simple label{touch-action:manipulation;-webkit-touch-callout:none}
+
+/* thanh trên: trắng mờ, tiêu đề lớn */
+body.ui-simple .content>header{background:#ffffffe6;border-bottom:.5px solid var(--hair);min-height:60px}
+body.ui-simple h1{font-size:32px;font-weight:700;letter-spacing:-.025em;line-height:1.15}
+
+/* thẻ: trắng, viền tóc + bóng rất nhẹ */
+body.ui-simple .panel,body.ui-simple .dev-card,body.ui-simple .gw-head,body.ui-simple .plan-row{background:var(--card);box-shadow:var(--ios-card);border:0;border-radius:var(--r)}
+body.ui-simple #dev-panel.phone-flush{box-shadow:none}
+body.ui-simple .panel{margin-bottom:2px}
+body.ui-simple .plan-row{padding:14px 16px;margin-bottom:12px}
+body.ui-simple .plan-row.cur{box-shadow:0 0 0 1.5px var(--acc)}
+body.ui-simple .panel>h2,body.ui-simple .panel h2{color:var(--mut);text-transform:uppercase;font-size:13px}
+body.ui-simple .gw-tabs button{background:var(--fill);box-shadow:none}
+body.ui-simple .gw-tabs button.on{background:var(--acc)}
+
+/* nút, ô nhập: cao tối thiểu 44pt như HIG; nhấn thì lún nhẹ */
+body.ui-simple button{min-height:36px;transition:transform .12s ease,opacity .12s ease}
+body.ui-simple button:active:not(:disabled){transform:scale(.97);opacity:.7}
+body.ui-simple button.primary,body.ui-simple .row>button{min-height:48px;border-radius:14px}
+body.ui-simple button.primary{font-size:17px}
+body.ui-simple input:not([type=checkbox]):not([type=radio]):not([type=range]),body.ui-simple select{min-height:46px;font-size:17px;background:var(--fill)}
+
+/* công tắc kiểu iOS cho ô chọn trong Cài đặt */
+body.ui-simple input[type=checkbox]:not(.privacy-consent input):not(#privacy-consent):not(#reg-privacy-consent):not(#ez-consent){-webkit-appearance:none;appearance:none;width:51px;height:31px;flex:none;border-radius:31px;background:#e9e9ea;position:relative;margin:0;cursor:pointer;transition:background .2s;vertical-align:middle}
+body.ui-simple input[type=checkbox]:not(.privacy-consent input):not(#privacy-consent):not(#reg-privacy-consent):not(#ez-consent)::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 3px 8px #00000026,0 1px 1px #0000001a;transition:transform .2s}
+body.ui-simple input[type=checkbox]:checked:not(.privacy-consent input):not(#privacy-consent):not(#reg-privacy-consent):not(#ez-consent){background:#34c759}
+body.ui-simple input[type=checkbox]:checked:not(.privacy-consent input):not(#privacy-consent):not(#reg-privacy-consent):not(#ez-consent)::after{transform:translateX(20px)}
+
+/* thanh tab dưới đáy */
+body.ui-simple nav{background:#ffffffeb;border-top:.5px solid var(--hair);padding-top:7px}
+body.ui-simple nav button{color:#8e8e93;min-height:46px}
+body.ui-simple nav button.on{color:var(--acc)}
+body.ui-simple nav button.on svg{fill:var(--accbg);stroke-width:2.1}
+
+/* chuyển tab mượt */
+@keyframes ios-page{from{opacity:0;transform:translateY(8px)}}
+body.ui-simple .tab:not([hidden]){animation:ios-page .24s cubic-bezier(.2,.8,.2,1)}
+
+/* trang đăng nhập: toàn màn hình trắng, không khung hộp trên điện thoại */
+body.ui-simple .login-wrap{padding-top:calc(24px + env(safe-area-inset-top));padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+@media (max-width:560px){body.ui-simple .login-wrap .panel{box-shadow:none;padding-left:4px;padding-right:4px}}
+
+/* gợi ý đưa ra màn hình chính (Safari trên iPhone) */
+#a2hs{position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:30;display:flex;gap:10px;align-items:center;padding:12px 14px;border-radius:16px;background:#1c1c1ef2;color:#fff;font-size:14px;line-height:1.35;box-shadow:0 8px 30px #0004}
+#a2hs button{flex:none;min-height:36px;background:#ffffff26;color:#fff;border:0;border-radius:10px;padding:0 12px}
+
+@media (min-width:900px){body.ui-simple nav{background:#fafafc;border-right:.5px solid var(--hair)}body.ui-simple .content>header{background:none;border-bottom:0}}
+
+@media (prefers-color-scheme:dark){
+  body.ui-simple{--bg:#000;--card:#1c1c1e;--fg:#fff;--mut:#98989f;--acc:#0a84ff;--accbg:#0a84ff26;--hair:#54545899;--line:#54545866;--fill:#2c2c2e;--ios-card:none}
+  body.ui-simple .content>header{background:#000000e0}
+  body.ui-simple nav{background:#121214eb}
+  body.ui-simple input[type=checkbox]:not(:checked):not(#privacy-consent):not(#reg-privacy-consent):not(#ez-consent){background:#39393d}
+}
+@media (prefers-reduced-motion:reduce){body.ui-simple .tab:not([hidden]){animation:none}body.ui-simple button{transition:none}}
+
+/* thanh chọn mục trong Cài đặt: nhãn dài xuống dòng, không đè nhau */
+body.ui-simple .set-tabs button{white-space:normal;line-height:1.2;min-width:0;min-height:40px;padding:4px 3px;font-size:12.5px;letter-spacing:-.02em}
+
+/* cài đặt cảnh báo gọi / SMS (alert-settings.js) */
+#alert-call-panel[hidden]{display:none}
+#alert-call-panel .al-gw{border-top:.5px solid var(--hair,#8884);padding:12px 0}
+#alert-call-panel .al-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+#alert-call-panel .al-row input:not([type=checkbox]){flex:1 1 100%;min-width:0}
+#alert-call-panel .al-row label{display:flex;align-items:center;gap:6px;margin:0}
+#alert-call-panel .al-check{display:flex;align-items:center;gap:12px}
+#alert-call-panel .al-open{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:12px;background:#ff3b301a;margin:8px 0}
+#alert-call-panel .al-open button{flex:none}
+#alert-call-panel .row{flex-wrap:wrap;gap:8px;margin:8px 0}

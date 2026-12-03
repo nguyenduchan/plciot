@@ -122,7 +122,7 @@ function applySubscription(sub) {
   const exp = sub.expiresAt ? new Date(sub.expiresAt).toLocaleDateString() : 'không hết hạn';
   void exp;
   // Tính tiền THEO GATEWAY: chi tiết từng gateway do PlanUi (plan.js) tải từ /api/gateway-licenses
-  info.textContent = `Tính theo gateway: board Waveshare miễn phí 2 thiết bị (chỉ dữ liệu trực tiếp); gateway PC và thiết bị thêm mua theo tháng, năm hoặc trọn đời gateway.${sub.remoteControl ? '' : ' Điều khiển đang bị tắt cho tài khoản này.'}`;
+  info.textContent = `Gói tính theo số tag của mỗi gateway. SMS / cuộc gọi: nạp điểm trước.${sub.remoteControl ? '' : ' Điều khiển đang bị tắt cho tài khoản này.'}`;
   window.PlanUi?.update(sub, null);
 }
 /* Đã đăng nhập: lệnh đi qua app server để kiểm tra Passkey/TOTP (control.js). */

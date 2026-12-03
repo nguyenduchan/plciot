@@ -1,3 +1,4 @@
+import './fixtures/license-enabled.js';   // mô hình giấy phép theo thiết bị (mặc định đã tắt)
 /**
  * Smoke test gói bù dữ liệu (backfill): DB tạm, không đụng dữ liệu thật.
  * Thời hạn nhận bù = thời gian lưu theo GIẤY PHÉP GATEWAY (gatewayLicense.js): chưa có giấy phép → không lưu → không nhận bù;

@@ -80,6 +80,57 @@ services:
       DEFAULT_SOLUTION: ${DEFAULT_SOLUTION:-basic}   # giải pháp mặc định của user chưa được admin đặt riêng
       APP_JWT_SECRET: ${APP_JWT_SECRET}
       WEBAPP_PUBLIC_URL: ${WEBAPP_PUBLIC_URL:-https://plc.dieukhientudong.net}
+      # Cảnh báo gọi tự động / SMS (docs/ALERT-CALL-SMS.md). Provider để TRỐNG = tắt; dryrun = chỉ ghi log, không gửi
+      ALERT_VOICE_PROVIDER: ${ALERT_VOICE_PROVIDER:-}
+      ALERT_SMS_PROVIDER: ${ALERT_SMS_PROVIDER:-}
+      ALERT_GATEWAYS: ${ALERT_GATEWAYS:-}
+      ALERT_PUBLIC_URL: ${ALERT_PUBLIC_URL:-}
+      ALERT_DATA_KEY: ${ALERT_DATA_KEY:-}
+      ALERT_COOLDOWN_MIN: ${ALERT_COOLDOWN_MIN:-}
+      ALERT_PHONE_VOICE_PER_HOUR: ${ALERT_PHONE_VOICE_PER_HOUR:-}
+      ALERT_PHONE_SMS_PER_HOUR: ${ALERT_PHONE_SMS_PER_HOUR:-}
+      ALERT_GATEWAY_VOICE_PER_DAY: ${ALERT_GATEWAY_VOICE_PER_DAY:-}
+      ALERT_GATEWAY_SMS_PER_DAY: ${ALERT_GATEWAY_SMS_PER_DAY:-}
+      ALERT_TOTAL_PER_DAY: ${ALERT_TOTAL_PER_DAY:-}
+      ALERT_MASS_OFFLINE: ${ALERT_MASS_OFFLINE:-}
+      ALERT_SMS_TEMPLATE: ${ALERT_SMS_TEMPLATE:-}
+      ALERT_ESMS_API_KEY: ${ALERT_ESMS_API_KEY:-}
+      ALERT_ESMS_SECRET: ${ALERT_ESMS_SECRET:-}
+      ALERT_ESMS_VOICE_TEMPLATE: ${ALERT_ESMS_VOICE_TEMPLATE:-}
+      ALERT_ESMS_VOICE: ${ALERT_ESMS_VOICE:-}
+      ALERT_ESMS_SPEED: ${ALERT_ESMS_SPEED:-}
+      ALERT_ESMS_SMS_TYPE: ${ALERT_ESMS_SMS_TYPE:-}
+      ALERT_ESMS_BRANDNAME: ${ALERT_ESMS_BRANDNAME:-}
+      ALERT_ESMS_SANDBOX: ${ALERT_ESMS_SANDBOX:-}
+      ALERT_STRINGEE_KEY_SID: ${ALERT_STRINGEE_KEY_SID:-}
+      ALERT_STRINGEE_KEY_SECRET: ${ALERT_STRINGEE_KEY_SECRET:-}
+      ALERT_STRINGEE_FROM: ${ALERT_STRINGEE_FROM:-}
+      ALERT_STRINGEE_BRANDNAME: ${ALERT_STRINGEE_BRANDNAME:-}
+      ALERT_STRINGEE_VOICE: ${ALERT_STRINGEE_VOICE:-}
+      ALERT_SPEEDSMS_TOKEN: ${ALERT_SPEEDSMS_TOKEN:-}
+      ALERT_SPEEDSMS_TYPE: ${ALERT_SPEEDSMS_TYPE:-}
+      ALERT_SPEEDSMS_SENDER: ${ALERT_SPEEDSMS_SENDER:-}
+      # Đăng nhập dễ (docs/EASY-LOGIN.md). Để trống = tắt
+      LOGIN_SMS_ENABLED: ${LOGIN_SMS_ENABLED:-}
+      LOGIN_SMS_TEMPLATE: ${LOGIN_SMS_TEMPLATE:-}
+      LOGIN_SMS_PER_PHONE_HOUR: ${LOGIN_SMS_PER_PHONE_HOUR:-}
+      LOGIN_SMS_PER_PHONE_DAY: ${LOGIN_SMS_PER_PHONE_DAY:-}
+      LOGIN_SMS_PER_IP_DAY: ${LOGIN_SMS_PER_IP_DAY:-}
+      LOGIN_SMS_PER_DAY: ${LOGIN_SMS_PER_DAY:-}
+      LOGIN_ID_KEY: ${LOGIN_ID_KEY:-}
+      LOGIN_GOOGLE_CLIENT_ID: ${LOGIN_GOOGLE_CLIENT_ID:-}
+      LOGIN_GOOGLE_CLIENT_SECRET: ${LOGIN_GOOGLE_CLIENT_SECRET:-}
+      LOGIN_FACEBOOK_APP_ID: ${LOGIN_FACEBOOK_APP_ID:-}
+      LOGIN_FACEBOOK_APP_SECRET: ${LOGIN_FACEBOOK_APP_SECRET:-}
+      LOGIN_FACEBOOK_API_VERSION: ${LOGIN_FACEBOOK_API_VERSION:-}
+      SITE_DIR: /app/site
+      SITE_HOSTS: ${SITE_HOSTS:-dieukhientudong.net,www.dieukhientudong.net}
+      EASY_KEEP_DAYS: ${EASY_KEEP_DAYS:-}
+      ALERT_CONFIRM_SEC: ${ALERT_CONFIRM_SEC:-}
+      ALERT_ROUNDS: ${ALERT_ROUNDS:-}
+      ALERT_REPEAT_MIN: ${ALERT_REPEAT_MIN:-}
+      ALERT_HYSTERESIS_PCT: ${ALERT_HYSTERESIS_PCT:-}
+      ALERT_MASS_RATIO_PCT: ${ALERT_MASS_RATIO_PCT:-}
       MQTT_URL: mqtt://mqtt:1883
       MQTT_INGEST_URL: mqtt://mqtt:1885   # listener nội bộ có hàng đợi lớn của broker (xem config/mosquitto.conf)
       MQTT_SHARDS: ${MQTT_SHARDS:-1}   # số nhóm Mosquitto: số (1..16) hoặc auto; phải giống service mqtt; xem docs/SHARDING.md
@@ -189,6 +240,7 @@ services:
     volumes:
       - ./app/data:/app/data
       - ../webapp:/app/shell:ro
+      - ../site:/app/site:ro             # trang giới thiệu ở tên miền gốc (SITE_HOSTS)
       - ../releases:/app/releases:ro     # bản GatewayApp build sẵn (cloud/scripts/publish-gateway.ps1) cho nút Cập nhật của gateway
       - ../solutions:/app/solutions:ro   # mỗi thư mục con = một giải pháp độc lập (webapp + gateway), xem cloud/app/src/solutions.js
       # Repo Git (đọc/ghi). Nên đặt DEPLOY_REPO_HOST=đường_dẫn_tuyệt_đối trên VPS

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import './fixtures/license-enabled.js';   // mô hình giấy phép theo thiết bị (mặc định đã tắt)
 /** Smoke test: chương trình logic gateway (gatewayLogic.js + logicDsl.js) — text ⇄ JSON, board báo chương trình qua config,
  *  admin kiểm / đề xuất (ký khoá máy), chủ trạm xem bảng / duyệt (step-up) / từ chối, gói rpc PUT /api/offline có "appr" + "enc":"b64",
  *  hẹn giờ của chủ trạm chỉ thay Timer của đúng DO, đề xuất không có timer giữ hẹn giờ chủ trạm, PUT trực tiếp qua relay bị chặn. */

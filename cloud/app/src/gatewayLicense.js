@@ -16,6 +16,7 @@
  * admin sửa tay được. (Chưa chống giả mạo tuyệt đối: cần khoá chứng thực nạp từ xưởng cho board — làm sau.)
  */
 import { gatewayLicenseConfig } from './entitlements.js';
+import { gatewayPlan, tagPlanConfig, lockTags } from './tagPlans.js';
 
 const DAY = 86_400_000;
 export const TERMS = Object.freeze(['month', 'year', 'lifetime']);
@@ -64,6 +65,8 @@ export function licenseConfig() {
     viewDevices: n(t?.viewDevices, d.viewDevices),
   });
   return {
+    // false (mặc định) = KHÔNG giới hạn theo thiết bị: mọi gateway đủ tính năng, lưu lịch sử vĩnh viễn; giới hạn theo tag (tagPlans.js), điểm SMS/gọi ở billing.js
+    enabled: c.enabled === true,
     freeDevices: { mcu: n(c.freeDevices?.mcu, 2), pc: n(c.freeDevices?.pc, 0) },
     // Gateway ĐÃ mua: dùng thêm tối đa chừng này thiết bị miễn phí ngoài số đã mua (chỉ dữ liệu trực tiếp, không lưu cloud). Mua 3 → dùng 5.
     freeWithLicense: { mcu: n(c.freeWithLicense?.mcu, 2), pc: n(c.freeWithLicense?.pc, 2) },
@@ -133,6 +136,14 @@ export function gatewayEntitlement(db, site, device, now = Date.now()) {
   const cfg = licenseConfig();
   const row = (() => { try { return licenseRow(db, site, device); } catch { return null; } })();
   const kind = row?.kind === 'mcu' ? 'mcu' : 'pc';
+  if (!cfg.enabled) {
+    // gói theo tag (tagPlans.js): thời gian lưu theo gói; tag vượt hạn mức bị khoá ở annotateDashboard / lockTags
+    const plan = tagPlanConfig().enabled ? gatewayPlan(db, site, device, now) : null;
+    const open = { site, device, kind, licensed: false, unrestricted: true, freeDevices: 0, paidDevices: 0, deviceLimit: null, retentionDays: plan?.historyDays || 0, storeEveryMs: cfg.licensed.storeEveryMs, control: true, history: true, license: null, plan };
+    if (cache.size > 20_000) cache.clear();
+    cache.set(k, { v: open, at: now });
+    return open;
+  }
   const licensed = licenseActive(row, now);
   const free = licensed ? cfg.freeWithLicense[kind] : cfg.freeDevices[kind];
   const paid = licensed ? Number(row.devices) : 0;
@@ -177,6 +188,7 @@ export function annotateDashboard(db, dash, now = Date.now()) {
     const k = `${d.gw.site}/${d.gw.device}`;
     const slot = (seen.get(k) || 0) + 1; seen.set(k, slot);
     const e = gatewayEntitlement(db, d.gw.site, d.gw.device, now);
+    if (e.unrestricted) return lockTags(db, [d], now)[0];
     const locked = d.widgets.length > 0 && d.widgets.every((w) => w.locked);
     // Đã mua: thiết bị 1..paid lưu cloud ('licensed'), tiếp theo tối đa freeWithLicense thiết bị miễn phí ('free', không lưu)
     const state = locked || slot > e.deviceLimit ? 'unregistered' : e.licensed && slot <= e.paidDevices ? 'licensed' : 'free';
@@ -195,7 +207,7 @@ export function storedChildren(db, site, device, now = Date.now()) {
   const hit = paidKidsCache.get(k);
   if (hit && now - hit.at < CACHE_MS) return hit.v;
   const e = gatewayEntitlement(db, site, device, now);
-  let v = new Set();
+  let v = e.unrestricted ? null : new Set();
   if (e.history && e.paidDevices > 0) {
     try {
       const owner = db.prepare('SELECT claimed_by FROM hardware_devices WHERE site = ? AND device = ?').get(site, device)?.claimed_by;
@@ -285,6 +297,7 @@ export function transferLicense(db, from, to, { by = '' } = {}, now = Date.now()
 
 /** Giấy phép trọn đời của gateway mất kết nối quá offlineExpireDays → thu hồi vĩnh viễn (chạy định kỳ cùng việc dọn lịch sử). */
 export function lapseAbandonedLicenses(db, now = Date.now()) {
+  if (!licenseConfig().enabled) return 0;
   const days = licenseConfig().offlineExpireDays;
   if (!(days > 0)) return 0;
   const r = db.prepare(`UPDATE gateway_licenses SET lapsed_at = ?, updated_at = ?
@@ -313,6 +326,6 @@ export function userGatewayLicenses(db, user, now = Date.now()) {
 /** Giá công khai (VND / thiết bị) cho trang Gói dịch vụ. */
 export function licensePrices() {
   const c = licenseConfig();
-  return { ...c.prices, retentionOptions: c.retentionOptions, storeEveryMs: c.licensed.storeEveryMs, freeDevices: c.freeDevices, freeWithLicense: c.freeWithLicense, licensed: { retentionDays: c.licensed.retentionDays, storeEveryMs: c.licensed.storeEveryMs },
+  return { enabled: c.enabled, ...c.prices, retentionOptions: c.retentionOptions, storeEveryMs: c.licensed.storeEveryMs, freeDevices: c.freeDevices, freeWithLicense: c.freeWithLicense, licensed: { retentionDays: c.licensed.retentionDays, storeEveryMs: c.licensed.storeEveryMs },
     unlicensed: c.unlicensed, offlineExpireDays: c.offlineExpireDays, transfersAllowed: c.transfersAllowed };
 }

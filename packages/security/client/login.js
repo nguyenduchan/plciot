@@ -179,6 +179,7 @@ async function finishLogin(data) {
     cacheName,
     apiBase: base,
     online: !offlineOk,
+    ...(data.keep ? { keep: true } : {}),
   });
   if (data.username) LS.set('lastUsername', data.username);
   LS.set('deviceAt', Date.now());
@@ -263,7 +264,15 @@ async function tryResume() {
   if (!session ) return false;
   if (!session.online && !(await hasBundle(session))) return false;
   if (session.online && !session.token) return false;
-  if (new URLSearchParams(location.search).get('update') === '1') setError('Có bản mới. Đăng nhập lại để tải cập nhật.');
+  const q = new URLSearchParams(location.search);
+  if (q.get('update') === '1') setError('Có bản mới. Đăng nhập lại để tải cập nhật.');
+  // phiên giữ đăng nhập còn hiệu lực: mở app là vào thẳng (mất mạng thì vẫn vào bản đã lưu)
+  if (session.keep && !session.locked && !location.search && !location.hash) {
+    let ok = true;
+    try { ok = (await fetch('/api/me', { headers: { Authorization: `Bearer ${session.token}` } })).status !== 401; } catch { /* mất mạng */ }
+    if (ok) { try { sessionStorage.setItem('app-entry', session.token); } catch {} location.replace('index.html'); return true; }
+    LS.del('session');
+  }
   return false;
 }
 

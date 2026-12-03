@@ -67,9 +67,23 @@ export function consumeLoginChallenge(db, payload, proof) {
     .run(payload.jti, payload.uid, payload.did, Date.now()).changes === 1;
 }
 
+/**
+ * PHIÊN GIỮ ĐĂNG NHẬP (đăng nhập dễ: SMS / Google / Facebook — tài khoản không có mật khẩu): không khoá khi ở nền / idle,
+ * chỉ hết sau EASY_KEEP_DAYS ngày không dùng (mặc định 30; 0 = tắt). Chỉ giữ quyền XEM: điều khiển vẫn cần bước xác nhận riêng.
+ */
+export function keepDays() { const n = Number(process.env.EASY_KEEP_DAYS || 30); return Number.isFinite(n) && n >= 0 ? n : 30; }   // biến để trống (docker-compose) = mặc định
+const keepMs = () => keepDays() * 86_400_000;
+/** Đánh dấu phiên của token là phiên giữ đăng nhập → token mới dài hạn, hoặc null nếu tính năng tắt. */
+export function keepSession(db, token, secret) {
+  if (!(keepDays() > 0)) return null;
+  const p = jwt.verify(token, secret);
+  if (!db.prepare('UPDATE app_sessions SET keep = 1 WHERE id = ? AND user_id = ?').run(p.sid || '', p.uid).changes) return null;
+  return signToken({ uid: p.uid, tv: p.tv | 0, sid: p.sid }, secret, keepDays() * 86_400);
+}
+
 export function createAppSession(db, userId, deviceId) {
   const id = crypto.randomBytes(24).toString('hex');
-  db.prepare('DELETE FROM app_sessions WHERE last_seen < ?').run(Date.now() - jwtTtlSeconds() * 1000);
+  db.prepare('DELETE FROM app_sessions WHERE (keep = 0 AND last_seen < ?) OR (keep = 1 AND last_seen < ?)').run(Date.now() - jwtTtlSeconds() * 1000, Date.now() - keepMs());
   db.prepare('INSERT INTO app_sessions (id, user_id, device_id, last_seen) VALUES (?, ?, ?, ?)')
     .run(id, userId, deviceId || '', Date.now());
   return id;
@@ -95,8 +109,12 @@ export function createSessionAuth(db, secret) {
       if (!session) return res.status(401).json({ error: 'unauthorized' });
       // PHASE TEST: APP_LOCK_DISABLED=true bỏ khoá idle/nền (token vẫn phải hợp lệ). PRODUCTION: false.
       const lockOff = String(process.env.APP_LOCK_DISABLED || "false").toLowerCase() === "true";
-      const locked = !lockOff && (session.locked || now - session.last_seen >= 300_000
-        || (session.background_at && now - session.background_at >= 60_000));
+      const idle = session.keep
+        ? now - session.last_seen >= keepMs()
+        : now - session.last_seen >= 300_000 || (session.background_at && now - session.background_at >= 60_000);
+      const locked = !lockOff && (session.locked || idle);
+      if (session.keep && !locked && now - session.last_seen >= 60_000) db.prepare('UPDATE app_sessions SET last_seen = ?, background_at = NULL WHERE id = ?').run(now, session.id);
+      req.keepSession = Boolean(session.keep);
       if (locked) {
         db.prepare('UPDATE app_sessions SET locked = 1 WHERE id = ?').run(session.id);
         if (!['/api/login/lock', '/api/login/resume', '/api/logout'].includes(req.path)) {
@@ -108,8 +126,8 @@ export function createSessionAuth(db, secret) {
     }
     req.user = user;
     req.tokenPayload = payload;
-    if (payload.scope === 'full' && payload.iat && now / 1000 - payload.iat > jwtTtlSeconds() / 2) {
-      res.setHeader('X-Renewed-Token', signToken({ uid: user.id, u: user.username, tv: user.token_version | 0, sid: payload.sid }, secret));
+    if (payload.scope === 'full' && payload.iat && now / 1000 - payload.iat > (req.keepSession ? Math.min(jwtTtlSeconds(), keepDays() * 86_400) : jwtTtlSeconds()) / 2) {
+      res.setHeader('X-Renewed-Token', signToken({ uid: user.id, u: user.username, tv: user.token_version | 0, sid: payload.sid }, secret, req.keepSession ? keepDays() * 86_400 : undefined));
     }
     next();
   };

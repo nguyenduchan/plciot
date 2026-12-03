@@ -48,6 +48,8 @@ sealed class BackupService
         ["config.json"] = _settings,
         ["ui.json"] = Path.ChangeExtension(_settings, ".ui.json"),
         ["lock.json"] = Path.ChangeExtension(_settings, ".lock.json"),
+        // người nhận cảnh báo gọi/SMS (mã hoá DPAPI trên máy; trong gói được mã hoá bằng khoá khôi phục)
+        ["notify.dat"] = NotifyStore.PathFor(_settings),
         // Board Waveshare đã tin cậy (mã phần cứng ghim, TrustedBoards) + chế độ slave/độc lập + giao thức: khôi phục sang PC khác thì
         // board nối lại ngay, không phải ghép/xác nhận lại (khoá PC nằm trong config.json nên board cũng nhận ra PC).
         ["remote-boards.json"] = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_settings))!, "remote-boards.json"),
@@ -135,6 +137,7 @@ sealed class BackupService
     byte[]? ReadPlain(string name, string path)
     {
         if (!File.Exists(path)) return null;
+        if (name == "notify.dat") return NotifyStore.ReadPlain(path);
         if (name != "config.json") return File.ReadAllBytes(path);
         var cfg = ConfigStore.Load(path);
         return JsonSerializer.SerializeToUtf8Bytes(cfg, Json);
@@ -256,6 +259,7 @@ sealed class BackupService
                 if (!plain.TryGetValue(name, out var data)) continue;
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
                 if (name == "config.json") ConfigStore.Save(path, cfg!);   // mã hoá lại bằng DPAPI của máy này
+                else if (name == "notify.dat") NotifyStore.WritePlain(path, data);
                 else { var t = path + ".tmp"; File.WriteAllBytes(t, data); File.Move(t, path, overwrite: true); }
             }
             return new(true, null, info, cfg, other);

@@ -136,7 +136,7 @@ export function migrateSecurity(db) {
     device_id: 'device_id TEXT', public_key: 'public_key TEXT', approval_code: 'approval_code TEXT',
     kind: "kind TEXT NOT NULL DEFAULT 'add'", notification_state: "notification_state TEXT NOT NULL DEFAULT 'pending'",
   });
-  addColumns(db, 'app_sessions', { background_at: 'background_at INTEGER' });
+  addColumns(db, 'app_sessions', { background_at: 'background_at INTEGER', keep: 'keep INTEGER NOT NULL DEFAULT 0' });
   // Máy tin cậy (đã claim / đăng nhập thành công): đăng nhập bằng một yếu tố trên máy này.
   const kdCols = db.prepare('PRAGMA table_info(known_devices)').all().map((c) => c.name);
   if (!kdCols.includes('otp_verified')) {

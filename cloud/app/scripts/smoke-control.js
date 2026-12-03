@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import './fixtures/license-enabled.js';   // mô hình giấy phép theo thiết bị (mặc định đã tắt)
 /** Offline smoke test: TOTP, Passkey (authenticator giả lập), phiên điều khiển, PC trạm, nút vật lý, whitelist lệnh. */
 import fs from 'fs';
 import os from 'os';

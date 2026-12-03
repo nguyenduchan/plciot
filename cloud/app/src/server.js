@@ -28,6 +28,9 @@ import { adoptSolution, listUsers, createUser, updateUser, deleteUser, applyBoot
 import { retentionInfo, defaultDays } from './retention.js';
 import { gatewayRetentionFloor, gatewayRetentionInfo } from './gatewayLicense.js';
 import { mountLicenseRoutes } from './licenseRoutes.js';
+import { mountBilling } from './billing.js';
+import { clearLicenseCache } from './gatewayLicense.js';
+import { mountEasyLogin } from './easyLogin.js';
 import { mountPlcControl } from './plcControlRoutes.js';
 import { mountHwReports } from './hwReports.js';
 import { mountMcuOta } from './mcuOta.js';
@@ -35,6 +38,8 @@ import { plcControlConfig } from './plcCommands.js';
 import { startControlPublisher } from './controlPublisher.js';
 import { mountSite } from './siteRoutes.js';
 import { mountPush } from './webPush.js';
+import { publicSite } from './publicSite.js';
+import { mountAlertCalls } from './alertCalls.js';
 import { mountPartnerRoutes } from './partnerRoutes.js';
 import { mountAdminOps } from './adminOps.js';
 import { mountRemoteAdmin } from './remoteAdmin.js';
@@ -85,6 +90,7 @@ app.locals.db = db;
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1); // Cloudflare Tunnel / CF-Connecting-IP
+app.use(publicSite());      // tên miền gốc (SITE_HOSTS): trang giới thiệu tĩnh site/
 app.use(httpsOnly);         // qua Cloudflare: http → https (301) + HSTS; LAN truy cập thẳng không đổi
 app.use(securityHeaders);
 app.use(adminSiteGate);   // ADMIN_HOST: tên miền admin riêng, tên miền app không phục vụ admin
@@ -291,7 +297,9 @@ mountHwReports(app, { db, requireAuth, security: controlApi });
 mountMcuOta(app, { db, requireAuth, security: controlApi, releasesDir: path.resolve(process.env.RELEASES_DIR || path.join(DATA_DIR, '..', '..', '..', 'releases')) });
 /* ---------- Nhà máy tự phục vụ: nhận thiết bị, mời thành viên, ghép PC ---------- */
 mountSite(app, { db, requireAuth, reauth });
+mountEasyLogin(app, { db, security: controlApi, registrationContext: { dataDir: DATA_DIR, webappSrc: WEBAPP_SRC } });   // mã SMS / Google / Facebook — docs/EASY-LOGIN.md
 mountPush(app, { db, requireAuth, dataDir: DATA_DIR });
+mountAlertCalls(app, { db, requireAuth });   // gọi tự động / SMS: gateway gửi sự kiện + người nhận (ký khoá máy) — docs/ALERT-CALL-SMS.md
 /* ---------- Nền tảng đa tenant: admin tenants + partner API (MQTTS provision) ---------- */
 mountPartnerRoutes(app, { db, requireAuth, reauth });
 /* ---------- Gateway enroll: kéo MQTT + seed từ tem QR (không hard-code) ---------- */
@@ -331,6 +339,8 @@ mountAdminOps(app, {
   }),
 });
 
+app.locals.clearGatewayCache = clearLicenseCache;
+mountBilling(app, { db, requireAuth, requireAdmin, reauth, adminWrite: rateLimit({ windowMs: 60_000, max: 30, keyFn: (req) => `${clientIp(req)}:admin-billing:${req.user?.id || 'na'}` }) });   // gói theo tag + điểm SMS/gọi
 mountLicenseRoutes(app, {
   db, requireAuth, requireAdmin, reauth,
   adminWrite: rateLimit({ windowMs: 60_000, max: Number(process.env.RATE_LIMIT_ADMIN || 30), keyFn: (req) => `${clientIp(req)}:admin-license:${req.user?.id || 'na'}` }),

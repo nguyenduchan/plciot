@@ -33,6 +33,29 @@
       </div></div>`;
   }
 
+  /* ---------- gói theo tag, điểm SMS / gọi (cloud/app/src/billing.js) ---------- */
+  const PLAN = [['trial', 'Dùng thử'], ['basic', 'Cơ bản'], ['plus', 'Mở rộng'], ['factory', 'Nhà máy']];
+  async function billingAction(b) {
+    const { api, run, esc } = C();
+    const out = $('#bl-out'); const act = b.dataset.bl;
+    const username = $('#bl-user').value.trim();
+    const val = (id) => $(id)?.value;
+    try {
+      if (!username) return;
+      if (act === 'points') await run(() => api('/api/admin/billing/points', 'POST', { username, points: Number(val('#bl-points')), note: val('#bl-note') }), 'Đã nạp điểm.');
+      if (act === 'plan') {
+        const box = b.closest('[data-gw]'); const [site, device] = box.dataset.gw.split('/'); const f = (n) => box.querySelector(`[data-f="${n}"]`).value;
+        await run(() => api(`/api/admin/gateway-plans/${encodeURIComponent(site)}/${encodeURIComponent(device)}`, 'PUT', { plan: f('plan'), months: Number(f('months')), extraTags: Number(f('extra') || 0), note: f('note') }), 'Đã cập nhật gói.');
+      }
+      const r = await api(`/api/admin/billing?username=${encodeURIComponent(username)}`);
+      const o = $('#bl-out');
+      o.innerHTML = `<p><b>${esc(r.username)}</b>: ${r.points} điểm</p>
+        <div class="row" style="gap:6px;flex-wrap:wrap"><input id="bl-points" type="number" placeholder="Điểm nạp (âm = trừ)"><input id="bl-note" placeholder="Ghi chú"><button class="fit" data-bl="points">Nạp điểm</button></div>
+        ${r.gateways.map((g) => `<div class="panel" style="margin:6px 0;padding:10px" data-gw="${esc(`${g.site}/${g.device}`)}"><b>${esc(g.name || g.device)}</b> <code>${esc(`${g.site}/${g.device}`)}</code> · ${esc(g.plan.label)}${g.plan.active ? ` đến ${day(g.plan.expiresAt)}` : ''} · ${g.usedTags} tag
+          <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px"><select data-f="plan">${PLAN.map(([id, n]) => `<option value="${id}"${g.plan.id === id ? ' selected' : ''}>${n}</option>`).join('')}</select><input data-f="months" type="number" min="1" max="36" value="1" title="Số tháng" style="width:80px"><input data-f="extra" type="number" min="0" placeholder="Tag thêm (Nhà máy)" style="width:160px"><input data-f="note" placeholder="Ghi chú" style="flex:1;min-width:120px"><button class="fit" data-bl="plan">Cấp / gia hạn</button></div></div>`).join('')}`;
+    } catch (err) { out.textContent = err.message; }
+  }
+
   async function load() {
     const { api, esc } = C() || {};
     if (!api) return;
@@ -41,12 +64,20 @@
       last = await api(`/api/admin/gateway-licenses?q=${encodeURIComponent(q)}`);
       const p = last.prices;
       if (p) $('#lic-help').dataset.p = '1';
+      if (p && !p.enabled) {
+        host.innerHTML = `<div class="panel" style="padding:10px"><b>Khách hàng: gói và cước</b> <small class="help">Nhập tên đăng nhập, bấm Xem.</small>
+          <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px"><input id="bl-user" placeholder="Tên đăng nhập" style="min-width:160px"><button class="fit" data-bl="view">Xem</button></div>
+          <div id="bl-out"></div></div>`;
+        return;
+      }
       host.innerHTML = (p ? `<p class="help">Giá tham khảo / thiết bị (sửa trong plans.json → gatewayLicense.retentionOptions): ${(p.retentionOptions || []).map((o) => `lưu ${o.days} ngày: ${vnd(o.month)} tháng · ${vnd(o.year)} năm · ${vnd(o.lifetime)} trọn đời`).join(' | ')}</p>` : '')
         + (last.gateways.map(row).join('') || '<p class="help">Không có gateway.</p>');
     } catch (e) { host.textContent = e.message; void esc; }
   }
 
   document.addEventListener('click', async (e) => {
+    const bl = e.target.closest('[data-bl]');
+    if (bl) { billingAction(bl); return; }
     const b = e.target.closest('#lic-list button[data-act="grant"]');
     if (b) {
       const box = b.closest('[data-lic]');

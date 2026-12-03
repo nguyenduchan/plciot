@@ -17,6 +17,7 @@ import { resolveDeviceForUser } from './tenants.js';
 import { isGatewayLocked } from './hwBlock.js';
 import { mayRemoteControl, planWidgetLimit, takeRpcBudget } from './entitlements.js';
 import { deviceLimitFn, gatewayEntitlement } from './gatewayLicense.js';
+import { lockTags } from './tagPlans.js';
 import { toggleWaitMs, toggleRecord } from './toggleGuard.js';
 
 /** @param security giá trị trả về của mountSecurityRoutes(): { authorize, stationAuth, stationLimit, ... } */
@@ -85,7 +86,7 @@ export function mountPlcControl(app, { db, requireAuth, security }) {
     // {child,key,v}: nút của thiết bị con (bơm, relay…) theo widget của loại thiết bị; còn lại là ghi/đọc thanh ghi D
     // Giới hạn widget của gói tính trên TOÀN BỘ thiết bị (cùng thứ tự với dashboard) rồi mới lọc theo gateway đích
     const rows = req.body?.key != null ? listUserDevices(db, req.user) : [];
-    const limited = applyWidgetLimit(rows.map(deviceToUiNode), planWidgetLimit(req.user), deviceLimitFn(db)).nodes;
+    const limited = lockTags(db, applyWidgetLimit(rows.map(deviceToUiNode), planWidgetLimit(req.user), deviceLimitFn(db)).nodes);
     const v = req.body?.key != null
       ? validateChildCmd(req.body, limited.filter((_, i) => !gwSel || (rows[i].site === tu.notify_site && rows[i].gatewayDevice === tu.notify_device)))
       : validateCmd(req.body, cfg);

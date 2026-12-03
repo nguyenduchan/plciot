@@ -39,6 +39,8 @@ public sealed class ScadaHost : IAsyncDisposable
     public bool RemoteControlAllowed => _cfg.AllowRemoteControl;
     public IScadaView View => Core;
     public event Action<string>? Log;
+    /// <summary>Gateway vừa phát một cảnh báo (JSON {k, lv, txt, ts}) — app chủ dùng để gọi điện / nhắn tin. Không được chặn lâu.</summary>
+    public event Action<byte[]>? AlertRaised;
 
     public ScadaHost(ScadaConfig cfg, IRegisterDriver? driverOverride = null)
     {
@@ -151,6 +153,7 @@ public sealed class ScadaHost : IAsyncDisposable
         if (_cfg.CloudEnabled) Core.Trace(_bridge.State == CloudState.Connected ? "GW→Cloud" : "GW→Cloud (chưa nối)", topic, Encoding.UTF8.GetString(payload));
         _bridge.Forward(topic, payload, retain);
         _broker?.PublishAsync(topic, payload, retain, CoreSender);   // HMI MQTT trong LAN thấy cùng dữ liệu
+        if (kind == "alert") AlertRaised?.Invoke(payload);
         if (kind == "telemetry")
             foreach (var a in _alerts.Evaluate(payload)) OnCorePublish("alert", a, false);   // cảnh báo tính tại gateway, server chỉ chuyển tiếp
     }

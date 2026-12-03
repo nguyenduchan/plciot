@@ -158,6 +158,7 @@ export function purgeUserAccount(db, userOrId, opts = {}) {
 
 export function deleteOwnAccount(db, user, { reauthed, ip, dataDir }) {
   if (reauthed !== true) return { error: 'invalid_credentials', status: 401 };
+  if (user.role !== 'admin') db.prepare('DELETE FROM login_identities WHERE user_id = ?').run(user.id);   // đăng nhập SMS / Google / Facebook
   if (user.role === 'admin') {
     const admins = db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND disabled = 0").get().n;
     if (admins <= 1) return { error: 'last_admin', status: 409 };

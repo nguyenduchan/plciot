@@ -5,6 +5,7 @@
  *   Mời thành viên — chủ tạo mã mời; người nhận redeem tại login.
  *   Gỡ thành viên  — về vùng riêng, rotate MQTT.
  */
+import { inviteLimit } from './tagPlans.js';
 import crypto from 'crypto';
 import { audit, countAudit } from '@plciot/security';
 import { provisionUserMqtt } from './mqttProvision.js';
@@ -99,7 +100,7 @@ export async function createInvite(db, owner, { role, ip }) {
   const r = INVITE_ROLES.includes(role) ? role : 'operator';
   if (countAudit(db, me.id, 'site_invite', Date.now() - DAY) >= 20) return { error: 'rate_limited', status: 429 };
   // Số nhân viên tối đa theo gói (DK10: 2, DK20: 3, DK30: 5, DK100: 20, DK300: 50), tính cả lời mời đang chờ
-  const memberLimit = planMemberLimit(me);
+  const memberLimit = inviteLimit(db, me.notify_site, me.notify_device, planMemberLimit(me));
   if (memberLimit != null) {
     const have = db.prepare('SELECT COUNT(*) AS n FROM users WHERE notify_site = ? AND notify_device = ? AND disabled = 0 AND id != ?').get(me.notify_site, me.notify_device, me.id).n;
     const pending = db.prepare("SELECT COUNT(*) AS n FROM site_invites WHERE site = ? AND device = ? AND status = 'pending' AND expires_at > ?").get(me.notify_site, me.notify_device, Date.now()).n;

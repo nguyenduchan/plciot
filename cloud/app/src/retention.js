@@ -93,40 +93,6 @@ function* purgeSteps(db, now) {
 export function purgeByPlan(db, now = Date.now()) { return drain(purgeSteps(db, now)); }
 export function purgeByPlanAsync(db, now = Date.now()) { return drainAsync(purgeSteps(db, now)); }
 
-const THIN_WINDOW_MS = 6 * 3_600_000;   // bội của mọi COLD_MS hợp lý (5 phút); mỗi cửa sổ một lệnh nhỏ
-
-function* thinSteps(db, now, { hotDays = 30, coldMs = 300000 } = {}) {
-  db.exec('CREATE TABLE IF NOT EXISTS thin_state (site TEXT NOT NULL, device TEXT NOT NULL, until_ts INTEGER NOT NULL, PRIMARY KEY (site, device))');
-  // Gateway có giấy phép lưu KHÔNG giới hạn (licensed.retentionDays = 0): gộp thưa phần cũ
-  const pairs = db.prepare('SELECT site, device FROM hardware_devices').all().filter((g) => { const e = gatewayEntitlement(db, g.site, g.device, now); return e.history && !(e.retentionDays > 0); });
-  const getS = db.prepare('SELECT until_ts FROM thin_state WHERE site = ? AND device = ?');
-  const setS = db.prepare('INSERT INTO thin_state (site, device, until_ts) VALUES (?, ?, ?) ON CONFLICT(site, device) DO UPDATE SET until_ts = excluded.until_ts');
-  const del = db.prepare(`DELETE FROM mqtt_events WHERE site = @site AND device = @device AND kind = 'telemetry' AND ts > @from AND ts <= @to
-    AND id NOT IN (SELECT MIN(id) FROM mqtt_events WHERE site = @site AND device = @device AND kind = 'telemetry' AND ts > @from AND ts <= @to GROUP BY CAST(ts AS INTEGER) / CAST(@cold AS INTEGER))`);
-  for (const p of pairs) {
-    const to = now - hotDays * DAY;
-    let from = getS.get(p.site, p.device)?.until_ts ?? 0;
-    if (to - from < 3_600_000) continue;
-    if (from === 0) {   // lần đầu: bắt đầu từ mẫu cũ nhất thay vì quét từ năm 1970
-      from = (db.prepare("SELECT MIN(ts) AS t FROM mqtt_events WHERE site = ? AND device = ? AND kind = 'telemetry'").get(p.site, p.device)?.t ?? to) - 1;
-    }
-    while (from < to) {
-      const end = Math.min(to, from + THIN_WINDOW_MS);
-      const n = db.transaction(() => { const k = del.run({ site: p.site, device: p.device, from, to: end, cold: coldMs }).changes; setS.run(p.site, p.device, end); return k; })();
-      from = end;
-      yield n;
-    }
-  }
-}
-
-/**
- * Gói lưu không giới hạn (retention_days = 0): dữ liệu telemetry cũ hơn HOT_DAYS được gộp còn 1 mẫu / COLD_MS (mặc định 5 phút)
- * để không đầy đĩa (1 widget 1 tin/giây ≈ 22 MB/ngày nếu giữ nguyên). Chỉ xử lý khoảng mới tới hạn kể từ lần trước (bảng thin_state),
- * theo từng cửa sổ 6 giờ để mỗi lệnh ngắn.
- */
-export function thinOldTelemetry(db, now = Date.now(), opts) { return drain(thinSteps(db, now, opts)); }
-export function thinOldTelemetryAsync(db, now = Date.now(), opts) { return drainAsync(thinSteps(db, now, opts)); }
-
 /** Remove every stored event of one device namespace (ownership change / user request). */
 export function wipeDeviceHistory(db, site, device) {
   return db.prepare('DELETE FROM mqtt_events WHERE site = ? AND device = ?').run(site, device).changes;

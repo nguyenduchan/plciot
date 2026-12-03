@@ -1,12 +1,18 @@
 {
   "title": "Giám sát PLC",
   "subtitle": "Giám sát và điều khiển thiết bị từ xa",
-  "themeColor": "#1a1a1a",
+  "themeColor": "#ffffff",
   "manifest": "manifest.json",
   "icon": "icon.svg?v=3",
   "appleIcon": "icon-180.png?v=3",
   "stylesheet": "style.css",
   "appScripts": [
-    "auth-app.js"
+    "auth-app.js",
+    "easy-login.js",
+    "ios-app.js"
+  ],
+  "appStyles": [
+    "ios-app.css",
+    "easy-login.css"
   ]
 }

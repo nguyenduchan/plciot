@@ -6,7 +6,7 @@ export { migrateSecurity } from './schema.js';
 export { mountSecurityRoutes } from './routes.js';
 export { mountAuthentication } from './flows.js';
 export { hashPassword, verifyPassword, signToken, verifyToken, bearerUser, jwtTtlSeconds,
-  loginScopeAllowed, createLoginChallenge, consumeLoginChallenge, createAppSession, createSessionAuth, mountLoginSessions } from './auth.js';
+  loginScopeAllowed, createLoginChallenge, consumeLoginChallenge, createAppSession, createSessionAuth, mountLoginSessions, keepSession, keepDays } from './auth.js';
 export { canonicalDeviceKey, deviceFingerprint, verifyDeviceProof, rememberAuthDevice, recoveryEnrollmentAllowed } from './deviceProof.js';
 export { findUserById, findUserByUsername } from './accounts.js';
 export {

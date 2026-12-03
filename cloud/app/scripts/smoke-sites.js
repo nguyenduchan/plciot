@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import './fixtures/license-enabled.js';   // mô hình giấy phép theo thiết bị (mặc định đã tắt)
 /** Offline smoke test: nhận thiết bị, mời/gỡ thành viên, ghép PC nhà máy bằng mã, lệnh ký bằng khoá thiết bị. */
 import fs from 'fs';
 import os from 'os';

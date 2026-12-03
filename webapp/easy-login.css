@@ -1,0 +1,11 @@
+/* Đăng nhập dễ: chữ to, nút to (easy-login.js) */
+#easy-login { display: flex; flex-direction: column; gap: 12px; margin-bottom: 8px; }
+#easy-login .ez-label { font-size: 18px; font-weight: 600; }
+#easy-login input[type="tel"], #easy-login #ez-code { font-size: 24px; min-height: 56px; letter-spacing: 1px; }
+#easy-login .ez-btn { font-size: 19px; min-height: 58px; width: 100%; border-radius: 12px; }
+#ez-code-row { display: flex; flex-direction: column; gap: 12px; }
+#easy-login [hidden] { display: none !important; }
+#ez-msg { font-size: 17px; margin: 0; color: #ff8a80; }
+#ez-msg:empty { display: none; }
+#ez-msg.good { color: #7fd48a; }
+.ez-sep { text-align: center; opacity: .75; margin: 6px 0 0; }

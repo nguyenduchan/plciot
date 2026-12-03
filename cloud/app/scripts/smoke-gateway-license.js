@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import './fixtures/license-enabled.js';   // mô hình giấy phép theo thiết bị (mặc định đã tắt)
 /**
  * Smoke test giấy phép theo gateway (src/gatewayLicense.js): loại gateway ghim lần đầu, suất miễn phí board,
  * PC chỉ xem, cấp theo tháng / năm / trọn đời, thu hồi, chuyển giấy phép, gateway bỏ đi bị thu hồi, giới hạn thiết bị theo gateway.

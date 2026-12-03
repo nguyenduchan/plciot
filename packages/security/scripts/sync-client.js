@@ -41,9 +41,10 @@ for (const f of fs.readdirSync(srcDir).filter((x) => x.endsWith('.js') || x === 
 const cfgFile = path.join(appDir, 'login.config.json');
 if (fs.existsSync(cfgFile)) {
   const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
-  const d = { themeColor: '#1a1a1a', manifest: 'manifest.json', icon: 'icon.svg', appleIcon: 'icon-180.png', stylesheet: 'style.css', subtitle: '', appScripts: [], ...cfg };
+  const d = { appStyles: [], themeColor: '#1a1a1a', manifest: 'manifest.json', icon: 'icon.svg', appleIcon: 'icon-180.png', stylesheet: 'style.css', subtitle: '', appScripts: [], ...cfg };
   if (!d.title) throw new Error('login.config.json cần "title"');
   const parts = {
+    appStyles: d.appStyles.map((s) => `<link rel="stylesheet" href="${esc(s)}">\n`).join(''),
     appScripts: d.appScripts.map((s) => `<script src="${esc(s)}"></script>\n`).join(''),
   };
   let html = norm(fs.readFileSync(path.join(srcDir, 'login.template.html'), 'utf8'))

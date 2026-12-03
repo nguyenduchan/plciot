@@ -1,0 +1,115 @@
+'use strict';
+/**
+ * Đăng nhập dễ trên trang đăng nhập: nút to cho SỐ ĐIỆN THOẠI (mã SMS), Google, Facebook (server: cloud/app/src/easyLogin.js).
+ * Chạy cùng security/login.js (dùng finishLogin của trang). Cách đăng nhập bằng tên + mật khẩu vẫn ở bên dưới.
+ */
+(function () {
+  const $ = (s) => document.querySelector(s);
+  const MSG = {
+    phone_invalid: 'Số điện thoại chưa đúng. Nhập số di động, ví dụ 0912345678.',
+    code_wait: 'Đã gửi mã rồi. Chờ 1 phút rồi hãy bấm gửi lại.',
+    code_limit: 'Số này đã xin mã quá nhiều lần. Thử lại sau, hoặc nhờ người thân gọi hỗ trợ.',
+    code_wrong: 'Mã chưa đúng. Xem lại tin nhắn rồi nhập lại.',
+    code_expired: 'Mã đã hết hạn. Bấm "Gửi mã" để lấy mã mới.',
+    sms_busy: 'Hệ thống đang bận. Thử lại sau.',
+    sms_failed: 'Không gửi được tin nhắn. Thử lại sau hoặc dùng cách khác.',
+    sms_login_disabled: 'Đăng nhập bằng tin nhắn đang tắt.',
+    easy_login_not_allowed: 'Tài khoản này phải đăng nhập bằng tên và mật khẩu.',
+    oauth_expired: 'Phiên đăng nhập đã hết hạn. Bấm lại nút đăng nhập.',
+    oauth_cancelled: 'Bạn đã huỷ đăng nhập.',
+    oauth_failed: 'Không đăng nhập được. Thử lại.',
+    registration_closed: 'Hiện chưa nhận tài khoản mới.',
+    registration_busy: 'Đang có quá nhiều đăng ký mới. Thử lại sau.',
+    rate_limited: 'Bạn thử quá nhiều lần. Đợi vài phút.',
+    offline: 'Không kết nối được máy chủ. Kiểm tra mạng.',
+  };
+  let box; let privacyVersion = '';
+
+  async function call(path, body) {
+    try { await window.SecurityDevice?.ready?.(); } catch { /* không có IndexedDB */ }
+    try {
+      const r = await fetch(location.origin + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Device-Id': window.Security?.devId() || '' }, body: JSON.stringify(body) } : undefined);
+      return { ok: r.ok, body: await r.json().catch(() => ({})) };
+    } catch { return { ok: false, body: { error: 'offline' } }; }
+  }
+  const say = (text, good) => { const m = $('#ez-msg'); if (m) { m.textContent = text; m.className = good ? 'good' : ''; } };
+  const fail = (code) => say(MSG[code] || window.Security?.errText?.(code) || `Có lỗi (${code}). Thử lại.`);
+  const consent = () => ($('#ez-consent')?.checked ? { consent: true, privacyVersion } : {});
+  function needConsent() {
+    $('#ez-consent-row').hidden = false;
+    say('Lần đầu dùng: hãy đánh dấu ô đồng ý bên dưới rồi bấm lại.');
+  }
+  async function enter(data) {
+    say('Đăng nhập thành công, đang mở…', true);
+    try { await window.finishLogin(data); } catch (e) { fail(e.message); }
+  }
+
+  /* ---------- mã SMS ---------- */
+  async function sendCode() {
+    const btn = $('#ez-send'); btn.disabled = true;
+    const r = await call('/api/login/otp/send', { phone: $('#ez-phone').value });
+    btn.disabled = false;
+    if (!r.ok) return fail(r.body.error);
+    $('#ez-code-row').hidden = false; $('#ez-code').focus(); btn.textContent = 'Gửi lại mã';
+    return say('Đã gửi tin nhắn có 6 chữ số. Nhập vào ô bên dưới.', true);
+  }
+  async function verify() {
+    const r = await call('/api/login/otp/verify', { phone: $('#ez-phone').value, code: $('#ez-code').value, ...consent() });
+    if (r.ok) return enter(r.body);
+    return r.body.error === 'privacy_consent_required' ? needConsent() : fail(r.body.error);
+  }
+
+  /* ---------- Google / Facebook ---------- */
+  const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  async function startOauth(provider) {
+    const secret = b64u(crypto.getRandomValues(new Uint8Array(32)));
+    sessionStorage.setItem('oauth-secret', secret);
+    const challenge = b64u(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)));
+    location.href = `/api/login/oauth/${provider}/start?challenge=${challenge}`;
+  }
+  async function finishOauth(ticket) {
+    const r = await call('/api/login/oauth/finish', { ticket, secret: sessionStorage.getItem('oauth-secret') || '', ...consent() });
+    if (r.ok) { sessionStorage.removeItem('oauth-secret'); return enter(r.body); }
+    if (r.body.error !== 'privacy_consent_required') return fail(r.body.error);
+    needConsent();
+    $('#ez-continue').hidden = false;
+    $('#ez-continue').onclick = () => finishOauth(ticket);
+    return null;
+  }
+
+  function build(cfg) {
+    const pane = $('#pane-login');
+    if (!pane || !(cfg.sms || cfg.google || cfg.facebook)) return;
+    box = document.createElement('div');
+    box.id = 'easy-login';
+    box.innerHTML = `
+      ${cfg.sms ? `<label class="ez-label">Số điện thoại<input id="ez-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="0912 345 678"></label>
+      <button type="button" id="ez-send" class="ez-btn primary">📩 Gửi mã qua tin nhắn</button>
+      <div id="ez-code-row" hidden><label class="ez-label">Mã 6 số trong tin nhắn<input id="ez-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••"></label>
+      <button type="button" id="ez-verify" class="ez-btn primary">Đăng nhập</button></div>` : ''}
+      ${cfg.google ? '<button type="button" id="ez-google" class="ez-btn">Đăng nhập bằng <b>Google</b></button>' : ''}
+      ${cfg.facebook ? '<button type="button" id="ez-facebook" class="ez-btn">Đăng nhập bằng <b>Facebook</b></button>' : ''}
+      <label id="ez-consent-row" class="privacy-consent" hidden><input id="ez-consent" type="checkbox"><span>Tôi đã đọc <a href="/privacy.html" target="_blank" rel="noopener">Thông báo bảo vệ dữ liệu cá nhân</a> và đồng ý.</span></label>
+      <button type="button" id="ez-continue" class="ez-btn primary" hidden>Tiếp tục</button>
+      <p id="ez-msg" role="status"></p>
+      <p class="ez-sep">hoặc dùng tên đăng nhập</p>`;
+    pane.prepend(box);
+    $('#ez-send')?.addEventListener('click', sendCode);
+    $('#ez-verify')?.addEventListener('click', verify);
+    $('#ez-code')?.addEventListener('input', (e) => { if (e.target.value.replace(/\D/g, '').length === 6) verify(); });
+    $('#ez-google')?.addEventListener('click', () => startOauth('google'));
+    $('#ez-facebook')?.addEventListener('click', () => startOauth('facebook'));
+  }
+
+  window.addEventListener('load', async () => {
+    const hash = new URLSearchParams(location.hash.slice(1));
+    const [cfg, auth] = await Promise.all([call('/api/login/easy/config'), call('/api/auth/config')]);
+    if (!cfg.ok) return;
+    privacyVersion = auth.body.privacyVersion || '';
+    build(cfg.body);
+    if (!box) return;
+    if (hash.get('oauth') || hash.get('oauth_error')) history.replaceState(null, '', location.pathname);
+    if (hash.get('oauth_error')) fail(hash.get('oauth_error'));
+    else if (hash.get('oauth')) finishOauth(hash.get('oauth'));
+  });
+}());

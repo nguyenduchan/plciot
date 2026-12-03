@@ -1,0 +1,621 @@
+/**
+ * CẢNH BÁO BẰNG CUỘC GỌI TỰ ĐỘNG / SMS — docs/ALERT-CALL-SMS.md.
+ *
+ *  Số điện thoại LƯU TRÊN GATEWAY. Gateway PC gửi sự kiện kèm người nhận qua HTTPS, ký bằng khoá máy; server chỉ giữ người nhận
+ *  (mã hoá) trong lúc sự kiện còn việc chưa xong rồi xoá. Ngoại lệ do chủ gateway bật: "dự phòng trên máy chủ" — lưu (mã hoá)
+ *  để server tự báo khi gateway MẤT KẾT NỐI; đổi chủ gateway thì bản lưu bị xoá.
+ *
+ *  Chống báo giả: cảnh báo ngưỡng chờ ALERT_CONFIRM_SEC rồi mới gửi; giá trị đã về bình thường (server xem telemetry sống) thì huỷ.
+ *  Không ai xác nhận mà sự cố còn đó → nhắc lại (ALERT_ROUNDS vòng, cách ALERT_REPEAT_MIN) và báo đẩy cho mọi người của gateway.
+ *  Cài đặt trên điện thoại (webapp, mọi loại gateway): alertWeb.js dùng bảng alert_web.
+ *
+ *  Hàng đợi nằm trong SQLite (khởi động lại không mất, không gọi đôi). Gọi lần lượt từng người: không xác nhận → gọi lại 1 lần
+ *  → người kế tiếp. Bấm phím 1 = đã nhận. SMS gửi ngay cho mọi người chọn SMS.
+ */
+import crypto from 'node:crypto';
+import { audit, clientIp, rateLimit } from '@plciot/security';
+import { gatewayAuth } from './gatewayLogic.js';
+import { loadProviders } from './alertProviders.js';
+import { charge, refund as refundCharge, billingSummary } from './billing.js';
+import { pushToUser, pushToGatewayUsers } from './webPush.js';
+import { deviceOf } from './gatewayConfig.js';
+import { mountAlertWeb } from './alertWeb.js';
+
+export const MAX_RECIPIENTS = 3;
+const STALE_MS = 15 * 60_000;           // sự kiện cũ hơn (gửi bù) → chỉ ghi, không gọi
+const ANSWER_WAIT_MS = 180_000;         // chờ callback của cuộc gọi
+const RETRY_MS = 120_000;
+const NEXT_MS = 10_000;
+const MASS_WINDOW_MS = 120_000;
+const STATUS_DELAY = { offline: 300, plc_fault: 120, fault: 120 };   // giây
+const OPEN_JOBS = "('queued','sending','waiting')";
+
+const num = (v, d) => (Number.isFinite(Number(v)) && String(v ?? '') !== '' ? Number(v) : d);
+export function alertConfig(env = process.env) {
+  return {
+    cooldownMs: num(env.ALERT_COOLDOWN_MIN, 30) * 60_000,
+    phoneHour: { voice: num(env.ALERT_PHONE_VOICE_PER_HOUR, 4), sms: num(env.ALERT_PHONE_SMS_PER_HOUR, 10) },
+    gatewayDay: { voice: num(env.ALERT_GATEWAY_VOICE_PER_DAY, 20), sms: num(env.ALERT_GATEWAY_SMS_PER_DAY, 20) },
+    totalDay: num(env.ALERT_TOTAL_PER_DAY, 200),
+    massOffline: num(env.ALERT_MASS_OFFLINE, 5),
+    massRatio: num(env.ALERT_MASS_RATIO_PCT, 60) / 100,
+    confirmMs: num(env.ALERT_CONFIRM_SEC, 60) * 1000,
+    rounds: Math.max(1, num(env.ALERT_ROUNDS, 3)),
+    repeatMs: num(env.ALERT_REPEAT_MIN, 10) * 60_000,
+    hysteresis: num(env.ALERT_HYSTERESIS_PCT, 2) / 100,
+    gateways: String(env.ALERT_GATEWAYS || '').split(',').map((s) => s.trim()).filter(Boolean),   // "*" hoặc "site/device,…"
+    publicUrl: String(env.ALERT_PUBLIC_URL || env.WEBAPP_PUBLIC_URL || 'https://plc.dieukhientudong.net').replace(/\/$/, ''),
+    secret: String(env.ALERT_DATA_KEY || env.APP_JWT_SECRET || ''),
+  };
+}
+
+export function initAlertTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS alert_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      site TEXT NOT NULL, device TEXT NOT NULL, event_id TEXT NOT NULL,
+      source TEXT NOT NULL, key TEXT NOT NULL, level TEXT NOT NULL, text TEXT NOT NULL, station TEXT NOT NULL,
+      created_at INTEGER NOT NULL, state TEXT NOT NULL, reason TEXT, recipients_enc TEXT, closed_at INTEGER, round INTEGER NOT NULL DEFAULT 1,
+      UNIQUE (site, device, event_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_alert_events_gw ON alert_events (site, device, created_at);
+    CREATE TABLE IF NOT EXISTS alert_jobs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id INTEGER NOT NULL, recipient INTEGER NOT NULL, channel TEXT NOT NULL, attempt INTEGER NOT NULL,
+      due_at INTEGER NOT NULL, state TEXT NOT NULL, provider TEXT, provider_ref TEXT, token_hash TEXT, deadline_at INTEGER,
+      result TEXT, updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_alert_jobs_due ON alert_jobs (state, due_at);
+    CREATE INDEX IF NOT EXISTS idx_alert_jobs_event ON alert_jobs (event_id);
+    CREATE INDEX IF NOT EXISTS idx_alert_jobs_token ON alert_jobs (token_hash);
+    CREATE TABLE IF NOT EXISTS alert_sends (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      site TEXT NOT NULL, device TEXT NOT NULL, channel TEXT NOT NULL, phone_hmac TEXT NOT NULL, ts INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_alert_sends_ts ON alert_sends (ts);
+    CREATE TABLE IF NOT EXISTS alert_web (
+      site TEXT NOT NULL, device TEXT NOT NULL, owner_id INTEGER NOT NULL, data_enc TEXT, snooze_until INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL,
+      PRIMARY KEY (site, device)
+    );
+    CREATE TABLE IF NOT EXISTS alert_fallback (
+      site TEXT NOT NULL, device TEXT NOT NULL, owner_id INTEGER NOT NULL, data_enc TEXT NOT NULL,
+      last_status TEXT, updated_at INTEGER NOT NULL,
+      PRIMARY KEY (site, device)
+    );
+  `);
+}
+
+/* ---------- mật mã: người nhận chỉ nằm trên đĩa ở dạng AES-256-GCM ---------- */
+const dataKey = (cfg, label) => Buffer.from(crypto.hkdfSync('sha256', cfg.secret, 'plciot-alert', label, 32));
+export function seal(cfg, obj) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', dataKey(cfg, 'seal'), iv);
+  const ct = Buffer.concat([c.update(JSON.stringify(obj), 'utf8'), c.final()]);
+  return `v1.${Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64url')}`;
+}
+export function unseal(cfg, text) {
+  try {
+    const raw = Buffer.from(String(text).slice(3), 'base64url');
+    const d = crypto.createDecipheriv('aes-256-gcm', dataKey(cfg, 'seal'), raw.subarray(0, 12), { authTagLength: 16 });
+    d.setAuthTag(raw.subarray(12, 28));
+    return JSON.parse(Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8'));
+  } catch { return null; }
+}
+const phoneHmac = (cfg, phone) => crypto.createHmac('sha256', dataKey(cfg, 'phone')).update(phone).digest('hex');
+const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+
+/* ---------- chuẩn hoá đầu vào ---------- */
+/** Chỉ số di động Việt Nam (chặn đầu số tính cước cao / quốc tế). → "09…" | null */
+export function normalizePhone(raw) {
+  let p = String(raw ?? '').replace(/[\s.\-()]/g, '');
+  if (p.startsWith('+84')) p = `0${p.slice(3)}`;
+  else if (/^84\d{9}$/.test(p)) p = `0${p.slice(2)}`;
+  return /^0[35789]\d{8}$/.test(p) ? p : null;
+}
+
+/** Chữ do người dùng đặt trước khi đọc / nhắn: bỏ đường link, dãy số dài, ký tự lạ. */
+export function cleanText(s, max = 40) {
+  return String(s ?? '').replace(/(https?:\/\/|www\.)\S*/gi, ' ').replace(/\d{7,}/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N} .,:()%/_-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+export const noAccent = (s) => String(s).normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/[^\x20-\x7e]/g, '');
+
+export function cleanRecipients(list) {
+  if (!Array.isArray(list) || list.length > MAX_RECIPIENTS) return null;
+  const out = [];
+  for (const r of list) {
+    const phone = normalizePhone(r?.phone);
+    if (!phone) return null;
+    const item = { name: cleanText(r.name, 30), phone, voice: r.voice === true, sms: r.sms === true };
+    if (item.voice || item.sms) out.push(item);
+  }
+  return out;
+}
+
+function typeText(ev) {
+  if (ev.key.startsWith('sec.')) return 'cảnh báo bảo mật';
+  if (ev.source === 'status') return ev.key === 'offline' ? 'mất kết nối' : ev.key === 'plc_fault' ? 'lỗi kết nối PLC' : 'gateway báo lỗi';
+  if (ev.key === 'test') return 'gửi thử';
+  return ev.level === 'low' ? 'giá trị xuống dưới ngưỡng thấp' : 'giá trị vượt ngưỡng cao';
+}
+
+export function messages(ev, env = process.env) {
+  const station = ev.station || ev.device;
+  const type = typeText(ev);
+  const detail = ev.source === 'gateway' ? cleanText(ev.text, 100) : '';
+  const voice = `Đây là cuộc gọi tự động cảnh báo thiết bị. Trạm ${station}. ${type}.${detail ? ` ${detail}.` : ''}`;
+  const time = new Date(ev.created_at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+  const fill = { tram: station, loai: type, gio: time, chitiet: detail };
+  const sms = noAccent(String(env.ALERT_SMS_TEMPLATE || 'CANH BAO: Tram {tram}, {loai}, luc {gio}.').replace(/\{(\w+)\}/g, (m, k) => fill[k] ?? m)).slice(0, 160);
+  return { station, type, voice, sms };
+}
+
+/* ---------- dịch vụ ---------- */
+export function createAlertService(db, { env = process.env, providers = loadProviders(env), log = console, notify = null } = {}) {
+  const cfg = alertConfig(env);
+  let busy = false;
+
+  const ownerOf = (site, device) => db.prepare('SELECT h.claimed_by AS id FROM hardware_devices h JOIN users u ON u.id = h.claimed_by AND u.disabled = 0 WHERE h.site = ? AND h.device = ?').get(site, device)?.id ?? null;
+  const enabled = () => Boolean(cfg.secret.length >= 16 && (providers.voice || providers.sms));
+  /** Chi phí do số điểm của chủ gateway chặn; ALERT_GATEWAYS (tuỳ chọn) còn giới hạn thêm khi đang chạy thử. */
+  function allowed(site, device) {
+    return !cfg.gateways.length || cfg.gateways.includes('*') || cfg.gateways.includes(`${site}/${device}`);
+  }
+  const jobRef = (job) => `alert-job-${job.id}`;
+  /** Báo chủ gateway qua thông báo đẩy khi hết hoặc sắp hết điểm (mỗi 6 giờ một lần). */
+  const warned = new Map();
+  function warnPoints(userId, now) {
+    const s = billingSummary(db, userId);
+    if (s.points > s.lowPoints) return;
+    const key = `${userId}/${s.points < 1 ? 'empty' : 'low'}`;
+    if (now - (warned.get(key) || 0) < 6 * 3_600_000) return;
+    warned.set(key, now);
+    const b = s.points < 1 ? 'Hết điểm: cảnh báo KHÔNG còn được gọi / nhắn. Nạp thêm điểm để dùng tiếp.' : `Còn ${s.points} điểm SMS / gọi.`;
+    pushToUser(db, userId, { t: '⚠ Điểm SMS / gọi', b, tag: 'billing', url: '/#set' }).catch((e) => log.error('[alert] push', e.message));
+  }
+
+  /** Báo đẩy cho mọi người của gateway. */
+  const tell = notify || ((site, device, title, body) => pushToGatewayUsers(db, site, device, { t: title, b: body, tag: `${site}/${device}/alert-call`, url: '/#set' }).catch((e) => log.error('[alert] push', e.message)));
+
+  /* giá trị sống mới nhất của các gateway đang có cảnh báo mở: biết sự cố còn hay đã hết */
+  const values = new Map();   // "site/device/child.field" -> { v, ts }
+  const watching = new Set();
+  const refreshWatch = () => { watching.clear(); for (const r of db.prepare("SELECT DISTINCT site, device FROM alert_events WHERE state = 'open' AND source = 'gateway'").all()) watching.add(`${r.site}/${r.device}`); };
+  function observe(site, device, d, now = Date.now()) {
+    if (!watching.has(`${site}/${device}`) || !d || typeof d !== 'object') return;
+    for (const [child, fields] of Object.entries(d)) {
+      for (const [field, v] of Object.entries(fields || {})) if (typeof v === 'number') values.set(`${site}/${device}/${child}.${field}`, { v, ts: now });
+    }
+    if (values.size > 50_000) values.clear();
+  }
+  function limitsOf(site, device, key) {
+    const i = key.indexOf('.');
+    if (i < 1) return null;
+    try { return deviceOf(db, { site, gateway: device, childId: key.slice(0, i) })?.fields?.find((f) => f.key === key.slice(i + 1)) || null; } catch { return null; }
+  }
+  /** 'cleared' = đã về trong ngưỡng (có vùng đệm); 'active' = còn vượt; 'unknown' = không đủ dữ liệu (coi như còn). */
+  function condition(ev) {
+    if (ev.source !== 'gateway' || ev.key === 'test' || ev.key.startsWith('sec.')) return 'unknown';
+    const last = values.get(`${ev.site}/${ev.device}/${ev.key}`);
+    const lim = limitsOf(ev.site, ev.device, ev.key);
+    const edge = ev.level === 'low' ? lim?.low : lim?.high;
+    if (!last || last.ts < ev.created_at || !Number.isFinite(edge)) return 'unknown';
+    const pad = Math.abs(edge) * cfg.hysteresis;
+    return (ev.level === 'low' ? last.v >= edge + pad : last.v <= edge - pad) ? 'cleared' : 'active';
+  }
+
+  const snoozed = (site, device, now) => (db.prepare('SELECT snooze_until AS u FROM alert_web WHERE site = ? AND device = ?').get(site, device)?.u || 0) > now;
+
+  function addJob(eventId, recipient, channel, attempt, dueAt, now) {
+    db.prepare("INSERT INTO alert_jobs (event_id, recipient, channel, attempt, due_at, state, updated_at) VALUES (?, ?, ?, ?, ?, 'queued', ?)").run(eventId, recipient, channel, attempt, dueAt, now);
+  }
+
+  function closeEvent(id, state, reason, now) {
+    db.prepare("UPDATE alert_jobs SET state = 'cancelled', updated_at = ? WHERE event_id = ? AND state IN " + OPEN_JOBS).run(now, id);
+    db.prepare("UPDATE alert_events SET state = ?, reason = ?, recipients_enc = NULL, closed_at = ? WHERE id = ? AND state = 'open'").run(state, reason, now, id);
+  }
+  /** Hết việc: chưa ai xác nhận mà sự cố còn đó → nhắc lại vòng nữa; hết vòng thì đóng và báo mọi người. */
+  function closeIfIdle(id, now) {
+    if (db.prepare(`SELECT 1 FROM alert_jobs WHERE event_id = ? AND state IN ${OPEN_JOBS}`).get(id)) return;
+    const ev = db.prepare("SELECT * FROM alert_events WHERE id = ? AND state = 'open'").get(id);
+    if (!ev) return;
+    const tried = db.prepare("SELECT 1 FROM alert_jobs WHERE event_id = ? AND state IN ('done','failed') LIMIT 1").get(id);
+    if (!tried || ev.key === 'test') { closeEvent(id, 'done', null, now); return; }
+    if (condition(ev) === 'cleared') { closeEvent(id, 'done', 'recovered', now); return; }
+    const list = unseal(cfg, ev.recipients_enc) || [];
+    const voice = providers.voice ? list.findIndex((r) => r.voice) : -1;
+    const sms = providers.sms ? list.map((r, i) => (r.sms ? i : -1)).filter((i) => i >= 0) : [];
+    // chỉ có SMS (không có phím xác nhận): nhắc lại SMS; có cuộc gọi: chỉ gọi lại
+    if (ev.round < cfg.rounds && (voice >= 0 || sms.length)) {
+      db.prepare('UPDATE alert_events SET round = round + 1 WHERE id = ?').run(id);
+      if (voice >= 0) addJob(id, voice, 'voice', 1, now + cfg.repeatMs, now);
+      else for (const i of sms) addJob(id, i, 'sms', ev.round + 1, now + cfg.repeatMs, now);
+      tell(ev.site, ev.device, '⚠ Chưa ai xác nhận cảnh báo', `${ev.station}: ${typeText(ev)}. Sẽ nhắc lại sau ${Math.round(cfg.repeatMs / 60000)} phút. Mở app để bấm "Đã nhận".`);
+      return;
+    }
+    closeEvent(id, 'done', 'unconfirmed', now);
+    tell(ev.site, ev.device, '🔴 Không ai xác nhận cảnh báo', `${ev.station}: ${typeText(ev)}. Đã nhắc hết lượt — hãy kiểm tra tại chỗ.`);
+  }
+
+  /** @returns {{ok:true,id:number,state:string,reason?:string,duplicate?:boolean}|{error:string,status:number}} */
+  function createEvent({ site, device, eventId, source = 'gateway', key, level = 'high', text = '', station = '', ts, recipients, delayMs }, now = Date.now()) {
+    if (!enabled()) return { error: 'alerting_disabled', status: 503 };
+    if (!allowed(site, device)) return { error: 'gateway_not_enabled', status: 403 };
+    if (!ownerOf(site, device)) return { error: 'gateway_unclaimed', status: 409 };
+    const list = cleanRecipients(recipients);
+    if (!list || !list.length) return { error: 'bad_recipients', status: 400 };
+    const id = String(eventId || '').slice(0, 64);
+    const k = String(key || '').replace(/[^\w.\-/]/g, '').slice(0, 80);
+    const body = String(text || '').trim().slice(0, 300);
+    if (!id || !k) return { error: 'bad_request', status: 400 };
+    const same = db.prepare('SELECT id, state FROM alert_events WHERE site = ? AND device = ? AND event_id = ?').get(site, device, id);
+    if (same) return { ok: true, id: same.id, state: same.state, duplicate: true };
+    const lv = level === 'low' ? 'low' : 'high';
+    if (k !== 'test') {
+      const recent = db.prepare("SELECT id, state FROM alert_events WHERE site = ? AND device = ? AND key = ? AND level = ? AND created_at > ? AND state NOT IN ('cancelled','suppressed') ORDER BY id DESC").get(site, device, k, lv, now - cfg.cooldownMs);
+      if (recent) return { ok: true, id: recent.id, state: recent.state, duplicate: true };
+    }
+    const stale = Number.isFinite(Number(ts)) && Number(ts) > 0 && now - Number(ts) > STALE_MS;
+    const voice = providers.voice ? list.findIndex((r) => r.voice) : -1;
+    const sms = providers.sms ? list.map((r, i) => (r.sms ? i : -1)).filter((i) => i >= 0) : [];
+    const reason = stale ? 'stale' : k !== 'test' && snoozed(site, device, now) ? 'snoozed' : voice < 0 && !sms.length ? 'no_channel' : null;
+    // cảnh báo ngưỡng: chờ một lúc để bỏ báo giả do cảm biến chập chờn
+    const wait = Number.isFinite(delayMs) ? delayMs : source === 'gateway' && k !== 'test' && !k.startsWith('sec.') ? cfg.confirmMs : 0;
+    if (!reason && source === 'gateway') watching.add(`${site}/${device}`);
+    return db.transaction(() => {
+      const row = db.prepare(`INSERT INTO alert_events (site, device, event_id, source, key, level, text, station, created_at, state, reason, recipients_enc, closed_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(site, device, id, source, k, lv, body, cleanText(station) || device, now, reason ? 'suppressed' : 'open', reason, reason ? null : seal(cfg, list), reason ? now : null);
+      const eid = Number(row.lastInsertRowid);
+      if (!reason) {
+        for (const i of sms) addJob(eid, i, 'sms', 1, now + wait, now);
+        if (voice >= 0) addJob(eid, voice, 'voice', 1, now + wait, now);
+      }
+      return { ok: true, id: eid, state: reason ? 'suppressed' : 'open', ...(reason ? { reason } : {}) };
+    })();
+  }
+
+  function overLimit(ev, channel, hmac, now) {
+    const n = (sql, ...a) => db.prepare(`SELECT COUNT(*) AS n FROM alert_sends WHERE ${sql}`).get(...a).n;
+    if (n('phone_hmac = ? AND channel = ? AND ts > ?', hmac, channel, now - 3_600_000) >= cfg.phoneHour[channel]) return 'limit_phone';
+    if (n('site = ? AND device = ? AND channel = ? AND ts > ?', ev.site, ev.device, channel, now - 86_400_000) >= cfg.gatewayDay[channel]) return 'limit_gateway';
+    if (n('ts > ?', now - 86_400_000) >= cfg.totalDay) return 'limit_total';
+    return null;
+  }
+
+  /** Một cuộc gọi kết thúc mà chưa được xác nhận (hoặc bị từ chối): gọi lại / chuyển người kế tiếp. */
+  function finishVoice(job, result, now, { retry = true, state = 'done', refund = false } = {}) {
+    const r = db.prepare("UPDATE alert_jobs SET state = ?, result = ?, updated_at = ? WHERE id = ? AND state IN ('sending','waiting')").run(state, result, now, job.id);
+    if (!r.changes) return;
+    if (refund) refundCharge(db, jobRef(job));
+    const ev = db.prepare("SELECT * FROM alert_events WHERE id = ? AND state = 'open'").get(job.event_id);
+    if (!ev) return;
+    const list = unseal(cfg, ev.recipients_enc) || [];
+    if (retry && job.attempt < 2) addJob(ev.id, job.recipient, 'voice', job.attempt + 1, now + RETRY_MS, now);
+    else {
+      const next = list.findIndex((x, i) => i > job.recipient && x.voice);
+      if (next >= 0) addJob(ev.id, next, 'voice', 1, now + NEXT_MS, now);
+    }
+    closeIfIdle(ev.id, now);
+  }
+
+  /** Rất nhiều gateway (cả số lượng lẫn TỶ LỆ) rớt cùng lúc: nghi lỗi máy chủ / mạng → không gọi, nhưng vẫn nhắn SMS và báo đẩy. */
+  function massOutage(ev) {
+    if (ev.source !== 'status' || ev.key !== 'offline' || cfg.massOffline <= 0) return false;
+    const n = db.prepare("SELECT COUNT(DISTINCT site || '/' || device) AS n FROM alert_events WHERE source = 'status' AND key = 'offline' AND state != 'cancelled' AND created_at BETWEEN ? AND ?")
+      .get(ev.created_at - MASS_WINDOW_MS, ev.created_at + MASS_WINDOW_MS).n;
+    const total = db.prepare('SELECT COUNT(*) AS n FROM alert_fallback').get().n;
+    return n >= cfg.massOffline && n >= total * cfg.massRatio;
+  }
+
+  async function runJob(job, now) {
+    const ev = db.prepare("SELECT * FROM alert_events WHERE id = ? AND state = 'open'").get(job.event_id);
+    if (!ev) { db.prepare("UPDATE alert_jobs SET state = 'cancelled', updated_at = ? WHERE id = ?").run(now, job.id); return; }
+    // giá trị đã về bình thường trong lúc chờ → không làm phiền nữa
+    if (condition(ev) === 'cleared') {
+      const sent = db.prepare("SELECT 1 FROM alert_jobs WHERE event_id = ? AND state != 'queued'").get(ev.id);
+      closeEvent(ev.id, sent ? 'done' : 'cancelled', 'recovered', now);
+      return;
+    }
+    if (job.channel === 'voice' && massOutage(ev)) {
+      log.error(`[alert] nghi sự cố diện rộng: không gọi ${ev.site}/${ev.device}, chỉ nhắn / báo đẩy`);
+      db.prepare("UPDATE alert_jobs SET state = 'skipped', result = 'mass_outage', updated_at = ? WHERE id = ?").run(now, job.id);
+      tell(ev.site, ev.device, '⚠ Mất kết nối (nhiều nơi cùng lúc)', `${ev.station}: ${typeText(ev)}. Có thể mất điện / mạng khu vực — hãy kiểm tra.`);
+      closeIfIdle(ev.id, now);
+      return;
+    }
+    const to = (unseal(cfg, ev.recipients_enc) || [])[job.recipient];
+    const p = providers[job.channel];
+    if (!to || !p) { closeEvent(ev.id, 'suppressed', to ? 'channel_off' : 'data_unreadable', now); return; }
+    const hmac = phoneHmac(cfg, to.phone);
+    const limit = overLimit(ev, job.channel, hmac, now);
+    const token = crypto.randomBytes(16).toString('base64url');
+    // ghi trạng thái TRƯỚC khi gửi: tắt giữa chừng thì khởi động lại không gửi đôi; callback tới sớm vẫn tìm thấy job
+    db.prepare("UPDATE alert_jobs SET state = 'sending', provider = ?, token_hash = ?, deadline_at = ?, updated_at = ? WHERE id = ?").run(p.name, sha256(token), now + ANSWER_WAIT_MS, now, job.id);
+    if (limit) {
+      if (job.channel === 'voice') finishVoice(job, limit, now, { retry: false, state: 'skipped' });
+      else { db.prepare("UPDATE alert_jobs SET state = 'skipped', result = ?, updated_at = ? WHERE id = ?").run(limit, now, job.id); closeIfIdle(ev.id, now); }
+      return;
+    }
+    const owner = ownerOf(ev.site, ev.device);
+    const paid = owner ? charge(db, owner, jobRef(job), now) : { ok: false, reason: 'no_owner' };
+    if (!paid.ok) {
+      db.prepare("UPDATE alert_jobs SET state = 'skipped', result = ?, updated_at = ? WHERE id = ?").run(paid.reason, now, job.id);
+      closeIfIdle(ev.id, now);
+      if (owner) warnPoints(owner, now);
+      return;
+    }
+    warnPoints(owner, now);
+    db.prepare('INSERT INTO alert_sends (site, device, channel, phone_hmac, ts) VALUES (?, ?, ?, ?, ?)').run(ev.site, ev.device, job.channel, hmac, now);
+    const m = messages(ev, env);
+    const base = `${cfg.publicUrl}/api/alerts/cb`;
+    let r;
+    try {
+      r = await p.send({
+        phone: to.phone, text: job.channel === 'voice' ? m.voice : m.sms, vars: { station: m.station, type: m.type },
+        requestId: `al${job.id}-${job.attempt}-${ev.created_at}`.slice(0, 50),
+        callbackUrl: `${base}/esms/${token}`, answerUrl: `${base}/stringee/answer/${token}`,
+      });
+    } catch (e) { r = { state: 'unknown', error: e?.name || 'error' }; }
+    const note = r.state === 'accepted' ? 'accepted' : r.error;
+    if (r.state !== 'accepted') log.error(`[alert] ${p.name} ${job.channel} job ${job.id}: ${r.state} ${r.error || ''}`);
+    if (job.channel === 'sms') {
+      if (r.state === 'rejected') refundCharge(db, jobRef(job));
+      db.prepare("UPDATE alert_jobs SET state = ?, result = ?, provider_ref = ?, updated_at = ? WHERE id = ? AND state = 'sending'").run(r.state === 'rejected' ? 'failed' : 'done', note, r.ref || null, now, job.id);
+      closeIfIdle(ev.id, now);
+    } else if (r.state === 'rejected') finishVoice(job, note, now, { retry: false, state: 'failed', refund: true });
+    else db.prepare("UPDATE alert_jobs SET state = 'waiting', result = ?, provider_ref = COALESCE(provider_ref, ?), updated_at = ? WHERE id = ? AND state = 'sending'").run(note, r.ref || null, now, job.id);
+  }
+
+  async function tick(now = Date.now()) {
+    if (busy) return;
+    busy = true;
+    try {
+      refreshWatch();
+      for (const j of db.prepare("SELECT * FROM alert_jobs WHERE state = 'waiting' AND deadline_at <= ?").all(now)) finishVoice(j, 'no_confirm', now);
+      for (const j of db.prepare("SELECT * FROM alert_jobs WHERE state = 'queued' AND due_at <= ? ORDER BY due_at, id LIMIT 20").all(now)) {
+        // việc trước trong cùng lượt có thể đã đóng sự kiện
+        if (db.prepare("SELECT 1 FROM alert_jobs WHERE id = ? AND state = 'queued'").get(j.id)) await runJob(j, now);
+      }
+    } finally { busy = false; }
+  }
+
+  /** Khởi động lại giữa lúc đang gửi: không biết đã gửi chưa → cuộc gọi chờ callback/hết hạn, SMS không gửi lại. */
+  function recover(now = Date.now()) {
+    refreshWatch();
+    db.prepare("UPDATE alert_jobs SET state = 'waiting', deadline_at = ? WHERE state = 'sending' AND channel = 'voice'").run(now + ANSWER_WAIT_MS);
+    for (const j of db.prepare("SELECT * FROM alert_jobs WHERE state = 'sending' AND channel = 'sms'").all()) {
+      db.prepare("UPDATE alert_jobs SET state = 'done', result = 'unknown_restart' WHERE id = ?").run(j.id);
+      closeIfIdle(j.event_id, now);
+    }
+  }
+
+  const jobByToken = (token) => db.prepare("SELECT * FROM alert_jobs WHERE token_hash = ? AND channel = 'voice' AND state IN ('sending','waiting')").get(sha256(String(token)));
+
+  /** Kết quả cuộc gọi. key '1' = đã nhận cảnh báo; final = cuộc gọi đã kết thúc. */
+  function voiceResult(token, { key = '', final = false, result = '' } = {}, now = Date.now()) {
+    const job = jobByToken(token);
+    if (!job) return false;
+    if (String(key).trim() === '1') {
+      db.prepare("UPDATE alert_jobs SET state = 'done', result = 'confirmed', updated_at = ? WHERE id = ?").run(now, job.id);
+      closeEvent(job.event_id, 'acked', 'key', now);
+    } else if (final) {
+      const missed = /no[ _]?answer/i.test(result);
+      // đã nghe máy mà không bấm phím (người lớn tuổi hay quên): không gọi lại ngay người đó, chuyển người kế tiếp
+      finishVoice(job, cleanText(result, 40) || 'ended', now, { refund: missed, retry: missed || !/answered/i.test(result) });
+    }
+    return true;
+  }
+
+  /** Nội dung cuộc gọi cho Stringee (SCCO). null = token không còn hiệu lực. */
+  function scco(token, callId) {
+    const job = jobByToken(token);
+    if (!job) return null;
+    const ev = db.prepare('SELECT * FROM alert_events WHERE id = ?').get(job.event_id);
+    if (!ev) return null;
+    if (callId) db.prepare('UPDATE alert_jobs SET provider_ref = ? WHERE id = ?').run(String(callId).slice(0, 120), job.id);
+    return [
+      { action: 'talk', text: `${messages(ev, env).voice} Bấm phím một để xác nhận.`, voice: env.ALERT_STRINGEE_VOICE || 'female', loop: 2, bargeIn: true },
+      { action: 'input', eventUrl: `${cfg.publicUrl}/api/alerts/cb/stringee/input/${token}`, maxDigits: 1, timeOut: 10 },
+    ];
+  }
+
+  /** Chủ gateway bật/tắt "dự phòng trên máy chủ". recipients rỗng = xoá hẳn. */
+  function setFallback(site, device, { recipients, station, offlineDelaySec }, now = Date.now()) {
+    const del = () => db.prepare('DELETE FROM alert_fallback WHERE site = ? AND device = ?').run(site, device);
+    if (Array.isArray(recipients) && !recipients.length) {
+      del();
+      for (const e of db.prepare("SELECT id FROM alert_events WHERE site = ? AND device = ? AND source = 'status' AND state = 'open'").all(site, device)) closeEvent(e.id, 'cancelled', 'fallback_removed', now);
+      return { ok: true, stored: 0 };
+    }
+    const owner = ownerOf(site, device);
+    if (!owner) return { error: 'gateway_unclaimed', status: 409 };
+    if (!enabled()) return { error: 'alerting_disabled', status: 503 };
+    if (!allowed(site, device)) return { error: 'gateway_not_enabled', status: 403 };
+    const list = cleanRecipients(recipients);
+    if (!list || !list.length) return { error: 'bad_recipients', status: 400 };
+    const delay = Math.min(3600, Math.max(60, num(offlineDelaySec, STATUS_DELAY.offline)));
+    db.prepare(`INSERT INTO alert_fallback (site, device, owner_id, data_enc, last_status, updated_at) VALUES (?, ?, ?, ?, 'online', ?)
+      ON CONFLICT(site, device) DO UPDATE SET owner_id = excluded.owner_id, data_enc = excluded.data_enc, last_status = 'online', updated_at = excluded.updated_at`)
+      .run(site, device, owner, seal(cfg, { recipients: list, station: cleanText(station), delay }), now);
+    return { ok: true, stored: list.length, offlineDelaySec: delay };
+  }
+
+  /** Trạng thái gateway từ MQTT (mqttIngest). Chỉ có tác dụng khi chủ đã bật dự phòng. */
+  function onStatus(site, device, text, now = Date.now()) {
+    const row = db.prepare('SELECT * FROM alert_fallback WHERE site = ? AND device = ?').get(site, device);
+    if (!row) return;
+    if (ownerOf(site, device) !== row.owner_id) { setFallback(site, device, { recipients: [] }, now); return; }   // đổi chủ / mất chủ
+    const s = String(text).trim();
+    if (s === row.last_status) return;
+    db.prepare('UPDATE alert_fallback SET last_status = ? WHERE site = ? AND device = ?').run(s, site, device);
+    const open = db.prepare("SELECT id, key FROM alert_events WHERE site = ? AND device = ? AND source = 'status' AND state = 'open'").all(site, device);
+    if (s === 'online') {
+      for (const e of open) {
+        const sent = db.prepare("SELECT 1 FROM alert_jobs WHERE event_id = ? AND state != 'queued'").get(e.id);
+        closeEvent(e.id, sent ? 'done' : 'cancelled', 'back_online', now);
+      }
+      return;
+    }
+    if (!(s in STATUS_DELAY)) return;
+    const data = unseal(cfg, row.data_enc);
+    if (!data) return;
+    createEvent({ site, device, eventId: `st-${s}-${now}`, source: 'status', key: s, text: s, station: data.station, recipients: data.recipients, delayMs: (s === 'offline' ? data.delay : STATUS_DELAY[s]) * 1000 }, now);
+  }
+
+  /** Người của gateway bấm "Đã nhận" trên app. */
+  function ack(site, device, id, now = Date.now()) {
+    if (!db.prepare("SELECT 1 FROM alert_events WHERE id = ? AND site = ? AND device = ? AND state = 'open'").get(id, site, device)) return { error: 'not_open', status: 409 };
+    closeEvent(id, 'acked', 'app', now);
+    return { ok: true };
+  }
+
+  /** Tạm tắt cảnh báo gọi / nhắn (bảo trì). minutes = 0: bật lại. */
+  function snooze(site, device, minutes, now = Date.now()) {
+    const owner = ownerOf(site, device);
+    if (!owner) return { error: 'gateway_unclaimed', status: 409 };
+    const m = Number(minutes);
+    if (!Number.isInteger(m) || m < 0 || m > 1440) return { error: 'bad_minutes', status: 400 };
+    const until = m ? now + m * 60_000 : 0;
+    db.prepare(`INSERT INTO alert_web (site, device, owner_id, snooze_until, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(site, device) DO UPDATE SET owner_id = excluded.owner_id, snooze_until = excluded.snooze_until, updated_at = excluded.updated_at`).run(site, device, owner, until, now);
+    if (m) for (const e of db.prepare("SELECT id FROM alert_events WHERE site = ? AND device = ? AND state = 'open' AND key != 'test'").all(site, device)) closeEvent(e.id, 'cancelled', 'snoozed', now);
+    return { ok: true, snoozeUntil: until };
+  }
+
+  /* ---------- cài đặt trên điện thoại (mọi loại gateway) ---------- */
+  function webSettings(site, device) {
+    const row = db.prepare('SELECT * FROM alert_web WHERE site = ? AND device = ?').get(site, device);
+    if (!row || row.owner_id !== ownerOf(site, device)) return { data: null, snoozeUntil: 0 };
+    return { data: row.data_enc ? unseal(cfg, row.data_enc) : null, snoozeUntil: row.snooze_until };
+  }
+
+  /** recipients[i] = {name, phone, voice, sms}; phone để trống + keep = chỉ số người cũ → giữ số đã lưu. [] = xoá. */
+  function saveWeb(site, device, input, now = Date.now()) {
+    const owner = ownerOf(site, device);
+    if (!owner) return { error: 'gateway_unclaimed', status: 409 };
+    const old = webSettings(site, device).data;
+    const raw = Array.isArray(input?.recipients) ? input.recipients : null;
+    if (!raw) return { error: 'bad_recipients', status: 400 };
+    if (!raw.length) {
+      db.prepare('UPDATE alert_web SET data_enc = NULL, updated_at = ? WHERE site = ? AND device = ?').run(now, site, device);
+      if (old?.offline) setFallback(site, device, { recipients: [] }, now);
+      return { ok: true, stored: 0 };
+    }
+    if (!enabled()) return { error: 'alerting_disabled', status: 503 };
+    if (!allowed(site, device)) return { error: 'gateway_not_enabled', status: 403 };
+    const list = cleanRecipients(raw.map((r) => (!r?.phone && Number.isInteger(r?.keep) ? { ...r, phone: old?.recipients?.[r.keep]?.phone } : r)));
+    if (!list || !list.length) return { error: 'bad_recipients', status: 400 };
+    const data = {
+      recipients: list, station: cleanText(input.station), security: input.security === true,
+      keys: (Array.isArray(input.keys) ? input.keys : []).map((k) => String(k).replace(/[^\w.\-]/g, '').slice(0, 80)).filter(Boolean).slice(0, 100),
+      offline: input.offline === true, offlineDelayMin: Math.min(60, Math.max(1, num(input.offlineDelayMin, 5))),
+    };
+    db.prepare(`INSERT INTO alert_web (site, device, owner_id, data_enc, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(site, device) DO UPDATE SET snooze_until = CASE WHEN alert_web.owner_id = excluded.owner_id THEN alert_web.snooze_until ELSE 0 END,
+        owner_id = excluded.owner_id, data_enc = excluded.data_enc, updated_at = excluded.updated_at`).run(site, device, owner, seal(cfg, data), now);
+    if (data.offline) setFallback(site, device, { recipients: list, station: data.station, offlineDelaySec: data.offlineDelayMin * 60 }, now);
+    else if (old?.offline) setFallback(site, device, { recipients: [] }, now);
+    return { ok: true, stored: list.length };
+  }
+
+  /** Cảnh báo gateway gửi qua MQTT (board, GatewayApp, gateway mua sẵn): gọi theo cài đặt trên điện thoại. */
+  function gatewayAlert(site, device, alert, ts, now = Date.now()) {
+    const { data } = webSettings(site, device);
+    if (!data) return null;
+    const sec = alert.key.startsWith('sec.');
+    if (sec ? !data.security : !data.keys.includes(alert.key)) return null;
+    return createEvent({ site, device, eventId: `w-${alert.key}-${alert.level}-${Number(ts) || now}`.slice(0, 64), key: alert.key, level: alert.level, text: alert.text, station: data.station, ts, recipients: data.recipients }, now);
+  }
+
+  /** Xoá dữ liệu của gateway đã đổi chủ + lịch sử quá hạn. */
+  function purge(now = Date.now()) {
+    for (const r of db.prepare('SELECT site, device, owner_id FROM alert_web').all()) if (ownerOf(r.site, r.device) !== r.owner_id) db.prepare('DELETE FROM alert_web WHERE site = ? AND device = ?').run(r.site, r.device);
+    for (const r of db.prepare('SELECT site, device, owner_id FROM alert_fallback').all()) if (ownerOf(r.site, r.device) !== r.owner_id) setFallback(r.site, r.device, { recipients: [] }, now);
+    const keep = now - num(env.AUDIT_RETENTION_DAYS, 365) * 86_400_000;
+    db.prepare("DELETE FROM alert_jobs WHERE event_id IN (SELECT id FROM alert_events WHERE created_at < ? AND state != 'open')").run(keep);
+    db.prepare("DELETE FROM alert_events WHERE created_at < ? AND state != 'open'").run(keep);
+    db.prepare('DELETE FROM alert_sends WHERE ts < ?').run(now - 2 * 86_400_000);
+  }
+
+  /** Cho gateway hiển thị: kênh nào bật + vài sự kiện gần nhất (không có số điện thoại). */
+  function info(site, device) {
+    const events = db.prepare('SELECT id, key, level, text, created_at AS at, state, reason, round FROM alert_events WHERE site = ? AND device = ? ORDER BY id DESC LIMIT 10').all(site, device)
+      .map((e) => ({ ...e, results: db.prepare('SELECT recipient, channel, attempt, state, result FROM alert_jobs WHERE event_id = ? ORDER BY id').all(e.id) }));
+    const owner = ownerOf(site, device);
+    const bill = owner ? billingSummary(db, owner) : null;
+    return { ok: true, points: bill ? bill.points : 0, enabled: enabled() && allowed(site, device), voice: Boolean(providers.voice), sms: Boolean(providers.sms), fallback: Boolean(db.prepare('SELECT 1 FROM alert_fallback WHERE site = ? AND device = ?').get(site, device)), events };
+  }
+
+  return { cfg, providers, enabled, createEvent, tick, recover, voiceResult, scco, setFallback, onStatus, purge, info, observe, ack, snooze, webSettings, saveWeb, gatewayAlert };
+}
+
+/* ---------- server ---------- */
+let active = null;
+/** Gọi từ mqttIngest cho mọi bản tin status; chưa gắn dịch vụ (test khác) thì bỏ qua. */
+export function alertOnStatus(site, device, text, now) {
+  try { active?.onStatus(site, device, text, now); } catch (e) { console.error('[alert] status', e.message); }
+}
+
+export function alertObserve(site, device, d, now) {
+  try { active?.observe(site, device, d, now); } catch (e) { console.error('[alert] observe', e.message); }
+}
+export function alertOnGatewayAlert(site, device, alert, raw, now) {
+  try {
+    let ts; try { ts = JSON.parse(raw).ts; } catch { /* không có giờ gốc */ }
+    active?.gatewayAlert(site, device, alert, ts, now);
+  } catch (e) { console.error('[alert] gateway', e.message); }
+}
+
+/**
+ * Route gateway (ký bằng khoá máy): body { site, device, pubkey, ts, sig, payload }, payload = CHUỖI JSON;
+ * kind ký = "alert-<op>-<sha256 hex của payload>" nên chữ ký gắn với đúng nội dung (người nhận, sự kiện).
+ */
+export function mountAlertCalls(app, { db, requireAuth = null, service = createAlertService(db), start = true } = {}) {
+  active = service;
+  if (requireAuth) mountAlertWeb(app, { db, requireAuth, service });
+  const limit = rateLimit({ windowMs: 60_000, max: 30, keyFn: (req) => `${clientIp(req)}:gw-alert` });
+  const reply = (res, r) => res.status(r.error ? r.status || 400 : 200).json(r);
+  const route = (op, handle) => app.post(`/api/v1/gateway/alert/${op}`, limit, (req, res) => {
+    const raw = typeof req.body?.payload === 'string' ? req.body.payload : '';
+    const g = raw && raw.length <= 8192 ? gatewayAuth(db, req.body, `alert-${op}-${sha256(raw)}`) : null;
+    if (!g) return reply(res, { error: 'not_allowed', status: 403 });
+    let p;
+    try { p = JSON.parse(raw); } catch { return reply(res, { error: 'bad_request', status: 400 }); }
+    return reply(res, handle(g, p || {}, req));
+  });
+
+  route('send', (g, p, req) => {
+    const r = service.createEvent({ ...g, eventId: p.eventId, key: p.k, level: p.lv, text: p.txt, station: p.station, ts: p.ts, recipients: p.recipients });
+    if (r.ok && !r.duplicate) audit(db, 'alert_call', { ip: clientIp(req), detail: `${g.site}/${g.device} ${String(p.k || '').slice(0, 40)} → ${r.state}` });
+    service.tick().catch((e) => console.error('[alert] tick', e.message));
+    return r;
+  });
+  route('fallback', (g, p, req) => {
+    const r = service.setFallback(g.site, g.device, p);
+    if (r.ok) audit(db, 'alert_fallback', { ip: clientIp(req), detail: `${g.site}/${g.device}: lưu ${r.stored} người nhận` });
+    return r;
+  });
+  route('info', (g) => service.info(g.site, g.device));
+
+  // callback của nhà cung cấp: không có chữ ký → token ngẫu nhiên riêng từng cuộc gọi, chỉ nhận khi cuộc gọi đang chờ
+  app.get('/api/alerts/cb/esms/:token', (req, res) => {
+    const status = String(req.query.CallStatus || '');
+    service.voiceResult(req.params.token, { key: String(req.query.Ivr || ''), final: Boolean(status), result: status });
+    res.json({ ok: true });
+  });
+  app.get('/api/alerts/cb/stringee/answer/:token', (req, res) => {
+    res.json(service.scco(req.params.token, req.query.callId || req.query.uuid) || []);
+  });
+  app.post('/api/alerts/cb/stringee/input/:token', (req, res) => {
+    const key = String(req.body?.dtmf || '');
+    const known = service.voiceResult(req.params.token, { key });
+    res.json(known && key === '1' ? [{ action: 'talk', text: 'Đã ghi nhận. Xin cảm ơn.' }] : []);
+  });
+
+  if (start) {
+    service.recover();
+    setInterval(() => service.tick().catch((e) => console.error('[alert] tick', e.message)), 2000).unref?.();
+    setInterval(() => { try { service.purge(); } catch (e) { console.error('[alert] purge', e.message); } }, 3600_000).unref?.();
+  }
+  return service;
+}

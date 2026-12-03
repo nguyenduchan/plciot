@@ -33,7 +33,9 @@
       <li>Định danh tài khoản: tên người dùng hệ thống (ví dụ <code>u_…</code>), vai trò, site/device.</li>
       <li>Bảo mật: băm mật khẩu, khoá công khai passkey, TOTP đã mã hoá, thiết bị tin cậy, địa chỉ IP trong nhật ký.</li>
       <li>Vận hành IoT: sự kiện MQTT/telemetry gắn site/device theo gói lưu trữ.</li>
-      <li><strong>Không</strong> thu thập số điện thoại, email hay tin nhắn Telegram để đăng ký/OTP.</li>
+      <li>Đăng nhập bằng mã tin nhắn (tuỳ chọn): máy chủ chỉ lưu mã băm của số điện thoại và 3 số cuối; số được chuyển cho nhà cung cấp tin nhắn trong nước để gửi mã.</li>
+      <li>Đăng nhập bằng Google / Facebook (tuỳ chọn): chỉ lưu mã định danh do Google / Facebook cấp, không lấy email hay tên.</li>
+      <li>Cảnh báo gọi tự động / tin nhắn (tuỳ chọn): cài trên GatewayApp thì số lưu trên gateway, máy chủ chỉ giữ bản mã hoá khi đang gửi hoặc khi bạn bật dự phòng mất kết nối; cài trên điện thoại (webapp) thì máy chủ lưu số ở dạng mã hoá đến khi bạn xoá.</li>
       <li>Sinh trắc học (Face ID / vân tay) chỉ xử lý trên thiết bị của bạn; máy chủ chỉ lưu khoá công khai WebAuthn.</li>
     </ul>
 
@@ -43,7 +45,7 @@
     <h2>4. Thời hạn lưu trữ</h2>
     <ul>
       <li>Hồ sơ tài khoản: đến khi bạn xoá tài khoản hoặc quản trị viên xoá theo yêu cầu.</li>
-      <li>Lịch sử thiết bị: theo gói (mặc định vài ngày; gói cao hơn lâu hơn / không giới hạn nếu cấu hình).</li>
+      <li>Lịch sử thiết bị: lưu đến khi bạn xoá; dữ liệu càng cũ càng được gộp thưa (trung bình, nhỏ nhất, lớn nhất).</li>
       <li>Nhật ký bảo mật (<code>audit_log</code>): mặc định 365 ngày (cấu hình <code>AUDIT_RETENTION_DAYS</code>).</li>
     </ul>
 

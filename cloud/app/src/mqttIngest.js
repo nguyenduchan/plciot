@@ -5,7 +5,7 @@ import { onFwRequest } from './mcuOta.js';
 import mqtt from 'mqtt';
 import { insertEvent } from './historyStore.js';
 import { evaluateBackfill } from './backfill.js';
-import { purgeByPlanAsync, defaultDays, thinOldTelemetryAsync } from './retention.js';
+import { purgeByPlanAsync, defaultDays } from './retention.js';
 import { noteTelemetry } from './plcProof.js';
 import { parseTopic, ingestTopicFilters, DEFAULT_TENANT } from './contract.js';
 import { deviceByMqttId } from './mqttIds.js';
@@ -20,6 +20,9 @@ import { planTelemetryMinMs } from './entitlements.js';
 import { gatewayEntitlement, touchGatewayActive, lapseAbandonedLicenses, storedChildren } from './gatewayLicense.js';
 import { createTeleAggregator } from './aggregate.js';
 import { evaluateStatusAlert, parseGatewayAlert, forwardGatewayAlert, watchTransientStatus } from './pushAlerts.js';
+import { alertOnStatus, alertObserve, alertOnGatewayAlert } from './alertCalls.js';
+import { filterTags } from './tagPlans.js';
+import { compactHistoryAsync, markHistoryDirty } from './historyTiers.js';
 import { featureOn } from './serverProfile.js';
 import { onNocodeRaw, onNocodeStatus, onNocodeAckRaw } from './nocode.js';
 
@@ -214,9 +217,10 @@ export function startMqttIngest(db) {
       const onlyPaid = (c) => {
         if (!c?.d || typeof c.d !== 'object') return c;
         const keep = storedChildren(db, site, device, now);
-        if (!keep) return c;
-        const d = Object.fromEntries(Object.entries(c.d).filter(([k]) => keep.has(k)));
-        return Object.keys(d).length ? { ...c, d } : null;
+        const kept = keep ? Object.fromEntries(Object.entries(c.d).filter(([k]) => keep.has(k))) : c.d;
+        const d = filterTags(db, site, device, kept, now);                 // gói theo tag: chỉ lưu tag trong hạn mức
+        if (d === c.d) return c;
+        return d && Object.keys(d).length ? { ...c, d } : null;
       };
 
       if (kind === 'telemetry' && verdict.resolved?.canonical?.bf) {
@@ -225,12 +229,13 @@ export function startMqttIngest(db) {
         if (!bfc) return;
         // Gói BÙ dữ liệu offline: đường riêng, không lẫn live (xem backfill.js)
         const bf = evaluateBackfill(db, { site, device, canonical: bfc, now, gapMs: Math.max(minInterval, ownerPlanMinMs(db, site, device)) });
-        if (bf.ok) insert(bf.row);
+        if (bf.ok) { insert(bf.row); markHistoryDirty(db, site, device, bf.row.ts); }
         return;
       }
 
       if (kind === 'telemetry') {
         const canonical = verdict.resolved?.canonical || JSON.parse(text);
+        if (canonical.d) alertObserve(site, device, canonical.d, now);   // cảnh báo gọi/SMS: biết sự cố còn hay đã hết
         const storeText = verdict.resolved?.text || text;
         const r = Array.isArray(canonical.r) ? canonical.r : null;
 
@@ -289,9 +294,11 @@ export function startMqttIngest(db) {
         const alert = parseGatewayAlert(text);
         if (!alert) return;
         forwardGatewayAlert(db, { site, device, alert });
+        alertOnGatewayAlert(site, device, alert, text, now);   // gọi / nhắn theo cài đặt trên điện thoại
       }
 
       if (kind === 'status') onNocodeStatus(db, parsed, text);   // gateway no-code: theo dõi online/offline để server tự báo offline
+      if (kind === 'status') alertOnStatus(site, device, text, now);   // gọi/SMS khi mất kết nối (chủ gateway bật dự phòng trên máy chủ)
       if (kind === 'status') watchTransientStatus(db, { site, device, text, now });   // updating / rebooting: chờ board trở lại, quá hạn mới cảnh báo
       if (kind === 'status' && tenantId) {
         const sk = `${tenantId}/${site}/${device}`;
@@ -369,8 +376,8 @@ export function startHistoryPurge(db) {
       if (lapsed) console.log(`gateway license: thu hồi ${lapsed} giấy phép của gateway mất kết nối quá lâu`);
       const n = await purgeByPlanAsync(db);
       if (n) console.log(`history purge: deleted ${n} expired rows (theo giấy phép từng gateway; dữ liệu mồ côi ${defaultDays()}d)`);
-      const t = await thinOldTelemetryAsync(db);
-      if (t) console.log(`history thin: gộp thưa ${t} mẫu cũ của gói không giới hạn`);
+      const t = await compactHistoryAsync(db);
+      if (t) console.log(`history compact: bớt ${t} dòng cũ (gộp thưa dần theo tuổi dữ liệu)`);
     } catch (e) {
       console.error('history purge', e.message);
     } finally { busy = false; }

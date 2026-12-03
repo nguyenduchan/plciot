@@ -78,6 +78,11 @@
   };
 
   if (!isApp || lockOff) return;
+  // Phiên GIỮ ĐĂNG NHẬP (SMS / Google / Facebook): không khoá khi ở nền hay mở lại; server vẫn thu hồi được (401 → lock ở trên).
+  if (readSession()?.keep === true && !readSession()?.locked) {
+    window.addEventListener('pagehide', () => { try { localStorage.removeItem('ctl'); } catch {} });   // quyền điều khiển tạm không giữ lại
+    return;
+  }
   let entry = null;
   try { entry = sessionStorage.getItem('app-entry'); sessionStorage.removeItem('app-entry'); } catch {}
   // Tải lại trang (F5 / kéo để làm mới) trong CÙNG tab: không khoá. Dấu `app-alive` nằm trong sessionStorage nên mất khi đóng tab;

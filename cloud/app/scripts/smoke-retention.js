@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import './fixtures/license-enabled.js';   // mô hình giấy phép theo thiết bị (mặc định đã tắt)
 /** Offline smoke test: purge theo giấy phép gateway, wipe, device transfer. */
 import fs from 'fs';
 import os from 'os';

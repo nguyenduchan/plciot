@@ -3,10 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
-<meta name="theme-color" content="#1a1a1a">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>Giám sát PLC</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg?v=3">
@@ -16,6 +17,7 @@
 <link rel="stylesheet" href="vendor/uPlot.min.css">
 <link rel="stylesheet" href="vendor/gridstack.min.css">
 <link rel="stylesheet" href="style.css?v=20261129lic">
+<link rel="stylesheet" href="ios-app.css?v=20261203d">
 <!-- Chat hỗ trợ: vùng riêng (toàn màn hình trên điện thoại, ngăn kéo bên phải trên máy tính), mở bằng nút 💬 trên đỉnh -->
 <div id="chat-view" class="chat-view" hidden role="dialog" aria-label="Chat với quản trị viên">
   <div class="chat-head"><b>Chat với quản trị viên</b> <span id="support-badge" class="tag" hidden></span><button type="button" class="fit" id="chat-close" aria-label="Đóng chat">✕</button></div>
@@ -51,6 +53,7 @@
 <script src="security/session.js"></script>
 <script src="security/boot.js"></script>
 <script src="no-zoom.js?v=1"></script>
+<script src="ios-app.js?v=20261203" defer></script>
 </head>
 <body>
 <div class="app">
@@ -257,6 +260,7 @@
           </details>
           <p class="muted" id="acct-msg"></p>
         </div>
+        <div class="panel form" id="alert-call-panel" hidden></div>
         <div class="panel form" id="push-panel">
           <h2>Thông báo</h2>
           <p class="muted">Cảnh báo khi thiết bị vượt ngưỡng hoặc mất kết nối.</p>
@@ -426,7 +430,8 @@
 <script src="icons-real.js?v=3"></script>
 <script src="chat-image.js?v=2"></script>
 <script src="support.js?v=20keep"></script>
-<script src="plan.js?v=20261129free2"></script>
+<script src="alert-settings.js?v=20261203"></script>
+<script src="plan.js?v=20261203points"></script>
 <script src="settings-tabs.js?v=20261127gwset"></script>
 <script src="export-data.js?v=20261118a"></script>
 <script src="viewing.js?v=20261125b"></script>
