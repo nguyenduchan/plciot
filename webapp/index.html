@@ -17,7 +17,8 @@
 <link rel="stylesheet" href="vendor/uPlot.min.css">
 <link rel="stylesheet" href="vendor/gridstack.min.css">
 <link rel="stylesheet" href="style.css?v=20261129lic">
-<link rel="stylesheet" href="ios-app.css?v=20261203d">
+<link rel="stylesheet" href="ios-app.css?v=20261203y">
+<script src="theme.js?v=20261203t"></script>
 <!-- Chat hỗ trợ: vùng riêng (toàn màn hình trên điện thoại, ngăn kéo bên phải trên máy tính), mở bằng nút 💬 trên đỉnh -->
 <div id="chat-view" class="chat-view" hidden role="dialog" aria-label="Chat với quản trị viên">
   <div class="chat-head"><b>Chat với quản trị viên</b> <span id="support-badge" class="tag" hidden></span><button type="button" class="fit" id="chat-close" aria-label="Đóng chat">✕</button></div>
@@ -51,9 +52,10 @@
 </div>
 <script src="errors.js?v=20261129lic"></script>
 <script src="security/session.js"></script>
+<script src="update.js?v=20261203"></script>
 <script src="security/boot.js"></script>
 <script src="no-zoom.js?v=1"></script>
-<script src="ios-app.js?v=20261203" defer></script>
+<script src="ios-app.js?v=20261203g" defer></script>
 </head>
 <body>
 <div class="app">
@@ -69,7 +71,7 @@
   <div class="content">
     <header>
       <h1 id="title">Tổng quan</h1>
-      <span class="hdr-r"><button type="button" id="chat-open" class="chat-fab" aria-label="Chat hỗ trợ / nâng cấp gói" title="Chat với quản trị viên" hidden>💬</button><span id="pill" class="pill off">■ Mất kết nối</span></span>
+      <span class="hdr-r"><button type="button" id="chat-open" class="chat-fab" aria-label="Chat hỗ trợ / nâng cấp gói" title="Chat với quản trị viên" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.8-.8L3 20.5l1.5-4.4A8.2 8.2 0 0 1 3 11.5 8.7 8.7 0 0 1 12 3a8.7 8.7 0 0 1 9 8.5z"/></svg></button><span id="pill" class="pill off">■ Mất kết nối</span></span>
     </header>
     <div id="alarm-bar" class="alarm-bar comm" role="status" aria-live="polite"><span class="ab-i" aria-hidden="true">■</span><span class="ab-t">Đang kết nối…</span></div>
 
@@ -282,6 +284,16 @@
         </div>
         <div class="set-pane" data-pane="ui" hidden>
         <div class="panel form">
+          <h2>Chế độ màu</h2>
+          <div class="seg" id="color-mode" role="group" aria-label="Chế độ màu"></div>
+        </div>
+        <div class="panel form" style="margin-top:12px">
+          <h2>Phiên bản ứng dụng</h2>
+          <p class="muted" id="app-version"></p>
+          <div class="row"><button id="app-update-check" type="button" class="fit">Kiểm tra cập nhật</button></div>
+          <p class="muted" id="app-update-msg" role="status"></p>
+        </div>
+        <div class="panel form" style="margin-top:12px">
           <label>Kiểu giao diện<select id="uiMode"><option value="simple">Điện thoại</option><option value="pro">Kỹ thuật (SCADA)</option></select></label>
           <div class="pro-only">
           <label>Máy chủ MQTT<input id="url" placeholder="wss://plc-mqtt.dieukhientudong.net" autocapitalize="off" autocorrect="off"></label>
@@ -422,7 +434,7 @@
 <script src="site.js?v=20261125a"></script>
 <script src="push.js"></script>
 <script src="metric-icons.js?v=20261125c"></script>
-<script src="icons.js?v=20261125c"></script>
+<script src="icons.js?v=20261203ios"></script>
 <script src="icons-pid.js?v=2"></script>
 <script src="icons-sets.js?v=5"></script>
 <script src="icons-3d.js?v=2"></script>
@@ -436,12 +448,12 @@
 <script src="export-data.js?v=20261118a"></script>
 <script src="viewing.js?v=20261125b"></script>
 <script src="sol-multi.js?v=5"></script>
-<script src="devices.js?v=20261129unreg"></script>
+<script src="devices.js?v=20261203h"></script>
 <script src="lost.js?v=20261127name"></script>
 <script src="remote-support.js?v=20261127name"></script>
 <script src="system-history.js?v=20261128setup"></script>
 <script src="gateway-logic.js?v=20261128alarm"></script>
-<script src="app.js?v=20261129lic"></script>
+<script src="app.js?v=20261203ios"></script>
 <script src="security/account.js"></script>
 <script src="back-nav.js?v=2"></script>
 </body>

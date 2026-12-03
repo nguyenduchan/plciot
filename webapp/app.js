@@ -77,7 +77,7 @@ class MqttLink {
     if (!base) return;
     const k = t.slice(base.length + 1);
     try {
-      if (k === 'status') { (this.gwSt ||= {})[base] = String(p); this.h.status(this.effStatus()); }
+      if (k === 'status') { (this.gwSt ||= {})[base] = String(p); document.dispatchEvent(new CustomEvent('gw-status', { detail: { base, status: String(p) } })); this.h.status(this.effStatus()); }
       else if (k === 'telemetry') {
         const j = JSON.parse(p);
         if (Array.isArray(j.r)) this.h.regs(j.r);   // schema:2 chỉ có `d` (không có `r`) — không được gọi regs(undefined) làm đứt onTelemetry
@@ -297,6 +297,9 @@ function showTab(t) {
   window.DevicesUi?.catchUp?.();   // lưới thiết bị không vẽ khi tab ẩn: vừa hiện lại thì vẽ ngay số liệu mới nhất
 }
 /* Thanh cảnh báo cố định (mọi tab): cảnh báo đang hoạt động > mất liên lạc > bình thường. Chưa "Đã nhận" thì nhấp nháy. */
+/** Kết nối tới MÁY CHỦ còn tốt hay không — tách khỏi chuyện gateway đang xem bị mất mạng. */
+const serverUp = () => Boolean(link?.c?.ready);
+const gwLabel = () => window.DevicesUi?.activeName?.() || 'Gateway';
 function renderAlarmBar() {
   const bar = $('#alarm-bar');
   if (!bar) return;
@@ -318,7 +321,7 @@ function renderAlarmBar() {
   let cls = 'ok', icon = '✔', text = 'Bình thường';
   if (st !== 'online') {
     cls = 'comm'; icon = '■';
-    text = { plc_fault: 'PLC mất liên lạc: số liệu không còn đáng tin.' + last, connecting: 'Đang kết nối…', offline: 'Mất kết nối máy chủ: số liệu không còn đáng tin.' + last,
+    text = { plc_fault: 'PLC mất liên lạc: số liệu không còn đáng tin.' + last, connecting: 'Đang kết nối…', offline: (serverUp() ? `${gwLabel()} đang mất kết nối: số liệu không còn đáng tin.` : 'Mất kết nối máy chủ: số liệu không còn đáng tin.') + last,
       // trạng thái tạm do board báo (firmware 0.4.30+): không phải sự cố — board tự trở lại; quá lâu server mới cảnh báo
       updating: 'Gateway đang tải và cài firmware mới — điều khiển tạm khoá, sau đó board tự khởi động lại (~20 giây).',
       rebooting: 'Gateway đang khởi động lại (~20–30 giây) — các đầu ra tạm TẮT, board tự kết nối lại.' }[st] || st;
@@ -349,7 +352,7 @@ function renderStatusCard() {
   let cls = 'idle', icon = '■', title = 'Máy đã dừng', hint = 'Bấm Chạy để khởi động máy.';
   if (S.status !== 'online' || isStale()) {
     cls = 'comm'; icon = '■';
-    title = S.status === 'connecting' ? 'Đang kết nối…' : S.status === 'plc_fault' ? 'PLC mất liên lạc' : S.status === 'updating' ? 'Gateway đang cập nhật firmware' : S.status === 'rebooting' ? 'Gateway đang khởi động lại' : S.status !== 'online' ? 'Mất kết nối' : 'Dữ liệu không cập nhật';
+    title = S.status === 'connecting' ? 'Đang kết nối…' : S.status === 'plc_fault' ? 'PLC mất liên lạc' : S.status === 'updating' ? 'Gateway đang cập nhật firmware' : S.status === 'rebooting' ? 'Gateway đang khởi động lại' : S.status !== 'online' ? (serverUp() ? 'Gateway mất kết nối' : 'Mất kết nối máy chủ') : 'Dữ liệu không cập nhật';
     hint = 'Số liệu bên dưới có thể đã cũ.' + (S.ts ? ` Lần cuối nhận dữ liệu: ${clock(S.ts)}.` : '');
   } else if (act.length) {
     const crit = act.some((a) => a[2] === 'crit');
@@ -376,7 +379,7 @@ function renderStatus() {
   const pill = $('#pill'), st = S.status, stale = isStale(), age = dataAge();
   document.body.classList.toggle('stale', stale);
   const pc = 'pill ' + (st === 'online' && !stale ? 'on' : st === 'plc_fault' || st === 'online' || st === 'updating' || st === 'rebooting' ? 'warn' : 'off');
-  const base = { online: '● Trực tuyến', plc_fault: '▲ PLC mất liên lạc', connecting: '■ Đang kết nối', offline: '■ Mất kết nối', updating: '⟳ Đang cập nhật firmware', rebooting: '⟳ Đang khởi động lại' }[st] || st;
+  const base = { online: '● Trực tuyến', plc_fault: '▲ PLC mất liên lạc', connecting: '■ Đang kết nối', offline: serverUp() ? '■ Gateway offline' : '■ Mất kết nối', updating: '⟳ Đang cập nhật firmware', rebooting: '⟳ Đang khởi động lại' }[st] || st;
   const pt = st === 'online' && stale ? `▲ Dữ liệu cũ${age != null ? ' · ' + ageText(age) : ''}` : st === 'online' && age != null ? `${base} · ${ageText(age)} trước` : base;
   if (pill.className !== pc) pill.className = pc;
   if (pill.textContent !== pt) pill.textContent = pt;   // chỉ ghi khi chữ đổi (mỗi giây gọi một lần)

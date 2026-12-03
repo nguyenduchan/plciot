@@ -7,6 +7,7 @@
   "appleIcon": "icon-180.png?v=3",
   "stylesheet": "style.css",
   "appScripts": [
+    "theme.js",
     "auth-app.js",
     "easy-login.js",
     "ios-app.js"

@@ -14,3 +14,46 @@
     document.body.appendChild(box);
   });
 }());
+
+/* Chuyển động kiểu iPhone: hướng trượt khi đổi tab, miếng nền trượt trong thanh chọn phân đoạn, :active trên Safari iOS. */
+(function () {
+  document.addEventListener('touchstart', () => {}, { passive: true });   // Safari iOS chỉ áp :active khi có trình nghe chạm
+  const order = (list, el) => [...list].indexOf(el);
+  document.addEventListener('click', (e) => {
+    for (const [sel, attr] of [['#nav button[data-tab]', 'dir'], ['.set-tabs button[data-sub]', 'sdir']]) {
+      const to = e.target.closest?.(sel);
+      if (!to) continue;
+      const all = to.parentElement.querySelectorAll(sel.split(' ').pop());
+      const from = to.parentElement.querySelector('.on');
+      if (from && from !== to) document.body.dataset[attr] = order(all, to) > order(all, from) ? 'fwd' : 'back';
+    }
+  }, true);
+  function thumb(bar) {
+    const t = document.createElement('i');
+    t.className = 'seg-thumb'; t.setAttribute('aria-hidden', 'true');
+    bar.prepend(t); bar.classList.add('has-thumb');
+    const place = () => {
+      const on = bar.querySelector(':scope > button.on') || bar.querySelector(':scope > button[aria-selected="true"]');
+      if (!on || !on.offsetWidth) return;
+      t.style.width = `${on.offsetWidth}px`; t.style.height = `${on.offsetHeight}px`;
+      t.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px)`;
+    };
+    new MutationObserver(place).observe(bar, { subtree: true, attributes: true, attributeFilter: ['class', 'aria-selected'] });
+    if (window.ResizeObserver) new ResizeObserver(place).observe(bar);   // thanh đang ẩn → đo lại khi hiện
+    place();
+  }
+  window.addEventListener('load', () => { if (document.body.classList.contains('ui-simple')) document.querySelectorAll('.set-tabs, .auth-tabs').forEach(thumb); });
+}());
+
+/* Tiêu đề lớn thu gọn thành tiêu đề giữa khi cuộn (UINavigationBar). */
+(function () {
+  let pending = false;
+  const apply = () => {
+    pending = false;
+    const y = window.scrollY || document.documentElement.scrollTop || document.querySelector('.content')?.scrollTop || 0;
+    // hai ngưỡng khác nhau để không nhấp nháy khi thanh đổi chiều cao
+    const on = document.body.classList.contains('scrolled') ? y > 8 : y > 40;
+    document.body.classList.toggle('scrolled', on);
+  };
+  document.addEventListener('scroll', () => { if (!pending) { pending = true; requestAnimationFrame(apply); } }, { passive: true, capture: true });
+}());

@@ -208,7 +208,7 @@
     { id: 'scada', name: 'SCADA', desc: 'Ký hiệu P&ID phẳng, tĩnh, màu theo trạng thái chạy / dừng' },
   ];
   const KEY = 'icStyle';
-  const get = () => { try { const v = localStorage.getItem(KEY); return STYLES.some((s) => s.id === v) ? v : '3d'; } catch { return '3d'; } };
+  const get = () => { try { const v = localStorage.getItem(KEY); return STYLES.some((s) => s.id === v) ? v : 'line'; } catch { return 'line'; } };
   function set(id) {
     if (!STYLES.some((s) => s.id === id)) return;
     try { localStorage.setItem(KEY, id); } catch { /* */ }
@@ -231,7 +231,7 @@
   // Hình thiết bị: 3D thực tế (mặc định) · Phẳng thực tế · Theo kiểu thẻ (bộ icon riêng của kiểu đang chọn)
   const FORMS = [{ id: '3d', name: '3D' }, { id: 'flat', name: 'Phẳng' }, { id: 'theme', name: 'Theo kiểu thẻ' }];
   const FKEY = 'icForm';
-  const getForm = () => { try { const v = localStorage.getItem(FKEY); return FORMS.some((s) => s.id === v) ? v : '3d'; } catch { return '3d'; } };
+  const getForm = () => { try { const v = localStorage.getItem(FKEY); return FORMS.some((s) => s.id === v) ? v : 'theme'; } catch { return 'theme'; } };
   function setForm(id) {
     if (!FORMS.some((s) => s.id === id)) return;
     try { localStorage.setItem(FKEY, id); } catch { /* */ }

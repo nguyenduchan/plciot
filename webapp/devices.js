@@ -211,7 +211,7 @@
     const unit = w.unit ? ` <small>${esc(w.unit)}</small>` : '';
     if (w.kind === 'gauge') {
       const min = Number(w.min ?? 0); const max = Number(w.max ?? 100);
-      const n = Number(v);
+      const n = v == null || v === "" ? NaN : Number(v);   // chưa có số liệu thì không kết luận "mức thấp"
       const pct = Number.isFinite(n) ? Math.max(0, Math.min(100, ((n - min) / (max - min || 1)) * 100)) : 0;
       const lvl = Number.isFinite(n) && w.low != null && n <= w.low ? 'low' : Number.isFinite(n) && w.high != null && n >= w.high ? 'high' : '';
       if (!FLAT_GAUGE.has(icStyle())) {        // đồng hồ tròn kiểu Grafana / ThingsBoard (kiểu SCADA giữ thanh phẳng)
@@ -226,7 +226,7 @@
     }
     if (w.kind === 'tank') {
       // bồn nước: cột chứa dọc, đổi màu + chữ khi chạm ngưỡng thấp/cao (giống thẻ bồn của GatewayApp)
-      const min = Number(w.min ?? 0); const max = Number(w.max ?? 100); const n = Number(v);
+      const min = Number(w.min ?? 0); const max = Number(w.max ?? 100); const n = v == null || v === "" ? NaN : Number(v);
       const pct = Number.isFinite(n) ? Math.max(0, Math.min(100, ((n - min) / (max - min || 1)) * 100)) : 0;
       const lvl = Number.isFinite(n) && w.low != null && n <= w.low ? 'low' : Number.isFinite(n) && w.high != null && n >= w.high ? 'high' : '';
       if (icStyle() === 'grafana' || icStyle() === 'carbon') {   // thanh bar gauge ngang kiểu Grafana / Carbon
@@ -268,7 +268,7 @@
     if (w.kind === 'slider') {
       // thanh trượt đặt giá trị (vd tốc độ bơm): thả tay mới gửi lệnh {child,key,v}, giá trị thật hiện qua telemetry
       const min = Number(w.min ?? 0); const max = Number(w.max ?? 100); const step = Number(w.step ?? 1);
-      const n = Number(v);
+      const n = v == null || v === "" ? NaN : Number(v);   // chưa có số liệu thì không kết luận "mức thấp"
       const cur = Number.isFinite(n) ? n : min;
       const lim = w.cmd?.limits;
       const sk = `${dev.id}|${w.id}`;
@@ -469,7 +469,28 @@
   const gwList = () => (dashboard?.gateways || []).filter((g) => g.site && g.device).map((g) => ({ ...g, key: `${g.site}/${g.device}` }));
   /** Tên hiển thị do chủ đặt; chưa đặt thì hiện ID (ID do hệ thống cấp, không đổi). */
   const gwName = (gw) => (gw && gwList().find((x) => x.site === gw.site && x.device === gw.device)?.name) || (gw ? gw.device : '');
-  function currentGw() { const l = gwList(); return l.length ? (l.find((g) => g.key === activeGw) || l[0]) : null; }
+  const gwState = {};   // base → 'online' | 'offline' | … (app.js báo khi nhận tin status)
+  const isOn = (g) => gwState[g.base] === 'online';
+  /** Chủ đã tự chọn tab thì giữ; chưa chọn thì mở gateway đang trực tuyến. */
+  function currentGw() { const l = gwList(); return l.length ? (l.find((g) => g.key === activeGw) || l.find(isOn) || l[0]) : null; }
+  let autoKey = '';
+  document.addEventListener('gw-status', (e) => {
+    if (gwState[e.detail.base] === e.detail.status) return;
+    gwState[e.detail.base] = e.detail.status;
+    const key = currentGw()?.key || '';
+    if (key !== autoKey) { autoKey = key; lastSig = ''; scheduleRender(); setTimeout(() => document.dispatchEvent(new Event('gw-active-changed')), 200); }
+    else { renderGwTabs(); renderGwLine(); }
+  });
+  /** Một dòng nhỏ dưới thanh chọn thay cho khối cảnh báo lớn (giao diện Đơn giản). */
+  function renderGwLine() {
+    const el = document.querySelector('.dev-head h2'); if (!el) return;
+    const g = currentGw();
+    const st = g ? gwState[g.base] : null;
+    const text = !g ? 'Thiết bị' : st === 'online' ? 'Trực tuyến' : st === 'updating' ? 'Đang cập nhật' : st === 'rebooting' ? 'Đang khởi động lại' : st === 'plc_fault' ? 'Mất liên lạc PLC' : 'Mất kết nối · số liệu cũ';
+    const cls = st === 'online' ? 'gw-line on' : st && st !== 'offline' ? 'gw-line warn' : 'gw-line';
+    if (el.className !== cls) el.className = cls;
+    if (el.textContent !== text) el.textContent = text;
+  }
   function renderGwTabs() {
     const el = $('#gw-tabs'); if (!el) return;
     const l = gwList();
@@ -479,7 +500,7 @@
     const total = l.reduce((n, g) => n + (unseen[g.base] | 0), 0);
     const html = (total ? `<div class="gw-total">⚠ <b>${total > 99 ? '99+' : total}</b> cảnh báo chưa xem</div>` : '') + `<div class="gw-row">` + l.map((g) => {
       const t = window.SolMulti?.title?.(g.solution) || '';
-      return `<button type="button" role="tab" class="${g.key === cur.key ? 'on' : ''}" data-gw="${esc(g.key)}" title="${esc(g.key)}"><b>${esc(g.name || g.device)}${unseen[g.base] ? `<i class="gw-badge" title="Cảnh báo chưa xem">${unseen[g.base] > 99 ? '99+' : unseen[g.base]}</i>` : ''}</b><small>${esc(t || g.site)}</small></button>`;
+      return `<button type="button" role="tab" class="${g.key === cur.key ? 'on' : ''}${isOn(g) ? ' gw-on' : ''}" data-gw="${esc(g.key)}" title="${esc(g.key)}"><b>${esc(g.name || g.device)}${unseen[g.base] ? `<i class="gw-badge" title="Cảnh báo chưa xem">${unseen[g.base] > 99 ? '99+' : unseen[g.base]}</i>` : ''}</b><small>${esc(t || g.site)}</small></button>`;
     }).join('') + '</div>';
     if (el.__h === html) return;   // mỗi gói telemetry gọi tới đây: không đổi thì không dựng lại DOM + gắn lại sự kiện
     el.__h = html; el.innerHTML = html;
@@ -562,7 +583,7 @@
       };
     });
   }
-  function render() { clearTimeout(renderQ); renderQ = 0; renderGrid(); renderGwTabs(); renderGwSettings(); announceGw(); }
+  function render() { clearTimeout(renderQ); renderQ = 0; renderGrid(); renderGwLine(); renderGwTabs(); renderGwSettings(); announceGw(); }
   // Telemetry nhiều gateway đến dồn (mỗi gói một lần vẽ): gộp lại tối đa ~6 lần/giây. App ở nền / lưới không hiện (tab khác)
   // thì không vẽ gì — chỉ đánh dấu, hiện lại thì vẽ một lần với số liệu mới nhất.
   var renderQ = 0, renderLate = false;   // var: render() có thể được gọi trước dòng này lúc khởi động
@@ -626,8 +647,6 @@
       g.devs.push(d);
     }
     // Nhãn mục cạnh nút Thêm: hiện tổng số thay vì lặp lại chữ "Thiết bị" của tiêu đề trang
-    const headLbl = document.querySelector('.dev-head h2');
-    if (headLbl) { const nd = order.filter((id) => byId[id]).length; const nw = order.reduce((a, id) => a + (byId[id]?.widgets.length || 0), 0); headLbl.textContent = nd ? `${nd} thiết bị · ${nw} widget` : 'Thiết bị'; }
     host.innerHTML = banner + groups.map((g) => `
       <section class="gw-group" data-gw="${esc(g.key)}">
         <div class="gw-head"${g.gw ? '' : ' hidden'}><span class="gw-ic" aria-hidden="true">${window.PlcIcons ? window.PlcIcons.device('gear', { on: false }) : ''}</span>
@@ -1192,7 +1211,7 @@
   document.addEventListener('DOMContentLoaded', renderSample);
 
   window.DevicesUi = { load, onConfig, onTelemetry, onAck, openModal, getDashboard: () => dashboard, catchUp, render: () => render(),
-    activeBase: () => currentGw()?.base || '' };   // topic gốc gw/<mqttId> của tab gateway đang chọn
+    activeBase: () => currentGw()?.base || '', activeName: () => currentGw()?.name || currentGw()?.device || '' };   // topic gốc gw/<mqttId> của tab gateway đang chọn
 
   document.addEventListener('DOMContentLoaded', () => {
     $('#dev-add')?.addEventListener('click', openModal);

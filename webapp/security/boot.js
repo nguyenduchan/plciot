@@ -138,13 +138,23 @@
 
   let updating = false, failCount = 0, retryTimer = null;
 
+  /** Bản mới đã tải xong. App có thể nhận sự kiện (preventDefault) để tự chọn lúc áp dụng; không ai nhận thì tải lại ngay. */
+  function announce(version) {
+    const apply = () => { if (window.AppLock?.isLocked?.()) return; window.AppLock?.allowNavigation?.(); location.reload(); };
+    if (window.dispatchEvent(new CustomEvent('app-update-ready', { cancelable: true, detail: { version, apply } }))) apply();
+  }
+  window.AppUpdate = {
+    /** Hỏi server ngay: 'latest' | 'ready' (đã tải, chờ áp dụng) | 'busy' | undefined/'fail'. */
+    check: () => { const s = readSession(); return s && !s.gate ? checkVersion(s) : Promise.resolve('fail'); },
+  };
+
   /**
    * Hỏi server bản webapp mới nhất; khác bản đang chạy thì tải ngay (không bắt xoá cache, không bắt đăng nhập lại).
    * Chạy lúc mở app, mỗi khi quay lại foreground/mạng, và định kỳ 60 giây (PWA có thể mở nhiều ngày không tải lại trang).
    * Tải lỗi tạm thời → giữ bản đang chạy và tự thử lại (giãn dần); chỉ khi token hết hạn mới về trang đăng nhập.
    */
   async function checkVersion(session) {
-    if (!navigator.onLine || !session?.token || updating) return;
+    if (!navigator.onLine || !session?.token || updating) return updating ? 'busy' : 'fail';
     try {
       const base = session.apiBase || location.origin;
       const r = await fetch(`${base}/api/me`, {
@@ -169,11 +179,11 @@
         return;
       }
       const me = await r.json();
-      if (me.version === session.version) { failCount = 0; return; }
+      if (me.version === session.version) { failCount = 0; return 'latest'; }
       updating = true;
       const res = await silentUpdate(session, me);
       updating = false;
-      if (res === 'ok') { failCount = 0; window.AppLock?.allowNavigation?.(); location.reload(); }
+      if (res === 'ok') { failCount = 0; announce(me.version); return 'ready'; }
       else if (res === 'auth') { window.AppLock?.allowNavigation?.(); toLogin('?update=1'); }
       else {
         clearTimeout(retryTimer);
@@ -182,7 +192,9 @@
     } catch {
       updating = false;
       // offline / network error — continue with cached app
+      return 'fail';
     }
+    return 'fail';
   }
 
   function recheck() {
