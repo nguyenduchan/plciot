@@ -156,6 +156,9 @@ export function messages(ev, env = process.env, { sms = false } = {}) {
 }
 
 /* ---------- dịch vụ ---------- */
+/** Đổi lời xác nhận ở webapp/alert-settings.js (CONSENT) thì đổi phiên bản này. */
+export const ALERT_CONSENT_VERSION = '2026-12-04';
+
 export function createAlertService(db, { env = process.env, providers = loadProviders(env), log = console, notify = null } = {}) {
   const cfg = alertConfig(env);
   let busy = false;
@@ -522,7 +525,11 @@ export function createAlertService(db, { env = process.env, providers = loadProv
   const cleanGrade = (g) => (GRADES.includes(g) ? g : 'urgent');
   const cleanLevels = (o) => Object.fromEntries(Object.entries(o).slice(0, 100).map(([k, g]) => [cleanKeys([k])[0], cleanGrade(g)]).filter(([k]) => k));
 
-  /** recipients[i] = {name, phone, voice, sms}; phone để trống + keep = chỉ số người cũ → giữ số đã lưu. [] = xoá. */
+  /**
+   * recipients[i] = {name, phone, voice, sms}; phone để trống + keep = chỉ số người cũ → giữ số đã lưu. [] = xoá.
+   * Số MỚI chỉ lưu khi input.consent = true (chủ gateway xác nhận người nhận đã đồng ý); mỗi số giữ thời điểm + phiên bản
+   * lời xác nhận (BVDLCN: sự đồng ý phải kiểm chứng được). Số đã lưu từ trước chưa có xác nhận vẫn nhận cảnh báo.
+   */
   function saveWeb(site, device, input, now = Date.now()) {
     const owner = ownerOf(site, device);
     if (!owner) return { error: 'gateway_unclaimed', status: 409 };
@@ -538,8 +545,19 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     if (cfg.secret.length < 16) return { error: 'alerting_disabled', status: 503 };
     const list = cleanRecipients(raw.map((r) => (!r?.phone && Number.isInteger(r?.keep) ? { ...r, phone: old?.recipients?.[r.keep]?.phone } : r)));
     if (!list || !list.length) return { error: 'bad_recipients', status: 400 };
+    const before = new Map((old?.recipients || []).map((r) => [r.phone, r]));
+    const agreed = input.consent === true;
+    if (!agreed && list.some((r) => !before.has(r.phone))) return { error: 'consent_required', status: 400 };
+    let consented = 0;
+    const people = list.map((r) => {
+      const had = before.get(r.phone);
+      if (had?.consentAt) return { ...r, consentAt: had.consentAt, consentVersion: had.consentVersion, consentBy: had.consentBy };
+      if (!agreed) return r;
+      consented++;
+      return { ...r, consentAt: now, consentVersion: ALERT_CONSENT_VERSION, consentBy: owner };
+    });
     const data = {
-      recipients: list, station: cleanText(input.station), security: input.security === true,
+      recipients: people, station: cleanText(input.station), security: input.security === true,
       keys: cleanKeys(input.keys),
       // không gửi levels (app cũ) → giữ phân loại đang lưu; chưa từng phân loại thì mọi cảnh báo là khẩn
       ...(input.levels && typeof input.levels === 'object' ? { levels: cleanLevels(input.levels), offlineLevel: cleanGrade(input.offlineLevel), securityLevel: cleanGrade(input.securityLevel) }
@@ -551,7 +569,7 @@ export function createAlertService(db, { env = process.env, providers = loadProv
         owner_id = excluded.owner_id, data_enc = excluded.data_enc, updated_at = excluded.updated_at`).run(site, device, owner, seal(cfg, data), now);
     if (data.offline) setFallback(site, device, { recipients: list, station: data.station, offlineDelaySec: data.offlineDelayMin * 60 }, now, { whileOff: true });
     else if (old?.offline) setFallback(site, device, { recipients: [] }, now);
-    return { ok: true, stored: list.length, sending: enabled() && allowed(site, device) };
+    return { ok: true, stored: list.length, consented, sending: enabled() && allowed(site, device) };
   }
 
   /** Cảnh báo gateway gửi qua MQTT (board, GatewayApp, gateway mua sẵn): gọi theo cài đặt trên điện thoại. */

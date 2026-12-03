@@ -8,6 +8,7 @@ import { gatewaysOfUser } from './mqttIds.js';
 import { gatewayTags } from './tagPlans.js';
 import { deviceOf } from './gatewayConfig.js';
 import { pushToUser } from './webPush.js';
+import { ALERT_CONSENT_VERSION } from './alertCalls.js';
 
 const mask = (p) => `${p.slice(0, 3)}xxxx${p.slice(-3)}`;
 
@@ -41,7 +42,7 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
       const owner = isOwner(req.user, site, device);
       const info = service.info(site, device);
       const w = service.webSettings(site, device);
-      const settings = owner && w.data ? { ...w.data, recipients: w.data.recipients.map((r) => ({ name: r.name, masked: mask(r.phone), voice: r.voice, sms: r.voice || r.sms })) } : null;
+      const settings = owner && w.data ? { ...w.data, consented: w.data.recipients.every((r) => r.consentAt), recipients: w.data.recipients.map((r) => ({ name: r.name, masked: mask(r.phone), voice: r.voice, sms: r.voice || r.sms })) } : null;
       return { site, device, name: nameOf(site, device), owner, enabled: info.enabled, voice: info.voice, sms: info.sms, balance: info.points, snoozeUntil: w.snoozeUntil, settings, points: owner ? points(site, device) : [], events: info.events.map(({ id, key, text, at, state, reason, round }) => ({ id, key, text, at, state, reason, round })) };
     });
     res.json({ gateways });
@@ -55,7 +56,7 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
   route('settings', true, (req, site, device) => {
     const r = service.saveWeb(site, device, req.body || {});
     if (!r.error) {
-      audit(db, 'alert_settings', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device}: ${r.stored} người nhận` });
+      audit(db, 'alert_settings', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device}: ${r.stored} người nhận${r.consented ? `, xác nhận đồng ý cho ${r.consented} số (lời xác nhận ${ALERT_CONSENT_VERSION})` : ''}` });
       pushToUser(db, req.user.id, { t: 'Đã đổi cài đặt cảnh báo', b: `${site}/${device}: ${r.stored} người nhận. Không phải bạn? Vào Cài đặt → Đăng xuất mọi máy.`, tag: 'alert-settings', url: '/#set' }).catch(() => {});
     }
     return r;

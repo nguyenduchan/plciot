@@ -145,3 +145,11 @@ Token 128 bit riêng mỗi cuộc gọi, DB chỉ lưu hash, hết hiệu lực 
 1. `.env`: hai provider = `dryrun`; deploy bằng `.\cloud\scripts\sync-vps.ps1 -Build`.
 2. GatewayApp → **Gọi & SMS**: nhập số, Lưu, **Gửi thử**; xem log container `plciot-app` (dòng `[alert dryrun]`, số đã che).
 3. Có tài khoản: đổi sang `esms`, đặt `ALERT_GATEWAYS`, gọi thử vào số của chính mình.
+
+## Sự đồng ý của người nhận (dữ liệu cá nhân)
+
+Lưu **số mới** ở webapp phải tích ô "người nhận đã đồng ý" (`consent: true`), thiếu thì server trả `consent_required`. Mỗi số giữ
+`consentAt`, `consentVersion` (`ALERT_CONSENT_VERSION`, alertCalls.js), `consentBy` trong dữ liệu mã hoá; audit `alert_settings` ghi lại.
+Đổi lời xác nhận (`CONSENT` trong webapp/alert-settings.js) thì tăng phiên bản. Số lưu từ trước vẫn nhận cảnh báo, xác nhận ở lần lưu sau.
+Người nhận cài trên GatewayApp **chưa** có ô này. Thông báo cho người dùng: mục 2a của `webapp/privacy.html`.
+Cảnh báo không được chèn nội dung quảng cáo (Nghị định 91/2020, xử phạt theo Nghị định 330/2026).

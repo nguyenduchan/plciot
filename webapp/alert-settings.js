@@ -7,10 +7,11 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ERR = {
     alerting_disabled: 'Máy chủ chưa bật gọi / SMS.', gateway_not_enabled: 'Gateway này chưa được bật gọi / SMS.', bad_recipients: 'Kiểm tra lại số điện thoại (số di động Việt Nam) và chọn Gọi hoặc SMS.',
-    forbidden: 'Chỉ chủ gateway đổi được.', not_open: 'Cảnh báo này đã đóng.', gateway_unclaimed: 'Gateway chưa có chủ.',
+    consent_required: 'Hãy tích ô xác nhận người nhận đã đồng ý rồi lưu lại.', forbidden: 'Chỉ chủ gateway đổi được.', not_open: 'Cảnh báo này đã đóng.', gateway_unclaimed: 'Gateway chưa có chủ.',
   };
   const STATE = { open: 'đang xử lý', acked: 'đã có người nhận', done: 'đã xong', cancelled: 'đã huỷ', suppressed: 'không gửi' };
   const WHY = { recovered: 'đã về bình thường', unconfirmed: 'KHÔNG AI XÁC NHẬN', snoozed: 'đang tạm tắt', stale: 'tin cũ', push_only: 'mức nhẹ: chỉ thông báo app', send_failed: 'TIN NHẮN GỬI THẤT BẠI, đã hoàn điểm', back_online: 'đã có mạng lại', key: 'bấm phím', app: 'bấm trên app' };
+  const CONSENT = 'Tôi xác nhận những người có số trên đã đồng ý nhận cuộc gọi / tin nhắn cảnh báo, và biết số của họ được lưu mã hoá trên máy chủ, chuyển cho nhà cung cấp eSMS để gọi / nhắn.';
   let data = [];
   const LEVELS = [['urgent', '🔴 Khẩn: gọi + SMS'], ['normal', '⚠ Thường: SMS'], ['light', 'ℹ Nhẹ: thông báo app']];
   const host = () => document.getElementById('alert-call-panel');
@@ -52,6 +53,8 @@
         <label class="al-check"><input type="checkbox" data-f="offline" ${s ? (s.offline ? 'checked' : '') : 'checked'}> <span>Gateway mất kết nối (mất điện, mất mạng)</span></label>${levelSelect('data-f="offlineLevel"', s?.offlineLevel)}
         <label>Mất kết nối quá (phút)<input data-f="delay" type="number" min="1" max="60" value="${s?.offlineDelayMin || 5}"></label>
         <label class="al-check"><input type="checkbox" data-f="security" ${s?.security ? 'checked' : ''}> <span>Cảnh báo bảo mật</span></label>${levelSelect('data-f="securityLevel"', s?.securityLevel)}
+        <label class="al-check"><input type="checkbox" data-f="consent" ${s?.consented ? 'checked' : ''}> <span>${CONSENT}</span></label>
+        <p class="muted"><a href="/privacy.html" target="_blank" rel="noopener">Thông báo bảo vệ dữ liệu cá nhân</a></p>
         <div class="row"><button type="button" class="primary" data-act="save">Lưu</button>${s && g.enabled ? '<button type="button" data-act="test">Gọi thử</button>' : ''}</div>
         <p class="muted">Cảnh báo ngưỡng chờ khoảng 1 phút rồi mới gọi. Người nghe bấm phím 1 để xác nhận. Lưu số điện thoại này vào danh bạ để không bỏ lỡ.</p>
       </details>`;
@@ -81,10 +84,18 @@
     return {
       recipients, station: box.querySelector('[data-f="station"]').value, keys: [...box.querySelectorAll('[data-key]:checked')].map((c) => c.dataset.key),
       levels: Object.fromEntries([...box.querySelectorAll('[data-level]')].map((c) => [c.dataset.level, c.value])),
+      consent: box.querySelector('[data-f="consent"]').checked,
       offlineLevel: box.querySelector('[data-f="offlineLevel"]').value, securityLevel: box.querySelector('[data-f="securityLevel"]').value,
       offline: box.querySelector('[data-f="offline"]').checked, offlineDelayMin: Number(box.querySelector('[data-f="delay"]').value), security: box.querySelector('[data-f="security"]').checked,
     };
   }
+
+  // nhập số mới → phải tự tích lại ô đồng ý
+  document.addEventListener('input', (e) => {
+    const phone = e.target.closest?.('#alert-call-panel [data-f="phone"]');
+    const consent = phone?.closest('.al-gw').querySelector('[data-f="consent"]');
+    if (consent) consent.checked = false;
+  });
 
   // đã chọn Gọi thì bắt buộc kèm SMS
   document.addEventListener('change', (e) => {
