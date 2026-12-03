@@ -20,7 +20,7 @@ import { planTelemetryMinMs } from './entitlements.js';
 import { gatewayEntitlement, touchGatewayActive, lapseAbandonedLicenses, storedChildren } from './gatewayLicense.js';
 import { createTeleAggregator } from './aggregate.js';
 import { evaluateStatusAlert, parseGatewayAlert, forwardGatewayAlert, watchTransientStatus } from './pushAlerts.js';
-import { alertOnStatus, alertObserve, alertOnGatewayAlert } from './alertCalls.js';
+import { alertOnStatus, alertObserve, alertOnGatewayAlert, alertGrade } from './alertCalls.js';
 import { filterTags } from './tagPlans.js';
 import { compactHistoryAsync, markHistoryDirty } from './historyTiers.js';
 import { featureOn } from './serverProfile.js';
@@ -293,7 +293,7 @@ export function startMqttIngest(db) {
         // Gateway tự tính cảnh báo: server chỉ chuyển tiếp đúng tài khoản + lưu sự kiện vào DB
         const alert = parseGatewayAlert(text);
         if (!alert) return;
-        forwardGatewayAlert(db, { site, device, alert });
+        forwardGatewayAlert(db, { site, device, alert, grade: alertGrade(site, device, alert.key) });
         alertOnGatewayAlert(site, device, alert, text, now);   // gọi / nhắn theo cài đặt trên điện thoại
       }
 

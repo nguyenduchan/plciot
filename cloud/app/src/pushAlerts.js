@@ -4,6 +4,7 @@
  * Riêng trạng thái gateway (offline / plc_fault / fault) vẫn do server báo vì gateway mất kết nối thì không tự gửi được.
  */
 import { pushToGatewayUsers } from './webPush.js';
+import { pushTitle } from './alertFormat.js';
 
 const COOLDOWN_MS = Number(process.env.PUSH_COOLDOWN_SEC || 300) * 1000;
 const lastSent = new Map();    // key → ts
@@ -26,10 +27,10 @@ export function parseGatewayAlert(text) {
 }
 
 /** Chuyển tiếp cảnh báo của gateway tới các tài khoản đang xem gateway đó (không tính toán gì thêm). */
-export function forwardGatewayAlert(db, { site, device, alert }) {
+export function forwardGatewayAlert(db, { site, device, alert, grade = 'normal' }) {
   // k = "sec.*": cảnh báo BẢO MẬT của gateway (ghép PC lạ, nạp firmware chưa duyệt/sai chữ ký, tự quay về bản cũ, chế độ an toàn…)
   const sec = String(alert.key || '').startsWith('sec.');
-  pushToGatewayUsers(db, site, device, { t: sec ? '🔴 Cảnh báo bảo mật gateway' : '⚠ Cảnh báo nguy hiểm', b: sec ? `${site}/${device}: ${alert.text}` : alert.text, tag: `${site}/${device}/${alert.key || 'alert'}`, url: sec ? '/#set' : '/' })
+  pushToGatewayUsers(db, site, device, { t: pushTitle(grade, sec ? 'Bảo mật gateway' : 'Thiết bị'), b: sec ? `${site}/${device}: ${alert.text}` : alert.text, tag: `${site}/${device}/${alert.key || 'alert'}`, url: sec ? '/#set' : '/' })
     .catch((e) => console.error('push alert', e.message));
 }
 
@@ -44,7 +45,7 @@ export function evaluateStatusAlert(db, { site, device, text, now = Date.now() }
   if (!msg) return false;
   const k = `${site}/${device}/status/${String(text).trim()}`;
   if (!cooled(k, now)) return false;
-  pushToGatewayUsers(db, site, device, { t: '⚠ Cảnh báo hệ thống', b: `${site}/${device}: ${msg}`, tag: `${site}/${device}/status`, url: '/' })
+  pushToGatewayUsers(db, site, device, { t: pushTitle('normal', 'Hệ thống'), b: `${site}/${device}: ${msg}`, tag: `${site}/${device}/status`, url: '/' })
     .catch((e) => console.error('push status', e.message));
   return true;
 }
@@ -66,7 +67,7 @@ export function watchTransientStatus(db, { site, device, text, now = Date.now(),
   const timer = setTimeout(() => {
     if (transient.get(k) !== mark) return;   // đã có trạng thái mới (online…) → thôi
     transient.delete(k);
-    pushToGatewayUsers(db, site, device, { t: '⚠ Cảnh báo hệ thống', b: `${site}/${device}: Gateway ${spec[1]}`, tag: `${site}/${device}/status`, url: '/' })
+    pushToGatewayUsers(db, site, device, { t: pushTitle('normal', 'Hệ thống'), b: `${site}/${device}: Gateway ${spec[1]}`, tag: `${site}/${device}/status`, url: '/' })
       .catch((e) => console.error('push status', e.message));
   }, delayMs ?? spec[0]);
   timer.unref?.();

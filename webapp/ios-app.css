@@ -67,6 +67,7 @@ body.ui-simple .set-tabs button{white-space:normal;line-height:1.2;min-width:0;m
 #alert-call-panel .al-row input:not([type=checkbox]){flex:1 1 100%;min-width:0}
 #alert-call-panel .al-row label{display:flex;align-items:center;gap:6px;margin:0}
 #alert-call-panel .al-check{display:flex;align-items:center;gap:12px}
+#alert-call-panel .al-level{width:100%;margin:2px 0 10px}
 #alert-call-panel .al-open{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:12px;background:#ff3b301a;margin:8px 0}
 #alert-call-panel .al-open button{flex:none}
 #alert-call-panel .row{flex-wrap:wrap;gap:8px;margin:8px 0}

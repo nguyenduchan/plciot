@@ -41,7 +41,7 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
       const owner = isOwner(req.user, site, device);
       const info = service.info(site, device);
       const w = service.webSettings(site, device);
-      const settings = owner && w.data ? { ...w.data, recipients: w.data.recipients.map((r) => ({ name: r.name, masked: mask(r.phone), voice: r.voice, sms: r.sms })) } : null;
+      const settings = owner && w.data ? { ...w.data, recipients: w.data.recipients.map((r) => ({ name: r.name, masked: mask(r.phone), voice: r.voice, sms: r.voice || r.sms })) } : null;
       return { site, device, name: nameOf(site, device), owner, enabled: info.enabled, voice: info.voice, sms: info.sms, balance: info.points, snoozeUntil: w.snoozeUntil, settings, points: owner ? points(site, device) : [], events: info.events.map(({ id, key, text, at, state, reason, round }) => ({ id, key, text, at, state, reason, round })) };
     });
     res.json({ gateways });
