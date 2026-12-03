@@ -21,7 +21,7 @@ fs.mkdirSync(process.env.MQTT_CONFIG_DIR, { recursive: true });
 const { openDb } = await import('../src/db.js');
 await import('../src/securityAdapter.js');
 const { configure, mountAuthentication, PRIVACY_NOTICE_VERSION } = await import('@plciot/security');
-const { mountEasyLogin } = await import('../src/easyLogin.js');
+const { mountEasyLogin, easyLoginConfig } = await import('../src/easyLogin.js');
 const { mountBilling } = await import('../src/billing.js');
 
 let fails = 0;
@@ -55,6 +55,7 @@ const consent = { consent: true, privacyVersion: PRIVACY_NOTICE_VERSION };
 
 let r = await call('/api/login/easy/config');
 ok(r.body.sms && r.body.google && r.body.facebook, 'bật đủ 3 cách');
+ok(easyLoginConfig({}).facebookButton && !easyLoginConfig({ LOGIN_FACEBOOK_BUTTON: 'false' }).facebookButton, 'công tắc ẩn nút Facebook');
 ok((await call('/api/login/otp/send', { phone: '19001234' })).body.error === 'phone_invalid', 'chặn đầu số lạ');
 r = await call('/api/login/otp/send', { phone: '0912 345 678' });
 const code = () => sms.at(-1).text.match(/\d{6}/)[0];

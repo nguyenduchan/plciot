@@ -24,7 +24,10 @@ LOGIN_GOOGLE_CLIENT_ID=
 LOGIN_GOOGLE_CLIENT_SECRET=
 LOGIN_FACEBOOK_APP_ID=
 LOGIN_FACEBOOK_APP_SECRET=
+LOGIN_FACEBOOK_BUTTON=          # false = ẩn nút Facebook trên webapp, vẫn giữ khoá
 ```
+
+**Facebook đang ẩn:** ứng dụng Meta "Giám sát PLC" chưa Publish được vì chưa xác minh doanh nghiệp, người ngoài ứng dụng bấm nút sẽ lỗi. Sau khi Publish: xoá dòng `LOGIN_FACEBOOK_BUTTON=false` trong `.env` rồi `docker compose up -d app`. Khi nút ẩn, tài khoản chỉ có Facebook cũng không có nút để đăng nhập lại.
 
 Bạn tự tạo ứng dụng và dán khoá vào `.env`:
 

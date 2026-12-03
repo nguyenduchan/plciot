@@ -34,6 +34,8 @@ export function easyLoginConfig(env = process.env) {
     perDay: num(env.LOGIN_SMS_PER_DAY, 200),           // trần chi phí toàn hệ thống
     google: env.LOGIN_GOOGLE_CLIENT_ID && env.LOGIN_GOOGLE_CLIENT_SECRET ? { id: env.LOGIN_GOOGLE_CLIENT_ID, secret: env.LOGIN_GOOGLE_CLIENT_SECRET } : null,
     facebook: env.LOGIN_FACEBOOK_APP_ID && env.LOGIN_FACEBOOK_APP_SECRET ? { id: env.LOGIN_FACEBOOK_APP_ID, secret: env.LOGIN_FACEBOOK_APP_SECRET, version: env.LOGIN_FACEBOOK_API_VERSION || 'v21.0' } : null,
+    // false = ẩn nút trên webapp (vd ứng dụng Meta chưa Publish); khoá và đường dẫn đăng nhập vẫn giữ
+    facebookButton: String(env.LOGIN_FACEBOOK_BUTTON || '').toLowerCase() !== 'false',
     publicUrl: String(env.WEBAPP_PUBLIC_URL || 'http://localhost:3080').replace(/\/$/, ''),
     secret: String(env.LOGIN_ID_KEY || env.APP_JWT_SECRET || ''),
   };
@@ -111,7 +113,7 @@ export function mountEasyLogin(app, {
     return { ok: true, linked: provider };
   }
 
-  app.get('/api/login/easy/config', (_req, res) => res.json({ sms: smsOn(), google: Boolean(cfg.google), facebook: Boolean(cfg.facebook) }));
+  app.get('/api/login/easy/config', (_req, res) => res.json({ sms: smsOn(), google: Boolean(cfg.google), facebook: Boolean(cfg.facebook) && cfg.facebookButton }));
 
   /* ---------- mã SMS ---------- */
   async function sendCode(rawPhone, purpose, userId, req) {
