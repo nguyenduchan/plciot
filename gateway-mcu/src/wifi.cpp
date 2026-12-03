@@ -4,6 +4,7 @@
 //   GET  /api/wifi       → {Saved, Connected, Ssid, Rssi, Ip}  (KHÔNG trả mật khẩu)
 //   PUT  /api/wifi {Ssid, Password} → nối thử tối đa ~15 giây; thành công mới lưu NVS ("wifi_ssid"/"wifi_pass"); thất bại giữ cấu hình cũ
 //   Ssid rỗng → quên mạng đã lưu.
+//   Mất Wi-Fi thì firmware TỰ nối lại (wifi_rejoin.h), không dựa riêng vào auto-reconnect của thư viện; sự cố dài ghi vào nhật ký sự kiện.
 #include "gw.h"
 
 #ifdef GW_SIM
@@ -22,6 +23,9 @@ bool wifiConnect(const String&, const String&, String& err) { err = "wifi_unsupp
 #include <lwip/sockets.h>
 #include <ArduinoJson.h>
 #include <DNSServer.h>
+#include <esp_wifi.h>
+#include <atomic>
+#include "wifi_rejoin.h"
 
 namespace {
 }
@@ -89,6 +93,9 @@ void ethDnsSync() {
 
 static bool s_apOn = false;
 static uint32_t s_bootAt = 0, s_okSince = 0;
+static int s_pref = 0;                            // đường ra Internet đang chọn: 0 chưa chọn, 1 dây, 2 Wi-Fi
+static std::atomic<bool> s_manual{false};         // người dùng đang quét / đổi mạng: không chen ngang bằng lần nối lại tự động
+static std::atomic<uint8_t> s_reason{0};          // mã lý do rớt ĐẦU TIÊN của đợt mất Wi-Fi (task sự kiện ghi)
 
 void wifiBegin() {
   s_bootAt = millis();
@@ -99,6 +106,10 @@ void wifiBegin() {
   // (đo 2026-11-28: phần lớn ~50–70 ms nhưng có lần 144 / 374 ms). Board chạy nguồn công nghiệp, không dùng pin.
   WiFi.setSleep(false);
   WiFi.setHostname("plciot-gw");
+  WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t info) {
+    const uint8_t r = info.wifi_sta_disconnected.reason;
+    if (r != WIFI_REASON_ASSOC_LEAVE && !s_reason) s_reason = r;   // ASSOC_LEAVE = chính ta ngắt
+  }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   String ssid = secretGet("wifi_ssid");
   if (ssid.length()) {
     WiFi.begin(ssid.c_str(), secretGet("wifi_pass").c_str());
@@ -117,18 +128,83 @@ bool wifiApOn() { return s_apOn; }
 
 static String apName() { String m = WiFi.macAddress(); m.replace(":", ""); return "PLCIOT-" + m.substring(m.length() - 4); }
 
+namespace {
+/// Nối THẬT: thư viện có thể còn báo WL_CONNECTED sau một số kiểu rớt (AUTH_EXPIRE) → hỏi thêm driver và địa chỉ IP.
+bool staReady() {
+  wifi_ap_record_t ap = {};
+  return WiFi.status() == WL_CONNECTED && esp_wifi_sta_get_ap_info(&ap) == ESP_OK && WiFi.localIP() != IPAddress(0, 0, 0, 0);
+}
+String reasonText() {
+  const uint8_t r = s_reason;
+  return r ? "mã " + String(r) + " " + WiFi.STA.disconnectReasonName(static_cast<wifi_err_reason_t>(r)) : String("không rõ mã");
+}
+void staBegin(const String& ssid) { WiFi.begin(ssid.c_str(), secretGet("wifi_pass").c_str()); }
+/// Tắt hẳn khối radio rồi bật lại (gỡ trạng thái kẹt của driver) mà KHÔNG khởi động lại board — DO và logic không bị ảnh hưởng.
+void radioRestart(const String& ssid) {
+  if (s_apOn) { s_dns.stop(); s_apOn = false; }   // wifiLoop tự phát lại hotspot nếu vẫn cần
+  WiFi.disconnect(true, false);
+  WiFi.mode(WIFI_OFF);
+  delay(200);
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.setSleep(false);
+  s_pref = 0;                                     // netif Wi-Fi tạo lại: chọn lại đường mặc định
+  staBegin(ssid);
+}
+/// Mỗi giây: theo dõi Wi-Fi đã lưu, tự nối lại khi cần và ghi nhật ký (lý do rớt, thời gian mất).
+void rejoinTick(uint32_t now) {
+  static WifiRejoin s_rj;
+  static bool s_wasUp = false, s_reported = false;
+  static uint32_t s_downAt = 0;
+  if (s_manual) { s_rj.reset(); s_wasUp = false; s_reported = false; s_downAt = 0; s_reason = 0; return; }
+  const String ssid = secretGet("wifi_ssid");
+  const bool up = staReady();
+  if (up && !s_wasUp) {
+    if (s_reported) evLog("wifi_up", "Wi-Fi nối lại sau " + String((now - s_downAt) / 1000) + " s (" + reasonText() + ", tự thử " + String(s_rj.attempts()) + " lần)");
+    s_reported = false; s_downAt = 0; s_reason = 0;
+  }
+  if (!up && s_wasUp) { logf("Wi-Fi: mất kết nối (%s)", reasonText().c_str()); }
+  s_wasUp = up;
+  if (!up && ssid.length() && !s_downAt) { s_downAt = now ? now : 1; }
+
+  WifiRejoinIn in;
+  in.now = now;
+  in.saved = ssid.length() > 0;
+  in.staUp = up;
+  in.cloudStale = s_pref == 2 && cloudWanted() && !cloudLinkOk();
+  in.techBusy = mobileApWanted() || (s_apOn && WiFi.softAPgetStationNum() > 0);
+  in.canReboot = !in.techBusy && !netEthUp() && !leaseActive() && ioDo() == 0 && !sysRebootPending();
+  const WifiAct act = s_rj.tick(in);
+  if (act == WifiAct::None) return;
+  if (!up && !s_reported) { s_reported = true; evLog("wifi_down", "Wi-Fi \"" + ssid + "\" mất kết nối (" + reasonText() + ") — board tự nối lại"); }
+  if (act == WifiAct::Reboot) {
+    evLog("wifi_reboot", "Mất Wi-Fi quá lâu, mọi DO đang tắt — khởi động lại board một lần");
+    sysReboot("mất Wi-Fi quá lâu", kWifiRebootDelayMs);
+  } else if (act == WifiAct::RestartRadio) {
+    logf("Wi-Fi: khởi động lại radio rồi nối \"%s\" (lần %u)", ssid.c_str(), static_cast<unsigned>(s_rj.attempts()));
+    radioRestart(ssid);
+  } else {
+    if (up) evLog("wifi_stale", "Wi-Fi báo đã nối nhưng mất cloud quá lâu — nối lại Wi-Fi");
+    else logf("Wi-Fi: nối lại \"%s\" (lần %u)", ssid.c_str(), static_cast<unsigned>(s_rj.attempts()));
+    WiFi.disconnect(false, false);
+    staBegin(ssid);
+  }
+}
+}  // namespace
+
 void wifiLoop() {
   if (s_apOn) s_dns.processNextRequest();   // captive portal: trả lời DNS của máy nối hotspot (nhiều lần mỗi giây)
   static uint32_t last = 0;
   if (millis() - last < 1000) return;
   last = millis();
-  bool eth = netEthUp(), sta = WiFi.status() == WL_CONNECTED;
+  rejoinTick(millis());
+  bool eth = netEthUp(), sta = staReady();
   // CHỌN ĐƯỜNG RA INTERNET (netif mặc định) khi có cả Ethernet và Wi-Fi — cài "net_pref" (GatewayApp / PUT /api/network {Pref}):
   //   "wifi" = luôn Wi-Fi; "eth" = luôn dây; "auto" (mặc định) = Wi-Fi, CHỈ dùng dây khi đã THỬ QUA DÂY (socket gắn IP dây, không đổi đường)
   //   nối được máy chủ cloud. Dây cắm thẳng PC để cài đặt (không Internet) thì không bao giờ cướp đường của Wi-Fi; dây vào switch có Internet
   //   → tự lên dây (ổn định hơn). Dây đang dùng mà thử hỏng 3 lần liền → về Wi-Fi. Chỉ một cổng có mạng → dùng cổng đó.
   //   Sự cố 2026-11-27: Ethernet cắm PC được chọn làm đường chính (MQTT cũ vẫn đi Wi-Fi nên tưởng dây ổn) → DNS/HTTPS hỏng, mất webapp.
-  static int s_pref = 0, s_fails = 0;
+  static int s_fails = 0;
   static bool s_ethOk = false;
   static uint32_t s_probeAt = 0;
   uint32_t now = millis();
@@ -184,7 +260,16 @@ void wifiLoop() {
   }
 }
 
+namespace {
+struct ManualHold {   // giữ cờ "người dùng đang thao tác Wi-Fi" trong suốt phạm vi
+  ManualHold() { s_manual = true; }
+  ~ManualHold() { s_manual = false; }
+  ManualHold(const ManualHold&) = delete; ManualHold& operator=(const ManualHold&) = delete; ManualHold(ManualHold&&) = delete; ManualHold& operator=(ManualHold&&) = delete;
+};
+}  // namespace
+
 String wifiScanJson() {
+  const ManualHold hold;
   wdtFeedSelf();
   int n = WiFi.scanNetworks(false, true, false, kWifiScanChanMs);   // đồng bộ (~14 kênh × 300 ms ≈ 4 s), hiện cả mạng ẩn tên bị bỏ ở dưới
   wdtFeedSelf();
@@ -218,6 +303,7 @@ String wifiStatusJson() {
 }
 
 bool wifiConnect(const String& ssid, const String& pass, String& err) {
+  const ManualHold hold;
   if (!ssid.length()) {   // quên mạng đã lưu
     secretSet("wifi_ssid", ""); secretSet("wifi_pass", "");
     WiFi.disconnect(true, false);

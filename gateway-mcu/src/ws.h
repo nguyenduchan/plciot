@@ -17,6 +17,7 @@ class WsClient final : public Client {
   WsClient& operator=(WsClient&&) = delete;
 
   /// Mở TLS tới host:port rồi bắt tay WebSocket tại path. Trả true khi server trả 101 + Accept đúng. err = lý do khi lỗi.
+  // flawfinder: ignore — open() là bắt tay WebSocket qua TLS, không mở tệp
   bool open(const String& host, uint16_t port, const String& path, int32_t timeoutMs, String& err);
 
   // Client (PubSubClient chỉ dùng khi đã mở bằng open(): connected() đúng nên nó không tự gọi connect)
@@ -25,7 +26,9 @@ class WsClient final : public Client {
   size_t write(uint8_t b) override { return write(&b, 1); }
   size_t write(const uint8_t* buf, size_t size) override;
   int available() override;
+  // flawfinder: ignore — read() của Client: chỉ trả byte đã có trong rx_, không quá size
   int read() override;
+  // flawfinder: ignore — read() của Client: chỉ trả byte đã có trong rx_, không quá size
   int read(uint8_t* buf, size_t size) override;
   int peek() override;
   void flush() override {}

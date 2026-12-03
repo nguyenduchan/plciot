@@ -47,6 +47,7 @@ bool WsClient::readLine(String& line, uint32_t deadline) {
   return false;
 }
 
+// flawfinder: ignore — open() là bắt tay WebSocket qua TLS, không mở tệp
 bool WsClient::open(const String& host, uint16_t port, const String& path, int32_t timeoutMs, String& err) {
   stop();
   if (tls_.connect(host.c_str(), port, timeoutMs) == 0) { err = "không nối được TLS (mạng / chứng chỉ / tên miền)"; return false; }
@@ -98,7 +99,7 @@ bool WsClient::sendFrame(uint8_t opcode, const uint8_t* p, size_t n) {
     const uint64_t n64 = n;
     for (int s = 56; s >= 0; s -= 8) { tx_[k++] = static_cast<uint8_t>((n64 >> static_cast<unsigned>(s)) & 0xFFU); }
   }
-  for (const uint8_t m : mask) { tx_[k++] = m; }
+  for (size_t i = 0; i < sizeof mask; i++) { tx_[k++] = mask[i]; }
   for (size_t i = 0; i < n; i++) {
     tx_[k++] = static_cast<uint8_t>(p[i] ^ mask[i & 3U]);
     if (k == sizeof tx_) {
@@ -177,15 +178,18 @@ int WsClient::available() {
   return static_cast<int>(rxLen_ - rxPos_);
 }
 
+// flawfinder: ignore — read() của Client: chỉ trả byte đã có trong rx_, không quá size
 int WsClient::read() {
   if (available() <= 0) { return -1; }
   return rx_[rxPos_++];
 }
 
+// flawfinder: ignore — read() của Client: chỉ trả byte đã có trong rx_, không quá size
 int WsClient::read(uint8_t* buf, size_t size) {
   if (buf == nullptr || available() <= 0) { return -1; }
   size_t n = rxLen_ - rxPos_;
   if (n > size) { n = size; }
+  // flawfinder: ignore — n = min(size, rxLen_ - rxPos_) nên không vượt buf lẫn rx_
   memcpy(buf, rx_ + rxPos_, n);
   rxPos_ += n;
   return static_cast<int>(n);

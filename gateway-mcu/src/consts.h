@@ -152,6 +152,14 @@ const size_t kDnsMaxEntries = 16, kDnsMaxQueue = 8;
 const uint32_t kWifiConnectMs = 12000;       // nối thử mạng Wi-Fi mới
 const uint32_t kWifiScanChanMs = 300;        // quét: ms mỗi kênh
 const uint32_t kReachResolveMs = 3000;       // thử Ethernet ra được broker không: DNS
+// tự nối lại Wi-Fi (wifi_rejoin.h) — auto-reconnect của thư viện chỉ thử lại với vài mã lý do, gặp mã khác thì bỏ hẳn
+const uint32_t kWifiRejoinAfterMs = 45000;   // mất Wi-Fi liên tục ngần này → tự ngắt + nối lại
+const uint32_t kWifiRejoinGapMs = 60000, kWifiRejoinGapMaxMs = 120000;   // các lần sau: giãn dần
+const uint32_t kWifiRejoinTechMs = 180000;   // đang lắp đặt / có máy nối hotspot: thử thưa (mỗi lần thử làm hotspot đổi kênh)
+const uint32_t kWifiRadioEvery = 3;          // cứ lần thử thứ ngần này thì khởi động lại cả khối radio Wi-Fi
+const uint32_t kWifiStaleMs = 5UL * 60 * 1000, kWifiStaleMaxMs = 30UL * 60 * 1000;   // Wi-Fi báo đã nối mà mất cloud ngần này → nối lại
+const uint32_t kWifiRebootMs = 2UL * 3600 * 1000;   // phương án cuối: mất Wi-Fi ngần này (mọi DO tắt, không dây, không PC giữ lease) → khởi động lại MỘT lần
+const uint32_t kWifiRebootDelayMs = 1000;
 // Modbus
 const uint32_t kModbusTcpMs = 2000;          // Modbus TCP: nối + mỗi lần chờ trả lời
 const uint32_t kModbusRtuBaseMs = 150;       // RTU: chờ = 150 ms + thời gian truyền khung theo baud

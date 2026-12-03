@@ -47,6 +47,7 @@ struct MqLock {
 struct InMsg { String topic; std::string payload; };
 std::vector<InMsg> s_inbox;
 size_t s_inboxBytes = 0;
+volatile bool s_wanted = false;   // cloud cần nối (chưa xét có mạng hay không) — wifi.cpp đọc
 uint32_t s_nextTry = 0, s_backoff = kMqttBackoffMinMs;
 uint32_t s_lastTele = 0, s_expediteUntil = 0, s_liveUntil = 0;
 volatile bool s_telePending = false;
@@ -841,6 +842,7 @@ void cloudBegin() {
 
 /// Cấu hình đổi: CHỈ nối lại khi thông số kết nối cloud đổi (như gateway C# không ngắt cloud khi tạm dừng thiết bị) —
 /// đổi khác (thiết bị, nhãn, chu kỳ…) chỉ gửi lại bản tin config, webapp không thấy gateway "offline" chớp nhoáng.
+bool cloudWanted() { return s_wanted; }
 bool cloudLinkOk() { return s_link; }   // MQTT đang nối = đường mạng hiện tại ra được Internet (cờ — đọc được từ mọi task)
 bool cloudPublishFwq(const String& json) { return publish("fwq", json, false); }
 void cloudRestart() {
@@ -879,7 +881,7 @@ void cloudLoop() {
 #endif
   s_cloudThread = selfThread();
   noteLoopGap();
-  const bool hasIp = netUp();
+  const bool hasIp = netUplink();   // hotspot cài đặt (192.168.4.1) không phải đường ra Internet: nối thử chỉ sinh lỗi DNS
   // không dùng NTP bên thứ ba: giờ lấy từ server (askServerTime / header Date HTTPS tới plc.dieukhientudong.net)
 
   // nhờ thread này báo trạng thái + ngắt MQTT gọn trước khi khởi động lại (main yêu cầu — cloudRequestGoingDown)
@@ -891,7 +893,9 @@ void cloudLoop() {
   }
 
   bool cloudOn = false, want = false;
-  { const Lock l; cloudOn = g_cfg.cloudOn(); want = hasIp && cloudOn && mqttIdOk(g_cfg.mqttId) && g_cfg.cloudHost.length() && !leaseActive(); }   // chế độ gateway: PC là đường báo duy nhất
+  { const Lock l; cloudOn = g_cfg.cloudOn(); want = cloudOn && mqttIdOk(g_cfg.mqttId) && g_cfg.cloudHost.length() && !leaseActive(); }   // chế độ gateway: PC là đường báo duy nhất
+  s_wanted = want;
+  want = want && hasIp;
   if (s_restart) {
     s_restart = false;
     const MqLock l;

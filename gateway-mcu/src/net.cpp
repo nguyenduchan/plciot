@@ -65,7 +65,7 @@ void netApply() {
 namespace {
 [[maybe_unused]] bool wifiUp() {
 #ifndef GW_SIM
-  return WiFi.status() == WL_CONNECTED;
+  return WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0);
 #else
   return false;
 #endif
@@ -96,6 +96,13 @@ IPAddress netIp() {
 }
 bool netEthUp() { return ethUp(); }
 bool netUp() { return netIp() != IPAddress(0, 0, 0, 0); }
+bool netUplink() {
+#ifndef GW_SIM
+  return ethUp() || wifiUp();
+#else
+  return ethUp();
+#endif
+}
 void netLan(String& wifi, String& eth) {
   eth = ethUp() ? ETH.localIP().toString() : String("");
 #ifndef GW_SIM

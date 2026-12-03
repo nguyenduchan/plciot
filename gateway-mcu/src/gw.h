@@ -149,6 +149,7 @@ bool wifiConnect(const String& ssid, const String& pass, String& err);   // nố
 // Địa chỉ đang dùng: Ethernet nếu có IP, không thì Wi-Fi (board chỉ có Wi-Fi vẫn cài đặt/chạy cloud như khi cắm dây).
 IPAddress netIp();
 bool netUp();
+bool netUplink();                                // có đường THẬT ra mạng (dây hoặc Wi-Fi đã nối) — KHÔNG tính IP của hotspot cài đặt
 IPAddress netIpFor(const IPAddress& peer);       // IP của giao diện cùng mạng con với peer (Wi-Fi hay Ethernet) — cho gói tìm thiết bị
 String netMaskFor(const IPAddress& peer);
 void netLan(String& wifi, String& eth);          // địa chỉ LAN đang dùng ("" = không có) — báo server để webapp chủ trạm hiện "Mở cài đặt tại chỗ"
@@ -269,6 +270,7 @@ void cloudLoop();
 void cloudWait();                                // thread cloud: ngủ chờ gói MQTT đến (select) / tác vụ gửi — CPU nghỉ
 void cloudSetTask(TaskHandle_t t);
 void cloudRestart();                             // cấu hình cloud đổi: nối lại
+bool cloudWanted();                              // cấu hình cần MQTT (đã cài cloud, không bị PC giữ lease) — dù đang có mạng hay không
 bool cloudLinkOk();                              // MQTT đang nối (đường mạng hiện tại ra được Internet)
 void cloudOnNewData();                           // main (engine chốt vòng đọc): cảnh báo, gửi bù, đánh dấu cần gửi telemetry
 void cloudExpedite();                            // logic tại biên vừa đổi đầu ra: gửi telemetry ngay
