@@ -22,6 +22,7 @@ object Readiness {
     fun battery(c: Context) = c.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(c.packageName)
     /** Phải từ 1/3 thang trở lên: nhiều máy không cho kéo âm Báo thức về 0 nên "lớn hơn 0" không nói lên gì. */
     fun volume(c: Context): Boolean {
+        if (Ringing.boost(c)) return true   // lúc reo app tự đẩy lên tối đa
         val audio = c.getSystemService(AudioManager::class.java)
         return audio.getStreamVolume(AudioManager.STREAM_ALARM) * 3 >= audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
     }

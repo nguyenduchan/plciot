@@ -170,7 +170,18 @@ class HomeActivity : Activity() {
         val top = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
         val loud = Readiness.volume(this)
         box.addView(Ui.text(this, (if (loud) "✅" else "⚠") + " Âm lượng chuông (âm lượng Báo thức): $volume/$top", 16f, bold = true))
-        if (!loud) note(box, "Đang quá nhỏ để đánh thức. Kéo thanh dưới sang phải.")
+        if (!loud) note(box, "Đang quá nhỏ để đánh thức. Kéo thanh dưới sang phải, hoặc bật mục tự đẩy âm lượng.")
+        @Suppress("UseSwitchCompatOrMaterialCode")
+        box.addView(Switch(this).apply {
+            text = "Khi đổ chuông tự đẩy lên tối đa, xong trả về mức cũ"
+            textSize = 16f
+            setPadding(0, 16, 0, 16)
+            isChecked = Ringing.boost(this@HomeActivity)
+            setOnCheckedChangeListener { _, on ->
+                Ringing.setBoost(this@HomeActivity, on)
+                draw()
+            }
+        })
         box.addView(SeekBar(this).apply {
             slider = this
             max = top

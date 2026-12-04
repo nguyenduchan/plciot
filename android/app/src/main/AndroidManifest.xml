@@ -63,6 +63,16 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true" />
 
+        <!-- cửa sổ nổi sau màn chuông: tách tác vụ riêng để không kéo cả app lên phía sau -->
+        <activity
+            android:name=".PopupActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:showWhenLocked="true"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" />
+
         <service android:name=".AlarmService" android:exported="false" android:foregroundServiceType="shortService" />
 
         <service android:name=".PushService" android:exported="false">

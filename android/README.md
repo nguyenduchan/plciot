@@ -28,6 +28,8 @@ Xem [PLAY-STORE.md](PLAY-STORE.md).
 ## Cài đặt cảnh báo trong app
 `HomeActivity` ("Cài đặt cảnh báo"): trạng thái sẵn sàng; liên kết tài khoản và chọn cảnh báo (mở webapp `?panel=alerts`); cấp quyền thông báo, toàn màn hình, kênh chuông, pin, Không làm phiền; chỉnh âm lượng Báo thức, âm chuông, rung, thời gian mỗi lần reo (`Ringing.kt`, chỉ lưu trên máy); thử chuông tại máy và từ máy chủ (`cb/android-test`, bằng khoá thiết bị). Chọn mức cảnh báo và người nhận vẫn ở webapp (cần đăng nhập tài khoản).
 
+Khi đổ chuông, app tự đẩy âm Báo thức lên tối đa rồi trả về mức cũ (tắt được). Bấm Đã nhận / Tắt chuông → cửa sổ nổi `PopupActivity` chứa tin vừa báo, mở tiếp danh sách tin được.
+
 ## Mở app
 Bấm biểu tượng: đã liên kết và đủ điều kiện đổ chuông (`Readiness.kt`) → vào thẳng webapp; còn thiếu → màn cài đặt chuông. Mở màn đó lúc khác: nhấn giữ biểu tượng → **Cài đặt chuông**, hoặc từ webapp (`plciot://setup`).
 Webapp chạy trong trình duyệt hỗ trợ TWA của máy (Galaxy A36: Samsung Internet), đăng nhập theo trình duyệt đó. Mở `LauncherActivity` phải kèm `FLAG_ACTIVITY_NEW_TASK` (`Web.kt`), thiếu thì app chớp rồi đóng (lỗi của bản trước 05/12/2026).

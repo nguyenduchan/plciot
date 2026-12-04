@@ -10,6 +10,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import org.json.JSONObject
 
 /** Màn hình "cuộc gọi" cảnh báo, hiện cả khi máy khoá: nơi lắp, sự cố, chi tiết cỡ chữ lớn; nút luôn ở đáy. */
 class AlarmActivity : Activity() {
@@ -46,11 +47,8 @@ class AlarmActivity : Activity() {
             setPadding(48, 48, 48, 32)
         }
         page.addView(ScrollView(this).apply { addView(info) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-        if (alert.optBoolean("canAck") && alert.optString("ref").isNotEmpty()) page.addView(big("✅ ĐÃ NHẬN") {
-            Ack.send(this, alert)
-            quiet()
-        })
-        page.addView(big("Tắt chuông") { quiet() })
+        if (alert.optBoolean("canAck") && alert.optString("ref").isNotEmpty()) page.addView(big("✅ ĐÃ NHẬN") { quiet(alert, true) })
+        page.addView(big("Tắt chuông") { quiet(alert, false) })
         setContentView(Ui.screen(this, page, Color.rgb(150, 0, 0)))
     }
 
@@ -59,8 +57,10 @@ class AlarmActivity : Activity() {
         minHeight = 180
     }
 
-    private fun quiet() {
+    /** Tắt chuông rồi hiện ngay cửa sổ nổi chứa tin vừa báo. */
+    private fun quiet(alert: JSONObject, ack: Boolean) {
         stopService(Intent(this, AlarmService::class.java))
+        startActivity(Intent(this, PopupActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("alert", alert.toString()).putExtra("ack", ack))
         finish()
     }
 }

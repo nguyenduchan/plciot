@@ -86,6 +86,7 @@ class AlarmService : Service() {
 
     private fun ring() {
         hold(ringMs())
+        Ringing.raise(this)
         if (player == null) player = play(Ringing.chosen(this)) ?: play(Ringing.fallback())   // hỏng cả hai thì vẫn còn rung và màn hình
         if (!Ringing.vibrate(this)) return
         @Suppress("DEPRECATION")
@@ -97,6 +98,7 @@ class AlarmService : Service() {
         timer.removeCallbacksAndMessages(null)
         player?.release()
         player = null
+        Ringing.restore(this)
         @Suppress("DEPRECATION")
         getSystemService(Vibrator::class.java).cancel()
         wake?.let { if (it.isHeld) it.release() }
