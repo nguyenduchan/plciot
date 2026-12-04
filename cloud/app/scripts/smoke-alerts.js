@@ -54,6 +54,32 @@ answer = { status: 502, body: {} };
 ok((await pr.sms.send({ phone: '0912345678', text: 'x' })).state === 'unknown', '5xx → unknown');
 ok(P.loadProviders({ ALERT_VOICE_PROVIDER: 'esms' }).voice === null && P.loadProviders({}).sms === null, 'thiếu cấu hình / để trống → tắt kênh');
 
+const zenv = { ALERT_ZALO_PROVIDER: 'esms', ALERT_ESMS_API_KEY: 'k', ALERT_ESMS_SECRET: 's', ALERT_ZALO_OA_ID: 'oa1', ALERT_ZALO_TEMPLATE: '200607', ALERT_ZALO_OTP_TEMPLATE: '200608' };
+ok(P.loadProviders({ ALERT_ZALO_PROVIDER: 'esms' }).zalo === null && P.loadProviders({}).zalo === null, 'Zalo thiếu OA / mẫu → tắt kênh');
+answer = { status: 200, body: { CodeResult: '100', SMSID: 'z1' } };
+const zdata = P.zaloData({ mucdo: 'KHẨN CẤP', tram: 'T'.repeat(60), loai: 'mất kết nối', chitiet: '', gio: '14:05 03/12', ma: 'CB1' });
+r = await P.loadProviders(zenv, fakeFetch).zalo.send({ phone: '0912345678', data: zdata, requestId: 'z', callbackUrl: 'https://x/cb-z' });
+body = JSON.parse(seen.at(-1).opts.body);
+ok(r.state === 'accepted' && seen.at(-1).url.endsWith('/SendZaloMessage_V6/') && body.OAID === 'oa1' && body.TempID === '200607' && body.Phone === '0912345678' && body.CallbackUrl === 'https://x/cb-z' && body.Sandbox === '0', 'eSMS Zalo ZNS: đúng URL và thân yêu cầu');
+ok(body.TempData.tram.length === 30 && body.TempData.su_co === 'mất kết nối' && body.TempData.chi_tiet === 'Không có', 'biến mẫu ZNS: cắt độ dài, không để rỗng');
+ok(P.zaloData({ tram: 'A' }, { ALERT_ZALO_PARAMS: 'station_name=tram' }).station_name === 'A', 'đổi tên biến mẫu');
+
+/* mã xác nhận qua Zalo, hỏng thì SMS */
+const otpSms = [];
+const smsStub = P.dryRun('sms', otpSms);
+const otp = () => P.zaloOtpSender(zenv, smsStub, fakeFetch);
+ok(P.zaloOtpSender({ ...zenv, ALERT_ZALO_OTP_TEMPLATE: '' }, smsStub) === null, 'chưa có mẫu mã → mã vẫn đi SMS');
+await otp().send({ phone: '0912345678', text: 'ma 123456', code: '123456', requestId: 'o1' });
+body = JSON.parse(seen.at(-1).opts.body);
+const otpToken = body.CallbackUrl.split('/').pop();
+ok(body.TempID === '200608' && body.TempData.otp === '123456' && otpSms.length === 0, 'mã đi Zalo, chưa tốn SMS');
+await P.zaloOtpResult(otpToken, { delivered: false });
+await P.zaloOtpResult(otpToken, { delivered: false });
+ok(otpSms.length === 1 && otpSms[0].text === 'ma 123456', 'Zalo báo không tới → một SMS mang cùng mã');
+answer = { status: 200, body: { CodeResult: '789' } };
+r = await otp().send({ phone: '0912345678', text: 'ma 654321', code: '654321', requestId: 'o2' });
+ok(r.state === 'accepted' && otpSms.length === 2, 'Zalo từ chối ngay → SMS');
+
 /* ---------- chuẩn hoá ---------- */
 ok(A.normalizePhone('+84 912.345.678') === '0912345678' && A.normalizePhone('1900 1234') === null && A.normalizePhone('+12025550100') === null, 'chỉ số di động VN');
 ok(!/http|0912345678/.test(A.cleanText('Bơm http://x.y gọi 0912345678 <ngay>', 100)), 'lọc link và số trong nội dung');
@@ -442,6 +468,129 @@ server.close();
   await cb(out.at(-1), 'SendStatus=5&SendSuccess=0&SendFailed=1');
   ok(job(good).result === 'delivered' && B.pointsOf(db, 11) === before - 1 && pushed.length === 1, 'tin tới máy: giữ điểm, bỏ qua callback đến sau');
   ok(svc6.smsResult('khong-co-token', { delivered: false }) === false, 'token lạ bị bỏ qua');
+  srv.close();
+}
+/* ---------- cuộc gọi hỏng: hoàn điểm (callback hoặc hỏi lại) ---------- */
+{
+  const o = A.voiceOutcome;
+  ok(o({ SendStatus: '2', SentResult: '0' }).final === false, 'còn chờ gọi: SentResult=0 chưa phải thất bại');
+  ok(o({ SendStatus: 5, SentResult: 0 }).failed && o({ SendStatus: '5', SentResult: '0', CallStatus: 'NOANSWERED' }).failed, 'xong + SentResult=0 → gọi không được');
+  ok(!o({ SendStatus: 5, SentResult: 0, CallStatus: 'ANSWERED' }).failed && o({ SendStatus: 5, SentResult: 1 }).result === 'answered', 'đã nghe máy: không coi là hỏng');
+
+  answer = { status: 200, body: { CodeResponse: '100', SendStatus: 5, SentResult: 0, CallDuration: 0 } };
+  const real = P.loadProviders(env, fakeFetch).voice;
+  const body1 = await real.result('ref-1');
+  u = new URL(seen.at(-1).url);
+  ok(body1.SendStatus === 5 && u.host === 'voiceapi.esms.vn' && u.pathname.endsWith('/GetSendStatus') && u.searchParams.get('ReferenceId') === 'ref-1', 'eSMS: hỏi kết quả cuộc gọi');
+
+  db.prepare("UPDATE alert_jobs SET state = 'cancelled', result = NULL").run();
+  db.prepare('DELETE FROM alert_sends').run();
+  const out = []; let report = { SendStatus: 5, SentResult: 0 };
+  const prov = { voice: { ...P.dryRun('voice', out), result: async () => report }, sms: null };
+  const vs = A.createAlertService(db, { env: baseEnv, providers: prov, log: { error() {} }, notify: () => {} });
+  const web = express();
+  A.mountAlertCalls(web, { db, service: vs, start: false });
+  const srv = await new Promise((res) => { const x = web.listen(0, '127.0.0.1', () => res(x)); });
+  crew('g14', [[An, { sms: false }]]);
+  let vt = Date.now() + 20 * 86_400_000;
+  const send = async (id) => { vt += 3_600_000; const e = vs.createEvent({ site: 's1', device: 'g14', eventId: id, key: 'test', text: 'x', station: 'Kho' }, vt); out.length = 0; await vs.tick(vt); return e; };
+  const job = (e) => db.prepare('SELECT state, result FROM alert_jobs WHERE event_id = ? AND attempt = 1').get(e.id);
+  const stop = () => db.prepare("UPDATE alert_jobs SET state = 'cancelled' WHERE state = 'queued'").run();
+
+  let p0 = points();
+  const v1 = await send('v1');
+  await fetch(`http://127.0.0.1:${srv.address().port}${new URL(out[0].callbackUrl).pathname}?SendStatus=2&SentResult=0`);
+  ok(job(v1).state === 'waiting' && points() === p0 - 1, 'callback lúc còn chờ: chưa đổi gì');
+  await fetch(`http://127.0.0.1:${srv.address().port}${new URL(out[0].callbackUrl).pathname}?SendStatus=5&SentResult=0&CallDuration=0`);
+  ok(job(v1).result === 'send_failed' && points() === p0, 'callback báo gọi không được (không có CallStatus) → hoàn điểm');
+  ok(db.prepare("SELECT 1 FROM alert_jobs WHERE event_id = ? AND attempt = 2 AND state = 'queued'").get(v1.id), 'gọi lại một lần');
+  stop();
+
+  p0 = points();
+  const v2 = await send('v2');
+  await vs.tick(vt + 181_000);
+  ok(job(v2).result === 'send_failed' && points() === p0, 'không có callback: hỏi lại, gọi hỏng → hoàn điểm');
+  stop();
+
+  report = { SendStatus: 5, SentResult: 1, CallStatus: 'ANSWERED', Ivr: '1' };
+  p0 = points();
+  const v3 = await send('v3');
+  await vs.tick(vt + 181_000);
+  ok(state(v3.id).state === 'acked' && points() === p0 - 1, 'hỏi lại thấy đã bấm 1 → đã nhận, giữ điểm');
+
+  report = null;
+  p0 = points();
+  const v4 = await send('v4');
+  await vs.tick(vt + 181_000);
+  ok(job(v4).result === 'no_confirm' && points() === p0 - 1, 'không hỏi được: xử lý như cũ');
+  stop();
+  srv.close();
+}
+
+/* ---------- Zalo trước, SMS dự phòng ---------- */
+{
+  db.prepare("UPDATE alert_jobs SET state = 'cancelled', result = NULL").run();
+  db.prepare('DELETE FROM alert_sends').run();
+  const out = []; let zreply = () => ({ state: 'accepted', ref: 'z' });
+  const prov = { voice: null, sms: P.dryRun('sms', out), zalo: P.dryRun('zalo', out, () => zreply()) };
+  const zs = A.createAlertService(db, { env: baseEnv, providers: prov, log: { error() {} }, notify: () => {} });
+  const web = express();
+  A.mountAlertCalls(web, { db, service: zs, start: false });
+  const srv = await new Promise((res) => { const x = web.listen(0, '127.0.0.1', () => res(x)); });
+  const cb = async (msg, q) => { await fetch(`http://127.0.0.1:${srv.address().port}${new URL(msg.callbackUrl).pathname}?${q}`); await new Promise((x) => setTimeout(x, 30)); };
+  crew('g14', [[An, { voice: false }]]);
+  let zt = Date.now() + 10 * 86_400_000;
+  const send = async (id) => { zt += 600_000; const e = zs.createEvent({ site: 's1', device: 'g14', eventId: id, key: 'test', text: 'x', station: 'Trạm Kho' }, zt); out.length = 0; await zs.tick(zt); return e; };
+  const job = (e) => db.prepare('SELECT state, result, provider FROM alert_jobs WHERE event_id = ?').get(e.id);
+  const channels = () => out.map((m) => m.channel).join();
+  const FAILED = 'SendStatus=5&SendSuccess=0&SendFailed=1';
+
+  let p0 = points();
+  const z1 = await send('z1');
+  const first = out[0];
+  ok(channels() === 'zalo' && first.data.tram === 'Kho' && /\/cb\/esms-zalo\/[\w-]{20,}$/.test(first.callbackUrl) && job(z1).state === 'waiting' && points() === p0 - 1, 'có Zalo: gửi Zalo, chờ kết quả, chưa SMS');
+  out.length = 0;
+  await cb(first, FAILED);
+  await zs.tick(zt + 5000);
+  ok(channels() === 'sms' && job(z1).provider === 'dryrun' && job(z1).state === 'done' && points() === p0 - 1 && out[0].requestId !== first.requestId, 'Zalo không tới → SMS thay, vẫn chỉ trừ 1 điểm');
+  const sms = out[0];
+  await cb(first, FAILED);
+  ok(job(z1).result === 'accepted' && points() === p0 - 1, 'callback Zalo đến lại: bỏ qua');
+  await cb(sms, FAILED);
+  ok(job(z1).result === 'send_failed' && points() === p0, 'SMS thay cũng hỏng → hoàn điểm');
+
+  p0 = points();
+  const z2 = await send('z2');
+  await cb(out[0], 'SendStatus=5&SendSuccess=1&SendFailed=0');
+  await zs.tick(zt + 300_000);
+  ok(job(z2).result === 'delivered' && state(z2.id).state === 'done' && channels() === 'zalo' && points() === p0 - 1, 'Zalo tới máy: không SMS');
+
+  const z3 = await send('z3');
+  await zs.tick(zt + 181_000);
+  ok(job(z3).state === 'done' && job(z3).result === 'no_report' && state(z3.id).state === 'done' && channels() === 'zalo', 'Zalo không báo gì: không gửi đôi');
+
+  zreply = () => ({ state: 'rejected', error: 'esms_789' });
+  p0 = points();
+  const z4 = await send('z4');
+  ok(channels() === 'zalo,sms' && job(z4).state === 'done' && job(z4).provider === 'dryrun' && points() === p0 - 1, 'Zalo bị từ chối ngay → SMS luôn');
+
+  zreply = () => ({ state: 'unknown', error: 'timeout' });
+  await send('z5');
+  ok(channels() === 'zalo', 'Zalo timeout: có thể đã gửi → không SMS');
+
+  zreply = () => ({ state: 'accepted' });
+  p0 = points();
+  const z6 = await send('z6');
+  await zs.smsResult(out[0].callbackUrl.split('/').pop(), { delivered: false }, zt);
+  zs.ack('s1', 'g14', z6.id, zt);
+  ok(job(z6).state === 'cancelled' && points() === p0, 'đóng sự kiện trước khi SMS thay kịp gửi → hoàn điểm');
+
+  prov.sms = null;
+  p0 = points();
+  const z7 = await send('z7');
+  ok(zs.enabled() && channels() === 'zalo' && job(z7).state === 'done', 'chỉ bật Zalo: vẫn là kênh tin nhắn');
+  await cb(out[0], FAILED);
+  ok(job(z7).result === 'send_failed' && points() === p0, 'chỉ Zalo mà không tới → hoàn điểm');
   srv.close();
 }
 db.close?.();

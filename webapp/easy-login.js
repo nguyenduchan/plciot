@@ -87,7 +87,7 @@
     box.id = 'easy-login';
     box.innerHTML = `
       ${cfg.sms ? `<label class="ez-label">Số điện thoại<input id="ez-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="0912 345 678"></label>
-      <button type="button" id="ez-send" class="ez-btn primary">📩 Gửi mã qua tin nhắn</button>
+      <button type="button" id="ez-send" class="ez-btn primary">📩 Gửi mã qua ${cfg.zalo ? 'Zalo' : 'tin nhắn'}</button>
       <div id="ez-code-row" hidden><label class="ez-label">Mã 6 số trong tin nhắn<input id="ez-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••"></label>
       <button type="button" id="ez-verify" class="ez-btn primary">Đăng nhập</button></div>` : ''}
       ${cfg.google ? '<button type="button" id="ez-google" class="ez-btn">Đăng nhập bằng <b>Google</b></button>' : ''}

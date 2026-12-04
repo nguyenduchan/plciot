@@ -1,6 +1,6 @@
 # Cảnh báo bằng cuộc gọi tự động / SMS
 
-**Trạng thái (2026-12-04, người nhận theo lời mời: đã test tại chỗ, CHƯA deploy):** nhà cung cấp gọi / SMS là **eSMS** (SMS thường, đầu số cố định). Không dùng Zalo. Đã viết và test bằng adapter giả, đã deploy VPS. **Chưa gọi / gửi thật**.
+**Trạng thái (2026-12-04, người nhận theo lời mời: đã test tại chỗ, CHƯA deploy):** nhà cung cấp gọi / SMS là **eSMS**. Tin nhắn ưu tiên **Zalo ZNS** (qua eSMS), SMS nhà mạng là dự phòng (xem §Zalo; chưa deploy; 04/12 đã gửi thử thật một tin ZNS tới được máy). Đã viết và test bằng adapter giả, đã deploy VPS. **Chưa gọi / gửi thật**.
 Rà soát pháp lý được chủ dự án quyết định để ngoài phạm vi đợt này.
 
 ## Kênh gửi theo mức độ
@@ -17,6 +17,39 @@ Rà soát pháp lý được chủ dự án quyết định để ngoài phạm 
 - Chưa bật kênh SMS: mức Cảnh báo vẫn gọi như cũ. Mức Thông báo luôn chỉ web push.
 - Web push chỉ tới máy đã bật thông báo; không bảo đảm người nhận thấy ngay.
 
+## Zalo ZNS (tin nhắn thay SMS nhà mạng)
+
+Cột "SMS" ở bảng trên là **kênh tin nhắn**: bật Zalo thì tin đi Zalo trước.
+
+| Tình huống | Server làm |
+|---|---|
+| eSMS từ chối ZNS ngay (mẫu sai, OA chưa gắn, hết tiền…) | gửi SMS luôn |
+| eSMS nhận, callback báo không tới (số không có Zalo, bị chặn…) khi sự kiện còn mở | gửi SMS thay (vòng quét kế tiếp) |
+| Không có callback sau 3 phút | coi như đã gửi, **không** gửi thêm SMS |
+| Timeout / 5xx khi gọi eSMS | không gửi lại (tránh gửi đôi) |
+| Không bật SMS (`ALERT_SMS_PROVIDER` trống) | chỉ Zalo; không tới thì hoàn điểm + báo đẩy |
+
+Một tin chỉ trừ **1 điểm** và tính một lượt hạn mức, kể cả khi chuyển sang SMS. Mã xác nhận số và mã đăng nhập cũng đi Zalo khi có `ALERT_ZALO_OTP_TEMPLATE`; Zalo không tới thì SMS mang cùng mã (mã giữ trong bộ nhớ 5 phút, khởi động lại server thì mất đường dự phòng này). Mã đăng nhập vẫn cần `LOGIN_SMS_ENABLED=true`.
+
+### Setup (một lần)
+
+1. **Zalo OA doanh nghiệp đã xác thực** (cần giấy đăng ký kinh doanh) tại oa.zalo.me.
+2. **Gói OA:** [bảng giá Zalo](https://zalo.solutions/oa/pricing) (xem 04/12/2026) ghi gửi tin mẫu qua API cần gói **Tăng trưởng** (2.500.000đ/năm) hoặc **Toàn diện**; gói Cơ bản không có đường gửi này. Hỏi lại eSMS xem đường qua eSMS có cùng điều kiện không.
+3. Liên kết OA vào tài khoản eSMS, nạp tiền; lấy **OA ID**.
+4. Đăng ký mẫu qua eSMS, chờ Zalo duyệt. Giá tham khảo ([bảng giá](https://zalo.solutions/zns/pricing)): thông báo 200đ, mã xác thực 300đ mỗi tin tới, chưa VAT, chưa gồm phí của eSMS.
+   - Mẫu cảnh báo (loại giao dịch), đúng tên biến: `muc_do`, `tram`, `su_co`, `chi_tiet`, `thoi_gian`, `ma`.
+     > Cảnh báo mức <muc_do> tại trạm <tram>. Sự cố: <su_co>. Chi tiết: <chi_tiet>. Thời gian: <thoi_gian>. Mã cảnh báo: <ma>.
+   - Mẫu mã xác thực, một biến `otp`.
+   - Đặt tên biến khác → khai `ALERT_ZALO_PARAMS="ten_bien=truong,…"` (trường: `mucdo tram loai chitiet gio ma`) và `ALERT_ZALO_OTP_PARAM`.
+5. `.\cloud\scripts\set-esms-vps.ps1` (khoá eSMS, nếu chưa nạp) rồi `.\cloud\scripts\set-zalo-vps.ps1`.
+6. `.\cloud\scripts\sync-vps.ps1 -Build`, bấm **Gọi thử** trên webapp với số của mình. Thử cả một số không có Zalo để thấy SMS thay.
+
+Tài khoản eSMS hiện tại (truy vấn 04/12/2026) chỉ thấy OA `SVoucher` (4097311281936189049, cũng là OA trong ví dụ của tài liệu eSMS) với mẫu OTP `205644` (biến `otp`) và vài mẫu đơn hàng / đánh giá: dùng được để thử đường gửi, không dùng cho cảnh báo thật (sai tên thương hiệu, sai nội dung mẫu).
+
+**Gửi thử thật 04/12/2026** (OA `SVoucher`, mẫu `205644`, code gửi của repo): `SendZaloMessage_V6` với `TempData` object được nhận; `GetSendStatus` trả `SendStatus=5, SendSuccess=1`, giá **520đ**. Chỉ còn tiền khuyến mãi (2.250đ) thì bị từ chối mã `103`; nạp tiền vào tài khoản chính rồi gửi được.
+
+Chưa kiểm chứng với eSMS thật: tài liệu eSMS bản tiếng Việt dùng `SendZaloMessage_V6` (`TempData` là object, code theo bản này), bản tiếng Anh còn ghi `V5_post` (mảng key/value); callback có về đủ cho tin Zalo không; giới hạn độ dài biến theo mẫu được duyệt (code cắt: trạm 30, sự cố 30, chi tiết 100).
+
 ## Mẫu chuẩn (`cloud/app/src/alertFormat.js`)
 
 Thứ tự: mức → trạm → sự cố → chi tiết → thời gian.
@@ -32,6 +65,7 @@ Chủ dự án quyết định **chỉ dùng eSMS**.
 - Đầu số ngẫu nhiên (`SmsType=7`, `3`): API từ chối, mã 118 (loại tin không hỗ trợ).
 - Tin mẫu Brandname thử `Baotrixemay` (`SmsType=2`): eSMS báo thành công, trừ 820đ, máy nhận không thấy.
 - Gọi: tài khoản dùng thử có sẵn kịch bản “Mẫu kịch bản mã xác nhận” (TemplateId `115507`, một biến = mã). Gọi thử 04/12 11:37 qua API: eSMS nhận (`100`), trừ 370đ, hơn 20 phút vẫn `SendStatus=7` (chưa có báo cáo cuối), **người nhận không thấy cuộc gọi**. Chưa chứng minh được gọi tới máy.
+- Thử lại SMS đầu số cố định 04/12 16:02, sau khi đã nạp tiền thật: eSMS nhận (`100`), kết quả `SendStatus=5, SendFailed=1` (Viettel), không tính tiền.
 - Chưa có kịch bản cảnh báo (trạm / sự cố / thời gian).
 
 ## Nhà cung cấp: eSMS
@@ -102,6 +136,11 @@ API: `GET /api/alerts/settings` · `POST /api/alerts/me/{phone|phone/code|phone/
 ```bash
 ALERT_VOICE_PROVIDER=dryrun     # trống = tắt · dryrun · esms
 ALERT_SMS_PROVIDER=dryrun       # trống = tắt · dryrun · esms · speedsms
+ALERT_ZALO_PROVIDER=            # trống = tắt · dryrun · esms (dùng chung khoá eSMS)
+ALERT_ZALO_OA_ID=
+ALERT_ZALO_TEMPLATE=            # ID mẫu cảnh báo
+ALERT_ZALO_OTP_TEMPLATE=        # ID mẫu mã xác thực (tuỳ chọn)
+ALERT_ZALO_SANDBOX=1
 ALERT_GATEWAYS=                 # tuỳ chọn: chỉ cho các site/device này (lúc chạy thử); trống = mọi gateway
 
 # eSMS
@@ -133,10 +172,15 @@ Khoá mã hoá lấy từ `ALERT_DATA_KEY`, không đặt thì từ `APP_JWT_SEC
 | Nhà cung cấp | URL (server tự đặt cho từng cuộc gọi) |
 |---|---|
 | eSMS | `GET /api/alerts/cb/esms/<token>?CallStatus=&Ivr=` |
+| eSMS Zalo | `GET /api/alerts/cb/esms-zalo/<token>?SendStatus=&SendSuccess=&SendFailed=` (mã OTP: `esms-zalo-otp`) |
 
 Token 128 bit riêng mỗi cuộc gọi, DB chỉ lưu hash, hết hiệu lực khi cuộc gọi xong.
 
 **Kết quả SMS:** mã trả về 100 chỉ nghĩa là eSMS đã nhận yêu cầu. Mỗi tin kèm `CallbackUrl` = `GET /api/alerts/cb/esms-sms/<token>?SendStatus=&SendSuccess=&SendFailed=`. `SendStatus=4`, hoặc `5` mà chỉ có `SendFailed` → hoàn điểm, lịch sử ghi gửi thất bại, báo đẩy. Không nhận được callback thì tin vẫn tính là đã gửi (chưa kiểm chứng eSMS có gọi callback cho SMS đầu số cố định).
+
+**Kết quả cuộc gọi:** `SendStatus=5` + `SentResult=0` (không phải `ANSWERED`) = gọi không được → hoàn điểm, gọi lại một lần. `SentResult=0` khi `SendStatus` còn 2 / 7 chưa có nghĩa. Hết 3 phút không có callback thì server hỏi `GET https://voiceapi.esms.vn/MainService.svc/json/GetSendStatus?ReferenceId=` trước khi kết luận.
+
+Gọi thử thật 04/12 (mẫu `115507`, số dạng `0…` và `84…`, mã viết cách và viết liền): đều `SentResult=0`, máy không đổ chuông; lịch sử giao dịch eSMS ghi hoàn tiền. Chờ eSMS giải thích.
 
 ## 7. Chưa kiểm chứng với nhà cung cấp thật
 

@@ -12,13 +12,16 @@
  *  Hàng đợi nằm trong SQLite (khởi động lại không mất, không gọi đôi). Gọi lần lượt từng người: không xác nhận → gọi lại 1 lần
  *  → người kế tiếp. Bấm phím 1 = đã nhận. SMS gửi ngay cho mọi người chọn SMS.
  *
+ *  Tin nhắn (kênh 'sms' trong DB): có Zalo ZNS thì gửi Zalo trước; Zalo từ chối hoặc báo không tới → SMS nhà mạng,
+ *  cùng một việc nên chỉ trừ một điểm và tính một lượt hạn mức. Không rõ Zalo đã gửi chưa (timeout) → không gửi thêm SMS.
+ *
  *  Ba mức (alertFormat.js): khẩn = gọi điện KÈM SMS; thường = chỉ SMS, không nhắc lại; nhẹ = chỉ web push (miễn phí,
  *  mqttIngest/pushAlerts đã gửi). Kênh SMS tắt: mức thường vẫn gọi như cũ.
  */
 import crypto from 'node:crypto';
 import { audit, clientIp, rateLimit } from '@plciot/security';
 import { gatewayAuth } from './gatewayLogic.js';
-import { loadProviders, otpVoiceProvider } from './alertProviders.js';
+import { loadProviders, otpVoiceProvider, zaloData, zaloOtpSender, zaloOtpResult } from './alertProviders.js';
 import { charge, refund as refundCharge, billingSummary } from './billing.js';
 import { pushToUser, pushToGatewayUsers } from './webPush.js';
 import { deviceOf } from './gatewayConfig.js';
@@ -32,6 +35,7 @@ const STALE_MS = 15 * 60_000;           // sự kiện cũ hơn (gửi bù) → 
 const ANSWER_WAIT_MS = 180_000;         // chờ callback của cuộc gọi
 const RETRY_MS = 120_000;
 const NEXT_MS = 10_000;
+const ZALO_WAIT_MS = 180_000;           // chờ Zalo báo kết quả trước khi coi tin là đã gửi (còn kịp chuyển SMS)
 const MASS_WINDOW_MS = 120_000;
 const STATUS_DELAY = { offline: 300, plc_fault: 120, fault: 120 };   // giây
 const OPEN_JOBS = "('queued','sending','waiting')";
@@ -143,22 +147,42 @@ export function messages(ev, env = process.env, { sms = false } = {}) {
   return { station, type, ...out };
 }
 
+/**
+ * Kết quả cuộc gọi của eSMS (callback hoặc hỏi lại). SendStatus: 2 chờ gọi · 7 chờ báo cáo · 5 xong; SentResult 0 = gọi không được.
+ * SentResult chỉ có nghĩa khi đã xong: lúc còn chờ eSMS cũng trả 0.
+ */
+export function voiceOutcome(q = {}) {
+  const status = String(q.CallStatus || '');
+  const done = String(q.SendStatus ?? '') === '5';
+  const sent = String(q.SentResult ?? '');
+  const answered = /answered/i.test(status) && !/no[ _]?answer/i.test(status);
+  return {
+    key: String(q.Ivr || ''),
+    final: Boolean(status) || done,
+    failed: done && sent === '0' && !answered,
+    result: status || (done ? (sent === '0' ? 'send_failed' : sent === '1' ? 'answered' : 'ended') : ''),
+  };
+}
+
 /* ---------- dịch vụ ---------- */
 export function createAlertService(db, { env = process.env, providers = loadProviders(env), log = console, notify = null } = {}) {
   const cfg = alertConfig(env);
   let busy = false;
-  /** Đường gửi mã xác nhận số: SMS, hoặc cuộc gọi đọc mã (ALERT_OTP_CHANNEL=voice + ALERT_ESMS_OTP_VOICE_TEMPLATE). */
+  /** Kênh tin nhắn: Zalo nếu bật, không thì SMS nhà mạng. */
+  const textChannel = () => providers.zalo || providers.sms;
+  /** Đường gửi mã xác nhận số: Zalo (hỏng thì SMS) hoặc SMS; hoặc cuộc gọi đọc mã (ALERT_OTP_CHANNEL=voice + ALERT_ESMS_OTP_VOICE_TEMPLATE). */
   const otpVoice = otpVoiceProvider(env);
   function otpSender() {
-    const channel = env.ALERT_OTP_CHANNEL === 'voice' ? 'voice' : 'sms';
-    const p = channel === 'sms' ? providers.sms : providers.voice?.name === 'dryrun' ? providers.voice : otpVoice;
+    const otpZalo = zaloOtpSender(env, providers.sms);
+    const channel = env.ALERT_OTP_CHANNEL === 'voice' ? 'voice' : otpZalo ? 'zalo' : 'sms';
+    const p = channel === 'zalo' ? otpZalo : channel === 'sms' ? providers.sms : providers.voice?.name === 'dryrun' ? providers.voice : otpVoice;
     if (!p) return null;
     return {
       channel,
       send: (phone, code, requestId) => {
         const spoken = code.split('').join(' ');
-        const text = channel === 'sms' ? String(env.ALERT_OTP_SMS_TEMPLATE || 'Ma xac nhan cua ban la {code}').replace('{code}', code) : `Mã xác nhận của bạn là ${spoken}.`;
-        return p.send({ phone, text, requestId, vars: {}, values: channel === 'voice' ? [spoken] : undefined }).catch((e) => ({ state: 'unknown', error: e?.name || 'error' }));
+        const text = channel !== 'voice' ? String(env.ALERT_OTP_SMS_TEMPLATE || 'Ma xac nhan cua ban la {code}').replace('{code}', code) : `Mã xác nhận của bạn là ${spoken}.`;
+        return p.send({ phone, text, code, requestId, vars: {}, values: channel === 'voice' ? [spoken] : undefined }).catch((e) => ({ state: 'unknown', error: e?.name || 'error' }));
       },
     };
   }
@@ -168,8 +192,8 @@ export function createAlertService(db, { env = process.env, providers = loadProv
   });
 
   const ownerOf = (site, device) => db.prepare('SELECT h.claimed_by AS id FROM hardware_devices h JOIN users u ON u.id = h.claimed_by AND u.disabled = 0 WHERE h.site = ? AND h.device = ?').get(site, device)?.id ?? null;
-  const enabled = () => Boolean(cfg.secret.length >= 16 && (providers.voice || providers.sms));
-  const smsTo = (list) => (providers.sms ? list.map((r, i) => (r.sms ? i : -1)).filter((i) => i >= 0) : []);
+  const enabled = () => Boolean(cfg.secret.length >= 16 && (providers.voice || textChannel()));
+  const smsTo = (list) => (textChannel() ? list.map((r, i) => (r.sms ? i : -1)).filter((i) => i >= 0) : []);
 
   /** Mức theo cài đặt của chủ trên điện thoại; chưa phân loại (không có cài đặt / cài đặt cũ) → khẩn, không bỏ cuộc gọi. */
   function gradeOf(site, device, key, source = 'gateway') {
@@ -233,6 +257,8 @@ export function createAlertService(db, { env = process.env, providers = loadProv
   }
 
   function closeEvent(id, state, reason, now) {
+    // SMS thay cho tin Zalo hỏng còn chưa kịp gửi → hoàn điểm đã trừ
+    for (const j of db.prepare("SELECT id FROM alert_jobs WHERE event_id = ? AND state = 'queued' AND result = 'zalo_failed'").all(id)) refundCharge(db, jobRef(j), now);
     db.prepare("UPDATE alert_jobs SET state = 'cancelled', updated_at = ? WHERE event_id = ? AND state IN " + OPEN_JOBS).run(now, id);
     db.prepare("UPDATE alert_events SET state = ?, reason = ?, recipients_enc = NULL, closed_at = ? WHERE id = ? AND state = 'open'").run(state, reason, now, id);
   }
@@ -248,7 +274,7 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     const voice = providers.voice ? list.findIndex((r) => r.voice) : -1;
     const sms = smsTo(list);
     // cảnh báo thường (đã nhắn SMS, không gọi): không đòi xác nhận, không nhắc lại
-    if (providers.sms && !ev.urgent) {
+    if (textChannel() && !ev.urgent) {
       closeEvent(id, 'done', null, now);
       if (!db.prepare("SELECT 1 FROM alert_jobs WHERE event_id = ? AND state = 'done' LIMIT 1").get(id)) tell(ev.site, ev.device, '⚠ Không nhắn được cảnh báo', `${ev.station}: ${typeText(ev)}. Mở app để xem.`);
       return;
@@ -285,7 +311,7 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     const stale = Number.isFinite(Number(ts)) && Number(ts) > 0 && now - Number(ts) > STALE_MS;
     const rank = GRADES.includes(grade) ? grade : gradeOf(site, device, k, source);
     const hot = rank === 'urgent';
-    const voice = providers.voice && (hot || !providers.sms) ? list.findIndex((r) => r.voice) : -1;
+    const voice = providers.voice && (hot || !textChannel()) ? list.findIndex((r) => r.voice) : -1;
     const sms = smsTo(list);
     const reason = stale ? 'stale' : k !== 'test' && snoozed(site, device, now) ? 'snoozed' : rank === 'light' ? 'push_only' : !list.length ? 'no_recipient' : voice < 0 && !sms.length ? 'no_channel' : null;
     // cảnh báo ngưỡng: chờ một lúc để bỏ báo giả do cảm biến chập chờn
@@ -353,19 +379,22 @@ export function createAlertService(db, { env = process.env, providers = loadProv
       return;
     }
     const who = (unseal(cfg, ev.recipients_enc) || [])[job.recipient];
-    const p = providers[job.channel];
+    // fallback = SMS nhà mạng gửi thay tin Zalo hỏng: đã trừ điểm và tính hạn mức ở lần gửi Zalo
+    const fallback = job.channel === 'sms' && job.result === 'zalo_failed';
+    let p = job.channel === 'voice' ? providers.voice : fallback ? providers.sms : textChannel();
     if (!who || !p) { closeEvent(ev.id, 'suppressed', who ? 'channel_off' : 'data_unreadable', now); return; }
     // số lấy tại lúc gửi: đã rời / chặn / đổi số thì không gửi nữa
     const phone = people.sendPhone(ev.site, ev.device, who.u);
     if (!phone) {
       db.prepare("UPDATE alert_jobs SET state = 'sending', updated_at = ? WHERE id = ?").run(now, job.id);
+      if (fallback) refundCharge(db, jobRef(job), now);
       if (job.channel === 'voice') finishVoice(job, 'recipient_gone', now, { retry: false, state: 'skipped' });
       else { db.prepare("UPDATE alert_jobs SET state = 'skipped', result = 'recipient_gone', updated_at = ? WHERE id = ?").run(now, job.id); closeIfIdle(ev.id, now); }
       return;
     }
     const to = { phone };
     const hmac = phoneHmac(cfg, to.phone);
-    const limit = overLimit(ev, job.channel, hmac, now);
+    const limit = fallback ? null : overLimit(ev, job.channel, hmac, now);
     const token = crypto.randomBytes(16).toString('base64url');
     // ghi trạng thái TRƯỚC khi gửi: tắt giữa chừng thì khởi động lại không gửi đôi; callback tới sớm vẫn tìm thấy job
     db.prepare("UPDATE alert_jobs SET state = 'sending', provider = ?, token_hash = ?, deadline_at = ?, updated_at = ? WHERE id = ?").run(p.name, sha256(token), now + ANSWER_WAIT_MS, now, job.id);
@@ -375,30 +404,43 @@ export function createAlertService(db, { env = process.env, providers = loadProv
       return;
     }
     const owner = ownerOf(ev.site, ev.device);
-    const paid = owner ? charge(db, owner, jobRef(job), now) : { ok: false, reason: 'no_owner' };
+    const paid = fallback ? { ok: true } : owner ? charge(db, owner, jobRef(job), now) : { ok: false, reason: 'no_owner' };
     if (!paid.ok) {
       db.prepare("UPDATE alert_jobs SET state = 'skipped', result = ?, updated_at = ? WHERE id = ?").run(paid.reason, now, job.id);
       closeIfIdle(ev.id, now);
       if (owner) warnPoints(owner, now);
       return;
     }
-    warnPoints(owner, now);
-    db.prepare('INSERT INTO alert_sends (site, device, channel, phone_hmac, ts) VALUES (?, ?, ?, ?, ?)').run(ev.site, ev.device, job.channel, hmac, now);
-    const m = messages(ev, env, { sms: Boolean(providers.sms) });
-    const base = `${cfg.publicUrl}/api/alerts/cb`;
-    let r;
-    try {
-      r = await p.send({
-        phone: to.phone, text: job.channel === 'voice' ? m.voice : m.sms, vars: { station: stationName(m.station), type: m.type, time: m.fields.gio, detail: m.fields.chitiet },
-        requestId: `al${job.id}-${job.attempt}-${ev.created_at}`.slice(0, 50),
-        callbackUrl: `${base}/${job.channel === 'voice' ? 'esms' : 'esms-sms'}/${token}`,
-      });
-    } catch (e) { r = { state: 'unknown', error: e?.name || 'error' }; }
+    if (owner) warnPoints(owner, now);
+    if (!fallback) db.prepare('INSERT INTO alert_sends (site, device, channel, phone_hmac, ts) VALUES (?, ?, ?, ?, ?)').run(ev.site, ev.device, job.channel, hmac, now);
+    const m = messages(ev, env, { sms: Boolean(textChannel()) });
+    const send = async (via, kind) => {
+      try {
+        return await via.send({
+          phone: to.phone, text: job.channel === 'voice' ? m.voice : m.sms, vars: { station: stationName(m.station), type: m.type, time: m.fields.gio, detail: m.fields.chitiet },
+          data: kind === 'esms-zalo' ? zaloData({ ...m.fields, tram: stationName(m.station) }, env) : undefined,
+          // Zalo và SMS thay thế phải khác RequestId, nếu trùng eSMS coi là đã gửi rồi
+          requestId: `${kind === 'esms-zalo' ? 'alz' : 'al'}${job.id}-${job.attempt}-${ev.created_at}`.slice(0, 50),
+          callbackUrl: `${cfg.publicUrl}/api/alerts/cb/${kind}/${token}`,
+        });
+      } catch (e) { return { state: 'unknown', error: e?.name || 'error' }; }
+    };
+    const zalo = job.channel === 'sms' && p === providers.zalo;
+    let r = await send(p, job.channel === 'voice' ? 'esms' : zalo ? 'esms-zalo' : 'esms-sms');
+    if (zalo && r.state === 'rejected' && providers.sms) {
+      log.error(`[alert] ${p.name} job ${job.id}: ${r.error || 'rejected'} → gửi SMS`);
+      p = providers.sms;
+      db.prepare('UPDATE alert_jobs SET provider = ? WHERE id = ?').run(p.name, job.id);
+      r = await send(p, 'esms-sms');
+    }
     const note = r.state === 'accepted' ? 'accepted' : r.error;
     if (r.state !== 'accepted') log.error(`[alert] ${p.name} ${job.channel} job ${job.id}: ${r.state} ${r.error || ''}`);
     if (job.channel !== 'voice') {
       if (r.state === 'rejected') refundCharge(db, jobRef(job));
-      db.prepare("UPDATE alert_jobs SET state = ?, result = ?, provider_ref = ?, updated_at = ? WHERE id = ? AND state = 'sending'").run(r.state === 'rejected' ? 'failed' : 'done', note, r.ref || null, now, job.id);
+      // Zalo đã nhận yêu cầu và còn SMS dự phòng: giữ việc mở một lúc để chờ báo kết quả
+      const wait = r.state === 'accepted' && p === providers.zalo && Boolean(providers.sms);
+      db.prepare("UPDATE alert_jobs SET state = ?, result = ?, provider_ref = ?, deadline_at = ?, updated_at = ? WHERE id = ? AND state = 'sending'")
+        .run(r.state === 'rejected' ? 'failed' : wait ? 'waiting' : 'done', note, r.ref || null, now + (wait ? ZALO_WAIT_MS : ANSWER_WAIT_MS), now, job.id);
       closeIfIdle(ev.id, now);
     } else if (r.state === 'rejected') finishVoice(job, note, now, { retry: false, state: 'failed', refund: true });
     else db.prepare("UPDATE alert_jobs SET state = 'waiting', result = ?, provider_ref = COALESCE(provider_ref, ?), updated_at = ? WHERE id = ? AND state = 'sending'").run(note, r.ref || null, now, job.id);
@@ -409,7 +451,12 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     busy = true;
     try {
       refreshWatch();
-      for (const j of db.prepare("SELECT * FROM alert_jobs WHERE state = 'waiting' AND deadline_at <= ?").all(now)) finishVoice(j, 'no_confirm', now);
+      for (const j of db.prepare("SELECT * FROM alert_jobs WHERE state = 'waiting' AND deadline_at <= ?").all(now)) {
+        if (j.channel === 'voice') { await expireVoice(j, now); continue; }
+        // Zalo không báo gì: coi như đã gửi, không nhắn thêm SMS (tránh gửi đôi)
+        db.prepare("UPDATE alert_jobs SET state = 'done', result = 'no_report', updated_at = ? WHERE id = ? AND state = 'waiting'").run(now, j.id);
+        closeIfIdle(j.event_id, now);
+      }
       for (const j of db.prepare("SELECT * FROM alert_jobs WHERE state = 'queued' AND due_at <= ? ORDER BY due_at, id LIMIT 20").all(now)) {
         // việc trước trong cùng lượt có thể đã đóng sự kiện
         if (db.prepare("SELECT 1 FROM alert_jobs WHERE id = ? AND state = 'queued'").get(j.id)) await runJob(j, now);
@@ -429,33 +476,56 @@ export function createAlertService(db, { env = process.env, providers = loadProv
 
   const jobByToken = (token) => db.prepare("SELECT * FROM alert_jobs WHERE token_hash = ? AND channel = 'voice' AND state IN ('sending','waiting')").get(sha256(String(token)));
 
-  /** Kết quả cuộc gọi. key '1' = đã nhận cảnh báo; final = cuộc gọi đã kết thúc. */
-  function voiceResult(token, { key = '', final = false, result = '' } = {}, now = Date.now()) {
+  /** Kết quả cuộc gọi. key '1' = đã nhận cảnh báo; final = cuộc gọi đã kết thúc; failed = nhà cung cấp báo gọi không được. */
+  function voiceResult(token, outcome = {}, now = Date.now()) {
     const job = jobByToken(token);
     if (!job) return false;
+    settleVoice(job, outcome, now);
+    return true;
+  }
+  function settleVoice(job, { key = '', final = false, failed = false, result = '' } = {}, now) {
     if (String(key).trim() === '1') {
       db.prepare("UPDATE alert_jobs SET state = 'done', result = 'confirmed', updated_at = ? WHERE id = ?").run(now, job.id);
       closeEvent(job.event_id, 'acked', 'key', now);
     } else if (final) {
-      const missed = /no[ _]?answer/i.test(result);
+      const missed = failed || /no[ _]?answer/i.test(result);   // không tới được người nghe → hoàn điểm, gọi lại một lần
       // đã nghe máy mà không bấm phím (người lớn tuổi hay quên): không gọi lại ngay người đó, chuyển người kế tiếp
       finishVoice(job, cleanText(result, 40) || 'ended', now, { refund: missed, retry: missed || !/answered/i.test(result) });
     }
-    return true;
   }
 
-  /** Kết quả cuối của một tin SMS (nhà cung cấp báo sau khi đã nhận yêu cầu). Tin lỗi: hoàn điểm, ghi lịch sử, báo đẩy. */
+  /** Hết thời gian chờ mà không có callback: hỏi lại nhà cung cấp trước khi kết luận, để cuộc gọi hỏng không bị tính điểm. */
+  async function expireVoice(job, now) {
+    const p = providers.voice;
+    let body = null;
+    if (p?.result && p.name === job.provider && job.provider_ref) {
+      try { body = await p.result(job.provider_ref); } catch { /* không hỏi được: xử lý như chưa có kết quả */ }
+    }
+    if (!db.prepare("SELECT 1 FROM alert_jobs WHERE id = ? AND state = 'waiting'").get(job.id)) return;   // callback / "Đã nhận" tới trong lúc hỏi
+    const o = body ? voiceOutcome(body) : null;
+    if (o && (o.final || o.key === '1')) settleVoice(job, o, now);
+    else finishVoice(job, 'no_confirm', now);
+  }
+
+  /** Kết quả cuối của một tin nhắn (nhà cung cấp báo sau khi đã nhận yêu cầu). Zalo lỗi: chuyển SMS. Hết đường: hoàn điểm, ghi lịch sử, báo đẩy. */
   function smsResult(token, { delivered }, now = Date.now()) {
-    const job = db.prepare("SELECT * FROM alert_jobs WHERE token_hash = ? AND channel = 'sms' AND state IN ('sending','done') AND COALESCE(result, '') != 'delivered'").get(sha256(String(token)));
-    if (!job) return false;
+    const job = db.prepare("SELECT * FROM alert_jobs WHERE token_hash = ? AND channel = 'sms' AND state IN ('sending','waiting','done','cancelled') AND COALESCE(result, '') != 'delivered'").get(sha256(String(token)));
+    const zalo = Boolean(job?.provider?.startsWith('zalo'));
+    if (!job || (job.state === 'cancelled' && !zalo)) return false;
+    // Zalo không tới (không dùng Zalo, bị chặn…) mà sự cố còn mở → gửi SMS nhà mạng thay
+    if (!delivered && zalo && providers.sms && job.state !== 'cancelled' && db.prepare("SELECT 1 FROM alert_events WHERE id = ? AND state = 'open'").get(job.event_id)) {
+      log.error(`[alert] ${job.provider} job ${job.id}: Zalo không tới → gửi SMS`);
+      db.prepare("UPDATE alert_jobs SET state = 'queued', result = 'zalo_failed', due_at = ?, token_hash = NULL, updated_at = ? WHERE id = ?").run(now, now, job.id);
+      return true;
+    }
     db.prepare('UPDATE alert_jobs SET state = ?, result = ?, updated_at = ? WHERE id = ?').run(delivered ? 'done' : 'failed', delivered ? 'delivered' : 'send_failed', now, job.id);
     if (!delivered) {
       refundCharge(db, jobRef(job));
       const ev = db.prepare('SELECT * FROM alert_events WHERE id = ?').get(job.event_id);
       if (ev) {
-        log.error(`[alert] ${job.provider} sms job ${job.id}: gửi thất bại`);
+        log.error(`[alert] ${job.provider} tin nhắn job ${job.id}: gửi thất bại`);
         db.prepare("UPDATE alert_events SET reason = 'send_failed' WHERE id = ? AND state = 'done' AND reason IS NULL").run(ev.id);
-        tell(ev.site, ev.device, '⚠ Tin nhắn cảnh báo KHÔNG tới', `${ev.station}: ${typeText(ev)}. Nhà mạng báo gửi thất bại, đã hoàn điểm. Mở app để xem.`);
+        tell(ev.site, ev.device, '⚠ Tin nhắn cảnh báo KHÔNG tới', `${ev.station}: ${typeText(ev)}. Nhà cung cấp báo gửi thất bại, đã hoàn điểm. Mở app để xem.`);
       }
     }
     closeIfIdle(job.event_id, now);
@@ -581,7 +651,7 @@ export function createAlertService(db, { env = process.env, providers = loadProv
       .map((e) => ({ ...e, results: db.prepare('SELECT recipient, channel, attempt, state, result FROM alert_jobs WHERE event_id = ? ORDER BY id').all(e.id) }));
     const owner = ownerOf(site, device);
     const bill = owner ? billingSummary(db, owner) : null;
-    return { ok: true, people: [...people.list(site, device).filter((m) => m.state !== 'blocked').map(({ username, state, voice, sms, verified }) => ({ username, state, voice, sms, verified })), ...people.sent(site, device).map((i) => ({ username: `số …${i.tail}`, state: 'pending', voice: i.voice, sms: i.sms, verified: false }))], points: bill ? bill.points : 0, enabled: enabled() && allowed(site, device), voice: Boolean(providers.voice), sms: Boolean(providers.sms), fallback: Boolean(db.prepare('SELECT 1 FROM alert_fallback WHERE site = ? AND device = ?').get(site, device)), events };
+    return { ok: true, people: [...people.list(site, device).filter((m) => m.state !== 'blocked').map(({ username, state, voice, sms, verified }) => ({ username, state, voice, sms, verified })), ...people.sent(site, device).map((i) => ({ username: `số …${i.tail}`, state: 'pending', voice: i.voice, sms: i.sms, verified: false }))], points: bill ? bill.points : 0, enabled: enabled() && allowed(site, device), voice: Boolean(providers.voice), sms: Boolean(textChannel()), zalo: Boolean(providers.zalo), fallback: Boolean(db.prepare('SELECT 1 FROM alert_fallback WHERE site = ? AND device = ?').get(site, device)), events };
   }
 
   return { cfg, providers, enabled, gradeOf, createEvent, tick, recover, voiceResult, smsResult, setFallback, onStatus, purge, info, observe, ack, snooze, webSettings, saveWeb, gatewayAlert, people };
@@ -642,17 +712,24 @@ export function mountAlertCalls(app, { db, requireAuth = null, service = createA
 
   // callback của nhà cung cấp: không có chữ ký → token ngẫu nhiên riêng từng cuộc gọi, chỉ nhận khi cuộc gọi đang chờ
   app.get('/api/alerts/cb/esms/:token', (req, res) => {
-    const status = String(req.query.CallStatus || '');
-    service.voiceResult(req.params.token, { key: String(req.query.Ivr || ''), final: Boolean(status), result: status });
+    service.voiceResult(req.params.token, voiceOutcome(req.query));
     res.json({ ok: true });
   });
 
   // SendStatus: 4 = bị từ chối · 5 = xong (xem SendSuccess / SendFailed) · khác = chưa có kết quả cuối
-  app.get('/api/alerts/cb/esms-sms/:token', (req, res) => {
-    const status = String(req.query.SendStatus || '');
-    const sent = Number(req.query.SendSuccess) || 0;
-    if (status === '5' && sent > 0) service.smsResult(req.params.token, { delivered: true });
-    else if (status === '4' || (status === '5' && Number(req.query.SendFailed) > 0)) service.smsResult(req.params.token, { delivered: false });
+  const delivery = (query) => {
+    const status = String(query.SendStatus || '');
+    if (status === '5' && Number(query.SendSuccess) > 0) return true;
+    return status === '4' || (status === '5' && Number(query.SendFailed) > 0) ? false : null;
+  };
+  app.get(['/api/alerts/cb/esms-sms/:token', '/api/alerts/cb/esms-zalo/:token'], (req, res) => {
+    const delivered = delivery(req.query);
+    if (delivered !== null && service.smsResult(req.params.token, { delivered })) service.tick().catch((e) => console.error('[alert] tick', e.message));
+    res.json({ ok: true });
+  });
+  app.get('/api/alerts/cb/esms-zalo-otp/:token', (req, res) => {
+    const delivered = delivery(req.query);
+    if (delivered !== null) zaloOtpResult(req.params.token, { delivered }).catch((e) => console.error('[alert] otp', e?.name || 'error'));
     res.json({ ok: true });
   });
 

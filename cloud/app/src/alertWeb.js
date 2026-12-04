@@ -50,7 +50,7 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
       const w = service.webSettings(site, device);
       const settings = owner && w.data ? { ...w.data, recipients: undefined } : null;
       return {
-        site, device, name: nameOf(site, device), owner, member: inside, enabled: info.enabled, voice: info.voice, sms: info.sms, balance: owner ? info.points : null, snoozeUntil: w.snoozeUntil,
+        site, device, name: nameOf(site, device), owner, member: inside, enabled: info.enabled, voice: info.voice, sms: info.sms, zalo: info.zalo, balance: owner ? info.points : null, snoozeUntil: w.snoozeUntil,
         settings, points: owner ? points(site, device) : [], people: owner ? people.list(site, device) : [], sent: owner ? people.sent(site, device) : [],
         can: { ack: inside || Boolean(people.rights(req.user.id, site, device)?.ack), snooze: inside || Boolean(people.rights(req.user.id, site, device)?.snooze) },
         events: info.events.map(({ id, key, text, at, state, reason, round }) => ({ id, key, text, at, state, reason, round })),

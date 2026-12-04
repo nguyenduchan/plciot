@@ -12,7 +12,7 @@ import crypto from 'node:crypto';
 import {
   audit, clientIp, rateLimit, getConfig, noteLogin, markDeviceTrusted, requirePrivacyConsent, recordPrivacyConsent, keepSession, rawSecret,
 } from '@plciot/security';
-import { loadProviders } from './alertProviders.js';
+import { loadProviders, zaloOtpSender } from './alertProviders.js';
 import { normalizePhone } from './alertCalls.js';
 import { isDashboardAdmin } from './roles.js';
 
@@ -41,9 +41,15 @@ export function easyLoginConfig(env = process.env) {
   };
 }
 
+/** Đường gửi mã đăng nhập: Zalo (hỏng thì SMS) nếu có mẫu ZNS cho mã, không thì SMS nhà mạng. */
+function codeProvider(env, fetchImpl) {
+  const { sms } = loadProviders(env, fetchImpl);
+  return zaloOtpSender(env, sms, fetchImpl) || sms;
+}
+
 export function mountEasyLogin(app, {
   db, security, registrationContext = {}, env = process.env, fetchImpl = fetch,
-  sms = easyLoginConfig(env).smsEnabled ? loadProviders(env, fetchImpl).sms : null,
+  sms = easyLoginConfig(env).smsEnabled ? codeProvider(env, fetchImpl) : null,
 }) {
   const cfg = easyLoginConfig(env);
   const { requireAuth, authStrict, sensitiveStrict, reauth, loginPayload } = security;
@@ -132,7 +138,7 @@ export function mountEasyLogin(app, {
     return { ok: true, linked: provider, username: user.username, ...(taken ? { replacedEmpty: true } : {}) };
   }
 
-  app.get('/api/login/easy/config', (_req, res) => res.json({ sms: smsOn(), google: Boolean(cfg.google), facebook: Boolean(cfg.facebook) && cfg.facebookButton }));
+  app.get('/api/login/easy/config', (_req, res) => res.json({ sms: smsOn(), zalo: smsOn() && Boolean(sms.name?.startsWith('zalo')), google: Boolean(cfg.google), facebook: Boolean(cfg.facebook) && cfg.facebookButton }));
 
   /* ---------- mã SMS ---------- */
   async function sendCode(rawPhone, purpose, userId, req) {
@@ -150,7 +156,7 @@ export function mountEasyLogin(app, {
     db.prepare(`INSERT INTO login_codes (phone_hmac, purpose, user_id, code_hmac, expires_at, attempts) VALUES (?, ?, ?, ?, ?, 0)
       ON CONFLICT(phone_hmac, purpose) DO UPDATE SET user_id = excluded.user_id, code_hmac = excluded.code_hmac, expires_at = excluded.expires_at, attempts = 0`)
       .run(ph, purpose, userId, hmac('code', `${ph}|${code}`), now + CODE_TTL);
-    const r = await sms.send({ phone, text: cfg.smsTemplate.replace('{code}', code), requestId: `otp-${now}-${ph.slice(0, 16)}` });
+    const r = await sms.send({ phone, code, text: cfg.smsTemplate.replace('{code}', code), requestId: `otp-${now}-${ph.slice(0, 16)}` });
     if (r.state === 'rejected') return { error: 'sms_failed', status: 502 };
     return { ok: true, ttlSec: CODE_TTL / 1000 };
   }

@@ -17,7 +17,7 @@
   const STATE = { open: 'đang xử lý', acked: 'đã có người nhận', done: 'đã xong', cancelled: 'đã huỷ', suppressed: 'không gửi' };
   const WHY = { recovered: 'đã về bình thường', unconfirmed: 'KHÔNG AI XÁC NHẬN', snoozed: 'đang tạm tắt', stale: 'tin cũ', push_only: 'mức nhẹ: chỉ thông báo app', no_recipient: 'chưa có người nhận đã xác nhận số', send_failed: 'TIN NHẮN GỬI THẤT BẠI, đã hoàn điểm', back_online: 'đã có mạng lại', key: 'bấm phím', app: 'bấm trên app' };
   // đổi lời xác nhận thì tăng ALERT_CONSENT_VERSION (cloud/app/src/alertPeople.js)
-  const CONSENT_PHONE = 'Đây là số của chính tôi. Tôi đồng ý để số được lưu mã hoá trên máy chủ và chuyển cho nhà cung cấp eSMS để gửi mã xác nhận, gọi / nhắn cảnh báo.';
+  const CONSENT_PHONE = 'Đây là số của chính tôi. Tôi đồng ý để số được lưu mã hoá trên máy chủ và chuyển cho nhà cung cấp eSMS (và Zalo nếu tin gửi qua Zalo) để gửi mã xác nhận, gọi / nhắn cảnh báo.';
   const CONSENT_JOIN = 'Bạn đồng ý nhận cuộc gọi / tin nhắn cảnh báo của gateway này? Bạn có thể thôi nhận hoặc chặn bất cứ lúc nào.';
   const rights = (m) => [m.voice ? 'gọi + SMS' : 'SMS', m.ack ? 'bấm "Đã nhận"' : '', m.snooze ? 'tạm tắt' : ''].filter(Boolean).join(', ');
   let data = [];
@@ -61,7 +61,7 @@
   function phoneBox() {
     const p = me.phone;
     const verify = p && !p.verified ? (me.otp ? `
-      <div class="row"><button type="button" data-act="code">${me.otp === 'voice' ? 'Gọi đọc mã cho tôi' : 'Gửi mã qua SMS'}</button></div>
+      <div class="row"><button type="button" data-act="code">${{ voice: 'Gọi đọc mã cho tôi', zalo: 'Gửi mã qua Zalo' }[me.otp] || 'Gửi mã qua SMS'}</button></div>
       <label>Mã xác nhận<input data-f="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 chữ số"></label>
       <div class="row"><button type="button" class="primary" data-act="verify">Xác nhận</button></div>`
       : '<p class="muted">Máy chủ chưa gửi được mã. Số đã lưu, bạn xác nhận sau.</p>') : '';
@@ -132,6 +132,7 @@
     const status = !g.enabled ? 'Máy chủ chưa bật gọi / SMS: cài trước được, chưa gọi / nhắn.' : g.owner ? `Còn ${g.balance} điểm${g.balance < 1 ? ' — hết điểm thì không gọi được' : ''}` : 'Bạn là người nhận cảnh báo.';
     return `<div class="al-gw" data-g="${idx}"><b>${esc(g.name || g.device)}</b>
       <small style="display:block">${status}</small>
+      ${g.zalo ? '<small style="display:block">Tin nhắn cảnh báo gửi qua Zalo (số cần có Zalo).</small>' : ''}
       ${open.map((e) => `<div class="al-open"><span>⚠ ${esc(e.text)}</span>${g.can.ack ? `<button type="button" class="primary" data-act="ack" data-id="${e.id}">Đã nhận</button>` : ''}</div>`).join('')}
       ${snooze}
       ${config}
