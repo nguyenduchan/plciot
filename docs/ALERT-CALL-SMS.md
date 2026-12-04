@@ -35,7 +35,9 @@ Một tin chỉ trừ **1 điểm** và tính một lượt hạn mức, kể c�
 
 1. **Zalo OA doanh nghiệp đã xác thực** (cần giấy đăng ký kinh doanh) tại oa.zalo.me.
 2. **Gói OA:** [bảng giá Zalo](https://zalo.solutions/oa/pricing) (xem 04/12/2026) ghi gửi tin mẫu qua API cần gói **Tăng trưởng** (2.500.000đ/năm) hoặc **Toàn diện**; gói Cơ bản không có đường gửi này. Hỏi lại eSMS xem đường qua eSMS có cùng điều kiện không.
-3. Liên kết OA vào tài khoản eSMS, nạp tiền; lấy **OA ID**.
+   - Kiểm lại 04/12/2026 (có tài liệu từ nguồn khác nói gói Cơ bản 0đ gửi được ZNS qua eSMS / Abenla): câu hỏi thường gặp trên trang giá ghi ZBS Template Message qua ZBS Account là tính năng OpenAPI, chỉ cho OA doanh nghiệp xác thực gói Tăng trưởng / Toàn diện; gói Tiêu chuẩn chỉ gửi có hạn chế bằng công cụ chiến dịch (không phải API). Chưa thấy tài liệu eSMS nói đường qua đối tác được miễn. Code không phụ thuộc gói: nếu eSMS xác nhận gói Cơ bản gửi được thì chỉ cần làm bước 3–6.
+   - Câu hỏi gửi eSMS (0901 888 484): "OA doanh nghiệp / hộ kinh doanh đã xác thực, đang ở gói Cơ bản 0đ, liên kết vào tài khoản eSMS thì gọi `SendZaloMessage_V6` gửi mẫu ZNS được không, hay bắt buộc gói Tăng trưởng? Có phí gói hoặc sản lượng tối thiểu phía eSMS không?"
+3. Liên kết OA vào tài khoản eSMS (`account.esms.vn/Account/ZaloOAManager`), nạp tiền; lấy **OA ID**.
 4. Đăng ký mẫu qua eSMS, chờ Zalo duyệt. Giá tham khảo ([bảng giá](https://zalo.solutions/zns/pricing)): thông báo 200đ, mã xác thực 300đ mỗi tin tới, chưa VAT, chưa gồm phí của eSMS.
    - Mẫu cảnh báo (loại giao dịch), đúng tên biến: `muc_do`, `tram`, `su_co`, `chi_tiet`, `thoi_gian`, `ma`.
      > Cảnh báo mức <muc_do> tại trạm <tram>. Sự cố: <su_co>. Chi tiết: <chi_tiet>. Thời gian: <thoi_gian>. Mã cảnh báo: <ma>.
@@ -60,19 +62,96 @@ Thứ tự: mức → trạm → sự cố → chi tiết → thời gian.
 
 ## Tình trạng gửi thật với eSMS (thử 2026-12-04)
 
-Chủ dự án quyết định **chỉ dùng eSMS**.
+Ban đầu chủ dự án chọn chỉ dùng eSMS; sau các lần thử dưới đây đã thêm Stringee cho gọi tự động.
 - Đầu số cố định (`SmsType=8`): 4 tin eSMS báo thất bại. FAQ helpcenter.esms.vn: đã ngưng cho khách hàng mới; trang hàm gửi tin còn ghi phải đăng ký mẫu tin trước.
 - Đầu số ngẫu nhiên (`SmsType=7`, `3`): API từ chối, mã 118 (loại tin không hỗ trợ).
 - Tin mẫu Brandname thử `Baotrixemay` (`SmsType=2`): eSMS báo thành công, trừ 820đ, máy nhận không thấy.
 - Gọi: tài khoản dùng thử có sẵn kịch bản “Mẫu kịch bản mã xác nhận” (TemplateId `115507`, một biến = mã). Gọi thử 04/12 11:37 qua API: eSMS nhận (`100`), trừ 370đ, hơn 20 phút vẫn `SendStatus=7` (chưa có báo cáo cuối), **người nhận không thấy cuộc gọi**. Chưa chứng minh được gọi tới máy.
 - Thử lại SMS đầu số cố định 04/12 16:02, sau khi đã nạp tiền thật: eSMS nhận (`100`), kết quả `SendStatus=5, SendFailed=1` (Viettel), không tính tiền.
+- Thử lại cả ba 04/12 16:48: Zalo `SendSuccess=1` (520đ); gọi `SendStatus=5, SentResult=0`; SMS đầu số cố định `SendFailed=1`. Số dư giảm 890đ (520 Zalo + 370, bằng giá một cuộc gọi). Người nhận xác nhận máy **không đổ chuông** (ref `f222ce8f-dbc6-486d-a939-6506c7ac1d9f`).
+- Thử lại 04/12 16:53 (số dư giảm 1.710đ): Zalo `SendSuccess=1` (520đ); SMS Brandname thử `Baotrixemay` `SendSuccess=1` (820đ, người nhận xác nhận **đã nhận** mã 986844; lần thử trưa cùng ngày không thấy tin, chưa rõ vì sao); SMS đầu số cố định `SendFailed=1`; gọi `SentResult=0` (370đ).
+- Stringee, SpeedSMS: chưa có khoá. Gọi từ VPS bằng khoá giả: Stringee trả 403 `keySid invalid`, SpeedSMS trả 401; adapter ghi `rejected` cả hai. Chỉ chứng minh API tới được, chưa chứng minh gửi được.
+- 04/12 17:31: tin **dạng cảnh báo** qua Brandname thử `Baotrixemay` bị từ chối mã `146` (sai template Brandname CSKH): cảnh báo thật cần mẫu tin được đăng ký.
+- Stringee (tài khoản dùng thử 30 ngày, 0 dự án, 0 số): mục Buy number không bán trực tiếp, yêu cầu liên hệ info@stringee.com. Chưa gọi thử được.
+- Stringee 17:41–17:43 (khoá thật, kiểm tra khoá `r=0`): gọi thử lần đầu trả `r=13 WAIT_TEXT_TO_SPEECH` (đang tạo giọng đọc, chưa đặt cuộc gọi), gửi lại sau 15 giây trả `r=4 FROM_NUMBER_NOT_FOUND` vì chưa có đầu số Stringee; nhật ký cuộc gọi trống. Adapter giờ tự gửi lại tối đa 3 lần khi gặp `r=13` (chờ 5, 10, 15 giây) — chưa deploy.
 - Chưa có kịch bản cảnh báo (trạm / sự cố / thời gian).
 
-## Nhà cung cấp: eSMS
+## Cấu hình eSMS
 
 Nạp khoá: `.\cloud\scripts\set-esms-vps.ps1`.
 - SMS thường: `ALERT_ESMS_SMS_TYPE=8` (đầu số cố định); `2` + `ALERT_ESMS_BRANDNAME` nếu sau này dùng Brandname. `ALERT_ESMS_SANDBOX=1`: không gửi, không tính tiền.
 - Gọi: eVoice theo kịch bản đăng ký trước, biến theo thứ tự `{trạm}||{sự cố}||{thời gian}` (`ALERT_ESMS_VOICE_VARS`). Kịch bản đề xuất: "Đây là cuộc gọi cảnh báo khẩn cấp từ hệ thống giám sát. Trạm {1}. Sự cố: {2}. Thời gian: {3}. Nội dung đã được gửi qua tin nhắn. Bấm phím một để xác nhận."
+
+## So sánh nhà cung cấp (xem 04/12/2026)
+
+“Thật” = gửi thử tới máy; “tài liệu” = chỉ đọc trang công bố, chưa thử.
+
+| Nhà cung cấp | Gọi tự động đọc cảnh báo | SMS | Zalo ZNS | Trong repo |
+|---|---|---|---|---|
+| eSMS | Thật: **chưa tới máy** (`SentResult=0`); chỉ đọc theo kịch bản đăng ký trước | Thật: **chưa tới máy** (đầu số cố định thất bại; Brandname thử báo thành công nhưng không thấy tin) | Thật: **tới máy** (OA mẫu); cảnh báo thật cần OA riêng | gọi, SMS, Zalo |
+| Stringee | Tài liệu: đọc chữ tự do tiếng Việt, nhận phím bấm | Tài liệu: có, **bắt buộc Brandname** ([API](https://developer.stringee.com/docs/stringee-sms-rest-api)) | không kiểm tra | gọi, SMS (chưa thử thật) |
+| SpeedSMS | Tài liệu: gọi **chỉ đọc mã OTP**, không dùng cho cảnh báo | Tài liệu: có (loại 2 / 3 / 4 / 5) | không kiểm tra | SMS (chưa thử thật) |
+| Abenla | Công bố có Voice OTP từ 290đ chưa VAT; đọc chữ tự do là lời quảng bá, không thấy nói nhận phím | Công bố: SMS Brandname | Công bố: có | **chưa có** (không có tài liệu API công khai) |
+
+Hướng chọn: gọi = Stringee (cần thử thật trước khi tin), tin nhắn = Zalo ZNS qua eSMS, SMS dự phòng = SpeedSMS hoặc Brandname.
+
+## Thủ tục duyệt và chi phí tối thiểu (tra 04/12/2026)
+
+**Số khách ít không phải điều kiện loại:** không thấy yêu cầu sản lượng tối thiểu cho tin CSKH. Điều kiện là tư cách pháp lý.
+
+| Kênh | Cá nhân không có GPKD | Hộ kinh doanh / công ty | Thời gian |
+|---|---|---|---|
+| SMS Brandname riêng | Không ([eSMS](https://esms.vn/huong-dan/huong-dan-su-dung/huong-dan-thu-tuc-ho-so-khai-bao-brandname)) | Được: GPKD + công văn; hộ KD thêm CCCD chủ hộ; tên ≤11 ký tự theo GPKD / tên miền / nhãn hiệu | 5–10 ngày làm việc |
+| Zalo ZNS qua API | Không (cần OA doanh nghiệp xác thực) | OA xác thực + gói Tăng trưởng / Toàn diện ([Zalo](https://zalo.solutions/oa/pricing)); hộ KD: nguồn bên thứ ba nói được, cần xác nhận | OA 2–3 ngày, mẫu duyệt riêng |
+| Gọi tự động eSMS | Chưa rõ | Trang giá ghi "doanh nghiệp đăng ký số"; phải liên hệ kinh doanh | chưa rõ |
+
+- Tên miền `dieukhientudong` dài hơn 11 ký tự: Brandname phải rút gọn và có căn cứ (tên trên GPKD hoặc nhãn hiệu). Danh sách đuôi miền eSMS nêu không có `.net`.
+- Mẫu Zalo: tiếng Việt có dấu, không link / số điện thoại, không viết tắt, chỉ gửi người đã giao dịch; [quy định](https://zalo.solutions/news/quy-dinh-chung-khi-kiem-duyet-mau-tin-zns/xdygqtrjjm97k28rsh07wr72) nêu ví dụ Tag 2 “Cảnh báo rủi ro liên quan đến quá trình sử dụng dịch vụ”.
+
+**Giá:** gói OA Tăng trưởng 2.500.000đ/năm (1.400.000đ/6 tháng), đã VAT; tin ZBS mẫu tuỳ chỉnh 300đ, mã xác thực 400đ, chưa VAT (qua eSMS đo được 520đ cho OTP). Brandname: phí khai báo 50.000đ + duy trì 50.000đ/tháng mỗi nhà mạng (nguồn đại lý, **chưa có báo giá eSMS**); tin khoảng 520–900đ. Gọi: eSMS công bố 100đ cho 6 giây đầu + 18đ/giây ([bảng giá](https://esms.vn/chinh-sach-gia)), đo được 370đ/cuộc; **tiền số gọi ra chưa có giá**.
+
+Ước tính năm đầu, 3 nhà mạng, mỗi tháng 100 Zalo + 100 SMS + 50 cuộc gọi: cố định ≈4.450.000đ, cước ≈1,3–2,0 triệu, tổng **≈5,7–6,5 triệu đồng**, chưa gồm số gọi ra và lệ phí đăng ký kinh doanh.
+
+### Dùng chính thức, hàng nghìn khách (ước tính)
+
+Giả định mỗi khách mỗi tháng 5 tin (80% Zalo, 20% SMS) + 2 cuộc gọi → cước 2.580–4.040đ/khách/tháng. Cố định/năm 4,9–23,4 triệu (Zalo 2,5–6 triệu, Brandname 4 mạng 2,4 triệu, phần mềm gọi 0–15 triệu); chưa gồm số gọi ra, VPS, thuế chưa cộng.
+
+| Khách | Tổng năm |
+|---|---|
+| 1.000 | ≈36–71 triệu |
+| 3.000 | ≈98–169 triệu |
+| 5.000 | ≈160–266 triệu |
+
+Giá điểm hiện tại (`plans.json` → `billing.packs`) 750–850đ; SMS ở mức 900đ sẽ lỗ.
+
+Trước khi mở rộng: bỏ giới hạn `ALERT_GATEWAYS`; nâng `ALERT_TOTAL_PER_DAY`; chỉnh `ALERT_SEND_PARALLEL` theo hạn mức yêu cầu của nhà cung cấp (gói OA Tăng trưởng ghi giới hạn Open API 100 yêu cầu/phút; chưa rõ có áp cho tin ZNS qua eSMS); mua đủ kênh gọi (100 cuộc cùng lúc, 30–60 giây/cuộc: 4 kênh mất 13–25 phút, 20 kênh 3–5 phút); giám sát VPS từ máy khác.
+
+## Nhà cung cấp gọi: Stringee
+
+1. Đăng ký tại developer.stringee.com, xác thực tài khoản, nạp tiền, **thuê / khai một số gọi ra**.
+2. Triển khai code: `.\cloud\scripts\sync-vps.ps1 -Build`.
+3. `.\cloud\scripts\set-provider-vps.ps1 -Provider stringee` (gõ API key SID / Secret, số gọi ra, số cuộc đồng thời). Chưa có số thì Enter: chỉ lưu và kiểm tra khoá (`r=0` là đúng), không đổi kênh. Có số thì script đặt `ALERT_VOICE_PROVIDER=stringee`, `ALERT_OTP_CHANNEL=voice`, sinh khoá sự kiện.
+4. Dán **Event URL** script in ra (`…/api/alerts/cb/stringee/event/<khoá>`) vào cấu hình số / dự án trên Stringee. Thiếu bước này server không biết cuộc gọi có được nghe không (không hoàn điểm, không gọi lại đúng).
+5. Bấm **Gọi thử** trên webapp.
+
+- Lời gọi: `POST /v1/call2/callout`; kịch bản server trả ở `/api/alerts/cb/stringee/answer/<token>`, phím bấm về `/input/<token>`. Mã xác nhận số gửi kèm `actions` ngay trong lời gọi.
+- Kết quả: sự kiện `call_status=ended`; `answerDuration=0` → hoàn điểm, gọi lại một lần.
+- `ALERT_VOICE_CHANNELS` = số cuộc đồng thời của gói (0 = không giới hạn); hết kênh thì cuộc gọi chờ, tin nhắn vẫn đi.
+- Giá công bố ([stringee.com](https://stringee.com)): gói Free 0đ/phút phí phần mềm, 1500 phút, 4 kênh; Chuẩn 15.000.000đ/năm; Tăng trưởng 78.000.000đ/năm. **Cước nhà mạng và tiền thuê số tính thêm**, chưa có bảng.
+- Chưa kiểm chứng: điều kiện KYC (cá nhân / doanh nghiệp), giới hạn khi dùng thử, cước thực, giọng đọc.
+
+## SMS qua SpeedSMS hoặc Stringee
+
+Nạp khoá và gửi thử một tin (bạn tự gõ khoá): `.\cloud\scripts\set-provider-vps.ps1 -Provider speedsms` hoặc `-Provider stringee-sms`. Mặc định **không đổi** kênh SMS đang chạy; thêm `-Activate` để chuyển.
+- SpeedSMS: đăng ký tại connect.speedsms.vn, token ở menu Tài khoản; `POST /index.php/sms/send` ([API](https://speedsms.vn/sms-api/)), `sms_type` 2 CSKH · 3 Brandname · 4 Brandname mặc định Notify · 5 app Android · 6 đầu số cố định. Số gửi dạng `84…`.
+- Stringee: chỉ gửi bằng Brandname đã đăng ký (`ALERT_STRINGEE_BRANDNAME`).
+- **Thử thật SpeedSMS 04/12/2026** (token hợp lệ, số dư 2.000đ): loại 2, 4, 6 với sender trống và 3 / 4 / 2 với sender `Notify`, `Verify`, `SPEEDSMS` đều bị từ chối `sender not found`, không trừ tiền. Tài khoản chưa có nguồn gửi: cần đăng ký Brandname (công văn, đăng ký kinh doanh, CCCD người đại diện) hoặc dùng loại 5 (app Android, gửi từ SIM của máy đó; chưa thử). Bảng giá trong tài khoản: Việt Nam 350–830đ.
+
+Brandname CSKH: khoảng 450–790đ/tin (Vietnamobile tới 1.500đ), phí khai báo 200.000đ + duy trì 200.000đ/tháng. Chưa biết: cá nhân có đăng ký được không, mức nạp tối thiểu.
+
+## Quy mô vài nghìn gateway
+
+Trước khi mở rộng: nâng `ALERT_TOTAL_PER_DAY` (mặc định 200 cho toàn hệ thống) và mua đủ kênh gọi đồng thời cho lúc nhiều trạm cùng sự cố.
 
 ## 1. Người nhận (đổi 2026-12-04)
 
@@ -89,7 +168,7 @@ Nạp khoá: `.\cloud\scripts\set-esms-vps.ps1`.
 
 | Phần | File |
 |---|---|
-| Adapter eSMS / SpeedSMS / giả lập | `cloud/app/src/alertProviders.js` |
+| Adapter eSMS / Stringee / SpeedSMS / giả lập | `cloud/app/src/alertProviders.js` |
 | Hàng đợi, leo thang, hạn mức, dự phòng, route, callback | `cloud/app/src/alertCalls.js` |
 | Số của tài khoản, OTP, lời mời, quyền | `cloud/app/src/alertPeople.js` |
 | Route webapp | `cloud/app/src/alertWeb.js`, `webapp/alert-settings.js` |
@@ -118,6 +197,7 @@ DB schema v14: `alert_events`, `alert_jobs`, `alert_sends` (HMAC số, đếm h�
 - Hạn mức mặc định: gọi 4/số/giờ, 20/gateway/ngày; SMS 10/số/giờ, 20/gateway/ngày; toàn hệ thống 200/ngày.
 - Mất kết nối: chờ 5 phút (chỉnh 1–60); có lại trước hạn → huỷ. `plc_fault`/`fault`: 2 phút.
 - Khởi động lại server không gửi đôi.
+- Gửi song song (từ 04/12/2026): tối đa `ALERT_SEND_PARALLEL` (8) yêu cầu đang bay **mỗi kênh**, nên SMS / Zalo chậm không chặn cuộc gọi; cảnh báo khẩn được lấy trước. Chưa giới hạn tốc độ theo phút.
 
 ### Chống báo giả, nhắc lại (bổ sung sau review)
 
@@ -134,7 +214,7 @@ API: `GET /api/alerts/settings` · `POST /api/alerts/me/{phone|phone/code|phone/
 ## 5. Cấu hình VPS (`cloud/.env`)
 
 ```bash
-ALERT_VOICE_PROVIDER=dryrun     # trống = tắt · dryrun · esms
+ALERT_VOICE_PROVIDER=dryrun     # trống = tắt · dryrun · esms · stringee
 ALERT_SMS_PROVIDER=dryrun       # trống = tắt · dryrun · esms · speedsms
 ALERT_ZALO_PROVIDER=            # trống = tắt · dryrun · esms (dùng chung khoá eSMS)
 ALERT_ZALO_OA_ID=
@@ -150,6 +230,14 @@ ALERT_ESMS_VOICE_TEMPLATE=      # ID kịch bản; biến theo thứ tự: {tr�
 ALERT_ESMS_SMS_TYPE=8           # 8 đầu số cố định · 2 brandname (cần ALERT_ESMS_BRANDNAME)
 ALERT_ESMS_SANDBOX=1            # chỉ cho SMS: kiểm yêu cầu, không gửi, không tính tiền
 
+# Stringee (chỉ gọi)
+ALERT_STRINGEE_KEY_SID=
+ALERT_STRINGEE_KEY_SECRET=
+ALERT_STRINGEE_FROM=            # số gọi ra
+ALERT_STRINGEE_VOICE=female
+ALERT_STRINGEE_EVENT_KEY=       # ≥16 ký tự, nằm trong Event URL
+ALERT_VOICE_CHANNELS=0          # số cuộc đồng thời; 0 = không giới hạn
+
 # SpeedSMS (chỉ SMS)
 ALERT_SPEEDSMS_TOKEN=
 ALERT_SPEEDSMS_TYPE=2
@@ -160,6 +248,7 @@ ALERT_OTP_CHANNEL=
 ALERT_ESMS_OTP_VOICE_TEMPLATE=
 ALERT_OTP_SMS_TEMPLATE=
 ALERT_INVITES_PER_DAY=10
+ALERT_SEND_PARALLEL=8           # yêu cầu gửi song song mỗi kênh (1–100)
 
 # SMS: {mucdo} {tram} {loai} {gio} {chitiet} {ma}; gửi không dấu
 ALERT_SMS_TEMPLATE=
@@ -173,6 +262,7 @@ Khoá mã hoá lấy từ `ALERT_DATA_KEY`, không đặt thì từ `APP_JWT_SEC
 |---|---|
 | eSMS | `GET /api/alerts/cb/esms/<token>?CallStatus=&Ivr=` |
 | eSMS Zalo | `GET /api/alerts/cb/esms-zalo/<token>?SendStatus=&SendSuccess=&SendFailed=` (mã OTP: `esms-zalo-otp`) |
+| Stringee | `/api/alerts/cb/stringee/answer/<token>` (kịch bản) · `POST …/input/<token>` (phím) · `POST …/event/<khoá cố định>` (kết quả) |
 
 Token 128 bit riêng mỗi cuộc gọi, DB chỉ lưu hash, hết hiệu lực khi cuộc gọi xong.
 

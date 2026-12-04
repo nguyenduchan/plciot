@@ -17,7 +17,7 @@
   const STATE = { open: 'đang xử lý', acked: 'đã có người nhận', done: 'đã xong', cancelled: 'đã huỷ', suppressed: 'không gửi' };
   const WHY = { recovered: 'đã về bình thường', unconfirmed: 'KHÔNG AI XÁC NHẬN', snoozed: 'đang tạm tắt', stale: 'tin cũ', push_only: 'mức nhẹ: chỉ thông báo app', no_recipient: 'chưa có người nhận đã xác nhận số', send_failed: 'TIN NHẮN GỬI THẤT BẠI, đã hoàn điểm', back_online: 'đã có mạng lại', key: 'bấm phím', app: 'bấm trên app' };
   // đổi lời xác nhận thì tăng ALERT_CONSENT_VERSION (cloud/app/src/alertPeople.js)
-  const CONSENT_PHONE = 'Đây là số của chính tôi. Tôi đồng ý để số được lưu mã hoá trên máy chủ và chuyển cho nhà cung cấp eSMS (và Zalo nếu tin gửi qua Zalo) để gửi mã xác nhận, gọi / nhắn cảnh báo.';
+  const CONSENT_PHONE = 'Đây là số của chính tôi. Tôi đồng ý để số được lưu mã hoá trên máy chủ và chuyển cho nhà cung cấp gọi / tin nhắn trong nước (eSMS, Stringee, SpeedSMS; Zalo nếu tin gửi qua Zalo) để gửi mã xác nhận, gọi / nhắn cảnh báo.';
   const CONSENT_JOIN = 'Bạn đồng ý nhận cuộc gọi / tin nhắn cảnh báo của gateway này? Bạn có thể thôi nhận hoặc chặn bất cứ lúc nào.';
   const rights = (m) => [m.voice ? 'gọi + SMS' : 'SMS', m.ack ? 'bấm "Đã nhận"' : '', m.snooze ? 'tạm tắt' : ''].filter(Boolean).join(', ');
   let data = [];

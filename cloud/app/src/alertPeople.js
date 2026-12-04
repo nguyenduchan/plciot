@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 
 export const MAX_RECIPIENTS = 3;
 /** Đổi lời xác nhận ở webapp/alert-settings.js (CONSENT_PHONE / CONSENT_JOIN) thì đổi phiên bản này. */
-export const ALERT_CONSENT_VERSION = '2026-12-04c';
+export const ALERT_CONSENT_VERSION = '2026-12-04d';
 
 const CODE_TTL = 5 * 60_000;
 const CODE_TRIES = 5;

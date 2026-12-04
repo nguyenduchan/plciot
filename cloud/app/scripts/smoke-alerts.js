@@ -48,8 +48,19 @@ ok(r.state === 'unknown' && !JSON.stringify(r).includes('0912'), 'timeout → un
 pr = P.loadProviders({ ALERT_SMS_PROVIDER: 'speedsms', ALERT_SPEEDSMS_TOKEN: 'tk' }, fakeFetch);
 answer = { status: 200, body: { status: 'success', data: { tranId: 7 } } };
 r = await pr.sms.send({ phone: '0912345678', text: 'a b' });
-u = new URL(seen.at(-1).url);
-ok(r.state === 'accepted' && r.ref === '7' && u.searchParams.get('content') === 'a b' && u.searchParams.get('access-token') === 'tk', 'SpeedSMS GET');
+body = JSON.parse(seen.at(-1).opts.body);
+ok(r.state === 'accepted' && r.ref === '7' && seen.at(-1).opts.method === 'POST' && !seen.at(-1).url.includes('?') && body.to[0] === '84912345678' && body.content === 'a b' && body.sms_type === 2
+  && Buffer.from(seen.at(-1).opts.headers.Authorization.slice(6), 'base64').toString() === 'tk:x', 'SpeedSMS POST: khoá ở header, số dạng 84…');
+{
+  const st = P.loadProviders({ ALERT_SMS_PROVIDER: 'stringee', ALERT_STRINGEE_KEY_SID: 'SKx', ALERT_STRINGEE_KEY_SECRET: 'sec', ALERT_STRINGEE_BRANDNAME: 'TEN' }, fakeFetch).sms;
+  answer = { status: 200, body: { smsSent: 1, result: [{ r: 0 }] } };
+  const good = await st.send({ phone: '0912345678', text: 'a b' });
+  const sentBody = JSON.parse(seen.at(-1).opts.body).sms[0];
+  ok(good.state === 'accepted' && seen.at(-1).url === 'https://api.stringee.com/v1/sms' && sentBody.from === 'TEN' && sentBody.to === '84912345678' && sentBody.text === 'a b', 'Stringee SMS: đúng URL và thân yêu cầu');
+  answer = { status: 200, body: { smsSent: 0, result: [{ r: 4, msg: 'x' }] } };
+  ok((await st.send({ phone: '0912345678', text: 'x' })).state === 'rejected', 'Stringee SMS bị từ chối');
+  ok(P.loadProviders({ ALERT_SMS_PROVIDER: 'stringee', ALERT_STRINGEE_KEY_SID: 'SKx', ALERT_STRINGEE_KEY_SECRET: 'sec' }).sms === null, 'Stringee SMS thiếu Brandname → tắt kênh');
+}
 answer = { status: 502, body: {} };
 ok((await pr.sms.send({ phone: '0912345678', text: 'x' })).state === 'unknown', '5xx → unknown');
 ok(P.loadProviders({ ALERT_VOICE_PROVIDER: 'esms' }).voice === null && P.loadProviders({}).sms === null, 'thiếu cấu hình / để trống → tắt kênh');
@@ -527,6 +538,75 @@ server.close();
   srv.close();
 }
 
+/* ---------- Stringee: chờ tạo giọng đọc (r=13) ---------- */
+{
+  const venv = { ALERT_VOICE_PROVIDER: 'stringee', ALERT_STRINGEE_KEY_SID: 'SKx', ALERT_STRINGEE_KEY_SECRET: 'sec', ALERT_STRINGEE_FROM: '842473000000', ALERT_STRINGEE_TTS_WAIT_MS: '0' };
+  const answers = (list) => { let i = 0; const v = P.loadProviders(venv, async () => ({ ok: true, status: 200, json: async () => ({ r: list[Math.min(i++, list.length - 1)], call_id: 'c1' }) })).voice; return { v, count: () => i }; };
+  let t = answers([13, 13, 0]);
+  ok((await t.v.send({ phone: '0912345678', actions: [] })).state === 'accepted' && t.count() === 3, 'Stringee r=13 → gửi lại tới khi đặt được cuộc gọi');
+  t = answers([13]);
+  const res = await t.v.send({ phone: '0912345678', actions: [] });
+  ok(res.state === 'rejected' && res.error === 'stringee_13' && t.count() === 4, 'Stringee r=13 mãi → dừng sau 3 lần gửi lại');
+  t = answers([4]);
+  await t.v.send({ phone: '0912345678', actions: [] });
+  ok(t.count() === 1, 'Stringee lỗi khác → không gửi lại');
+}
+
+/* ---------- Stringee: callout, nội dung cuộc gọi, bấm phím, sự kiện kết thúc, giới hạn kênh ---------- */
+{
+  const senv = { ALERT_VOICE_PROVIDER: 'stringee', ALERT_STRINGEE_KEY_SID: 'SKx', ALERT_STRINGEE_KEY_SECRET: 'sec', ALERT_STRINGEE_FROM: '842473000000' };
+  let n = 0;
+  answer = { status: 200, body: { r: 0 } };
+  const voice = P.loadProviders(senv, async (url, opts) => { const res = await fakeFetch(url, opts); return { ...res, json: async () => ({ r: 0, call_id: `call-${++n}` }) }; }).voice;
+  db.prepare("UPDATE alert_jobs SET state = 'cancelled', result = NULL").run();
+  db.prepare('DELETE FROM alert_sends').run();
+  const key = 'k'.repeat(32);
+  const ss = A.createAlertService(db, { env: { ...baseEnv, ALERT_STRINGEE_EVENT_KEY: key, ALERT_VOICE_CHANNELS: '1', ALERT_OTP_CHANNEL: 'voice' }, providers: { voice, sms: null }, log: { error() {} }, notify: () => {} });
+  const web = express(); web.use(express.json());
+  A.mountAlertCalls(web, { db, service: ss, start: false });
+  const srv = await new Promise((res) => { const x = web.listen(0, '127.0.0.1', () => res(x)); });
+  const local = (url) => `http://127.0.0.1:${srv.address().port}${new URL(url).pathname}`;
+  const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  crew('g14', [[An, { sms: false }]]); crew('g13', [[An, { sms: false }]]);
+  let st = Date.now() + 30 * 86_400_000;
+  const make = (device, id) => ss.createEvent({ site: 's1', device, eventId: id, key: 'test', text: 'x', station: 'Kho' }, st);
+  const job = (e) => db.prepare('SELECT state, result, provider_ref FROM alert_jobs WHERE event_id = ? AND attempt = 1').get(e.id);
+  const lastBody = () => JSON.parse(seen.at(-1).opts.body);
+
+  let p0 = points();
+  const a = make('g14', 'sg1'); const b = make('g13', 'sg2');
+  await ss.tick(st);
+  const first = lastBody();
+  const jwt = seen.at(-1).opts.headers['X-STRINGEE-AUTH'].split('.');
+  ok(first.to[0].number === '84912345678' && first.from.number === '842473000000' && /\/cb\/stringee\/answer\/[\w-]{20,}$/.test(first.answer_url), 'Stringee callout');
+  ok(crypto.createHmac('sha256', 'sec').update(`${jwt[0]}.${jwt[1]}`).digest('base64url') === jwt[2] && JSON.parse(Buffer.from(jwt[1], 'base64url')).rest_api === true, 'Stringee JWT ký đúng');
+  ok(job(a).state === 'waiting' && job(b).state === 'queued', 'hết kênh gọi: cuộc sau chờ trong hàng');
+  const script = await (await fetch(local(first.answer_url))).json();
+  ok(script[0].action === 'talk' && script[0].text.includes('Trạm Kho') && script[1].action === 'input', 'SCCO đọc cảnh báo và nhận phím');
+  ok((await post(local('https://x/api/alerts/cb/stringee/event/sai-khoa'), { call_status: 'ended', call_id: job(a).provider_ref })).status === 404 && job(a).state === 'waiting', 'Event URL sai khoá → bỏ');
+  await post(local(`https://x/api/alerts/cb/stringee/event/${key}`), { call_status: 'ringing', call_id: job(a).provider_ref });
+  ok(job(a).state === 'waiting', 'đang đổ chuông: chưa đổi gì');
+  await post(local(`https://x/api/alerts/cb/stringee/event/${key}`), { call_status: 'ended', call_id: job(a).provider_ref, answerDuration: 0 });
+  await new Promise((x) => setTimeout(x, 50));
+  ok(job(a).result === 'no answer' && points() === p0, 'không nhấc máy → hoàn điểm');
+  ok(db.prepare("SELECT 1 FROM alert_jobs WHERE event_id = ? AND attempt = 2 AND state = 'queued'").get(a.id), 'hẹn gọi lại một lần');
+  db.prepare("UPDATE alert_jobs SET state = 'cancelled' WHERE attempt = 2").run();   // sự kiện tới theo giờ thật, giờ test ở tương lai
+  await ss.tick(st + 1000);
+  ok(job(b).state === 'waiting', 'có kênh trống → gọi cuộc kế');
+  const second = lastBody();
+  await post(local(second.answer_url.replace('/answer/', '/input/')), { dtmf: '1' });
+  ok(state(b.id).state === 'acked', 'bấm 1 → đã nhận');
+  ok((await (await fetch(local(second.answer_url))).json()).length === 0, 'cuộc đã xong: không đọc lại nội dung');
+
+  db.prepare("UPDATE alert_jobs SET state = 'cancelled'").run();
+  ok(ss.people.otpChannel() === 'voice', 'mã xác nhận đọc bằng Stringee');
+  db.prepare('DELETE FROM alert_otp_sends').run();
+  const who = ss.people.setPhone(23, { phone: '0900000023', consent: true });
+  const sentCode = await ss.people.sendCode(23, '127.0.0.1');
+  ok(!who.error && !sentCode.error && lastBody().actions?.[0].action === 'talk' && /\d \d \d \d \d \d/.test(lastBody().actions[0].text), 'cuộc gọi đọc mã gửi kèm nội dung');
+  srv.close();
+}
+
 /* ---------- Zalo trước, SMS dự phòng ---------- */
 {
   db.prepare("UPDATE alert_jobs SET state = 'cancelled', result = NULL").run();
@@ -592,6 +672,35 @@ server.close();
   await cb(out[0], FAILED);
   ok(job(z7).result === 'send_failed' && points() === p0, 'chỉ Zalo mà không tới → hoàn điểm');
   srv.close();
+}
+
+/* ---------- gửi song song ---------- */
+{
+  db.prepare("UPDATE alert_jobs SET state = 'cancelled', result = NULL").run();
+  db.prepare('DELETE FROM alert_sends').run();
+  B.grantPoints(db, 11, 100, { by: 'test' });
+  const held = []; const texts = []; const calls = [];
+  const slowSms = { name: 'dryrun', send: (m) => new Promise((res) => { texts.push(m); held.push(() => res({ state: 'accepted', ref: 's' })); }) };
+  const fastVoice = { name: 'dryrun', send: async (m) => { calls.push(m); return { state: 'accepted', ref: 'v' }; } };
+  const ps = A.createAlertService(db, { env: { ...baseEnv, ALERT_SEND_PARALLEL: '3' }, providers: { voice: fastVoice, sms: slowSms }, log: { error() {} }, notify: () => {} });
+  const pt = Date.now() + 50 * 86_400_000;
+  const made = [31, 32, 33, 34, 35].map((n) => { addHw(`g${n}`); crew(`g${n}`, [[An]]); return ps.createEvent({ site: 's1', device: `g${n}`, eventId: 'par', key: 'test', text: 'x', station: 'Kho' }, pt); });
+  ok(made.every((e) => e.state === 'open'), 'song song: 5 sự kiện mở');
+  const pause = () => new Promise((x) => setTimeout(x, 20));
+  const one = ps.tick(pt);
+  await pause();
+  ok(texts.length === 3, 'tin nhắn đang chờ nhà cung cấp: không quá ALERT_SEND_PARALLEL');
+  ok(calls.length === 5, 'SMS chậm không chặn cuộc gọi');
+  const two = ps.tick(pt);
+  await pause();
+  ok(texts.length === 3, 'lượt chồng lên: không vượt giới hạn, không gửi đôi');
+  let done = false;
+  const all = Promise.all([one, two]).then(() => { done = true; });
+  for (let n = 0; n < 200 && !done; n++) { held.splice(0).forEach((release) => release()); await pause(); }
+  ok(done, 'song song: các lượt kết thúc');
+  if (done) await all;
+  ok(texts.length === 5 && calls.length === 5 && new Set([...texts, ...calls].map((m) => m.requestId)).size === 10, 'mỗi việc gửi đúng một lần');
+  ok(!db.prepare("SELECT 1 FROM alert_jobs WHERE state = 'sending'").get(), 'không còn việc kẹt ở trạng thái đang gửi');
 }
 db.close?.();
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows giữ file */ }

@@ -11,6 +11,7 @@
  *
  *  Hàng đợi nằm trong SQLite (khởi động lại không mất, không gọi đôi). Gọi lần lượt từng người: không xác nhận → gọi lại 1 lần
  *  → người kế tiếp. Bấm phím 1 = đã nhận. SMS gửi ngay cho mọi người chọn SMS.
+ *  Việc của nhiều sự kiện gửi SONG SONG (ALERT_SEND_PARALLEL mỗi kênh): nhà cung cấp chậm không chặn cả hàng, SMS không chặn cuộc gọi.
  *
  *  Tin nhắn (kênh 'sms' trong DB): có Zalo ZNS thì gửi Zalo trước; Zalo từ chối hoặc báo không tới → SMS nhà mạng,
  *  cùng một việc nên chỉ trừ một điểm và tính một lượt hạn mức. Không rõ Zalo đã gửi chưa (timeout) → không gửi thêm SMS.
@@ -21,7 +22,7 @@
 import crypto from 'node:crypto';
 import { audit, clientIp, rateLimit } from '@plciot/security';
 import { gatewayAuth } from './gatewayLogic.js';
-import { loadProviders, otpVoiceProvider, zaloData, zaloOtpSender, zaloOtpResult } from './alertProviders.js';
+import { loadProviders, otpVoiceProvider, stringeeTalk, zaloData, zaloOtpSender, zaloOtpResult } from './alertProviders.js';
 import { charge, refund as refundCharge, billingSummary } from './billing.js';
 import { pushToUser, pushToGatewayUsers } from './webPush.js';
 import { deviceOf } from './gatewayConfig.js';
@@ -51,6 +52,8 @@ export function alertConfig(env = process.env) {
     massRatio: num(env.ALERT_MASS_RATIO_PCT, 60) / 100,
     confirmMs: num(env.ALERT_CONFIRM_SEC, 60) * 1000,
     rounds: Math.max(1, num(env.ALERT_ROUNDS, 3)),
+    voiceChannels: Math.max(0, num(env.ALERT_VOICE_CHANNELS, 0)),   // số cuộc gọi đồng thời nhà cung cấp cho phép; 0 = không giới hạn
+    parallel: Math.min(100, Math.max(1, Math.floor(num(env.ALERT_SEND_PARALLEL, 8)))),   // số yêu cầu gửi đang bay, tính riêng cuộc gọi và tin nhắn
     repeatMs: num(env.ALERT_REPEAT_MIN, 10) * 60_000,
     hysteresis: num(env.ALERT_HYSTERESIS_PCT, 2) / 100,
     gateways: String(env.ALERT_GATEWAYS || '').split(',').map((s) => s.trim()).filter(Boolean),   // "*" hoặc "site/device,…"
@@ -167,7 +170,7 @@ export function voiceOutcome(q = {}) {
 /* ---------- dịch vụ ---------- */
 export function createAlertService(db, { env = process.env, providers = loadProviders(env), log = console, notify = null } = {}) {
   const cfg = alertConfig(env);
-  let busy = false;
+  const inflight = new Map();   // id việc -> kênh: đang chờ nhà cung cấp trả lời
   /** Kênh tin nhắn: Zalo nếu bật, không thì SMS nhà mạng. */
   const textChannel = () => providers.zalo || providers.sms;
   /** Đường gửi mã xác nhận số: Zalo (hỏng thì SMS) hoặc SMS; hoặc cuộc gọi đọc mã (ALERT_OTP_CHANNEL=voice + ALERT_ESMS_OTP_VOICE_TEMPLATE). */
@@ -175,14 +178,16 @@ export function createAlertService(db, { env = process.env, providers = loadProv
   function otpSender() {
     const otpZalo = zaloOtpSender(env, providers.sms);
     const channel = env.ALERT_OTP_CHANNEL === 'voice' ? 'voice' : otpZalo ? 'zalo' : 'sms';
-    const p = channel === 'zalo' ? otpZalo : channel === 'sms' ? providers.sms : providers.voice?.name === 'dryrun' ? providers.voice : otpVoice;
+    const ownVoice = ['dryrun', 'stringee'].includes(providers.voice?.name);   // hai loại này tự đọc được chữ; eSMS cần kịch bản mã riêng
+    const p = channel === 'zalo' ? otpZalo : channel === 'sms' ? providers.sms : ownVoice ? providers.voice : otpVoice;
     if (!p) return null;
     return {
       channel,
       send: (phone, code, requestId) => {
         const spoken = code.split('').join(' ');
         const text = channel !== 'voice' ? String(env.ALERT_OTP_SMS_TEMPLATE || 'Ma xac nhan cua ban la {code}').replace('{code}', code) : `Mã xác nhận của bạn là ${spoken}.`;
-        return p.send({ phone, text, code, requestId, vars: {}, values: channel === 'voice' ? [spoken] : undefined }).catch((e) => ({ state: 'unknown', error: e?.name || 'error' }));
+        const actions = channel === 'voice' && p.name === 'stringee' ? [stringeeTalk(env, text, { loop: 2 })] : undefined;
+        return p.send({ phone, text, code, requestId, actions, vars: {}, values: channel === 'voice' ? [spoken] : undefined }).catch((e) => ({ state: 'unknown', error: e?.name || 'error' }));
       },
     };
   }
@@ -422,6 +427,7 @@ export function createAlertService(db, { env = process.env, providers = loadProv
           // Zalo và SMS thay thế phải khác RequestId, nếu trùng eSMS coi là đã gửi rồi
           requestId: `${kind === 'esms-zalo' ? 'alz' : 'al'}${job.id}-${job.attempt}-${ev.created_at}`.slice(0, 50),
           callbackUrl: `${cfg.publicUrl}/api/alerts/cb/${kind}/${token}`,
+          ...(job.channel === 'voice' ? { answerUrl: `${cfg.publicUrl}/api/alerts/cb/stringee/answer/${token}` } : {}),
         });
       } catch (e) { return { state: 'unknown', error: e?.name || 'error' }; }
     };
@@ -446,22 +452,57 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     else db.prepare("UPDATE alert_jobs SET state = 'waiting', result = ?, provider_ref = COALESCE(provider_ref, ?), updated_at = ? WHERE id = ? AND state = 'sending'").run(note, r.ref || null, now, job.id);
   }
 
-  async function tick(now = Date.now()) {
-    if (busy) return;
-    busy = true;
-    try {
-      refreshWatch();
-      for (const j of db.prepare("SELECT * FROM alert_jobs WHERE state = 'waiting' AND deadline_at <= ?").all(now)) {
-        if (j.channel === 'voice') { await expireVoice(j, now); continue; }
-        // Zalo không báo gì: coi như đã gửi, không nhắn thêm SMS (tránh gửi đôi)
-        db.prepare("UPDATE alert_jobs SET state = 'done', result = 'no_report', updated_at = ? WHERE id = ? AND state = 'waiting'").run(now, j.id);
-        closeIfIdle(j.event_id, now);
-      }
-      for (const j of db.prepare("SELECT * FROM alert_jobs WHERE state = 'queued' AND due_at <= ? ORDER BY due_at, id LIMIT 20").all(now)) {
+  /** Chạy một việc nền, giữ chỗ trong hàng song song; lỗi của việc này không làm hỏng việc khác. */
+  function track(job, work) {
+    inflight.set(job.id, job.channel);
+    return work().catch((e) => log.error(`[alert] job ${job.id}: ${e?.message || e}`)).finally(() => inflight.delete(job.id));
+  }
+  // hết kênh gọi: để cuộc gọi chờ trong hàng (gửi quá số kênh sẽ bị từ chối và mất lượt), tin nhắn vẫn đi
+  const busyLines = () => cfg.voiceChannels > 0 && db.prepare("SELECT COUNT(*) AS n FROM alert_jobs WHERE channel = 'voice' AND state IN ('sending','waiting')").get().n >= cfg.voiceChannels;
+  /**
+   * Lấy thêm việc đến hạn cho các chỗ còn trống; cuộc gọi trước, cảnh báo khẩn trước.
+   * Phần đầu của runJob (kiểm tra, trừ điểm, tính hạn mức, ghi 'sending') chạy đồng bộ nên hai việc không bao giờ giành nhau.
+   */
+  function fill(now, seen, running) {
+    for (const channel of ['voice', 'sms']) {
+      let free = cfg.parallel - [...inflight.values()].filter((c) => c === channel).length;
+      if (free <= 0 || (channel === 'voice' && busyLines())) continue;
+      const due = db.prepare(`SELECT j.* FROM alert_jobs j LEFT JOIN alert_events e ON e.id = j.event_id
+        WHERE j.state = 'queued' AND j.channel = ? AND j.due_at <= ? ORDER BY e.urgent DESC, j.due_at, j.id LIMIT ?`).all(channel, now, free + seen.size);
+      for (const j of due) {
+        if (free <= 0 || (channel === 'voice' && busyLines())) break;
         // việc trước trong cùng lượt có thể đã đóng sự kiện
-        if (db.prepare("SELECT 1 FROM alert_jobs WHERE id = ? AND state = 'queued'").get(j.id)) await runJob(j, now);
+        if (seen.has(j.id) || inflight.has(j.id) || !db.prepare("SELECT 1 FROM alert_jobs WHERE id = ? AND state = 'queued'").get(j.id)) continue;
+        seen.add(j.id);
+        free -= 1;
+        const p = track(j, () => runJob(j, now)).finally(() => running.delete(p));
+        running.add(p);
       }
-    } finally { busy = false; }
+    }
+  }
+
+  /** Gọi định kỳ; các lượt được chạy chồng nhau, lượt sau lấp chỗ trống trong khi lượt trước còn chờ nhà cung cấp. Xong khi việc lượt này mở đã xong. */
+  async function tick(now = Date.now()) {
+    refreshWatch();
+    const seen = new Set();
+    const running = new Set();
+    for (const j of db.prepare("SELECT * FROM alert_jobs WHERE state = 'waiting' AND deadline_at <= ?").all(now)) {
+      if (j.channel === 'voice') {
+        if (inflight.has(j.id)) continue;
+        // hỏi lại kết quả cuộc gọi chạy nền, không chặn việc gửi
+        const p = track({ id: j.id, channel: 'result' }, () => expireVoice(j, now)).finally(() => running.delete(p));
+        running.add(p);
+        continue;
+      }
+      // Zalo không báo gì: coi như đã gửi, không nhắn thêm SMS (tránh gửi đôi)
+      db.prepare("UPDATE alert_jobs SET state = 'done', result = 'no_report', updated_at = ? WHERE id = ? AND state = 'waiting'").run(now, j.id);
+      closeIfIdle(j.event_id, now);
+    }
+    fill(now, seen, running);
+    while (running.size) {
+      await Promise.race(running);
+      fill(now, seen, running);
+    }
   }
 
   /** Khởi động lại giữa lúc đang gửi: không biết đã gửi chưa → cuộc gọi chờ callback/hết hạn, tin nhắn không gửi lại. */
@@ -492,6 +533,31 @@ export function createAlertService(db, { env = process.env, providers = loadProv
       // đã nghe máy mà không bấm phím (người lớn tuổi hay quên): không gọi lại ngay người đó, chuyển người kế tiếp
       finishVoice(job, cleanText(result, 40) || 'ended', now, { refund: missed, retry: missed || !/answered/i.test(result) });
     }
+  }
+
+  /** Nội dung cuộc gọi cho Stringee (SCCO), lấy lúc máy nhấc. null = cuộc gọi không còn hiệu lực. */
+  function scco(token) {
+    const job = jobByToken(token);
+    const ev = job && db.prepare('SELECT * FROM alert_events WHERE id = ?').get(job.event_id);
+    if (!ev) return null;
+    return [
+      stringeeTalk(env, `${messages(ev, env, { sms: Boolean(textChannel()) }).voice} Bấm phím một để xác nhận.`, { loop: 2, bargeIn: true }),
+      { action: 'input', eventUrl: `${cfg.publicUrl}/api/alerts/cb/stringee/input/${token}`, maxDigits: 1, timeOut: 10 },
+    ];
+  }
+  /** Khoá trong địa chỉ Event URL khai trên trang Stringee (sự kiện cuộc gọi không có chữ ký). */
+  const eventKeyOk = (key) => {
+    const want = String(env.ALERT_STRINGEE_EVENT_KEY || '');
+    return want.length >= 16 && crypto.timingSafeEqual(Buffer.from(sha256(key)), Buffer.from(sha256(want)));
+  };
+  /** Cuộc gọi Stringee kết thúc: không ai nhấc máy → hoàn điểm, gọi lại; đã nghe mà không bấm phím → người kế tiếp. */
+  function stringeeEvent(body = {}, now = Date.now()) {
+    if (body.call_status !== 'ended' || !body.call_id) return false;
+    const job = db.prepare("SELECT * FROM alert_jobs WHERE channel = 'voice' AND provider = 'stringee' AND provider_ref = ? AND state IN ('sending','waiting')").get(String(body.call_id).slice(0, 120));
+    if (!job) return false;
+    const answered = Number(body.answerDuration) > 0;
+    settleVoice(job, { final: true, failed: !answered, result: answered ? 'answered' : 'no answer' }, now);
+    return true;
   }
 
   /** Hết thời gian chờ mà không có callback: hỏi lại nhà cung cấp trước khi kết luận, để cuộc gọi hỏng không bị tính điểm. */
@@ -654,7 +720,7 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     return { ok: true, people: [...people.list(site, device).filter((m) => m.state !== 'blocked').map(({ username, state, voice, sms, verified }) => ({ username, state, voice, sms, verified })), ...people.sent(site, device).map((i) => ({ username: `số …${i.tail}`, state: 'pending', voice: i.voice, sms: i.sms, verified: false }))], points: bill ? bill.points : 0, enabled: enabled() && allowed(site, device), voice: Boolean(providers.voice), sms: Boolean(textChannel()), zalo: Boolean(providers.zalo), fallback: Boolean(db.prepare('SELECT 1 FROM alert_fallback WHERE site = ? AND device = ?').get(site, device)), events };
   }
 
-  return { cfg, providers, enabled, gradeOf, createEvent, tick, recover, voiceResult, smsResult, setFallback, onStatus, purge, info, observe, ack, snooze, webSettings, saveWeb, gatewayAlert, people };
+  return { cfg, providers, enabled, gradeOf, createEvent, tick, recover, voiceResult, smsResult, setFallback, onStatus, purge, info, observe, ack, snooze, webSettings, saveWeb, gatewayAlert, people, scco, eventKeyOk, stringeeEvent };
 }
 
 /* ---------- server ---------- */
@@ -717,6 +783,18 @@ export function mountAlertCalls(app, { db, requireAuth = null, service = createA
   });
 
   // SendStatus: 4 = bị từ chối · 5 = xong (xem SendSuccess / SendFailed) · khác = chưa có kết quả cuối
+  app.all('/api/alerts/cb/stringee/answer/:token', (req, res) => res.json(service.scco(req.params.token) || []));
+  app.post('/api/alerts/cb/stringee/input/:token', (req, res) => {
+    const key = String(req.body?.dtmf || '');
+    const known = service.voiceResult(req.params.token, { key });
+    res.json(known && key === '1' ? [{ action: 'talk', text: 'Đã ghi nhận. Xin cảm ơn.', voice: 'female' }] : []);
+  });
+  app.post('/api/alerts/cb/stringee/event/:key', (req, res) => {
+    if (!service.eventKeyOk(req.params.key)) return res.status(404).json({ error: 'not_found' });
+    if (service.stringeeEvent(req.body || {})) service.tick().catch((e) => console.error('[alert] tick', e.message));
+    return res.json({ ok: true });
+  });
+
   const delivery = (query) => {
     const status = String(query.SendStatus || '');
     if (status === '5' && Number(query.SendSuccess) > 0) return true;

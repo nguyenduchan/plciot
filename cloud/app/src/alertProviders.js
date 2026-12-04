@@ -1,11 +1,11 @@
 /**
  * Adapter tổng đài gọi tự động / SMS tại Việt Nam — docs/ALERT-CALL-SMS.md.
- *   gọi : esms (eVoice, kịch bản đăng ký trước) | dryrun
- *   SMS : esms | speedsms | dryrun
+ *   gọi : esms (eVoice, kịch bản đăng ký trước) | stringee (callout + SCCO đọc chữ tự do, nhận phím) | dryrun
+ *   SMS : esms | speedsms | stringee (chỉ gửi bằng Brandname đã đăng ký) | dryrun
  *   Zalo: esms (ZNS / ZBS Template Message qua eSMS) | dryrun — có Zalo thì gửi Zalo trước, hỏng mới gửi SMS nhà mạng
  * Mọi adapter trả { state: 'accepted' | 'rejected' | 'unknown', ref?, error? }:
  *   rejected = nhà cung cấp từ chối rõ ràng; unknown = mất mạng / timeout / lỗi 5xx (có thể đã gửi → KHÔNG gửi lại ngay).
- * eSMS và SpeedSMS đặt khoá + số điện thoại trong URL (GET): KHÔNG BAO GIỜ log URL hay thông báo lỗi chứa URL.
+ * eSMS đặt khoá + số điện thoại trong URL (GET): KHÔNG BAO GIỜ log URL hay thông báo lỗi chứa URL.
  */
 
 import crypto from 'node:crypto';
@@ -82,6 +82,41 @@ function esmsSms(env, fetchImpl) {
   };
 }
 
+/* ---------- Stringee: gọi từ đầu số thuê của họ; nội dung do server trả lúc máy nghe (answer_url) hoặc gửi kèm (actions) ---------- */
+/** 0912345678 → 84912345678 (dạng mã quốc gia). */
+export const intlPhone = (p) => (p.startsWith('0') ? `84${p.slice(1)}` : p);
+
+export function stringeeToken(keySid, keySecret, now = Date.now()) {
+  const b = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const head = b({ typ: 'JWT', alg: 'HS256', cty: 'stringee-api;v=1' });
+  const pay = b({ jti: `${keySid}-${now}-${crypto.randomBytes(4).toString('hex')}`, iss: keySid, exp: Math.floor(now / 1000) + 300, rest_api: true });
+  return `${head}.${pay}.${crypto.createHmac('sha256', keySecret).update(`${head}.${pay}`).digest('base64url')}`;
+}
+
+export const stringeeTalk = (env, text, extra = {}) => ({ action: 'talk', text, voice: env.ALERT_STRINGEE_VOICE || 'female', ...extra });
+
+function stringeeVoice(env, fetchImpl) {
+  return {
+    name: 'stringee',
+    missing: ['ALERT_STRINGEE_KEY_SID', 'ALERT_STRINGEE_KEY_SECRET', 'ALERT_STRINGEE_FROM'].filter((k) => !env[k]),
+    async send({ phone, answerUrl, actions }) {
+      const side = (number) => ({ type: 'external', number, alias: number });
+      const body = { from: side(env.ALERT_STRINGEE_FROM), to: [side(intlPhone(phone))], ...(actions ? { actions } : { answer_url: answerUrl }) };
+      const headers = { 'Content-Type': 'application/json', 'X-STRINGEE-AUTH': stringeeToken(env.ALERT_STRINGEE_KEY_SID, env.ALERT_STRINGEE_KEY_SECRET) };
+      const place = () => call(fetchImpl, 'https://api.stringee.com/v1/call2/callout', { method: 'POST', headers, body: JSON.stringify(body) });
+      let r = await place();
+      // r=13: Stringee còn đang tạo giọng đọc cho câu mới, cuộc gọi CHƯA được đặt → chờ rồi gửi lại đúng yêu cầu đó
+      const wait = Number(env.ALERT_STRINGEE_TTS_WAIT_MS ?? 5000);
+      for (let i = 1; i <= 3 && r.body?.r === 13; i++) {
+        await new Promise((done) => setTimeout(done, wait * i));
+        r = await place();
+      }
+      if (r.fail) return r.fail;
+      return r.body.r === 0 ? accepted(r.body.call_id) : rejected(`stringee_${r.body.r ?? 'invalid'}`);
+    },
+  };
+}
+
 /* ---------- Zalo ZNS qua eSMS: mẫu tin Zalo duyệt trước, gửi theo SỐ (người nhận không cần quan tâm OA) ---------- */
 function esmsZalo(env, fetchImpl, templateKey) {
   const need = ['ALERT_ESMS_API_KEY', 'ALERT_ESMS_SECRET', 'ALERT_ZALO_OA_ID', templateKey];
@@ -117,11 +152,29 @@ function speedSms(env, fetchImpl) {
     name: 'speedsms',
     missing: ['ALERT_SPEEDSMS_TOKEN'].filter((k) => !env[k]),
     async send({ phone, text }) {
-      const q = new URLSearchParams({ 'access-token': env.ALERT_SPEEDSMS_TOKEN, to: phone, content: text, type: env.ALERT_SPEEDSMS_TYPE || '2', sender: env.ALERT_SPEEDSMS_SENDER || '' });
-      const r = await call(fetchImpl, `https://api.speedsms.vn/index.php/sms/send?${q}`, { method: 'GET' });
+      const body = { to: [intlPhone(phone)], content: text, sms_type: Number(env.ALERT_SPEEDSMS_TYPE || 2), sender: env.ALERT_SPEEDSMS_SENDER || '' };
+      const headers = { 'Content-Type': 'application/json', Authorization: `Basic ${Buffer.from(`${env.ALERT_SPEEDSMS_TOKEN}:x`).toString('base64')}` };
+      const r = await call(fetchImpl, 'https://api.speedsms.vn/index.php/sms/send', { method: 'POST', headers, body: JSON.stringify(body) });
       if (r.fail) return r.fail;
       if (r.body.status === 'success') return accepted(r.body.data?.tranId);
-      return String(r.body.code) === '500' ? unknown('speedsms_500') : rejected(`speedsms_${r.body.code || 'error'}`);
+      return String(r.body.code) === '500' ? unknown('speedsms_500') : rejected(`speedsms_${r.body.code || String(r.body.message || 'error').replace(/d{6,}/g, '').slice(0, 60)}`);
+    },
+  };
+}
+
+/* ---------- Stringee SMS: bắt buộc Brandname đã đăng ký ("from") ---------- */
+function stringeeSms(env, fetchImpl) {
+  return {
+    name: 'stringee',
+    missing: ['ALERT_STRINGEE_KEY_SID', 'ALERT_STRINGEE_KEY_SECRET', 'ALERT_STRINGEE_BRANDNAME'].filter((k) => !env[k]),
+    async send({ phone, text }) {
+      const headers = { 'Content-Type': 'application/json', 'X-STRINGEE-AUTH': stringeeToken(env.ALERT_STRINGEE_KEY_SID, env.ALERT_STRINGEE_KEY_SECRET) };
+      const body = { sms: [{ from: env.ALERT_STRINGEE_BRANDNAME, to: intlPhone(phone), text }] };
+      const r = await call(fetchImpl, 'https://api.stringee.com/v1/sms', { method: 'POST', headers, body: JSON.stringify(body) });
+      if (r.fail) return r.fail;
+      const first = r.body.result?.[0];
+      if (Number(r.body.smsSent) >= 1 && Number(first?.r) === 0) return accepted();
+      return rejected(`stringee_${first?.r ?? r.body.r ?? 'invalid'}`);
     },
   };
 }
@@ -138,8 +191,8 @@ export function dryRun(channel, sent = [], reply = () => accepted(`dry-${sent.le
   };
 }
 
-const VOICE = { esms: esmsVoice };
-const SMS = { esms: esmsSms, speedsms: speedSms };
+const VOICE = { esms: esmsVoice, stringee: stringeeVoice };
+const SMS = { esms: esmsSms, speedsms: speedSms, stringee: stringeeSms };
 const ZALO = { esms: (env, fetchImpl) => esmsZalo(env, fetchImpl, 'ALERT_ZALO_TEMPLATE') };
 
 /* ---------- mã xác nhận (OTP) qua Zalo, hỏng thì SMS ---------- */
