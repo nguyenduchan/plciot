@@ -4,6 +4,7 @@
 import fs from 'fs';
 import path from 'path';
 import { audit, recoveryCodesRemaining, factorSummary } from '@plciot/security';
+import { refreshShares } from './gatewayShares.js';
 import { findUserById } from './db.js';
 import { wipeDeviceHistory } from './retention.js';
 import {
@@ -13,6 +14,10 @@ import {
 const USER_TABLES = [
   'push_subs',
   'alert_phones',
+  'gateway_shares',
+  'alert_telegram',
+  'alert_telegram_links',
+  'alert_vip',
   'alert_members',
   'alert_otp_sends',
   'recovery_codes',
@@ -90,6 +95,7 @@ export function exportAccountData(db, user, { auditLimit = 500 } = {}) {
     alerts: {
       phone: alertPhone ? { stored: true, verifiedAt: alertPhone.verified_at, consentAt: alertPhone.consent_at, consentVersion: alertPhone.consent_version } : null,
       gateways: alertGateways,
+      vipUntil: db.prepare('SELECT expires_at AS t FROM alert_vip WHERE user_id = ?').get(u.id)?.t || null,
     },
     audit: auditRows,
   };
@@ -138,10 +144,12 @@ export function purgeUserAccount(db, userOrId, opts = {}) {
     try {
       db.prepare("DELETE FROM alert_members WHERE owner_id = ? AND state != 'blocked'").run(u.id);
       db.prepare('DELETE FROM alert_invites WHERE owner_id = ?').run(u.id);
+      db.prepare('DELETE FROM alert_services WHERE owner_id = ?').run(u.id);
     } catch { /* ignore */ }
     try {
       db.prepare('DELETE FROM admin_home_pcs WHERE user_id = ?').run(u.id);
     } catch { /* ignore */ }
+    try { refreshShares(db); } catch { /* chưa có bảng */ }   // chủ xoá tài khoản: người được chia sẻ mất gateway ngay
     // Ẩn danh nhật ký thay vì xoá hết (có thể cần cho điều tra sự cố trong hạn lưu).
     db.prepare(`
       UPDATE audit_log SET detail = '[redacted]', ip = NULL WHERE user_id = ? AND event NOT IN ('account_purged', 'admin_user_delete')

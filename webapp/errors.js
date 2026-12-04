@@ -57,6 +57,7 @@
     subscription_denied: ['Tài khoản không được phép điều khiển.', 'Nhờ quản trị viên kiểm tra gói đăng ký.'],
     widget_locked: ['Thiết bị này bị khoá vì vượt số thiết bị được dùng trên gateway.', 'Mua thêm giấy phép cho gateway (Cài đặt → Gói dịch vụ → "Chat để mua"), hoặc gỡ bớt thiết bị.'],
     license_view_only: ['Gateway này chưa có giấy phép nên chỉ xem được, chưa điều khiển được.', 'Mua giấy phép cho gateway (Cài đặt → Gói dịch vụ → "Chat để mua").'],
+    view_only_share: ['Gateway này được chia sẻ cho bạn nên chỉ xem được.', 'Cần điều khiển hoặc đổi cài đặt thì nhờ chủ gateway.'],
     forbidden_gateway: ['Gateway này không thuộc tài khoản của bạn.', 'Tải lại trang rồi thử lại.'],
     remote_control_paused: ['Hệ thống đang tạm dừng điều khiển từ xa.', 'Thử lại sau ít phút.'],
     mqtt_unavailable: ['Máy chủ chưa gửi được lệnh tới thiết bị.', 'Thử lại sau ít phút.'],

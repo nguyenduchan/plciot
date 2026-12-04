@@ -467,6 +467,9 @@
   /* ---- Nhiều gateway: mỗi gateway một tab trên phần giám sát/điều khiển; giao diện (giải pháp) nạp theo gateway của tab đang chọn ---- */
   let activeGw = (() => { try { return LS.get('activeGw', '') || ''; } catch { return ''; } })();
   const gwList = () => (dashboard?.gateways || []).filter((g) => g.site && g.device).map((g) => ({ ...g, key: `${g.site}/${g.device}` }));
+  /** Gateway được chủ chia sẻ cho mình: chỉ xem — nút bật/tắt, thanh đặt giá trị hiện thành số liệu. */
+  const sharedGw = (gw) => Boolean(gw && gwList().some((x) => x.shared && x.site === gw.site && x.device === gw.device));
+  const viewOnly = (d) => (sharedGw(d.gw) ? { ...d, widgets: d.widgets.map((w) => (w.kind === 'toggle' ? { ...w, kind: 'status' } : w.kind === 'slider' ? { ...w, kind: 'kpi' } : w)) } : d);
   /** Tên hiển thị do chủ đặt; chưa đặt thì hiện ID (ID do hệ thống cấp, không đổi). */
   const gwName = (gw) => (gw && gwList().find((x) => x.site === gw.site && x.device === gw.device)?.name) || (gw ? gw.device : '');
   const gwState = {};   // base → 'online' | 'offline' | … (app.js báo khi nhận tin status)
@@ -546,9 +549,9 @@
       const lanIp = lan ? (lan.wifi || lan.eth) : '';
       const lanHtml = lan ? `<small class="gw-lan">Trong mạng nội bộ: ${[lan.wifi ? `Wi-Fi ${esc(lan.wifi)}` : '', lan.eth ? `dây ${esc(lan.eth)}` : ''].filter(Boolean).join(' · ')}</small>
         <a class="fit gw-local" href="https://${esc(lanIp)}/m" target="_blank" rel="noopener" title="Điện thoại phải cùng mạng với board; đăng nhập cần nhấn BOOT trên board. Hoặc nhấn BOOT rồi bắt Wi-Fi PLCIOT-… của board.">📱 Mở cài đặt tại chỗ</a>` : '';
-      return `<div class="gw-set-row"><div class="gw-title"><b>${esc(g.name || g.device)}</b><small>ID ${esc(g.device)} · ${esc(g.site)} · ${devs.length ? `${devs.length} thiết bị · ${nw} widget` : 'chưa có thiết bị'}</small>${active}${lanHtml}</div>
-        <div class="gw-set-act"><button type="button" class="fit gw-ren" data-site="${esc(g.site)}" data-device="${esc(g.device)}" title="Đổi tên hiển thị (ID không đổi)">✎ Đổi tên</button>
-        <button type="button" class="fit danger gw-rm" data-site="${esc(g.site)}" data-device="${esc(g.device)}" data-n="${devs.length}" title="Gỡ cả gateway khỏi tài khoản">Gỡ gateway</button></div></div>`;
+      return `<div class="gw-set-row"><div class="gw-title"><b>${esc(g.name || g.device)}</b><small>ID ${esc(g.device)} · ${esc(g.site)} · ${devs.length ? `${devs.length} thiết bị · ${nw} widget` : 'chưa có thiết bị'}${g.shared ? ' · được chia sẻ, chỉ xem' : ''}</small>${active}${lanHtml}</div>
+        <div class="gw-set-act">${g.shared ? '' : `<button type="button" class="fit gw-ren" data-site="${esc(g.site)}" data-device="${esc(g.device)}" title="Đổi tên hiển thị (ID không đổi)">✎ Đổi tên</button>`}
+        <button type="button" class="fit danger gw-rm" data-site="${esc(g.site)}" data-device="${esc(g.device)}" data-n="${devs.length}" data-shared="${g.shared ? 1 : 0}" title="Gỡ cả gateway khỏi tài khoản">Gỡ gateway</button></div></div>`;
     }).join('') : '<p class="muted">Chưa có gateway. Bấm <b>+ Thêm</b> ở màn hình Thiết bị để quét QR trên tem.</p>';
     if (host.__h === html) return;   // gọi mỗi lần vẽ (telemetry): không đổi thì không đụng DOM
     host.__h = html; host.innerHTML = html;
@@ -581,7 +584,7 @@
       b.onclick = async () => {
         const name = `${gwName({ site: b.dataset.site, device: b.dataset.device })} (${b.dataset.device})`;
         const n = Number(b.dataset.n) || 0;
-        if (!await window.IosUI.confirm(`Gỡ gateway ${name} khỏi tài khoản?\n${n ? `Toàn bộ ${n} thiết bị của gateway này sẽ bị gỡ cùng lúc (không gỡ lẻ từng thiết bị). ` : 'Gateway này chưa có thiết bị. '}Thêm lại bằng cách quét QR.`)) return;
+        if (!await window.IosUI.confirm(b.dataset.shared === '1' ? `Gỡ gateway được chia sẻ ${name}?\nBạn cũng thôi nhận cảnh báo của nó. Muốn xem lại thì chủ phải mời lại.` : `Gỡ gateway ${name} khỏi tài khoản?\n${n ? `Toàn bộ ${n} thiết bị của gateway này sẽ bị gỡ cùng lúc (không gỡ lẻ từng thiết bị). ` : 'Gateway này chưa có thiết bị. '}Thêm lại bằng cách quét QR.`)) return;
         b.disabled = true;
         const r = await api('DELETE', `/api/gateways/${encodeURIComponent(b.dataset.site)}/${encodeURIComponent(b.dataset.device)}`);
         if (!r.ok) { b.disabled = false; return toast(`Không gỡ được gateway. ${window.ErrText(r.data?.error, r.status)}`, true); }
@@ -633,7 +636,7 @@
     // Gateway đang xem có giao diện giải pháp: field đã nằm trong sơ đồ không lặp thành widget; thiết bị mà mọi field đều trong sơ đồ thì không có thẻ
     const ind = window.__indKeys;
     const byId = Object.fromEntries(dashboard.devices
-      .map((d) => [d.id, ind ? { ...d, widgets: d.widgets.filter((w) => !ind.has(String(w.bind || '').toLowerCase())) } : d])
+      .map((d) => [d.id, viewOnly(ind ? { ...d, widgets: d.widgets.filter((w) => !ind.has(String(w.bind || '').toLowerCase())) } : d)])
       .filter(([, d]) => !ind || d.widgets.length));
     const multiGw = gwList().length > 1, curKey = currentGw()?.key;
     const order = multiGw ? allOrder.filter((id) => byId[id] && gwKey(byId[id]) === curKey) : allOrder;   // chỉ thiết bị của gateway đang chọn
@@ -660,7 +663,7 @@
     host.innerHTML = banner + groups.map((g) => `
       <section class="gw-group" data-gw="${esc(g.key)}">
         <div class="gw-head"${g.gw ? '' : ' hidden'}><span class="gw-ic" aria-hidden="true">${window.PlcIcons ? window.PlcIcons.device('gear', { on: false }) : ''}</span>
-          <div class="gw-title"><b>${esc(g.gw ? gwName(g.gw) : 'Thiết bị')}</b><small>${g.devs.length} thiết bị · ${g.devs.reduce((n, d) => n + d.widgets.length, 0)} widget${g.gw ? ` · ID ${esc(g.gw.device)}` : ''}</small></div></div>
+          <div class="gw-title"><b>${esc(g.gw ? gwName(g.gw) : 'Thiết bị')}</b><small>${g.devs.length} thiết bị · ${g.devs.reduce((n, d) => n + d.widgets.length, 0)} widget${g.gw ? ` · ID ${esc(g.gw.device)}` : ''}${sharedGw(g.gw) ? ' · được chia sẻ, chỉ xem' : ''}</small></div></div>
         <div class="gw-cards">${g.devs.filter((d) => !isUnreg(d)).map((d) => cardHtml(d, false)).join('')}${g.devs.filter(isUnreg).map(unregCard).join('')}</div>
       </section>`).join('');
 

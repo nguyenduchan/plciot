@@ -22,7 +22,7 @@
 <body>
 <main>
   <h1>Thông báo bảo vệ dữ liệu cá nhân</h1>
-  <p class="meta">Phiên bản <strong id="ver">2026-11-01</strong> · Áp dụng dịch vụ giám sát/điều khiển IoT plciot · Sửa mục cảnh báo gọi / tin nhắn ngày 04/12/2026</p>
+  <p class="meta">Phiên bản <strong id="ver">2026-11-01</strong> · Áp dụng dịch vụ giám sát/điều khiển IoT plciot · Sửa mục cảnh báo gọi / tin nhắn / Telegram ngày 04/12/2026</p>
 
   <div class="card">
     <h2>1. Mục đích xử lý</h2>
@@ -45,7 +45,9 @@
       <li>Mỗi tài khoản chỉ khai được số của chính mình. Số được xác nhận bằng mã gửi tới số đó; số chưa xác nhận không được gọi / nhắn cảnh báo.</li>
       <li>Mời nhận cảnh báo: người quản lý trạm nhập số điện thoại để gửi lời mời. Máy chủ chỉ lưu mã băm và 3 số cuối của số được mời (tối đa 30 ngày), không gọi / nhắn tới số đó và không cho người mời biết số đã có tài khoản hay chưa. Chỉ tài khoản đã xác nhận đúng số mới thấy lời mời.</li>
       <li>Bạn đồng ý, từ chối, thôi nhận hoặc chặn theo từng gateway; chưa đồng ý thì không bị gọi. Máy chủ ghi lại thời điểm và phiên bản lời xác nhận.</li>
+      <li>Khi bạn đồng ý, gateway được thêm vào tài khoản của bạn ở chế độ chỉ xem (số liệu, lịch sử, cảnh báo) cho tới khi bạn thôi nhận hoặc người quản lý bỏ bạn. Mọi người có gateway trong tài khoản đều nhận cảnh báo của nó qua thông báo ứng dụng và Telegram (nếu đã liên kết).</li>
       <li>Bên nhận: số điện thoại và nội dung cảnh báo được chuyển cho nhà cung cấp dịch vụ gọi / tin nhắn trong nước <strong>eSMS (ViHAT)</strong>, <strong>Stringee</strong> hoặc <strong>SpeedSMS</strong> (tuỳ nhà cung cấp hệ thống đang dùng), rồi qua <strong>Zalo</strong> (khi tin gửi qua Zalo, gồm cả mã xác nhận / đăng nhập) hoặc nhà mạng di động để gọi / nhắn. Không dùng để quảng cáo.</li>
+      <li>Telegram (tuỳ chọn, chỉ khi bạn bấm liên kết): bạn chia sẻ số điện thoại với bot để xác nhận số; máy chủ lưu mã cuộc trò chuyện Telegram. Nội dung cảnh báo (tên nơi lắp, sự cố, thời gian) được gửi qua <strong>Telegram</strong>, có máy chủ đặt ngoài Việt Nam. Ngừng: bấm “Bỏ liên kết Telegram” hoặc gõ <code>/stop</code> trong bot.</li>
       <li>Lưu giữ: số được lưu mã hoá đến khi bạn xoá số hoặc xoá tài khoản; lịch sử cảnh báo (không có số điện thoại) giữ theo thời hạn nhật ký.</li>
       <li>Ngừng nhận: Cài đặt → Thông tin tài khoản → Cảnh báo bằng cuộc gọi / SMS, bấm “Thôi nhận”, “Chặn” hoặc “Xoá số”; hoặc gửi yêu cầu cho đầu mối ở mục Liên hệ.</li>
     </ul>

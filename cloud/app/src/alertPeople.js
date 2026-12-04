@@ -6,7 +6,7 @@
  *  - Chủ gateway (người quản lý) nhập SỐ + đặt quyền rồi GỬI LỜI MỜI. Số nhập vào chỉ là "địa chỉ" của lời mời: server giữ mã băm
  *    + 3 số cuối, không gọi tới số đó. Chỉ tài khoản đã XÁC NHẬN đúng số ấy mới thấy lời mời và tự đồng ý / từ chối / chặn;
  *    khi đó mới thành người nhận. Chủ không biết số nào đã có tài khoản (luôn chỉ "đã gửi"). Chủ tự thêm mình thì không cần mời.
- *  - Quyền chủ đặt: gọi / SMS, bấm "Đã nhận", tạm tắt cảnh báo. Luôn được xem cảnh báo; không xem số liệu, không điều khiển.
+ *  - Quyền chủ đặt: gọi / SMS, bấm "Đã nhận", tạm tắt cảnh báo. Đồng ý thì gateway vào tài khoản người đó ở chế độ CHỈ XEM (gatewayShares.js); không điều khiển.
  *  - Chặn theo từng gateway: lời mời sau đó của gateway ấy không hiện nữa cho tới khi chính người đó bỏ chặn.
  *  - Số lấy tại LÚC GỬI: rời / chặn / đổi số là có hiệu lực ngay, kể cả với cảnh báo đang chạy.
  */
@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 
 export const MAX_RECIPIENTS = 3;
 /** Đổi lời xác nhận ở webapp/alert-settings.js (CONSENT_PHONE / CONSENT_JOIN) thì đổi phiên bản này. */
-export const ALERT_CONSENT_VERSION = '2026-12-04d';
+export const ALERT_CONSENT_VERSION = '2026-12-04f';
 
 const CODE_TTL = 5 * 60_000;
 const CODE_TRIES = 5;
@@ -132,6 +132,13 @@ export function createAlertPeople(db, { env = process.env, crypt, otp }) {
       db.prepare('UPDATE alert_phones SET verified_at = NULL WHERE phone_hmac = ? AND user_id != ?').run(row.phone_hmac, userId);
       db.prepare('UPDATE alert_phones SET verified_at = ?, code_hmac = NULL, code_expires = NULL, code_tries = 0 WHERE user_id = ?').run(now, userId);
     })();
+  }
+
+  /** Khoá băm của số đang lưu (null = chưa khai) và so một số với số đó — cho liên kết Telegram. */
+  const phoneKey = (userId) => phoneRow(userId)?.phone_hmac || null;
+  function isMyPhone(userId, raw) {
+    const phone = crypt.normalizePhone(raw);
+    return Boolean(phone) && phoneKey(userId) === crypt.hmac('own', phone);
   }
 
   /* ---------- người quản lý (chủ gateway) mời theo số điện thoại ---------- */
@@ -297,5 +304,5 @@ export function createAlertPeople(db, { env = process.env, crypt, otp }) {
     }
   }
 
-  return { myPhone, setPhone, sendCode, verify, markVerified, otpChannel: () => otp()?.channel || null, list, sent, recipients, sendPhone, invite, remove, cancel, moveUp, invitations, respond, rights, joined, purge };
+  return { myPhone, setPhone, sendCode, verify, markVerified, phoneKey, isMyPhone, otpChannel: () => otp()?.channel || null, list, sent, recipients, sendPhone, invite, remove, cancel, moveUp, invitations, respond, rights, joined, purge };
 }

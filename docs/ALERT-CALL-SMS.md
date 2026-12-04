@@ -17,6 +17,48 @@ Rà soát pháp lý được chủ dự án quyết định để ngoài phạm 
 - Chưa bật kênh SMS: mức Cảnh báo vẫn gọi như cũ. Mức Thông báo luôn chỉ web push.
 - Web push chỉ tới máy đã bật thông báo; không bảo đảm người nhận thấy ngay.
 
+## Dịch vụ: bật / tắt và gói VIP (`cloud/app/src/alertServices.js`)
+
+| Dịch vụ | Gói | Mặc định mỗi gateway |
+|---|---|---|
+| Thông báo app (web push) | miễn phí | luôn bật |
+| Telegram | miễn phí | bật |
+| Zalo · Gọi tự động · SMS | **VIP** + điểm của tài khoản viễn thông (chủ gateway) | **tắt** |
+
+- Một kênh chỉ chạy khi: máy chủ có cấu hình nhà cung cấp **và** quản trị bật toàn hệ thống **và** chủ bật cho gateway **và** (kênh trả phí) chủ còn VIP. Hết điểm thì không gọi / nhắn.
+- Quản trị: trang quản trị → tab **Giấy phép**: công tắc toàn hệ thống; nhập tên khách → **Cấp / gia hạn VIP** (30 ngày mỗi tháng), **Nạp điểm**.
+- Chủ gateway: Cài đặt → Cảnh báo → tích dịch vụ muốn dùng. API: `POST /api/alerts/:site/:device/services {telegram?,zalo?,voice?,sms?}`; quản trị: `GET|PUT /api/admin/alert-services`, `GET|POST /api/admin/alert-vip`.
+- **Khi mới deploy: chưa ai có VIP** → gọi / SMS / Zalo ngừng cho tới khi cấp VIP và chủ bật.
+- Số điện thoại dùng chung cho Telegram, Zalo, gọi và SMS là "Số của tôi"; xác nhận qua Telegram có hiệu lực cho cả các kênh trả phí.
+- Mã xác nhận số (OTP) theo công tắc toàn hệ thống, không đòi VIP. Mã đăng nhập SMS không đổi.
+- `ALERT_GATEWAYS` chỉ giới hạn các kênh tốn tiền; Telegram không bị giới hạn.
+- DB schema v19: `alert_switches`, `alert_vip`, `alert_services`. Test: `node cloud/app/scripts/smoke-alert-services.js`.
+
+## Mặc định: ai có gateway đều nhận mọi cảnh báo
+
+- Người có gateway trong tài khoản (chủ, thành viên, người được chia sẻ) nhận **mọi** cảnh báo của nó qua web push và Telegram (nếu đã liên kết), không cần chủ chọn. Cảnh báo chủ chưa chọn: ghi vào lịch sử, gửi mức thường, **không nhắc lại, không bao giờ tốn điểm**; chưa ai liên kết Telegram thì chỉ ghi lịch sử (`push_only`).
+- Gọi / SMS / Zalo vẫn chỉ cho người nhận đã mời, với cảnh báo chủ chọn ở "Báo khi nào". Mức "Nhẹ" vẫn chỉ web push.
+- Mất kết nối: chủ chưa bật thì server vẫn theo dõi khi có người đã liên kết Telegram (hàng `alert_fallback` cờ `auto`, 5 phút, chỉ kênh miễn phí), tính từ lần gateway báo `online` sau đó.
+- Tạm tắt cảnh báo áp dụng cho cả các tin này.
+
+## Gateway được chia sẻ (`cloud/app/src/gatewayShares.js`)
+
+- Chủ mời theo số, người được mời **đồng ý** → gateway cùng thiết bị hiện trong tài khoản họ. Chủ bỏ, họ rời / chặn / tự gỡ gateway, gateway đổi chủ, chủ gỡ gateway hoặc xoá tài khoản → **biến mất ngay**, người kia không phải xác nhận.
+- Quyền: **chỉ xem** (số liệu, lịch sử, cảnh báo). Không điều khiển (server trả `view_only_share`, broker không cho ghi `cmd`), không đổi tên, logic / hẹn giờ, cập nhật firmware, khởi động lại, báo mất, hỗ trợ từ xa. "Đã nhận" / tạm tắt theo quyền trong lời mời.
+- Tài khoản vốn đã có gateway (thành viên nhà máy, tự quét tem) không bị đổi quyền.
+- Bảng `gateway_shares` (schema v20) đánh dấu phần do chia sẻ cấp; `syncShares()` đối chiếu với `alert_members` sau mỗi thay đổi và mỗi giờ. Test: `node cloud/app/scripts/smoke-gateway-share.js`.
+
+## Telegram (bot, miễn phí)
+
+Khôi phục từ bot cũ (commit `b4c1b64`, gỡ ở `a0f3e74`), viết lại trong `cloud/app/src/alertTelegram.js` (gọi thẳng Bot API, không thêm thư viện, không cần Postgres / `mqtt_server`).
+
+- Người dùng lưu số của mình trong cài đặt cảnh báo → tích đồng ý → **Liên kết Telegram** → mở đường `t.me/<bot>?start=<mã>` (10 phút) → chia sẻ số. Số Telegram phải **trùng số đã lưu**; trùng thì số được coi là **đã xác nhận** (không cần OTP).
+- Người đã liên kết nhận thêm tin Telegram cho mọi cảnh báo mức Khẩn / Cảnh báo của gateway họ nhận. **Không thay** cuộc gọi / SMS, không trừ điểm, không tính hạn mức số.
+- Cảnh báo khẩn có nút **Đã nhận** (người có quyền). Hệ thống không bật gọi / SMS thì Telegram được nhắc lại như các kênh khác.
+- Ngừng: **Bỏ liên kết** trên webapp hoặc `/stop`. Đổi / xoá số làm liên kết hết hiệu lực.
+- Bật: tạo bot ở @BotFather → `.\cloud\scripts\set-telegram-vps.ps1` → `.\cloud\scripts\sync-vps.ps1 -Build`. Một token chỉ một tiến trình long polling (lỗi 409 trong log = nơi khác đang dùng).
+- Test: `node cloud/app/scripts/smoke-telegram.js` (Bot API giả; **chưa thử với Telegram thật**).
+
 ## Zalo ZNS (tin nhắn thay SMS nhà mạng)
 
 Cột "SMS" ở bảng trên là **kênh tin nhắn**: bật Zalo thì tin đi Zalo trước.
@@ -158,7 +200,7 @@ Trước khi mở rộng: nâng `ALERT_TOTAL_PER_DAY` (mặc định 200 cho to�
 - **Mỗi tài khoản chỉ khai số của chính mình** (một số), xác nhận bằng mã OTP, làm ngay hoặc để sau. Số chưa xác nhận không được gọi / nhắn cảnh báo. Xác nhận cùng số ở tài khoản khác thì tài khoản cũ mất xác nhận.
 - **Mời theo số:** chủ gateway (người quản lý) nhập số, đặt quyền, gửi lời mời. Server chỉ giữ HMAC + 3 số cuối (30 ngày), không gọi tới số đó, trả lời giống nhau dù số có tài khoản hay chưa. Chỉ tài khoản đã xác nhận đúng số thấy lời mời (web push + thanh báo trên webapp).
 - **Người được mời:** đồng ý / từ chối / chặn; sau đó thôi nhận / bỏ chặn, theo từng gateway. Đã chặn: lời mời mới của gateway đó không hiện. Vừa từ chối: lời mời mới chỉ hiện sau 24 giờ.
-- **Quyền chủ đặt:** gọi (kèm SMS) hoặc chỉ SMS, bấm “Đã nhận”, tạm tắt. Người nhận luôn xem được cảnh báo; không xem số liệu, không điều khiển, không đổi cài đặt.
+- **Quyền chủ đặt:** gọi (kèm SMS) hoặc chỉ SMS, bấm “Đã nhận”, tạm tắt. Người nhận xem được cảnh báo và số liệu của gateway (chỉ xem, §Gateway được chia sẻ); không điều khiển, không đổi cài đặt.
 - Chủ tự thêm mình không cần lời mời. Tối đa 3 người (kể cả lời mời đang chờ), 10 lời mời / chủ / ngày.
 - Số lấy **tại lúc gửi**: rời / chặn / đổi số có hiệu lực cả với cảnh báo đang chạy. Gateway đổi chủ → bỏ người nhận và lời mời, giữ lựa chọn chặn.
 - Gateway chỉ gửi **sự kiện** (HTTPS ký khoá máy). Số mà GatewayApp bản cũ gửi kèm bị bỏ qua; số nhập tay trên webapp bản cũ không còn được dùng.

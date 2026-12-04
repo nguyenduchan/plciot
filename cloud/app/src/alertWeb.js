@@ -18,7 +18,7 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
   const mine = (u) => {
     const keys = new Map();
     for (const g of db.prepare('SELECT site, device FROM hardware_devices WHERE claimed_by = ?').all(u.id)) keys.set(`${g.site}/${g.device}`, g);
-    try { for (const g of gatewaysOfUser(db, u)) keys.set(`${g.site}/${g.device}`, { site: g.site, device: g.device }); } catch { /* chưa có bảng */ }
+    try { for (const g of gatewaysOfUser(db, u).filter((x) => !x.shared)) keys.set(`${g.site}/${g.device}`, { site: g.site, device: g.device }); } catch { /* chưa có bảng */ }
     return [...keys.values()].filter((g) => db.prepare('SELECT 1 FROM hardware_devices WHERE site = ? AND device = ?').get(g.site, g.device));   // bỏ gateway giữ chỗ của tài khoản mới
   };
   const member = (u, site, device) => mine(u).some((g) => g.site === site && g.device === device);
@@ -50,13 +50,13 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
       const w = service.webSettings(site, device);
       const settings = owner && w.data ? { ...w.data, recipients: undefined } : null;
       return {
-        site, device, name: nameOf(site, device), owner, member: inside, enabled: info.enabled, voice: info.voice, sms: info.sms, zalo: info.zalo, balance: owner ? info.points : null, snoozeUntil: w.snoozeUntil,
+        site, device, name: nameOf(site, device), owner, member: inside, enabled: info.enabled, voice: info.voice, sms: info.sms, zalo: info.zalo, telegram: info.telegram, balance: owner ? info.points : null, services: owner ? service.serviceView(site, device) : null, snoozeUntil: w.snoozeUntil,
         settings, points: owner ? points(site, device) : [], people: owner ? people.list(site, device) : [], sent: owner ? people.sent(site, device) : [],
         can: { ack: inside || Boolean(people.rights(req.user.id, site, device)?.ack), snooze: inside || Boolean(people.rights(req.user.id, site, device)?.snooze) },
         events: info.events.map(({ id, key, text, at, state, reason, round }) => ({ id, key, text, at, state, reason, round })),
       };
     });
-    res.json({ gateways, maxRecipients: MAX_RECIPIENTS, me: { username: req.user.username, phone: people.myPhone(req.user.id), otp: people.otpChannel(), invites: people.invitations(req.user.id).map((i) => ({ ...i, name: nameOf(i.site, i.device) || i.device })) } });
+    res.json({ gateways, maxRecipients: MAX_RECIPIENTS, me: { username: req.user.username, phone: people.myPhone(req.user.id), otp: people.otpChannel(), telegram: service.telegram.status(req.user.id), invites: people.invitations(req.user.id).map((i) => ({ ...i, name: nameOf(i.site, i.device) || i.device })) } });
   });
 
   /* ---------- số của chính mình ---------- */
@@ -74,12 +74,16 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
   mePost('phone/code', 'alert_phone_code', (req) => people.sendCode(req.user.id, clientIp(req)));
   mePost('phone/verify', 'alert_phone_verified', (req) => people.verify(req.user.id, req.body?.code));
 
+  mePost('telegram/link', 'alert_telegram_link', (req) => service.telegram.startLink(req.user.id, { consent: req.body?.consent === true }));
+  mePost('telegram/unlink', 'alert_telegram_unlink', (req) => service.telegram.unlink(req.user.id));
+
   /* ---------- lời mời: người được mời quyết định ---------- */
   const ANSWER = { accept: 'đã đồng ý nhận', decline: 'đã từ chối', leave: 'đã thôi nhận', block: 'đã chặn lời mời', unblock: 'đã bỏ chặn' };
   app.post('/api/alerts/me/gateways/:site/:device', requireAuth, limit, (req, res) => {
     const { site, device } = req.params; const action = String(req.body?.action || '');
     const r = people.respond(req.user.id, site, device, action);
     if (r.error) return out(res, r);
+    service.refreshShares();   // đồng ý → gateway vào tài khoản; rời / chặn → biến mất
     audit(db, 'alert_invite_answer', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device} ${action}` });
     if (action !== 'unblock') pushToUser(db, r.ownerId, { t: 'Người nhận cảnh báo', b: `${req.user.username} ${ANSWER[action]} cảnh báo của ${nameOf(site, device) || device}.`, tag: 'alert-invite', url: '/#set' }).catch(() => {});
     return out(res, { ok: true });
@@ -98,17 +102,23 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
     }
     return r;
   });
+  route('services', true, (req, site, device) => {
+    const r = service.services.setPrefs(req.user.id, site, device, req.body || {});
+    if (!r.error) audit(db, 'alert_services', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device} ${Object.entries(r.prefs).filter(([, on]) => on).map(([k]) => k).join(',') || 'tắt hết'}` });
+    return r;
+  });
   route('members', true, (req, site, device) => {
     const b = req.body || {};
     const r = people.invite(req.user.id, site, device, { phone: b.phone, self: b.self === true, userId: b.userId, voice: b.voice, sms: b.sms, ack: b.ack, snooze: b.snooze });
     if (r.error) return r;
     audit(db, 'alert_invite', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device} ${r.state}` });
-    if (r.notify) pushToUser(db, r.notify, { t: 'Lời mời nhận cảnh báo', b: `${req.user.username} mời bạn nhận cuộc gọi / SMS cảnh báo của ${nameOf(site, device) || device}. Mở app để đồng ý hoặc từ chối.`, tag: 'alert-invite', url: '/#set' }).catch(() => {});
+    if (r.notify) pushToUser(db, r.notify, { t: 'Lời mời nhận cảnh báo', b: `${req.user.username} mời bạn xem và nhận cảnh báo của ${nameOf(site, device) || device}. Mở app để đồng ý hoặc từ chối.`, tag: 'alert-invite', url: '/#set' }).catch(() => {});
     return { ok: true, state: r.state };   // không cho chủ biết số đó đã có tài khoản hay chưa
   });
   route('members/cancel', true, (req, site, device) => people.cancel(req.user.id, site, device, Number(req.body?.inviteId)));
   route('members/remove', true, (req, site, device) => {
     const r = people.remove(req.user.id, site, device, Number(req.body?.userId));
+    if (!r.error) service.refreshShares();
     if (!r.error) audit(db, 'alert_member_remove', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device} ${Number(req.body.userId)}` });
     return r;
   });
@@ -127,7 +137,7 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
   }, may('ack'));
   route('test', true, (_req, site, device) => {
     const { data } = service.webSettings(site, device);
-    if (!people.recipients(site, device).length) return { error: 'no_recipient', status: 409 };
+    if (!service.audience(site, device).length) return { error: 'no_recipient', status: 409 };
     const r = service.createEvent({ site, device, eventId: `t-${Date.now()}`, key: 'test', text: 'gửi thử', station: data?.station || nameOf(site, device) });
     service.tick().catch((e) => console.error('[alert] tick', e.message));
     return r;

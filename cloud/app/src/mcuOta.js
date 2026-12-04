@@ -121,7 +121,7 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
   app.post('/api/v1/ota/approve', requireAuth, limit, async (req, res) => {
     const gw = typeof req.body?.gw === 'string' ? req.body.gw.trim() : '';
     const g = mine(req, gw);
-    if (!g) return out(res, 403, { error: 'forbidden_gateway' });
+    if (!g || g.shared) return out(res, 403, { error: g ? 'view_only_share' : 'forbidden_gateway' });
     const cl = db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(g.site, g.device);
     if (kindOf(cl?.version) !== 'mcu') return out(res, 400, { error: 'not_mcu' });
     const rel = readMcuRelease(releasesDir, channelOf(cl?.version));   // board build dev ("…-dev") tải kênh dev
@@ -147,7 +147,7 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
   app.post('/api/v1/gateway/setup-end', requireAuth, limit, (req, res) => {
     const gw = typeof req.body?.gw === 'string' ? req.body.gw.trim() : '';
     const g = mine(req, gw);
-    if (!g) return out(res, 403, { error: 'forbidden_gateway' });
+    if (!g || g.shared) return out(res, 403, { error: g ? 'view_only_share' : 'forbidden_gateway' });
     const cl = db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(g.site, g.device);
     if (kindOf(cl?.version) !== 'mcu') return out(res, 400, { error: 'not_mcu' });
     const by = String(req.user.username || `user${req.user.id}`).slice(0, 40);
@@ -159,7 +159,7 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
   app.post('/api/v1/gateway/reboot', requireAuth, limit, (req, res) => {
     const gw = typeof req.body?.gw === 'string' ? req.body.gw.trim() : '';
     const g = mine(req, gw);
-    if (!g) return out(res, 403, { error: 'forbidden_gateway' });
+    if (!g || g.shared) return out(res, 403, { error: g ? 'view_only_share' : 'forbidden_gateway' });
     const cl = db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(g.site, g.device);
     if (kindOf(cl?.version) !== 'mcu') return out(res, 400, { error: 'not_mcu' });
     const a = authorize(req);

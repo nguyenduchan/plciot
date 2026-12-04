@@ -25,16 +25,18 @@ import { notifyGateway } from './gatewayNotify.js';
 import { DEFAULT_TENANT } from './contract.js';
 import { rateLimit } from '@plciot/security';
 import { releaseSiteIfEmpty } from './sites.js';
+import { initShareTables, isShared, refreshShares } from './gatewayShares.js';
 import { deviceOf, migrateGatewayConfigs, dropHubPlaceholders } from './gatewayConfig.js';
 import { gatewaySolution } from './gatewaySolution.js';
 import { defaultSolution } from './solutions.js';
 
 /** Gateway của user + giải pháp (kiểu giao diện) của từng gateway — webapp chia tab theo gateway và nạp giao diện tương ứng. */
-const gatewaysWithSolution = (db, u) => gatewaysOfUser(db, u).map((g) => ({ ...g, solution: gatewaySolution(db, g.site, g.device) || (defaultSolution() === 'basic' ? '' : defaultSolution()), lan: gatewayLan(db, g.site, g.device) }));
+const gatewaysWithSolution = (db, u) => gatewaysOfUser(db, u).map((g) => ({ ...g, solution: gatewaySolution(db, g.site, g.device) || (defaultSolution() === 'basic' ? '' : defaultSolution()), lan: g.shared ? null : gatewayLan(db, g.site, g.device) }));
 
 const SAFE = /^[a-zA-Z0-9_-]{1,48}$/;
 
 export function migrateUserDevices(db) {
+  initShareTables(db);
   migrateGatewayConfigs(db);
   try { dropHubPlaceholders(db); } catch { /* bảng user_devices chưa tạo/đang đổi schema: lần khởi động sau */ }
   // Bảng cùng tên từ schema cũ (user_id/site/device/role…) không có cột id: CREATE IF NOT EXISTS sẽ bỏ qua
@@ -291,7 +293,8 @@ export async function addDeviceFromQr(db, user, { qr, ip, deviceId }) {
   const isGateway = GATEWAY_PROFILES.has(String(hw.profile || ''));
 
   // Webapp thêm được NHIỀU gateway: user đã có gateway khác → gateway mới được THÊM vào (không thay gateway chính, không xoay mật khẩu MQTT)
-  const mine = db.prepare('SELECT DISTINCT site, gateway_device FROM user_devices WHERE user_id = ?').all(u.id);
+  const mine = db.prepare('SELECT DISTINCT site, gateway_device FROM user_devices WHERE user_id = ?').all(u.id)
+    .filter((g) => !isShared(db, u.id, g.site, g.gateway_device));   // gateway được chia sẻ không phải gateway của mình
   if (isGateway && mine.length > 0 && !mine.some((g) => g.site === hw.site && g.gateway_device === hw.device)) {
     return addAdditionalGateway(db, u, hw, { ip });
   }
@@ -361,10 +364,12 @@ export function listUserDevices(db, user) {
 export function deleteUserDevice(db, user, id, { ip } = {}) {
   const row = db.prepare('SELECT * FROM user_devices WHERE id = ? AND user_id = ?').get(id, user.id);
   if (!row) return { error: 'not_found', status: 404 };
+  if (isShared(db, user.id, row.site, row.gateway_device)) return { error: 'view_only_share', status: 403 };   // chỉ gỡ được cả gateway
   db.prepare('DELETE FROM user_devices WHERE id = ?').run(id);
   audit(db, 'user_device_removed', { userId: user.id, detail: id });
   // Xoá thiết bị cuối của nhà máy → nhả tem: ai có QR (và đã reset thiết bị) thêm lại được
   const rel = releaseSiteIfEmpty(db, user.id, row.site, { ip });
+  refreshShares(db);
   return { ok: true, released: rel.released };
 }
 
@@ -374,6 +379,12 @@ export function deleteUserDevice(db, user, id, { ip } = {}) {
  * (hết gateway thì về vùng riêng như khi nhả tem).
  */
 export function removeGateway(db, user, site, device, { ip } = {}) {
+  if (isShared(db, user.id, site, device)) {   // gateway được chia sẻ: là thôi nhận — không đụng tới chủ, gateway vẫn chạy
+    db.prepare("UPDATE alert_members SET state = 'declined', responded_at = ?, consent_version = NULL WHERE site = ? AND device = ? AND user_id = ?").run(Date.now(), site, device, user.id);
+    refreshShares(db);
+    audit(db, 'user_gateway_removed', { userId: user.id, ip, detail: `${site}/${device} chia sẻ` });
+    return { ok: true, shared: true, dashboard: getDashboardFor(db, db.prepare('SELECT * FROM users WHERE id = ?').get(user.id), 'simple') };
+  }
   const rows = db.prepare('SELECT id FROM user_devices WHERE user_id = ? AND site = ? AND gateway_device = ?').all(user.id, site, device);
   // Gateway RỖNG (chưa/không còn thiết bị nào): vẫn là gateway của user nếu là gateway thông báo (users.notify_*) hoặc user đang giữ
   // phần cứng (hardware_devices.claimed_by) — trước đây trả 404 nên không gỡ được gateway rỗng.
@@ -384,13 +395,15 @@ export function removeGateway(db, user, site, device, { ip } = {}) {
   db.prepare('DELETE FROM user_devices WHERE user_id = ? AND site = ? AND gateway_device = ?').run(user.id, site, device);
   db.prepare('UPDATE hardware_devices SET claimed_by = NULL, claimed_at = NULL WHERE site = ? AND device = ? AND claimed_by = ?').run(site, device, user.id);
   notifyGateway(db, site, device, 'unclaimed');   // gateway ngừng gửi data (best-effort)
-  const rest = db.prepare('SELECT DISTINCT site, gateway_device FROM user_devices WHERE user_id = ? ORDER BY created_at').all(user.id);
+  const rest = db.prepare('SELECT DISTINCT site, gateway_device FROM user_devices WHERE user_id = ? ORDER BY created_at').all(user.id)
+    .filter((g) => !isShared(db, user.id, g.site, g.gateway_device));
   const me = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
   if (me.notify_site === site && me.notify_device === device) {
     if (rest.length) db.prepare('UPDATE users SET notify_site = ?, notify_device = ? WHERE id = ?').run(rest[0].site, rest[0].gateway_device, user.id);
     else releaseSiteIfEmpty(db, user.id, site, { ip });
   }
   try { rebuildAclFromUsers(db); reloadMosquitto(); } catch (e) { console.error('remove gateway acl', e.message); }
+  refreshShares(db);   // gateway mất chủ: người được chia sẻ cũng mất ngay
   audit(db, 'user_gateway_removed', { userId: user.id, ip, detail: `${site}/${device} -${rows.length}` });
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
   return { ok: true, removed: rows.length, dashboard: getDashboardFor(db, u, 'simple') };

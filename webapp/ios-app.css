@@ -64,6 +64,8 @@ body.ui-simple .set-tabs button{white-space:normal;line-height:1.2;min-width:0;m
 #alert-call-panel[hidden]{display:none}
 #alert-call-panel .al-gw{border-top:.5px solid var(--hair,#8884);padding:12px 0}
 #alert-call-panel .al-check{display:flex;align-items:center;gap:12px}
+#alert-call-panel .al-go{display:block;text-align:center;padding:14px;margin:8px 0;border-radius:12px;background:#007aff;color:#fff;font-weight:600;text-decoration:none}
+#alert-call-panel .al-warn{color:#ff3b30;font-weight:600;margin:4px 0}
 #alert-call-panel .al-level{width:100%;margin:2px 0 10px}
 #alert-call-panel .al-open{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:12px;background:#ff3b301a;margin:8px 0}
 #alert-call-panel .al-open button{flex:none}

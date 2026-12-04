@@ -126,6 +126,10 @@ services:
       ALERT_ZALO_PARAMS: ${ALERT_ZALO_PARAMS:-}
       ALERT_ZALO_OTP_PARAM: ${ALERT_ZALO_OTP_PARAM:-}
       ALERT_ZALO_SANDBOX: ${ALERT_ZALO_SANDBOX:-}
+      # Bot Telegram của cảnh báo (docs/ALERT-CALL-SMS.md §Telegram). Token trống = tắt
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      TELEGRAM_BOT_POLLING: ${TELEGRAM_BOT_POLLING:-}
       # Đăng nhập dễ (docs/EASY-LOGIN.md). Để trống = tắt
       LOGIN_SMS_ENABLED: ${LOGIN_SMS_ENABLED:-}
       LOGIN_SMS_TEMPLATE: ${LOGIN_SMS_TEMPLATE:-}

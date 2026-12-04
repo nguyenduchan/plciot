@@ -77,7 +77,9 @@ export function gatewaysOfUser(db, user) {
     if (seen.has(k)) return;
     let name = '';   // tên hiển thị do chủ đặt (gatewayNames.js); ID site/device không đổi
     try { name = db.prepare('SELECT name FROM gateway_names WHERE site = ? AND device = ?').get(site, device)?.name || ''; } catch { /* chưa có bảng */ }
-    seen.set(k, { site, device, name, mqttId: mqttIdFor(db, tenant, site, device) });
+    let shared = false;   // có nhờ chủ chia sẻ (gatewayShares.js): chỉ xem
+    try { shared = Boolean(db.prepare('SELECT 1 FROM gateway_shares WHERE user_id = ? AND site = ? AND device = ?').get(user.id, site, device)); } catch { /* chưa có bảng */ }
+    seen.set(k, { site, device, name, mqttId: mqttIdFor(db, tenant, site, device), ...(shared ? { shared } : {}) });
   };
   // Vùng riêng mặc định d_u<id>/plc01 (moveUser khi chưa/không còn gateway — sites.js) KHÔNG phải gateway: rỗng thì không liệt kê
   // (trước đây hiện thành tab "plc01 · d_u<id>" trống, không gỡ được). Có thiết bị / phần cứng thật ở đó thì vẫn liệt kê.

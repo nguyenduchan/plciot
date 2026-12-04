@@ -28,7 +28,10 @@ import { pushToUser, pushToGatewayUsers } from './webPush.js';
 import { deviceOf } from './gatewayConfig.js';
 import { mountAlertWeb } from './alertWeb.js';
 import { createAlertPeople, initAlertPeopleTables, MAX_RECIPIENTS, ALERT_CONSENT_VERSION } from './alertPeople.js';
-import { GRADES, formatAlert, noAccent, stationName } from './alertFormat.js';
+import { GRADES, formatAlert, noAccent, pushTitle, stationName } from './alertFormat.js';
+import { loadTelegram, initTelegramTables, createAlertTelegram } from './alertTelegram.js';
+import { initShareTables, isShared, refreshShares } from './gatewayShares.js';
+import { initServiceTables, createAlertServices, SERVICES, VIP_SERVICES } from './alertServices.js';
 
 export { noAccent, MAX_RECIPIENTS, ALERT_CONSENT_VERSION };
 
@@ -64,6 +67,8 @@ export function alertConfig(env = process.env) {
 
 export function initAlertTables(db) {
   initAlertPeopleTables(db);
+  initTelegramTables(db);
+  initServiceTables(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS alert_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -168,18 +173,22 @@ export function voiceOutcome(q = {}) {
 }
 
 /* ---------- dịch vụ ---------- */
-export function createAlertService(db, { env = process.env, providers = loadProviders(env), log = console, notify = null } = {}) {
+export function createAlertService(db, { env = process.env, providers = loadProviders(env), telegram = loadTelegram(env), log = console, notify = null, shares = () => refreshShares(db) } = {}) {
+  initShareTables(db);
   const cfg = alertConfig(env);
   const inflight = new Map();   // id việc -> kênh: đang chờ nhà cung cấp trả lời
   /** Kênh tin nhắn: Zalo nếu bật, không thì SMS nhà mạng. */
   const textChannel = () => providers.zalo || providers.sms;
   /** Đường gửi mã xác nhận số: Zalo (hỏng thì SMS) hoặc SMS; hoặc cuộc gọi đọc mã (ALERT_OTP_CHANNEL=voice + ALERT_ESMS_OTP_VOICE_TEMPLATE). */
   const otpVoice = otpVoiceProvider(env);
+  const services = createAlertServices(db);
   function otpSender() {
-    const otpZalo = zaloOtpSender(env, providers.sms);
+    const sys = services.switches();
+    const sms = sys.sms ? providers.sms : null;
+    const otpZalo = sys.zalo ? zaloOtpSender(env, sms) : null;
     const channel = env.ALERT_OTP_CHANNEL === 'voice' ? 'voice' : otpZalo ? 'zalo' : 'sms';
     const ownVoice = ['dryrun', 'stringee'].includes(providers.voice?.name);   // hai loại này tự đọc được chữ; eSMS cần kịch bản mã riêng
-    const p = channel === 'zalo' ? otpZalo : channel === 'sms' ? providers.sms : ownVoice ? providers.voice : otpVoice;
+    const p = channel === 'zalo' ? otpZalo : channel === 'sms' ? sms : !sys.voice ? null : ownVoice ? providers.voice : otpVoice;
     if (!p) return null;
     return {
       channel,
@@ -197,8 +206,27 @@ export function createAlertService(db, { env = process.env, providers = loadProv
   });
 
   const ownerOf = (site, device) => db.prepare('SELECT h.claimed_by AS id FROM hardware_devices h JOIN users u ON u.id = h.claimed_by AND u.disabled = 0 WHERE h.site = ? AND h.device = ?').get(site, device)?.id ?? null;
-  const enabled = () => Boolean(cfg.secret.length >= 16 && (providers.voice || textChannel()));
-  const smsTo = (list) => (textChannel() ? list.map((r, i) => (r.sms ? i : -1)).filter((i) => i >= 0) : []);
+  const enabled = () => Boolean(cfg.secret.length >= 16 && (providers.voice || textChannel() || telegram));
+  /* Telegram: kênh miễn phí GỬI THÊM cho người nhận đã liên kết, không thay cuộc gọi / tin nhắn */
+  const tg = createAlertTelegram(db, { bot: telegram, people, consentVersion: ALERT_CONSENT_VERSION, log, ack: (userId, id, now) => ackBy(userId, id, now) });
+  /* NGƯỜI CÓ GATEWAY TRONG TÀI KHOẢN (chủ, thành viên, được chia sẻ): mặc định nhận MỌI cảnh báo qua kênh miễn phí. Gọi / SMS / Zalo vẫn chỉ theo lời mời + lựa chọn của chủ. */
+  function accountUsers(site, device) {
+    const base = 'SELECT u.id, u.username FROM users u WHERE u.disabled = 0 AND ((u.notify_site = ? AND u.notify_device = ?) OR u.id IN (SELECT claimed_by FROM hardware_devices WHERE site = ? AND device = ? AND claimed_by IS NOT NULL)';
+    try { return db.prepare(`${base} OR u.id IN (SELECT user_id FROM user_devices WHERE site = ? AND gateway_device = ?))`).all(site, device, site, device, site, device); } catch { return db.prepare(`${base})`).all(site, device, site, device); }
+  }
+  const hasAccount = (userId, site, device) => accountUsers(site, device).some((a) => a.id === userId);
+  /** Người nhận chủ đã mời (đứng trước, giữ thứ tự gọi) + người có gateway đã liên kết Telegram. */
+  function audience(site, device) {
+    const list = people.recipients(site, device);
+    if (!telegram) return list;
+    const have = new Set(list.map((r) => r.u));
+    return [...list, ...accountUsers(site, device).filter((a) => !have.has(a.id) && tg.chatOf(a.id)).map((a) => ({ u: a.id, name: a.username, voice: false, sms: false, auto: true }))];
+  }
+  /** Xem + "Đã nhận": quyền theo lời mời, hoặc là người của gateway (không phải chỉ được chia sẻ). */
+  const mayAck = (userId, site, device) => Boolean(people.rights(userId, site, device)?.ack) || (hasAccount(userId, site, device) && !isShared(db, userId, site, device));
+  const gatewayLabel = (site, device) => { try { return db.prepare('SELECT name FROM gateway_names WHERE site = ? AND device = ?').get(site, device)?.name || device; } catch { return device; } };
+  const tgTo = (list, c) => (c.telegram ? list.map((r, i) => (tg.chatOf(r.u) ? i : -1)).filter((i) => i >= 0) : []);
+  const smsTo = (list, c) => (c.text ? list.map((r, i) => (r.sms ? i : -1)).filter((i) => i >= 0) : []);
 
   /** Mức theo cài đặt của chủ trên điện thoại; chưa phân loại (không có cài đặt / cài đặt cũ) → khẩn, không bỏ cuộc gọi. */
   function gradeOf(site, device, key, source = 'gateway') {
@@ -212,6 +240,16 @@ export function createAlertService(db, { env = process.env, providers = loadProv
   function allowed(site, device) {
     return !cfg.gateways.length || cfg.gateways.includes('*') || cfg.gateways.includes(`${site}/${device}`);
   }
+  /** Kênh chạy được trên gateway lúc này: nhà cung cấp đã cấu hình + công tắc quản trị + chủ bật (kênh trả phí: chủ có VIP). */
+  function channels(site, device, now = Date.now()) {
+    const on = services.active(site, device, now);
+    const paid = allowed(site, device);   // ALERT_GATEWAYS chỉ giới hạn kênh tốn tiền
+    const voice = paid && on.voice ? providers.voice : null;
+    const zalo = (paid && on.zalo && providers.zalo) || null;
+    const sms = (paid && on.sms && providers.sms) || null;
+    return { voice, zalo, sms, text: zalo || sms, telegram: on.telegram ? telegram : null };
+  }
+  const reachable = (site, device) => allowed(site, device) || Boolean(telegram);
   const jobRef = (job) => `alert-job-${job.id}`;
   /** Báo chủ gateway qua thông báo đẩy khi hết hoặc sắp hết điểm (mỗi 6 giờ một lần). */
   const warned = new Map();
@@ -276,19 +314,22 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     if (!tried || ev.key === 'test') { closeEvent(id, 'done', null, now); return; }
     if (condition(ev) === 'cleared') { closeEvent(id, 'done', 'recovered', now); return; }
     const list = unseal(cfg, ev.recipients_enc) || [];
-    const voice = providers.voice ? list.findIndex((r) => r.voice) : -1;
-    const sms = smsTo(list);
-    // cảnh báo thường (đã nhắn SMS, không gọi): không đòi xác nhận, không nhắc lại
-    if (textChannel() && !ev.urgent) {
+    const c = channels(ev.site, ev.device, now);
+    const voice = c.voice ? list.findIndex((r) => r.voice) : -1;
+    const sms = smsTo(list, c);
+    const chats = voice < 0 && !sms.length ? tgTo(list, c) : [];   // chỉ còn Telegram thì nhắc lại bằng Telegram
+    // cảnh báo thường (đã nhắn, không gọi): không đòi xác nhận, không nhắc lại
+    if (!ev.urgent && (c.text || chats.length)) {
       closeEvent(id, 'done', null, now);
       if (!db.prepare("SELECT 1 FROM alert_jobs WHERE event_id = ? AND state = 'done' LIMIT 1").get(id)) tell(ev.site, ev.device, '⚠ Không nhắn được cảnh báo', `${ev.station}: ${typeText(ev)}. Mở app để xem.`);
       return;
     }
     // chỉ có SMS (không có phím xác nhận): nhắc lại SMS; có cuộc gọi: chỉ gọi lại
-    if (ev.round < cfg.rounds && (voice >= 0 || sms.length)) {
+    if (ev.round < cfg.rounds && (voice >= 0 || sms.length || chats.length)) {
       db.prepare('UPDATE alert_events SET round = round + 1 WHERE id = ?').run(id);
       if (voice >= 0) addJob(id, voice, 'voice', 1, now + cfg.repeatMs, now);
       else for (const i of sms) addJob(id, i, 'sms', ev.round + 1, now + cfg.repeatMs, now);
+      for (const i of chats) addJob(id, i, 'telegram', ev.round + 1, now + cfg.repeatMs, now);
       tell(ev.site, ev.device, '⚠ Chưa ai xác nhận cảnh báo', `${ev.station}: ${typeText(ev)}. Sẽ nhắc lại sau ${Math.round(cfg.repeatMs / 60000)} phút. Mở app để bấm "Đã nhận".`);
       return;
     }
@@ -297,11 +338,11 @@ export function createAlertService(db, { env = process.env, providers = loadProv
   }
 
   /** @returns {{ok:true,id:number,state:string,reason?:string,duplicate?:boolean}|{error:string,status:number}} */
-  function createEvent({ site, device, eventId, source = 'gateway', key, level = 'high', text = '', station = '', ts, delayMs, grade }, now = Date.now()) {
+  function createEvent({ site, device, eventId, source = 'gateway', key, level = 'high', text = '', station = '', ts, delayMs, grade, paid = true }, now = Date.now()) {
     if (!enabled()) return { error: 'alerting_disabled', status: 503 };
-    if (!allowed(site, device)) return { error: 'gateway_not_enabled', status: 403 };
+    if (!reachable(site, device)) return { error: 'gateway_not_enabled', status: 403 };
     if (!ownerOf(site, device)) return { error: 'gateway_unclaimed', status: 409 };
-    const list = people.recipients(site, device);
+    const list = audience(site, device);
     const id = String(eventId || '').slice(0, 64);
     const k = String(key || '').replace(/[^\w.\-/]/g, '').slice(0, 80);
     const body = String(text || '').trim().slice(0, 300);
@@ -316,9 +357,11 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     const stale = Number.isFinite(Number(ts)) && Number(ts) > 0 && now - Number(ts) > STALE_MS;
     const rank = GRADES.includes(grade) ? grade : gradeOf(site, device, k, source);
     const hot = rank === 'urgent';
-    const voice = providers.voice && (hot || !textChannel()) ? list.findIndex((r) => r.voice) : -1;
-    const sms = smsTo(list);
-    const reason = stale ? 'stale' : k !== 'test' && snoozed(site, device, now) ? 'snoozed' : rank === 'light' ? 'push_only' : !list.length ? 'no_recipient' : voice < 0 && !sms.length ? 'no_channel' : null;
+    const c = channels(site, device, now);
+    const voice = paid && c.voice && (hot || !c.text) ? list.findIndex((r) => r.voice) : -1;
+    const sms = paid ? smsTo(list, c) : [];
+    const chats = tgTo(list, c);
+    const reason = stale ? 'stale' : k !== 'test' && snoozed(site, device, now) ? 'snoozed' : rank === 'light' ? 'push_only' : !paid && !chats.length ? 'push_only' : !list.length ? 'no_recipient' : voice < 0 && !sms.length && !chats.length ? 'no_channel' : null;
     // cảnh báo ngưỡng: chờ một lúc để bỏ báo giả do cảm biến chập chờn
     const wait = Number.isFinite(delayMs) ? delayMs : source === 'gateway' && k !== 'test' && !k.startsWith('sec.') ? cfg.confirmMs : 0;
     if (!reason && source === 'gateway') watching.add(`${site}/${device}`);
@@ -329,6 +372,7 @@ export function createAlertService(db, { env = process.env, providers = loadProv
       if (!reason) {
         if (voice >= 0) addJob(eid, voice, 'voice', 1, now + wait, now);   // đứng trước: còn đúng 1 điểm thì ưu tiên gọi
         for (const i of sms) addJob(eid, i, 'sms', 1, now + wait, now);
+        for (const i of chats) addJob(eid, i, 'telegram', 1, now + wait, now);
       }
       return { ok: true, id: eid, state: reason ? 'suppressed' : 'open', ...(reason ? { reason } : {}) };
     })();
@@ -376,6 +420,7 @@ export function createAlertService(db, { env = process.env, providers = loadProv
       closeEvent(ev.id, sent ? 'done' : 'cancelled', 'recovered', now);
       return;
     }
+    if (job.channel === 'telegram') { await runTelegram(job, ev, now); return; }
     if (job.channel === 'voice' && massOutage(ev)) {
       log.error(`[alert] nghi sự cố diện rộng: không gọi ${ev.site}/${ev.device}, chỉ nhắn / báo đẩy`);
       db.prepare("UPDATE alert_jobs SET state = 'skipped', result = 'mass_outage', updated_at = ? WHERE id = ?").run(now, job.id);
@@ -386,8 +431,16 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     const who = (unseal(cfg, ev.recipients_enc) || [])[job.recipient];
     // fallback = SMS nhà mạng gửi thay tin Zalo hỏng: đã trừ điểm và tính hạn mức ở lần gửi Zalo
     const fallback = job.channel === 'sms' && job.result === 'zalo_failed';
-    let p = job.channel === 'voice' ? providers.voice : fallback ? providers.sms : textChannel();
-    if (!who || !p) { closeEvent(ev.id, 'suppressed', who ? 'channel_off' : 'data_unreadable', now); return; }
+    const c = channels(ev.site, ev.device, now);
+    let p = job.channel === 'voice' ? c.voice : fallback ? c.sms : c.text;
+    if (!who) { closeEvent(ev.id, 'suppressed', 'data_unreadable', now); return; }
+    if (!p) {   // vừa tắt dịch vụ / hết VIP: bỏ việc này, kênh khác vẫn chạy
+      if (fallback) refundCharge(db, jobRef(job), now);
+      db.prepare("UPDATE alert_jobs SET state = 'skipped', result = 'channel_off', updated_at = ? WHERE id = ?").run(now, job.id);
+      if (db.prepare(`SELECT 1 FROM alert_jobs WHERE event_id = ? AND (state IN ${OPEN_JOBS} OR state IN ('done','failed'))`).get(ev.id)) closeIfIdle(ev.id, now);
+      else closeEvent(ev.id, 'suppressed', 'channel_off', now);
+      return;
+    }
     // số lấy tại lúc gửi: đã rời / chặn / đổi số thì không gửi nữa
     const phone = people.sendPhone(ev.site, ev.device, who.u);
     if (!phone) {
@@ -418,7 +471,7 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     }
     if (owner) warnPoints(owner, now);
     if (!fallback) db.prepare('INSERT INTO alert_sends (site, device, channel, phone_hmac, ts) VALUES (?, ?, ?, ?, ?)').run(ev.site, ev.device, job.channel, hmac, now);
-    const m = messages(ev, env, { sms: Boolean(textChannel()) });
+    const m = messages(ev, env, { sms: Boolean(c.text) });
     const send = async (via, kind) => {
       try {
         return await via.send({
@@ -431,11 +484,11 @@ export function createAlertService(db, { env = process.env, providers = loadProv
         });
       } catch (e) { return { state: 'unknown', error: e?.name || 'error' }; }
     };
-    const zalo = job.channel === 'sms' && p === providers.zalo;
+    const zalo = job.channel === 'sms' && p === c.zalo;
     let r = await send(p, job.channel === 'voice' ? 'esms' : zalo ? 'esms-zalo' : 'esms-sms');
-    if (zalo && r.state === 'rejected' && providers.sms) {
+    if (zalo && r.state === 'rejected' && c.sms) {
       log.error(`[alert] ${p.name} job ${job.id}: ${r.error || 'rejected'} → gửi SMS`);
-      p = providers.sms;
+      p = c.sms;
       db.prepare('UPDATE alert_jobs SET provider = ? WHERE id = ?').run(p.name, job.id);
       r = await send(p, 'esms-sms');
     }
@@ -444,12 +497,33 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     if (job.channel !== 'voice') {
       if (r.state === 'rejected') refundCharge(db, jobRef(job));
       // Zalo đã nhận yêu cầu và còn SMS dự phòng: giữ việc mở một lúc để chờ báo kết quả
-      const wait = r.state === 'accepted' && p === providers.zalo && Boolean(providers.sms);
+      const wait = r.state === 'accepted' && zalo && p === c.zalo && Boolean(c.sms);
       db.prepare("UPDATE alert_jobs SET state = ?, result = ?, provider_ref = ?, deadline_at = ?, updated_at = ? WHERE id = ? AND state = 'sending'")
         .run(r.state === 'rejected' ? 'failed' : wait ? 'waiting' : 'done', note, r.ref || null, now + (wait ? ZALO_WAIT_MS : ANSWER_WAIT_MS), now, job.id);
       closeIfIdle(ev.id, now);
     } else if (r.state === 'rejected') finishVoice(job, note, now, { retry: false, state: 'failed', refund: true });
     else db.prepare("UPDATE alert_jobs SET state = 'waiting', result = ?, provider_ref = COALESCE(provider_ref, ?), updated_at = ? WHERE id = ? AND state = 'sending'").run(note, r.ref || null, now, job.id);
+  }
+
+  /** Tin Telegram: không trừ điểm; cảnh báo khẩn kèm nút "Đã nhận" cho người có quyền. */
+  async function runTelegram(job, ev, now) {
+    const who = (unseal(cfg, ev.recipients_enc) || [])[job.recipient];
+    const still = who && (who.auto ? hasAccount(who.u, ev.site, ev.device) : people.sendPhone(ev.site, ev.device, who.u));   // rời / bị bỏ giữa chừng thì thôi
+    const chat = still ? tg.chatOf(who.u) : null;
+    const finish = (state, result) => {
+      db.prepare("UPDATE alert_jobs SET state = ?, result = ?, updated_at = ? WHERE id = ? AND state IN ('queued','sending')").run(state, result, now, job.id);
+      closeIfIdle(ev.id, now);
+    };
+    const on = channels(ev.site, ev.device, now).telegram;
+    if (!on || !chat) { finish('skipped', on ? 'recipient_gone' : 'channel_off'); return; }
+    db.prepare("UPDATE alert_jobs SET state = 'sending', provider = 'telegram', updated_at = ? WHERE id = ?").run(now, job.id);
+    const m = messages(ev, env);
+    const grade = ev.urgent === 0 ? 'normal' : 'urgent';
+    const text = [pushTitle(grade, ev.key === 'test' ? 'GỬI THỬ' : ''), `Trạm: ${stationName(m.station)}`, `Sự cố: ${m.type}`, m.fields.chitiet ? `Chi tiết: ${m.fields.chitiet}` : '', `Thời gian: ${m.fields.gio}`, cfg.publicUrl].filter(Boolean).join('\n');
+    const button = ev.urgent && mayAck(who.u, ev.site, ev.device) ? { reply_markup: { inline_keyboard: [[{ text: '✅ Đã nhận', callback_data: `ack:${ev.id}` }]] } } : {};
+    const r = await telegram.send(chat, text, button);
+    if (r.state !== 'accepted') log.error(`[alert] telegram job ${job.id}: ${r.state} ${r.error || ''}`);
+    finish(r.state === 'rejected' ? 'failed' : 'done', r.state === 'accepted' ? 'accepted' : r.error);
   }
 
   /** Chạy một việc nền, giữ chỗ trong hàng song song; lỗi của việc này không làm hỏng việc khác. */
@@ -464,7 +538,7 @@ export function createAlertService(db, { env = process.env, providers = loadProv
    * Phần đầu của runJob (kiểm tra, trừ điểm, tính hạn mức, ghi 'sending') chạy đồng bộ nên hai việc không bao giờ giành nhau.
    */
   function fill(now, seen, running) {
-    for (const channel of ['voice', 'sms']) {
+    for (const channel of ['voice', 'sms', 'telegram']) {
       let free = cfg.parallel - [...inflight.values()].filter((c) => c === channel).length;
       if (free <= 0 || (channel === 'voice' && busyLines())) continue;
       const due = db.prepare(`SELECT j.* FROM alert_jobs j LEFT JOIN alert_events e ON e.id = j.event_id
@@ -541,7 +615,7 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     const ev = job && db.prepare('SELECT * FROM alert_events WHERE id = ?').get(job.event_id);
     if (!ev) return null;
     return [
-      stringeeTalk(env, `${messages(ev, env, { sms: Boolean(textChannel()) }).voice} Bấm phím một để xác nhận.`, { loop: 2, bargeIn: true }),
+      stringeeTalk(env, `${messages(ev, env, { sms: Boolean(channels(ev.site, ev.device).text) }).voice} Bấm phím một để xác nhận.`, { loop: 2, bargeIn: true }),
       { action: 'input', eventUrl: `${cfg.publicUrl}/api/alerts/cb/stringee/input/${token}`, maxDigits: 1, timeOut: 10 },
     ];
   }
@@ -579,7 +653,8 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     const zalo = Boolean(job?.provider?.startsWith('zalo'));
     if (!job || (job.state === 'cancelled' && !zalo)) return false;
     // Zalo không tới (không dùng Zalo, bị chặn…) mà sự cố còn mở → gửi SMS nhà mạng thay
-    if (!delivered && zalo && providers.sms && job.state !== 'cancelled' && db.prepare("SELECT 1 FROM alert_events WHERE id = ? AND state = 'open'").get(job.event_id)) {
+    const open = db.prepare("SELECT site, device FROM alert_events WHERE id = ? AND state = 'open'").get(job.event_id);
+    if (!delivered && zalo && job.state !== 'cancelled' && open && channels(open.site, open.device, now).sms) {
       log.error(`[alert] ${job.provider} job ${job.id}: Zalo không tới → gửi SMS`);
       db.prepare("UPDATE alert_jobs SET state = 'queued', result = 'zalo_failed', due_at = ?, token_hash = NULL, updated_at = ? WHERE id = ?").run(now, now, job.id);
       return true;
@@ -608,7 +683,7 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     const owner = ownerOf(site, device);
     if (!owner) return { error: 'gateway_unclaimed', status: 409 };
     if (!whileOff && !enabled()) return { error: 'alerting_disabled', status: 503 };
-    if (!whileOff && !allowed(site, device)) return { error: 'gateway_not_enabled', status: 403 };
+    if (!whileOff && !reachable(site, device)) return { error: 'gateway_not_enabled', status: 403 };
     if (cfg.secret.length < 16) return { error: 'alerting_disabled', status: 503 };
     const delay = Math.min(3600, Math.max(60, num(offlineDelaySec, STATUS_DELAY.offline)));
     db.prepare(`INSERT INTO alert_fallback (site, device, owner_id, data_enc, last_status, updated_at) VALUES (?, ?, ?, ?, 'online', ?)
@@ -617,10 +692,22 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     return { ok: true, stored: people.recipients(site, device).length, offlineDelaySec: delay };
   }
 
+  /**
+   * Chủ chưa bật báo mất kết nối: có người đã liên kết Telegram thì vẫn theo dõi (chỉ kênh miễn phí). Bắt đầu từ lúc thấy gateway
+   * trực tuyến, nên gateway đã tắt từ trước không bị báo dồn.
+   */
+  function watchByDefault(site, device, text, now) {
+    if (!telegram || String(text).trim() !== 'online' || cfg.secret.length < 16) return;
+    const owner = ownerOf(site, device);
+    if (!owner || !accountUsers(site, device).some((a) => tg.chatOf(a.id))) return;
+    db.prepare("INSERT OR IGNORE INTO alert_fallback (site, device, owner_id, data_enc, last_status, updated_at) VALUES (?, ?, ?, ?, 'online', ?)")
+      .run(site, device, owner, seal(cfg, { station: cleanText(webSettings(site, device).data?.station || gatewayLabel(site, device)), delay: STATUS_DELAY.offline, auto: true }), now);
+  }
+
   /** Trạng thái gateway từ MQTT (mqttIngest). Chỉ có tác dụng khi chủ đã bật dự phòng. */
   function onStatus(site, device, text, now = Date.now()) {
     const row = db.prepare('SELECT * FROM alert_fallback WHERE site = ? AND device = ?').get(site, device);
-    if (!row) return;
+    if (!row) { watchByDefault(site, device, text, now); return; }
     if (ownerOf(site, device) !== row.owner_id) { setFallback(site, device, { on: false }, now); return; }   // đổi chủ / mất chủ
     const s = String(text).trim();
     if (s === row.last_status) return;
@@ -636,7 +723,7 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     if (!(s in STATUS_DELAY)) return;
     const data = unseal(cfg, row.data_enc);
     if (!data) return;
-    createEvent({ site, device, eventId: `st-${s}-${now}`, source: 'status', key: s, text: s, station: data.station, delayMs: (s === 'offline' ? data.delay : STATUS_DELAY[s]) * 1000 }, now);
+    createEvent({ site, device, eventId: `st-${s}-${now}`, source: 'status', key: s, text: s, station: data.station, ...(data.auto ? { paid: false, grade: 'normal' } : {}), delayMs: (s === 'offline' ? data.delay : STATUS_DELAY[s]) * 1000 }, now);
   }
 
   /** Người của gateway bấm "Đã nhận" trên app. */
@@ -644,6 +731,15 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     if (!db.prepare("SELECT 1 FROM alert_events WHERE id = ? AND site = ? AND device = ? AND state = 'open'").get(id, site, device)) return { error: 'not_open', status: 409 };
     closeEvent(id, 'acked', 'app', now);
     return { ok: true };
+  }
+
+  /** Bấm "Đã nhận" ngay trong Telegram: chỉ người nhận còn quyền xác nhận trên gateway đó. */
+  function ackBy(userId, id, now = Date.now()) {
+    const ev = db.prepare('SELECT site, device FROM alert_events WHERE id = ?').get(id);
+    if (!ev || !mayAck(userId, ev.site, ev.device)) return { error: 'forbidden', status: 403 };
+    const r = ack(ev.site, ev.device, id, now);
+    if (r.ok) audit(db, 'alert_ack', { userId, detail: `${ev.site}/${ev.device} #${id} telegram` });
+    return r;
   }
 
   /** Tạm tắt cảnh báo gọi / nhắn (bảo trì). minutes = 0: bật lại. */
@@ -688,21 +784,23 @@ export function createAlertService(db, { env = process.env, providers = loadProv
         owner_id = excluded.owner_id, data_enc = excluded.data_enc, updated_at = excluded.updated_at`).run(site, device, owner, seal(cfg, data), now);
     if (data.offline) setFallback(site, device, { on: true, station: data.station, offlineDelaySec: data.offlineDelayMin * 60 }, now, { whileOff: true });
     else if (old?.offline) setFallback(site, device, { on: false }, now);
-    return { ok: true, stored: people.recipients(site, device).length, sending: enabled() && allowed(site, device) };
+    return { ok: true, stored: people.recipients(site, device).length, sending: enabled() && reachable(site, device) };
   }
 
   /** Cảnh báo gateway gửi qua MQTT (board, GatewayApp, gateway mua sẵn): gọi theo cài đặt trên điện thoại. */
   function gatewayAlert(site, device, alert, ts, now = Date.now()) {
     const { data } = webSettings(site, device);
-    if (!data) return null;
-    const sec = alert.key.startsWith('sec.');
-    if (sec ? !data.security : !data.keys.includes(alert.key)) return null;
-    return createEvent({ site, device, eventId: `w-${alert.key}-${alert.level}-${Number(ts) || now}`.slice(0, 64), key: alert.key, level: alert.level, text: alert.text, station: data.station, ts }, now);
+    // cảnh báo chủ chọn → gọi / nhắn như đã cài; còn lại vẫn tới người có gateway (lịch sử + Telegram), không tốn điểm, không nhắc lại
+    const chosen = Boolean(data) && (alert.key.startsWith('sec.') ? data.security === true : data.keys.includes(alert.key));
+    if (!chosen && !ownerOf(site, device)) return null;
+    const r = createEvent({ site, device, eventId: `w-${alert.key}-${alert.level}-${Number(ts) || now}`.slice(0, 64), key: alert.key, level: alert.level, text: alert.text, station: data?.station || gatewayLabel(site, device), ts, ...(chosen ? {} : { paid: false, grade: 'normal' }) }, now);
+    return chosen || !r.error ? r : null;
   }
 
   /** Xoá dữ liệu của gateway đã đổi chủ + lịch sử quá hạn. */
   function purge(now = Date.now()) {
     people.purge(now);
+    shares();
     for (const r of db.prepare('SELECT site, device, owner_id FROM alert_web').all()) if (ownerOf(r.site, r.device) !== r.owner_id) db.prepare('DELETE FROM alert_web WHERE site = ? AND device = ?').run(r.site, r.device);
     for (const r of db.prepare('SELECT site, device, owner_id FROM alert_fallback').all()) if (ownerOf(r.site, r.device) !== r.owner_id) setFallback(r.site, r.device, { on: false }, now);
     const keep = now - num(env.AUDIT_RETENTION_DAYS, 365) * 86_400_000;
@@ -711,16 +809,33 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     db.prepare('DELETE FROM alert_sends WHERE ts < ?').run(now - 2 * 86_400_000);
   }
 
+  /** Dự phòng mất kết nối do chủ / gateway bật (không tính theo dõi mặc định). */
+  const ownerFallback = (site, device) => {
+    const row = db.prepare('SELECT data_enc FROM alert_fallback WHERE site = ? AND device = ?').get(site, device);
+    return Boolean(row) && !unseal(cfg, row.data_enc)?.auto;
+  };
+
   /** Cho gateway hiển thị: kênh nào bật, ai nhận (tên tài khoản, không có số) + vài sự kiện gần nhất. */
   function info(site, device) {
     const events = db.prepare('SELECT id, key, level, text, created_at AS at, state, reason, round FROM alert_events WHERE site = ? AND device = ? ORDER BY id DESC LIMIT 10').all(site, device)
       .map((e) => ({ ...e, results: db.prepare('SELECT recipient, channel, attempt, state, result FROM alert_jobs WHERE event_id = ? ORDER BY id').all(e.id) }));
     const owner = ownerOf(site, device);
     const bill = owner ? billingSummary(db, owner) : null;
-    return { ok: true, people: [...people.list(site, device).filter((m) => m.state !== 'blocked').map(({ username, state, voice, sms, verified }) => ({ username, state, voice, sms, verified })), ...people.sent(site, device).map((i) => ({ username: `số …${i.tail}`, state: 'pending', voice: i.voice, sms: i.sms, verified: false }))], points: bill ? bill.points : 0, enabled: enabled() && allowed(site, device), voice: Boolean(providers.voice), sms: Boolean(textChannel()), zalo: Boolean(providers.zalo), fallback: Boolean(db.prepare('SELECT 1 FROM alert_fallback WHERE site = ? AND device = ?').get(site, device)), events };
+    const c = channels(site, device);
+    return { ok: true, people: [...people.list(site, device).filter((m) => m.state !== 'blocked').map(({ username, state, voice, sms, verified }) => ({ username, state, voice, sms, verified })), ...people.sent(site, device).map((i) => ({ username: `số …${i.tail}`, state: 'pending', voice: i.voice, sms: i.sms, verified: false }))], points: bill ? bill.points : 0, enabled: enabled() && reachable(site, device), voice: Boolean(c.voice), sms: Boolean(c.text), zalo: Boolean(c.zalo), telegram: Boolean(c.telegram), fallback: ownerFallback(site, device), events };
   }
 
-  return { cfg, providers, enabled, gradeOf, createEvent, tick, recover, voiceResult, smsResult, setFallback, onStatus, purge, info, observe, ack, snooze, webSettings, saveWeb, gatewayAlert, people, scco, eventKeyOk, stringeeEvent };
+  /** Cho chủ trên webapp: VIP + từng dịch vụ (chủ bật?, hệ thống có đang phục vụ gateway này?). */
+  function serviceView(site, device, now = Date.now()) {
+    const owner = ownerOf(site, device);
+    const sys = services.switches();
+    const mine = services.prefs(site, device);
+    const have = { telegram: Boolean(telegram), zalo: Boolean(providers.zalo), voice: Boolean(providers.voice), sms: Boolean(providers.sms) };
+    const vip = owner === null ? { active: false, until: 0 } : services.vip(owner, now);
+    return { vip, list: SERVICES.map((id) => ({ id, vip: VIP_SERVICES.includes(id), on: mine[id], available: have[id] && sys[id] && (!VIP_SERVICES.includes(id) || allowed(site, device)) })) };
+  }
+
+  return { refreshShares: shares, audience, mayAck, cfg, providers, services, serviceView, enabled, gradeOf, createEvent, tick, recover, voiceResult, smsResult, setFallback, onStatus, purge, info, observe, ack, snooze, webSettings, saveWeb, gatewayAlert, people, telegram: tg, scco, eventKeyOk, stringeeEvent };
 }
 
 /* ---------- server ---------- */
@@ -752,6 +867,7 @@ export function alertOnGatewayAlert(site, device, alert, raw, now) {
 export function mountAlertCalls(app, { db, requireAuth = null, service = createAlertService(db), start = true } = {}) {
   active = service;
   if (requireAuth) mountAlertWeb(app, { db, requireAuth, service });
+  if (start) setImmediate(() => { try { service.refreshShares(); } catch (e) { console.error('[alert] share', e.message); } });
   const limit = rateLimit({ windowMs: 60_000, max: 30, keyFn: (req) => `${clientIp(req)}:gw-alert` });
   const reply = (res, r) => res.status(r.error ? r.status || 400 : 200).json(r);
   const route = (op, handle) => app.post(`/api/v1/gateway/alert/${op}`, limit, (req, res) => {
@@ -813,6 +929,7 @@ export function mountAlertCalls(app, { db, requireAuth = null, service = createA
 
   if (start) {
     service.recover();
+    service.telegram.startPolling();
     setInterval(() => service.tick().catch((e) => console.error('[alert] tick', e.message)), 2000).unref?.();
     setInterval(() => { try { service.purge(); } catch (e) { console.error('[alert] purge', e.message); } }, 3600_000).unref?.();
   }

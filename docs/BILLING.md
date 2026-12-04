@@ -19,6 +19,8 @@ Không thanh toán trong app: khách chat, thu tiền ngoài hệ thống, admin
 
 ## SMS / cuộc gọi: chỉ trả trước
 
+Zalo, gọi tự động, SMS thuộc **gói VIP** (admin cấp theo tài khoản chủ gateway) và trừ điểm của tài khoản viễn thông đó; Telegram + thông báo app miễn phí. Xem [ALERT-CALL-SMS.md](ALERT-CALL-SMS.md) §Dịch vụ.
+
 1 tin SMS = 1 cuộc gọi = 1 điểm. Hết điểm → không gửi (thông báo đẩy vẫn gửi); còn từ `lowPoints` trở xuống thì báo chủ.
 
 | Nạp điểm | Giá | Mỗi lượt |

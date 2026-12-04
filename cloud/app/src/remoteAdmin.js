@@ -18,6 +18,7 @@
  *   rpcr (gateway → server): {"rid","i","n","st","z":<một phần base64 của gzip(thân trả lời)>} — chia phần ≤ 3000 ký tự
  *                            vì đường ingest chặn gói > 4 KB.
  */
+import { initShareTables, isShared } from './gatewayShares.js';
 import { gatewayName } from './gatewayNames.js';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
@@ -167,7 +168,8 @@ export function mountRemoteAdmin(app, { db, requireAuth }) {
       SELECT d.site, d.device, d.mqtt_id AS mqttId, g.version, g.last_seen AS lastSeen,
         COALESCE(c.enabled, 0) AS allowed,
         (SELECT u.username FROM users u WHERE (u.notify_site = d.site AND u.notify_device = d.device)
-           OR EXISTS (SELECT 1 FROM user_devices ud WHERE ud.user_id = u.id AND ud.site = d.site AND ud.gateway_device = d.device) LIMIT 1) AS owner
+           OR EXISTS (SELECT 1 FROM user_devices ud WHERE ud.user_id = u.id AND ud.site = d.site AND ud.gateway_device = d.device
+             AND NOT EXISTS (SELECT 1 FROM gateway_shares s WHERE s.user_id = u.id AND s.site = d.site AND s.device = d.device)) LIMIT 1) AS owner
       FROM devices d
       LEFT JOIN gateway_clients g ON g.site = d.site AND g.device = d.device
       LEFT JOIN remote_admin_consent c ON c.site = d.site AND c.device = d.device
@@ -194,12 +196,13 @@ export function mountRemoteAdmin(app, { db, requireAuth }) {
   });
 
   // ---- người dùng (chủ gateway) bật/tắt "Cho phép hỗ trợ từ xa" — mặc định TẮT
-  const owns = (user, site, device) => (user.notify_site === site && user.notify_device === device)
-    || Boolean(db.prepare('SELECT 1 FROM user_devices WHERE user_id = ? AND site = ? AND gateway_device = ? LIMIT 1').get(user.id, site, device));
+  initShareTables(db);
+  const owns = (user, site, device) => !isShared(db, user.id, site, device) && ((user.notify_site === site && user.notify_device === device)
+    || Boolean(db.prepare('SELECT 1 FROM user_devices WHERE user_id = ? AND site = ? AND gateway_device = ? LIMIT 1').get(user.id, site, device)));
 
   app.get('/api/v1/remote-support', requireAuth, (req, res) => {
     const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-    const mine = db.prepare('SELECT DISTINCT site, gateway_device AS device FROM user_devices WHERE user_id = ?').all(u.id);
+    const mine = db.prepare('SELECT DISTINCT site, gateway_device AS device FROM user_devices WHERE user_id = ?').all(u.id).filter((g) => !isShared(db, u.id, g.site, g.device));
     if (u.notify_site && u.notify_device && !mine.some((g) => g.site === u.notify_site && g.device === u.notify_device)) mine.unshift({ site: u.notify_site, device: u.notify_device });
     res.json({ gateways: mine.map((g) => ({ ...g, name: gatewayName(db, g.site, g.device), allowed: consentOf(g.site, g.device) })) });
   });

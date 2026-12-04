@@ -17,7 +17,7 @@ export function mountHwReports(app, { db, requireAuth, security }) {
   app.post('/api/gateway/lost', requireAuth, limit, (req, res) => {
     const gw = typeof req.body?.gw === 'string' ? req.body.gw.trim() : '';
     const mine = gatewaysOfUser(db, req.user).find((g) => `${g.site}/${g.device}` === gw);
-    if (!mine) return out(res, 403, { error: 'forbidden_gateway' });
+    if (!mine || mine.shared) return out(res, 403, { error: mine ? 'view_only_share' : 'forbidden_gateway' });
     const a = authorize(req);   // cùng mức xác thực với lệnh điều khiển: không có yếu tố thứ hai thì không khoá được (chống người cầm điện thoại đang mở)
     if (a.error) { audit(db, 'control_denied', { userId: req.user.id, ip: clientIp(req), detail: `lost_report ${a.reason || a.error}` }); return out(res, a.status || 401, a); }
     const r = reportLost(db, { userId: req.user.id, site: mine.site, device: mine.device, reason: req.body?.reason });

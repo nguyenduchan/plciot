@@ -97,7 +97,7 @@ export function mqttUsernameFor(userId) {
  * @param {string[]} scopes nhóm topic được đọc (monitor)
  * @param {boolean} secure true = listener mã hoá (cho phép control theo vai trò); false = chỉ monitor
  */
-export function userAclBlock(mqttUser, mqttIds, role = 'operator', scopes = ['telemetry', 'status', 'ack', 'history'], secure = true) {
+export function userAclBlock(mqttUser, mqttIds, role = 'operator', scopes = ['telemetry', 'status', 'ack', 'history'], secure = true, viewOnly = []) {
   const u = sanitizeId(mqttUser);
   const control = secure;
   const directWrite = control && !controlViaServer();
@@ -106,7 +106,7 @@ export function userAclBlock(mqttUser, mqttIds, role = 'operator', scopes = ['te
   for (const id of (mqttIds || []).filter(isValidMqttId)) {
     const base = topicBase({ mqttId: id });
     for (const k of readKinds) lines.push(`topic read ${base}/${k}`);
-    if (directWrite) lines.push(`topic write ${base}/cmd`);
+    if (directWrite && !viewOnly.includes(id)) lines.push(`topic write ${base}/cmd`);
   }
   lines.push('');
   return lines.join('\n');
@@ -175,17 +175,18 @@ export function rebuildAclFromUsers(db) {
   // gateway chỉ có mặt ở đúng nhóm của nó. N=1: giống hành vi cũ (mọi user đều có khối ACL).
   const userIds = users.map((u) => {
     const tenant = u.tenant_id || DEFAULT_TENANT;
-    return { u, ids: gatewaysOfUser(db, { ...u, tenant_id: tenant }).map((g) => g.mqttId).filter(Boolean) };   // mọi gateway user đã thêm
+    const gws = gatewaysOfUser(db, { ...u, tenant_id: tenant });   // mọi gateway user đã thêm hoặc được chia sẻ
+    return { u, ids: gws.map((g) => g.mqttId).filter(Boolean), viewOnly: gws.filter((g) => g.shared).map((g) => g.mqttId) };
   });
   for (const k of allShards(N)) {
     let secure = staticHeader(true);
     let plain = staticHeader(false);
-    for (const { u, ids } of userIds) {
+    for (const { u, ids, viewOnly } of userIds) {
       const mine = N > 1 ? ids.filter((id) => shardOf(id, N) === k) : ids;
       if (N > 1 && !mine.length) continue;
       const scopes = userScopes(u);
-      secure += userAclBlock(u.mqtt_user, mine, u.role, scopes, true);
-      plain += userAclBlock(u.mqtt_user, mine, u.role, scopes, false);
+      secure += userAclBlock(u.mqtt_user, mine, u.role, scopes, true, viewOnly);
+      plain += userAclBlock(u.mqtt_user, mine, u.role, scopes, false, viewOnly);
     }
     for (const d of devices) {
       if (shardOf(d.mqtt_id, N) !== k) continue;
@@ -298,6 +299,7 @@ export function mqttClientConfig(db, user) {
   const tenant = user.tenant_id || DEFAULT_TENANT;
   const mqttId = mqttIdFor(db, tenant, user.notify_site, user.notify_device);   // id ngẫu nhiên của gateway user đang xem
   const base = mqttId ? topicBase({ mqttId }) : null;
+  const bases = [...new Set([base, ...gatewaysOfUser(db, user).map((g) => (g.mqttId ? topicBase({ mqttId: g.mqttId }) : null))].filter(Boolean))];   // mọi gateway user đã thêm
   return {
     user: user.mqtt_user,
     pass,
@@ -308,8 +310,8 @@ export function mqttClientConfig(db, user) {
     device: user.notify_device,
     tenant,
     mqttId,
-    topicBase: base,
-    topicBases: [...new Set([base, ...gatewaysOfUser(db, user).map((g) => (g.mqttId ? topicBase({ mqttId: g.mqttId }) : null))].filter(Boolean))],   // mọi gateway user đã thêm
+    topicBase: base || bases[0] || null,   // chưa có gateway của riêng mình (chỉ được chia sẻ): dùng gateway đầu tiên
+    topicBases: bases,
     endpoints: mqttPublicEndpoints(shardOf(mqttId)),
     shards: shardCount() > 1 ? clientShards(db, user, mqttId) : undefined,
     contract: contractInfo(),

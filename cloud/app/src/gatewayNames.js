@@ -51,7 +51,7 @@ export function mountGatewayNames(app, { db, requireAuth }) {
   app.put('/api/gateways/:site/:device/name', requireAuth, (req, res) => {
     const site = String(req.params.site); const device = String(req.params.device);
     const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-    if (!u || !gatewaysOfUser(db, u).some((g) => g.site === site && g.device === device)) return res.status(403).json({ error: 'not_owner' });
+    if (!u || !gatewaysOfUser(db, u).some((g) => g.site === site && g.device === device && !g.shared)) return res.status(403).json({ error: 'not_owner' });
     const name = setGatewayName(db, { site, device, name: req.body?.name, userId: u.id });
     audit(db, 'gateway_renamed', { userId: u.id, ip: clientIp(req), detail: `${site}/${device} → ${name || '(ID)'}` });
     res.json({ ok: true, site, device, name });

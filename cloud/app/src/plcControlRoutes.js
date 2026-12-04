@@ -74,6 +74,7 @@ export function mountPlcControl(app, { db, requireAuth, security }) {
     if (gwSel) {
       const hit = gatewaysOfUser(db, req.user).find((g) => `${g.site}/${g.device}` === gwSel);
       if (!hit) return out(res, 403, { error: "forbidden_gateway" });
+      if (hit.shared) return out(res, 403, { error: "view_only_share" });   // gateway được chia sẻ: chỉ xem
       tu = { ...req.user, notify_site: hit.site, notify_device: hit.device };
     }
     // gateway bị khoá (admin khoá hoặc chủ báo mất đang chờ duyệt): không phát lệnh nữa (board cũng tự từ chối)
@@ -168,7 +169,7 @@ export function mountPlcControl(app, { db, requireAuth, security }) {
     }
     const p = pendingConfirm.get(req.params.id);
     if (!p || p.userId !== req.user.id) return out(res, 404, { error: 'not_found' });
-    if (!canControl(req.user) || p.sessionId !== req.tokenPayload?.sid || !gatewaysOfUser(db, req.user).some((g) => g.site === p.site && g.device === p.device)) {
+    if (!canControl(req.user) || p.sessionId !== req.tokenPayload?.sid || !gatewaysOfUser(db, req.user).some((g) => g.site === p.site && g.device === p.device && !g.shared)) {
       pendingConfirm.delete(req.params.id);
       return out(res, 403, { error: 'forbidden' });
     }

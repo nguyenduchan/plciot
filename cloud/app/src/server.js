@@ -29,6 +29,7 @@ import { retentionInfo, defaultDays } from './retention.js';
 import { gatewayRetentionFloor, gatewayRetentionInfo } from './gatewayLicense.js';
 import { mountLicenseRoutes } from './licenseRoutes.js';
 import { mountBilling } from './billing.js';
+import { mountAlertAdmin } from './alertServices.js';
 import { clearLicenseCache } from './gatewayLicense.js';
 import { mountEasyLogin } from './easyLogin.js';
 import { mountPlcControl } from './plcControlRoutes.js';
@@ -341,6 +342,7 @@ mountAdminOps(app, {
 
 app.locals.clearGatewayCache = clearLicenseCache;
 mountBilling(app, { db, requireAuth, requireAdmin, reauth, adminWrite: rateLimit({ windowMs: 60_000, max: 30, keyFn: (req) => `${clientIp(req)}:admin-billing:${req.user?.id || 'na'}` }) });   // gói theo tag + điểm SMS/gọi
+mountAlertAdmin(app, { db, requireAuth, requireAdmin, reauth, adminWrite: rateLimit({ windowMs: 60_000, max: 30, keyFn: (req) => `${clientIp(req)}:admin-alert:${req.user?.id || 'na'}` }) });   // công tắc dịch vụ cảnh báo + gói VIP
 mountLicenseRoutes(app, {
   db, requireAuth, requireAdmin, reauth,
   adminWrite: rateLimit({ windowMs: 60_000, max: Number(process.env.RATE_LIMIT_ADMIN || 30), keyFn: (req) => `${clientIp(req)}:admin-license:${req.user?.id || 'na'}` }),

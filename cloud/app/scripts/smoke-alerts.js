@@ -104,12 +104,18 @@ const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve:
 const spki = publicKey.export({ type: 'spki', format: 'der' }).toString('base64url');
 db.prepare("INSERT INTO users (id, username, password_hash, folder_path, role) VALUES (11,'chu','x','f','operator'), (12,'khac','x','f','operator')").run();
 const cols = db.prepare('PRAGMA table_info(hardware_devices)').all();
+const V = await import('../src/alertServices.js');
+A.initAlertTables(db);
+/** Phần lớn test dưới đây chạy kênh trả phí: chủ 11 có VIP và bật đủ dịch vụ (mặc định tắt — xem smoke-alert-services.js). */
+const paidSvc = V.createAlertServices(db);
+paidSvc.setVip(11, 36, { by: 'test' }, Date.now() - 86_400_000);
 const addHw = (device) => {
   const row = { site: 's1', device, claimed_by: 11, gw_pubkey: spki, activated_hw: parsePubkey(spki).hw };
   for (const c of cols) if (c.notnull && c.dflt_value == null && !c.pk && !(c.name in row)) row[c.name] = /INT/i.test(c.type) ? 0 : `${c.name}-${device}`;
   for (const c of cols) if (c.pk && !(c.name in row) && !/INT/i.test(c.type)) row[c.name] = `${c.name}-${device}`;
   const k = Object.keys(row);
   db.prepare(`INSERT INTO hardware_devices (${k.join(',')}) VALUES (${k.map(() => '?').join(',')})`).run(...k.map((x) => row[x]));
+  paidSvc.setPrefs(11, 's1', device, { zalo: true, voice: true, sms: true });
 };
 for (let i = 1; i <= 8; i++) addHw(`g${i}`);
 const B = await import('../src/billing.js');
@@ -240,7 +246,7 @@ told.length = 0;
 const w = A.createAlertService(db, { env: { ...baseEnv, ALERT_CONFIRM_SEC: '60', ALERT_ROUNDS: '3', ALERT_REPEAT_MIN: '10' }, providers, log: { error() {} }, notify: (...a) => told.push(a) });
 const alert = { key: 'bon.muc', level: 'high', text: 'Bồn: Mức vượt ngưỡng cao (95)' };
 t += 3_600_000;
-ok(w.gatewayAlert('s1', 'g7', alert, t, t) === null, 'chưa cài trên điện thoại: không gọi');
+ok(w.gatewayAlert('s1', 'g7', alert, t - 5000, t).reason === 'push_only', 'chưa cài trên điện thoại: không gọi, chỉ ghi lịch sử');
 crew('g7', []);
 ok(w.saveWeb('s1', 'g7', { station: 'Trại', keys: ['bon.muc'], recipients: [{ phone: '0999999999', voice: true }] }, t).stored === 0, 'số nhập tay trong cài đặt gateway không được lưu');
 ok(w.webSettings('s1', 'g7').data.recipients === undefined, 'cài đặt gateway không chứa số điện thoại');

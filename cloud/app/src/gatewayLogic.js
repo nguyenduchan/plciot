@@ -357,7 +357,7 @@ export function mountGatewayLogic(app, { db, requireAuth, security, admin }) {
   /** Chủ trạm DUYỆT đề xuất: {gw, id}. Gửi xuống board ngay (board phải đang online). */
   app.post('/api/v1/gateway-logic/approve', requireAuth, limit, async (req, res) => {
     const g = mine(req, String(req.body?.gw || ''));
-    if (!g) return out(res, 403, { error: 'forbidden_gateway' });
+    if (!g || g.shared) return out(res, 403, { error: g ? 'view_only_share' : 'forbidden_gateway' });
     const p = db.prepare(`SELECT * FROM gateway_logic_proposals WHERE id = ? AND site = ? AND device = ?`).get(Number(req.body?.id), g.site, g.device);
     if (!p || p.status !== 'pending') return out(res, 409, { error: 'logic_not_pending' });
     const a = authorize(req);
@@ -380,7 +380,7 @@ export function mountGatewayLogic(app, { db, requireAuth, security, admin }) {
   /** Chủ trạm TỪ CHỐI đề xuất: {gw, id}. */
   app.post('/api/v1/gateway-logic/reject', requireAuth, limit, (req, res) => {
     const g = mine(req, String(req.body?.gw || ''));
-    if (!g) return out(res, 403, { error: 'forbidden_gateway' });
+    if (!g || g.shared) return out(res, 403, { error: g ? 'view_only_share' : 'forbidden_gateway' });
     const p = db.prepare(`SELECT * FROM gateway_logic_proposals WHERE id = ? AND site = ? AND device = ?`).get(Number(req.body?.id), g.site, g.device);
     if (!p || p.status !== 'pending') return out(res, 409, { error: 'logic_not_pending' });
     const by = String(req.user.username || `user${req.user.id}`).slice(0, 40);
@@ -395,7 +395,7 @@ export function mountGatewayLogic(app, { db, requireAuth, security, admin }) {
    */
   app.put('/api/v1/gateway-logic/timer', requireAuth, limit, async (req, res) => {
     const g = mine(req, String(req.body?.gw || ''));
-    if (!g) return out(res, 403, { error: 'forbidden_gateway' });
+    if (!g || g.shared) return out(res, 403, { error: g ? 'view_only_share' : 'forbidden_gateway' });
     if (!gatewayEntitlement(db, g.site, g.device).control) return out(res, 403, { error: 'license_view_only' });   // gateway chưa có giấy phép: chỉ xem
     const kind = kindOf(db, g.site, g.device);
     const id = String(req.body?.id ?? req.body?.ch ?? '');

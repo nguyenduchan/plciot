@@ -12,17 +12,19 @@
     alerting_disabled: 'Máy chủ chưa bật gọi / SMS.', gateway_not_enabled: 'Gateway này chưa được bật gọi / SMS.', forbidden: 'Chỉ chủ gateway đổi được.', not_open: 'Cảnh báo này đã đóng.', gateway_unclaimed: 'Gateway chưa có chủ.',
     phone_invalid: 'Đây không phải số di động Việt Nam.', consent_required: 'Hãy tích ô đồng ý rồi lưu lại.', phone_missing: 'Lưu số của bạn trước.', already_verified: 'Số này đã xác nhận rồi.',
     otp_unavailable: 'Máy chủ chưa gửi được mã. Bạn có thể xác nhận sau.', otp_failed: 'Không gửi được mã tới số này.', otp_busy: 'Hệ thống đang bận, thử lại sau.', code_wait: 'Chờ 1 phút rồi xin mã mới.', code_limit: 'Đã xin mã quá nhiều lần, thử lại sau.', code_wrong: 'Mã chưa đúng.', code_expired: 'Mã đã hết hạn, hãy xin mã mới.',
-    invite_limit: 'Đã gửi quá nhiều lời mời hôm nay.', too_many: 'Tối đa 3 người (kể cả lời mời đang chờ).', no_channel: 'Chọn Gọi hoặc SMS.', no_recipient: 'Chưa có ai đồng ý nhận và đã xác nhận số.', not_found: 'Mục này không còn nữa.',
+    invite_limit: 'Đã gửi quá nhiều lời mời hôm nay.', telegram_disabled: 'Máy chủ chưa bật Telegram.', vip_required: 'Dịch vụ này thuộc gói VIP.', telegram_unreachable: 'Máy chủ chưa kết nối được Telegram, thử lại sau.', too_many: 'Tối đa 3 người (kể cả lời mời đang chờ).', no_channel: 'Chọn Gọi hoặc SMS.', no_recipient: 'Chưa có ai đồng ý nhận và đã xác nhận số.', not_found: 'Mục này không còn nữa.',
   };
   const STATE = { open: 'đang xử lý', acked: 'đã có người nhận', done: 'đã xong', cancelled: 'đã huỷ', suppressed: 'không gửi' };
   const WHY = { recovered: 'đã về bình thường', unconfirmed: 'KHÔNG AI XÁC NHẬN', snoozed: 'đang tạm tắt', stale: 'tin cũ', push_only: 'mức nhẹ: chỉ thông báo app', no_recipient: 'chưa có người nhận đã xác nhận số', send_failed: 'TIN NHẮN GỬI THẤT BẠI, đã hoàn điểm', back_online: 'đã có mạng lại', key: 'bấm phím', app: 'bấm trên app' };
   // đổi lời xác nhận thì tăng ALERT_CONSENT_VERSION (cloud/app/src/alertPeople.js)
   const CONSENT_PHONE = 'Đây là số của chính tôi. Tôi đồng ý để số được lưu mã hoá trên máy chủ và chuyển cho nhà cung cấp gọi / tin nhắn trong nước (eSMS, Stringee, SpeedSMS; Zalo nếu tin gửi qua Zalo) để gửi mã xác nhận, gọi / nhắn cảnh báo.';
-  const CONSENT_JOIN = 'Bạn đồng ý nhận cuộc gọi / tin nhắn cảnh báo của gateway này? Bạn có thể thôi nhận hoặc chặn bất cứ lúc nào.';
+  const CONSENT_JOIN = 'Đồng ý? Gateway này được thêm vào tài khoản của bạn: xem số liệu (không điều khiển được) và nhận cảnh báo, kể cả cuộc gọi / tin nhắn. Bạn có thể thôi nhận hoặc chặn bất cứ lúc nào.';
+  const CONSENT_TELEGRAM = 'Tôi đồng ý chia sẻ số điện thoại với bot Telegram để xác nhận số, và để nội dung cảnh báo được gửi qua Telegram (máy chủ đặt ngoài Việt Nam).';
   const rights = (m) => [m.voice ? 'gọi + SMS' : 'SMS', m.ack ? 'bấm "Đã nhận"' : '', m.snooze ? 'tạm tắt' : ''].filter(Boolean).join(', ');
   let data = [];
   let me = null;
   let max = 3;
+  let tgLink = null;   // { url, until }: giữ qua các lần vẽ lại (quay lại tab là tải lại bảng)
   const LEVELS = [['urgent', '🔴 Khẩn: gọi + SMS'], ['normal', '⚠ Thường: SMS'], ['light', 'ℹ Nhẹ: thông báo app']];
   const host = () => document.getElementById('alert-call-panel');
   const say = (box, t) => { const m = box?.querySelector('[data-msg]'); if (m) m.textContent = t; };
@@ -64,10 +66,11 @@
       <div class="row"><button type="button" data-act="code">${{ voice: 'Gọi đọc mã cho tôi', zalo: 'Gửi mã qua Zalo' }[me.otp] || 'Gửi mã qua SMS'}</button></div>
       <label>Mã xác nhận<input data-f="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 chữ số"></label>
       <div class="row"><button type="button" class="primary" data-act="verify">Xác nhận</button></div>`
-      : '<p class="muted">Máy chủ chưa gửi được mã. Số đã lưu, bạn xác nhận sau.</p>') : '';
+      : `<p class="muted">${me.telegram ? 'Xác nhận số bằng cách liên kết Telegram bên dưới.' : 'Máy chủ chưa gửi được mã. Số đã lưu, bạn xác nhận sau.'}</p>`) : '';
     return `<div class="al-gw" data-box="me"><b>Số của tôi</b>
       <small style="display:block">${p ? `${esc(p.masked)} — ${p.verified ? '✅ đã xác nhận' : '⚠ CHƯA xác nhận: chưa được gọi / nhắn cảnh báo'}` : 'Chưa khai số.'}</small>
       ${verify}
+      ${telegramBox(p)}
       <details ${p ? '' : 'open'}><summary>${p ? 'Đổi số' : 'Thêm số'}</summary>
         <label>Số di động của bạn<input data-f="myphone" type="tel" inputmode="tel" autocomplete="tel"></label>
         <label class="al-check"><input type="checkbox" data-f="myconsent"> <span>${CONSENT_PHONE}</span></label>
@@ -75,6 +78,26 @@
         <div class="row"><button type="button" class="primary" data-act="phone">Lưu số</button>${p ? '<button type="button" data-act="phone-remove">Xoá số</button>' : ''}</div>
       </details>
       <p class="muted" data-msg></p></div>`;
+  }
+
+  function telegramBox(p) {
+    const t = me.telegram;
+    if (!t || !p) return '';
+    if (t.linked) tgLink = null;
+    if (t.linked) return '<small style="display:block">✈ Telegram: đã liên kết, cảnh báo gửi thêm qua Telegram (miễn phí).</small><div class="row"><button type="button" data-act="tg-unlink">Bỏ liên kết Telegram</button></div>';
+    if (tgLink && tgLink.until > Date.now()) {
+      return `<a class="al-go" href="${esc(tgLink.url)}" target="_blank" rel="noopener">✈ Bước 2: Mở Telegram</a>
+        <p class="muted">Trong Telegram bấm <b>Start</b> rồi <b>Chia sẻ số điện thoại của tôi</b>. Đường dẫn hiệu lực 10 phút. Xong thì quay lại đây bấm ↻ Tải lại.</p>`;
+    }
+    return `<label class="al-check"><input type="checkbox" data-f="tgconsent"> <span>${CONSENT_TELEGRAM}</span></label>
+      <div class="row"><button type="button" class="primary" data-act="tg-link">✈ Bước 1: Liên kết Telegram (miễn phí)</button></div>
+      <p class="al-warn" data-tg role="alert" hidden></p>`;
+  }
+
+  /** Lỗi liên kết Telegram hiện ngay dưới nút (dòng thông báo chung ở cuối khung dễ bị bỏ sót). */
+  function warnTelegram(box, text) {
+    const w = box.querySelector('[data-tg]');
+    w.textContent = text; w.hidden = false;
   }
 
   function inviteBox() {
@@ -91,6 +114,17 @@
 
   const check = (name, text, on) => `<label class="al-check"><input type="checkbox" data-f="${name}" ${on ? 'checked' : ''}> <span>${text}</span></label>`;
 
+  const SERVICE = { telegram: 'Telegram', zalo: 'Zalo', voice: 'Gọi tự động', sms: 'SMS' };
+  function serviceBox(g) {
+    const v = g.services;
+    const row = (s) => `<label class="al-check"><input type="checkbox" data-svc="${s.id}" ${s.on && (!s.vip || v.vip.active) ? 'checked' : ''} ${s.vip && !v.vip.active ? 'disabled' : ''}> <span>${SERVICE[s.id]} — ${s.vip ? 'VIP' : 'miễn phí'}${s.available ? '' : ' (máy chủ chưa phục vụ)'}</span></label>`;
+    return `<p class="muted">Dịch vụ gửi cảnh báo:</p>
+      <label class="al-check"><input type="checkbox" checked disabled> <span>Thông báo app (web push) — miễn phí, luôn bật</span></label>
+      ${v.list.filter((s) => !s.vip).map(row).join('')}
+      <p class="muted">${v.vip.active ? `Gói VIP đến ${new Date(v.vip.until).toLocaleDateString('vi-VN')} · tài khoản viễn thông còn ${g.balance} điểm (mỗi cuộc gọi / tin 1 điểm)${g.balance < 1 ? ' — hết điểm thì không gọi / nhắn' : ''}.` : 'Zalo, gọi tự động, SMS thuộc gói VIP, dùng tài khoản viễn thông nạp riêng. Chat với quản trị để đăng ký.'}</p>
+      ${v.list.filter((s) => s.vip).map(row).join('')}`;
+  }
+
   function peopleBox(g) {
     const status = (m) => (m.state === 'declined' ? 'đã từ chối' : m.state === 'blocked' ? 'đã chặn' : m.verified ? '✅ sẵn sàng' : '⚠ chưa xác nhận số');
     const who = (m) => (m.self ? 'Tôi' : `${m.username}${m.tail ? ` (…${m.tail})` : ''}`);
@@ -102,11 +136,12 @@
     const full = g.people.filter((m) => m.state === 'accepted').length + g.sent.length >= max;
     const self = g.people.some((m) => m.self);
     return `<p class="muted">Người nhận (tối đa ${max}, gọi lần lượt từ trên xuống):</p>${members}${waiting}${members || waiting ? '' : '<p class="muted">Chưa có ai.</p>'}
+      ${full || self ? '' : '<div class="row"><button type="button" class="primary" data-act="addme">＋ Thêm tôi nhận cảnh báo</button></div>'}
       ${full ? '' : `<details><summary>Mời thêm người</summary>
       <label>Số điện thoại người được mời<input data-f="invite" type="tel" inputmode="tel" autocomplete="off"></label>
       <p class="muted">Quyền:</p>${check('invvoice', 'Gọi điện (kèm SMS). Bỏ tích = chỉ SMS', true)}${check('invack', 'Được bấm "Đã nhận"', true)}${check('invsnooze', 'Được tạm tắt cảnh báo', false)}
-      <div class="row"><button type="button" class="primary" data-act="invite">Gửi lời mời</button>${self ? '' : '<button type="button" data-act="addme">Thêm tôi</button>'}</div>
-      <p class="muted">Người đó thấy lời mời khi đã xác nhận đúng số này trên tài khoản của họ. Chưa đồng ý thì không bị gọi.</p></details>`}`;
+      <div class="row"><button type="button" class="primary" data-act="invite">Gửi lời mời</button></div>
+      <p class="muted">Người đó thấy lời mời khi đã xác nhận đúng số này trên tài khoản của họ. Đồng ý thì gateway hiện trong tài khoản họ (chỉ xem) và họ nhận cảnh báo; bạn bỏ là biến mất ngay.</p></details>`}`;
   }
 
   function gatewayBox(g, idx) {
@@ -117,6 +152,8 @@
     // chưa từng phân loại → mọi cảnh báo là khẩn (giống máy chủ)
     const levelSelect = (attr, value) => `<select class="al-level" ${attr} aria-label="Mức cảnh báo">${LEVELS.map(([v, t]) => `<option value="${v}" ${v === (value || 'urgent') ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
     const config = !g.owner ? '' : `
+      <p class="muted">Ai có gateway này trong tài khoản đều nhận mọi cảnh báo qua thông báo app và Telegram. Mục "Báo khi nào" chọn cảnh báo được gọi / nhắn Zalo, SMS.</p>
+      ${serviceBox(g)}
       ${peopleBox(g)}
       <details ${s ? '' : 'open'}><summary>${s ? 'Báo khi nào' : 'Chưa chọn cảnh báo'}</summary>
         <label>Tên nơi lắp (đọc trong cuộc gọi)<input data-f="station" maxlength="40" value="${esc(s?.station || g.name || '')}"></label>
@@ -129,7 +166,8 @@
         <p class="muted">Cảnh báo ngưỡng chờ khoảng 1 phút rồi mới gọi. Người nghe bấm phím 1 để xác nhận.</p>
       </details>`;
     const snooze = !g.can.snooze ? '' : `<div class="row">${snoozed ? `<span class="muted">Đang tạm tắt đến ${new Date(g.snoozeUntil).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</span><button type="button" data-act="snooze" data-min="0">Bật lại</button>` : '<button type="button" data-act="snooze" data-min="60">Tạm tắt 1 giờ</button><button type="button" data-act="snooze" data-min="480">Tạm tắt 8 giờ</button>'}</div>`;
-    const status = !g.enabled ? 'Máy chủ chưa bật gọi / SMS: cài trước được, chưa gọi / nhắn.' : g.owner ? `Còn ${g.balance} điểm${g.balance < 1 ? ' — hết điểm thì không gọi được' : ''}` : 'Bạn là người nhận cảnh báo.';
+    const on = ['thông báo app', g.telegram && 'Telegram', g.zalo && 'Zalo', g.voice && 'gọi tự động', g.sms && !g.zalo && 'SMS'].filter(Boolean).join(', ');
+    const status = `${g.owner ? '' : 'Bạn là người nhận cảnh báo. '}Đang gửi qua: ${on}.`;
     return `<div class="al-gw" data-g="${idx}"><b>${esc(g.name || g.device)}</b>
       <small style="display:block">${status}</small>
       ${g.zalo ? '<small style="display:block">Tin nhắn cảnh báo gửi qua Zalo (số cần có Zalo).</small>' : ''}
@@ -143,7 +181,7 @@
   function render() {
     const h = host();
     h.hidden = !me;
-    h.innerHTML = me ? `<h2>Cảnh báo bằng cuộc gọi / SMS</h2>${phoneBox()}${inviteBox()}${data.map(gatewayBox).join('')}<div class="row"><button type="button" data-act="reload">↻ Tải lại</button></div>` : '';
+    h.innerHTML = me ? `<h2>Cảnh báo: Telegram, Zalo, cuộc gọi, SMS</h2>${phoneBox()}${inviteBox()}${data.map(gatewayBox).join('')}<div class="row"><button type="button" data-act="reload">↻ Tải lại</button></div>` : '';
   }
 
   function readSettings(box) {
@@ -156,6 +194,12 @@
     };
   }
 
+  /** Danh sách gateway của tài khoản vừa đổi: tải lại thiết bị và quyền MQTT rồi nối lại. */
+  function refreshGateways() {
+    window.DevicesUi?.load?.()?.catch?.(() => {});
+    window.applySiteFromDevices?.()?.catch?.(() => {});
+  }
+
   /** → [url, body, lời báo khi xong] | null = người dùng bỏ qua */
   async function request(b, box) {
     const act = b.dataset.act;
@@ -163,11 +207,16 @@
     if (act === 'phone') return ['/api/alerts/me/phone', { phone: f('myphone').value.trim(), consent: f('myconsent').checked }, 'Đã lưu số. Xác nhận bằng mã để được gọi.'];
     if (act === 'phone-remove') return await window.IosUI.confirm('Xoá số của bạn? Bạn sẽ không còn được gọi / nhắn cảnh báo.') ? ['/api/alerts/me/phone', { phone: '' }, 'Đã xoá số.'] : null;
     if (act === 'code') return ['/api/alerts/me/phone/code', {}, 'Đã gửi mã, hiệu lực 5 phút.'];
+    if (act === 'tg-link') {
+      if (!f('tgconsent').checked) { warnTelegram(box, 'Hãy bật ô đồng ý ở ngay trên rồi bấm lại.'); return null; }
+      return ['/api/alerts/me/telegram/link', { consent: true }, ''];
+    }
+    if (act === 'tg-unlink') return await window.IosUI.confirm('Thôi nhận cảnh báo qua Telegram?') ? ['/api/alerts/me/telegram/unlink', {}, 'Đã bỏ liên kết.'] : null;
     if (act === 'verify') return ['/api/alerts/me/phone/verify', { code: f('code').value }, 'Đã xác nhận số.'];
     if (act === 'answer') {
       const i = me.invites[Number(b.closest('[data-i]').dataset.i)];
       const action = b.dataset.do;
-      const ask = { accept: CONSENT_JOIN, block: 'Chặn gateway này? Chủ gateway sẽ không mời lại được cho tới khi bạn bỏ chặn.', leave: 'Thôi nhận cảnh báo của gateway này?' }[action];
+      const ask = { accept: CONSENT_JOIN, block: 'Chặn gateway này? Chủ gateway sẽ không mời lại được cho tới khi bạn bỏ chặn.', leave: 'Thôi nhận cảnh báo của gateway này? Gateway được chia sẻ cũng bị gỡ khỏi tài khoản.' }[action];
       if (ask && !await window.IosUI.confirm(ask)) return null;
       return [`/api/alerts/me/gateways/${path(i)}`, { action }, 'Đã cập nhật.'];
     }
@@ -180,10 +229,10 @@
     }
     if (act === 'addme') return [`${base}/members`, { self: true, ...perms() }, me.phone?.verified ? 'Đã thêm bạn.' : 'Đã thêm bạn. Xác nhận số của bạn để được gọi.'];
     if (act === 'cancel') return [`${base}/members/cancel`, { inviteId: Number(b.dataset.u) }, 'Đã huỷ lời mời.'];
-    if (act === 'remove') return await window.IosUI.confirm('Bỏ người này khỏi danh sách nhận?') ? [`${base}/members/remove`, { userId: Number(b.dataset.u) }, 'Đã bỏ.'] : null;
+    if (act === 'remove') return await window.IosUI.confirm('Bỏ người này? Họ thôi nhận cảnh báo và gateway biến mất khỏi tài khoản của họ ngay.') ? [`${base}/members/remove`, { userId: Number(b.dataset.u) }, 'Đã bỏ.'] : null;
     if (act === 'up') return [`${base}/members/up`, { userId: Number(b.dataset.u) }, 'Đã đổi thứ tự.'];
     if (act === 'save') return [`${base}/settings`, readSettings(box), 'Đã lưu.'];
-    if (act === 'test') return await window.IosUI.confirm('Gọi / nhắn thử tới những người đã sẵn sàng? Mỗi lượt trừ 1 điểm.') ? [`${base}/test`, {}, ''] : null;
+    if (act === 'test') return await window.IosUI.confirm('Gửi thử tới những người đã sẵn sàng qua các dịch vụ đang bật? Telegram miễn phí; mỗi cuộc gọi / tin Zalo / SMS trừ 1 điểm.') ? [`${base}/test`, {}, ''] : null;
     if (act === 'snooze') return [`${base}/snooze`, { minutes: Number(b.dataset.min) }, 'Đã cập nhật.'];
     if (act === 'ack') return [`${base}/ack`, { id: Number(b.dataset.id) }, 'Đã ghi nhận.'];
     return null;
@@ -201,6 +250,16 @@
     say(host().querySelector(`.al-gw[data-g="${box.dataset.g}"]`), r.ok ? 'Đã đổi quyền.' : ERR[r.body.error] || r.body.error);
   });
 
+  // bật / tắt dịch vụ của gateway: lưu ngay
+  document.addEventListener('change', async (e) => {
+    const c = e.target.closest?.('#alert-call-panel [data-svc]');
+    if (!c) return;
+    const box = c.closest('.al-gw'); const g = data[Number(box.dataset.g)];
+    const r = await call('POST', `/api/alerts/${path(g)}/services`, { [c.dataset.svc]: c.checked });
+    await load();
+    say(host().querySelector(`.al-gw[data-g="${box.dataset.g}"]`), r.ok ? 'Đã lưu.' : ERR[r.body.error] || r.body.error);
+  });
+
   document.addEventListener('click', async (e) => {
     const b = e.target.closest?.('#alert-call-panel [data-act]');
     if (!b) return;
@@ -213,9 +272,14 @@
     if (!req) { b.disabled = false; return; }
     const r = await call('POST', req[0], req[1]);
     b.disabled = false;
-    if (!r.ok) { say(box, ERR[r.body.error] || `Không thực hiện được (${r.body.error}).`); return; }
+    if (!r.ok) { (act === 'tg-link' ? warnTelegram : say)(box, ERR[r.body.error] || `Không thực hiện được (${r.body.error}).`); return; }
     if (act === 'test') { say(box, r.body.state === 'open' ? 'Đang gọi / nhắn thử…' : `Không gửi: ${WHY[r.body.reason] || r.body.reason || r.body.state}`); return; }
     if (act === 'code') { say(box, req[2]); return; }   // giữ ô nhập mã đang mở
+    if (act === 'tg-link') {   // người dùng tự bấm đường liên kết (trình duyệt chặn mở cửa sổ sau khi chờ mạng)
+      tgLink = { url: r.body.url, until: Date.now() + r.body.ttlSec * 1000 };
+      render(); return;
+    }
+    if (act === 'answer') refreshGateways();   // gateway vừa được thêm / gỡ khỏi tài khoản
     await load();
     say(host().querySelector(`.al-gw${where}`) || host().querySelector('.al-gw'), req[2]);
   });
