@@ -134,6 +134,66 @@ s.gatewayAlert('s', 'g1', { key: 'x.z', level: 'high', text: 'Nóng' }, t, t);
 await s.tick(t);
 ok(to222() === n0, 'không còn gateway trong tài khoản → thôi nhận');
 
+/* nhắc dồn: cảnh báo khẩn nhắn mỗi phút tới khi bấm "Đã nhận" hoặc đủ số tin */
+{
+  const told = [];
+  const mk = (extra = {}, providers = { voice: null, sms: null, zalo: null }) => A.createAlertService(db, { env: { ...env, ALERT_ROUNDS: '3', ALERT_TELEGRAM_TIMES: '7', ...extra }, providers, telegram, log: quiet, notify: (...a) => told.push(a) });
+  const n = mk();
+  await open(owner, 111, now);
+  await n.telegram.handleUpdate(contact(111, '0912345678'), now);
+  db.prepare("UPDATE alert_jobs SET state = 'cancelled' WHERE state IN ('queued','sending','waiting')").run();
+  db.prepare("UPDATE alert_events SET state = 'done' WHERE state = 'open'").run();
+  const to111 = () => sent.filter((x) => x.method === 'sendMessage' && String(x.body.chat_id) === '111' && x.body.text.includes('Trạm:'));
+  const status = (id) => db.prepare('SELECT state, reason FROM alert_events WHERE id = ?').get(id);
+  const run = async (svc, from, minutes) => { for (let i = 0; i <= minutes; i++) await svc.tick(from + i * 60_000); };
+  let at = now + 10 * 86_400_000; let base = to111().length;
+  const a = n.createEvent({ site: 's', device: 'g1', eventId: 'n1', key: 'n.one', text: 'nóng', station: 'Bơm 1' }, at);
+  await n.tick(at); await n.tick(at + 30_000);
+  ok(to111().length === base + 1, 'chưa tới một phút thì chưa nhắc');
+  await run(n, at + 60_000, 20);
+  ok(to111().length === base + 7 && to111().at(-1).body.text.includes('Nhắc lần 7/7') && to111().at(-1).body.reply_markup, 'nhắc mỗi phút đủ số tin, tin nhắc có nút Đã nhận');
+  ok(status(a.id).state === 'done' && status(a.id).reason === 'unconfirmed', 'hết lượt → đóng, chưa ai xác nhận');
+  ok(told.filter((x) => x[2].includes('Chưa ai xác nhận')).length === 1, 'qua 5 tin báo đẩy một lần');
+  ok(n.info('s', 'g1').events.find((e) => e.id === a.id).results.length === 1, 'danh sách chỉ giữ tin Telegram cuối của mỗi người');
+  at += 86_400_000; base = to111().length;
+  const b = n.createEvent({ site: 's', device: 'g1', eventId: 'n2', key: 'n.two', text: 'nóng', station: 'Bơm 1' }, at);
+  await run(n, at, 2);
+  await n.telegram.handleUpdate({ callback_query: { id: 'q', data: `ack:${b.id}`, message: { chat: { id: 111 } } } }, at + 150_000);
+  await run(n, at + 180_000, 10);
+  ok(to111().length === base + 3 && status(b.id).state === 'acked', 'bấm Đã nhận → ngừng nhắc');
+  at += 86_400_000; base = to111().length;
+  const c = n.createEvent({ site: 's', device: 'g1', eventId: 'n3', key: 'n.three', text: 'nóng', station: 'Bơm 1' }, at);
+  await n.tick(at);
+  db.prepare("UPDATE alert_jobs SET state = 'sending' WHERE event_id = ? AND state = 'queued'").run(c.id);
+  n.recover(at + 60_000);
+  await n.tick(at + 3 * 60_000);
+  ok(to111().length === base + 2, 'khởi động lại giữa lúc gửi: chuỗi nhắc vẫn tiếp');
+  db.prepare("UPDATE alert_events SET state = 'done' WHERE id = ?").run(c.id);
+  reply = () => ({ status: 429, body: { ok: false, description: 'Too Many Requests' } });
+  at += 86_400_000; base = to111().length;
+  n.createEvent({ site: 's', device: 'g1', eventId: 'n4', key: 'n.four', text: 'nóng', station: 'Bơm 1' }, at);
+  await run(n, at, 2);
+  ok(to111().length === base + 3, 'Telegram báo quá nhịp: tin sau vẫn gửi');
+  reply = () => ({ status: 200, body: { ok: true, result: { message_id: 3 } } });
+  await run(n, at + 3 * 60_000, 10);
+  /* có tin nhắn trả phí: vòng nhắc lại SMS vẫn chạy theo nhịp riêng, không chờ chuỗi Telegram */
+  const paidSent = [];
+  const P = await import('../src/alertProviders.js');
+  const B = await import('../src/billing.js');
+  const p = mk({ ALERT_TELEGRAM_TIMES: '25', ALERT_ROUNDS: '2' }, { voice: null, sms: P.dryRun('sms', paidSent), zalo: null });
+  B.grantPoints(db, owner, 10, { by: 'test' });
+  p.services.setVip(owner, 1);
+  p.services.setPrefs(owner, 's', 'g1', { sms: true });
+  p.people.invite(owner, 's', 'g1', { self: true, sms: true });
+  at = Date.now() + 40 * 86_400_000 > at ? at + 86_400_000 : at; base = to111().length;
+  p.services.setVip(owner, 3, {}, at);
+  const d = p.createEvent({ site: 's', device: 'g1', eventId: 'n5', key: 'n.five', text: 'nóng', station: 'Bơm 1' }, at);
+  await run(p, at, 11);
+  ok(paidSent.length === 2 && status(d.id).state === 'open', 'SMS nhắc lại sau 10 phút trong lúc Telegram đang dồn');
+  await run(p, at + 12 * 60_000, 20);
+  ok(paidSent.length === 2 && to111().length === base + 25 && status(d.id).reason === 'unconfirmed', 'đủ cả hai chuỗi mới đóng');
+}
+
 const leak = await T.loadTelegram(env, async () => { throw new TypeError('https://api.telegram.org/bot1:test'); }).send('1', 'x');
 ok(leak.state === 'unknown' && !JSON.stringify(leak).includes('1:test'), 'lỗi không chứa token');
 ok(T.loadTelegram({}) === null, 'không có token = tắt');

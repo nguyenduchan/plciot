@@ -1,15 +1,15 @@
 /**
  * BẬT / TẮT DỊCH VỤ CẢNH BÁO — docs/ALERT-CALL-SMS.md §Dịch vụ, docs/BILLING.md.
- *  - Miễn phí, mặc định bật: thông báo app (web push, luôn bật) + Telegram.
+ *  - Miễn phí, mặc định bật: thông báo app (web push, luôn bật) + Telegram + Bark (iPhone).
  *  - Gói VIP, mặc định tắt: Zalo, gọi tự động, SMS. Quản trị cấp VIP cho tài khoản CHỦ gateway; mỗi lượt trừ điểm của tài khoản viễn thông (billing.js).
  *  - Hai tầng công tắc: quản trị (toàn hệ thống) và chủ gateway (từng gateway). Một kênh chỉ chạy khi cả hai cùng bật.
  */
 import { audit, clientIp } from '@plciot/security';
 import { requireAdminNetwork } from './adminGate.js';
 
-export const SERVICES = ['telegram', 'zalo', 'voice', 'sms'];
+export const SERVICES = ['telegram', 'bark', 'zalo', 'voice', 'sms'];
 export const VIP_SERVICES = ['zalo', 'voice', 'sms'];
-const DEFAULTS = { telegram: true, zalo: false, voice: false, sms: false };
+const DEFAULTS = { telegram: true, bark: true, zalo: false, voice: false, sms: false };
 const MONTH = 30 * 86_400_000;
 
 export function initServiceTables(db) {
@@ -21,6 +21,7 @@ export function initServiceTables(db) {
       PRIMARY KEY (site, device)
     );
   `);
+  if (!db.prepare('PRAGMA table_info(alert_services)').all().some((c) => c.name === 'bark')) db.exec('ALTER TABLE alert_services ADD COLUMN bark INTEGER NOT NULL DEFAULT 1');
 }
 
 export function createAlertServices(db) {
@@ -65,7 +66,7 @@ export function createAlertServices(db) {
       if (input[s] && !next[s] && VIP_SERVICES.includes(s) && !vip(ownerId, now).active) return { error: 'vip_required', status: 403 };
       next[s] = input[s];
     }
-    db.prepare('INSERT OR REPLACE INTO alert_services (site, device, owner_id, telegram, zalo, voice, sms, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    db.prepare(`INSERT OR REPLACE INTO alert_services (site, device, owner_id, ${SERVICES.join(', ')}, updated_at) VALUES (?, ?, ?, ${SERVICES.map(() => '?').join(', ')}, ?)`)
       .run(site, device, ownerId, ...SERVICES.map((s) => (next[s] ? 1 : 0)), now);
     return { ok: true, prefs: next };
   }

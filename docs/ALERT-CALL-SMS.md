@@ -23,6 +23,7 @@ Rà soát pháp lý được chủ dự án quyết định để ngoài phạm 
 |---|---|---|
 | Thông báo app (web push) | miễn phí | luôn bật |
 | Telegram | miễn phí | bật |
+| Bark (iPhone) | miễn phí | bật |
 | Zalo · Gọi tự động · SMS | **VIP** + điểm của tài khoản viễn thông (chủ gateway) | **tắt** |
 
 - Một kênh chỉ chạy khi: máy chủ có cấu hình nhà cung cấp **và** quản trị bật toàn hệ thống **và** chủ bật cho gateway **và** (kênh trả phí) chủ còn VIP. Hết điểm thì không gọi / nhắn.
@@ -48,13 +49,21 @@ Rà soát pháp lý được chủ dự án quyết định để ngoài phạm 
 - Tài khoản vốn đã có gateway (thành viên nhà máy, tự quét tem) không bị đổi quyền.
 - Bảng `gateway_shares` (schema v20) đánh dấu phần do chia sẻ cấp; `syncShares()` đối chiếu với `alert_members` sau mỗi thay đổi và mỗi giờ. Test: `node cloud/app/scripts/smoke-gateway-share.js`.
 
+## Bark (iPhone, miễn phí, đánh thức ban đêm) — `cloud/app/src/alertBark.js`
+
+- Người dùng: cài app **Bark** (App Store), webapp → Cài đặt → Cảnh báo → dán đường dẫn / khoá → đồng ý → **Liên kết** → **Thử chuông khẩn**. Không cần số điện thoại.
+- Cảnh báo **khẩn**: `level=critical` + `call=1`, nhắc dồn như Telegram (chung `ALERT_TELEGRAM_REPEAT_SEC` / `ALERT_TELEGRAM_TIMES`). Mức thường: một tin `level=active`. Không có nút trong thông báo: chạm mở webapp, bấm **Đã nhận**.
+- Khoá lưu mã hoá (bảng `alert_bark`, schema v21; cột `alert_services.bark`). Server chỉ gọi máy chủ đã cấu hình (`ALERT_BARK_SERVER`, mặc định `https://api.day.app`), đường dẫn máy chủ khác bị từ chối. `ALERT_BARK=off` để tắt.
+- Test: `node cloud/app/scripts/smoke-bark.js` (máy chủ Bark giả). **Thử iPhone thật 04/12/2026** (tài khoản ndhan1, một tin thử `critical` + `call=1`, hẹn gạt im lặng và khoá máy): người dùng xác nhận chuông **to, kéo dài**. Chuỗi nhắc dồn thật cùng ngày: Bark + Telegram gửi 22:44:56 và 22:45:56, bấm **Đã nhận** trên app 22:46:06 → tin thứ 3 bị huỷ; người dùng xác nhận chuông gọi liên tục. Chế độ **Ngủ** cùng ngày (cảnh báo khẩn thử, dặn gạt im lặng + khoá máy): người dùng xác nhận Bark **kêu to**. Chưa thử: để qua đêm. Máy chủ công cộng của tác giả Bark: không có SLA, chưa thấy công bố hạn mức.
+
 ## Telegram (bot, miễn phí)
 
 Khôi phục từ bot cũ (commit `b4c1b64`, gỡ ở `a0f3e74`), viết lại trong `cloud/app/src/alertTelegram.js` (gọi thẳng Bot API, không thêm thư viện, không cần Postgres / `mqtt_server`).
 
 - Người dùng lưu số của mình trong cài đặt cảnh báo → tích đồng ý → **Liên kết Telegram** → mở đường `t.me/<bot>?start=<mã>` (10 phút) → chia sẻ số. Số Telegram phải **trùng số đã lưu**; trùng thì số được coi là **đã xác nhận** (không cần OTP).
 - Người đã liên kết nhận thêm tin Telegram cho mọi cảnh báo mức Khẩn / Cảnh báo của gateway họ nhận. **Không thay** cuộc gọi / SMS, không trừ điểm, không tính hạn mức số.
-- Cảnh báo khẩn có nút **Đã nhận** (người có quyền). Hệ thống không bật gọi / SMS thì Telegram được nhắc lại như các kênh khác.
+- Cảnh báo khẩn có nút **Đã nhận** (người có quyền).
+- **Nhắc dồn (đánh thức ban đêm):** cảnh báo khẩn gửi lại mỗi `ALERT_TELEGRAM_REPEAT_SEC` (60, tối thiểu 30) giây, tổng `ALERT_TELEGRAM_TIMES` (15) tin mỗi người, dù có gọi / SMS hay không. Dừng khi bấm Đã nhận, sự cố hết, tạm tắt. Người không có quyền Đã nhận chỉ nhận một tin. Gửi thử, mức thường và mất kết nối diện rộng không dồn. Qua 5 tin chưa ai nhận: báo đẩy một lần. Vòng gọi / SMS (`ALERT_ROUNDS`) chạy theo nhịp riêng. Chế độ im lặng / Không làm phiền vẫn chặn được: người dùng phải cho phép chat của bot.
 - Ngừng: **Bỏ liên kết** trên webapp hoặc `/stop`. Đổi / xoá số làm liên kết hết hiệu lực.
 - Bật: tạo bot ở @BotFather → `.\cloud\scripts\set-telegram-vps.ps1` → `.\cloud\scripts\sync-vps.ps1 -Build`. Một token chỉ một tiến trình long polling (lỗi 409 trong log = nơi khác đang dùng).
 - Test: `node cloud/app/scripts/smoke-telegram.js` (Bot API giả; **chưa thử với Telegram thật**).
@@ -244,7 +253,7 @@ DB schema v14: `alert_events`, `alert_jobs`, `alert_sends` (HMAC số, đếm h�
 ### Chống báo giả, nhắc lại (bổ sung sau review)
 
 - Cảnh báo ngưỡng chờ `ALERT_CONFIRM_SEC` (60) rồi mới gửi; server xem telemetry sống, giá trị về trong ngưỡng (đệm `ALERT_HYSTERESIS_PCT` 2%) thì huỷ.
-- Chưa ai xác nhận mà sự cố còn → nhắc lại, tổng `ALERT_ROUNDS` (3) vòng cách `ALERT_REPEAT_MIN` (10) phút; có người gọi thì chỉ gọi lại, chỉ-SMS thì nhắn lại (mỗi lượt vẫn trừ điểm). Hết vòng → `unconfirmed` + báo đẩy mọi người.
+- Chưa ai xác nhận mà sự cố còn → nhắc lại, tổng `ALERT_ROUNDS` (3) vòng cách `ALERT_REPEAT_MIN` (10) phút; có người gọi thì chỉ gọi lại, chỉ-SMS thì nhắn lại (mỗi lượt vẫn trừ điểm). Telegram nhắc dồn riêng (§Telegram). Hết vòng → `unconfirmed` + báo đẩy mọi người.
 - Nghe máy không bấm phím: không gọi lại ngay người đó, chuyển người kế tiếp.
 - Sự cố diện rộng: cần ≥ `ALERT_MASS_OFFLINE` (5) **và** ≥ `ALERT_MASS_RATIO_PCT` (60%) gateway có dự phòng; khi đó chỉ chặn cuộc gọi, SMS và báo đẩy vẫn gửi.
 

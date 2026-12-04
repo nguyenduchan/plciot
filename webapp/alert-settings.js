@@ -12,6 +12,7 @@
     alerting_disabled: 'Máy chủ chưa bật gọi / SMS.', gateway_not_enabled: 'Gateway này chưa được bật gọi / SMS.', forbidden: 'Chỉ chủ gateway đổi được.', not_open: 'Cảnh báo này đã đóng.', gateway_unclaimed: 'Gateway chưa có chủ.',
     phone_invalid: 'Đây không phải số di động Việt Nam.', consent_required: 'Hãy tích ô đồng ý rồi lưu lại.', phone_missing: 'Lưu số của bạn trước.', already_verified: 'Số này đã xác nhận rồi.',
     otp_unavailable: 'Máy chủ chưa gửi được mã. Bạn có thể xác nhận sau.', otp_failed: 'Không gửi được mã tới số này.', otp_busy: 'Hệ thống đang bận, thử lại sau.', code_wait: 'Chờ 1 phút rồi xin mã mới.', code_limit: 'Đã xin mã quá nhiều lần, thử lại sau.', code_wrong: 'Mã chưa đúng.', code_expired: 'Mã đã hết hạn, hãy xin mã mới.',
+    bark_disabled: 'Máy chủ chưa bật Bark.', bark_key_invalid: 'Đường dẫn / khoá Bark không đúng. Mở app Bark, sao chép lại đường dẫn thử.', bark_other_server: 'Đường dẫn này thuộc máy chủ Bark khác, chưa hỗ trợ.', bark_unreachable: 'Chưa gửi được tới Bark, thử lại sau.', bark_not_linked: 'Chưa liên kết Bark.',
     invite_limit: 'Đã gửi quá nhiều lời mời hôm nay.', telegram_disabled: 'Máy chủ chưa bật Telegram.', vip_required: 'Dịch vụ này thuộc gói VIP.', telegram_unreachable: 'Máy chủ chưa kết nối được Telegram, thử lại sau.', too_many: 'Tối đa 3 người (kể cả lời mời đang chờ).', no_channel: 'Chọn Gọi hoặc SMS.', no_recipient: 'Chưa có ai đồng ý nhận và đã xác nhận số.', not_found: 'Mục này không còn nữa.',
   };
   const STATE = { open: 'đang xử lý', acked: 'đã có người nhận', done: 'đã xong', cancelled: 'đã huỷ', suppressed: 'không gửi' };
@@ -20,10 +21,12 @@
   const CONSENT_PHONE = 'Đây là số của chính tôi. Tôi đồng ý để số được lưu mã hoá trên máy chủ và chuyển cho nhà cung cấp gọi / tin nhắn trong nước (eSMS, Stringee, SpeedSMS; Zalo nếu tin gửi qua Zalo) để gửi mã xác nhận, gọi / nhắn cảnh báo.';
   const CONSENT_JOIN = 'Đồng ý? Gateway này được thêm vào tài khoản của bạn: xem số liệu (không điều khiển được) và nhận cảnh báo, kể cả cuộc gọi / tin nhắn. Bạn có thể thôi nhận hoặc chặn bất cứ lúc nào.';
   const CONSENT_TELEGRAM = 'Tôi đồng ý chia sẻ số điện thoại với bot Telegram để xác nhận số, và để nội dung cảnh báo được gửi qua Telegram (máy chủ đặt ngoài Việt Nam).';
+  const CONSENT_BARK = 'Tôi đồng ý lưu khoá Bark (mã hoá) và để nội dung cảnh báo được gửi qua máy chủ Bark của bên thứ ba và Apple (máy chủ đặt ngoài Việt Nam).';
   const rights = (m) => [m.voice ? 'gọi + SMS' : 'SMS', m.ack ? 'bấm "Đã nhận"' : '', m.snooze ? 'tạm tắt' : ''].filter(Boolean).join(', ');
   let data = [];
   let me = null;
   let max = 3;
+  let barkAgree = false;   // giữ ô đồng ý khi người dùng sang Bark rồi quay lại (bảng được tải lại)
   let tgLink = null;   // { url, until }: giữ qua các lần vẽ lại (quay lại tab là tải lại bảng)
   const LEVELS = [['urgent', '🔴 Khẩn: gọi + SMS'], ['normal', '⚠ Thường: SMS'], ['light', 'ℹ Nhẹ: thông báo app']];
   const host = () => document.getElementById('alert-call-panel');
@@ -84,7 +87,7 @@
     const t = me.telegram;
     if (!t || !p) return '';
     if (t.linked) tgLink = null;
-    if (t.linked) return '<small style="display:block">✈ Telegram: đã liên kết, cảnh báo gửi thêm qua Telegram (miễn phí).</small><div class="row"><button type="button" data-act="tg-unlink">Bỏ liên kết Telegram</button></div>';
+    if (t.linked) return '<small style="display:block">✈ Telegram: đã liên kết, cảnh báo gửi thêm qua Telegram (miễn phí).</small><p class="muted">Cảnh báo khẩn được nhắc mỗi phút (tối đa 15 tin) đến khi bấm <b>Đã nhận</b>. Để đánh thức ban đêm: đặt âm báo to, dài cho chat của bot, cho phép chat này trong chế độ Ngủ / Không làm phiền, iPhone để chuông bật, Android tắt tối ưu pin cho Telegram.</p><div class="row"><button type="button" data-act="tg-unlink">Bỏ liên kết Telegram</button></div>';
     if (tgLink && tgLink.until > Date.now()) {
       return `<a class="al-go" href="${esc(tgLink.url)}" target="_blank" rel="noopener">✈ Bước 2: Mở Telegram</a>
         <p class="muted">Trong Telegram bấm <b>Start</b> rồi <b>Chia sẻ số điện thoại của tôi</b>. Đường dẫn hiệu lực 10 phút. Xong thì quay lại đây bấm ↻ Tải lại.</p>`;
@@ -92,6 +95,40 @@
     return `<label class="al-check"><input type="checkbox" data-f="tgconsent"> <span>${CONSENT_TELEGRAM}</span></label>
       <div class="row"><button type="button" class="primary" data-act="tg-link">✈ Bước 1: Liên kết Telegram (miễn phí)</button></div>
       <p class="al-warn" data-tg role="alert" hidden></p>`;
+  }
+
+  /** Đánh thức ban đêm bằng Bark (iPhone): khung riêng ở đầu bảng, các bước giống Telegram. Không cần số điện thoại. */
+  function barkBox() {
+    const b = me.bark;
+    if (!b) return '';
+    const body = b.linked ? `<small style="display:block">✅ Bark: đã liên kết. Cảnh báo <b>Khẩn</b> đổ chuông mỗi phút, kể cả khi gạt im lặng, đến khi bấm <b>Đã nhận</b>.</small>
+      <div class="row"><button type="button" class="primary" data-act="bark-test">Thử chuông khẩn</button><button type="button" data-act="bark-unlink">Bỏ liên kết Bark</button></div>`
+      : `<small style="display:block">Dùng để <b>đánh thức bạn khi có cảnh báo khẩn lúc đang ngủ</b>: iPhone đổ chuông kể cả khi gạt im lặng hoặc bật Không làm phiền. Miễn phí.</small>
+      <a class="al-go" href="https://apps.apple.com/app/bark/id1403753865" target="_blank" rel="noopener">⏰ Bước 1: Cài / mở app Bark</a>
+      <p class="muted">Trong Bark cho phép thông báo, bấm sao chép đường dẫn thử, rồi quay lại đây.</p>
+      <label class="al-check"><input type="checkbox" data-f="barkconsent" ${barkAgree ? 'checked' : ''}> <span>${CONSENT_BARK}</span></label>
+      <label>Đường dẫn Bark (dán cả đường dẫn, hoặc chỉ khoá)<input data-f="barkkey" type="text" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://api.day.app/…"></label>
+      <p class="muted">Để trống rồi bấm nút dưới: app tự lấy đường dẫn bạn vừa sao chép.</p>
+      <div class="row"><button type="button" class="primary" data-act="bark-link">⏰ Bước 2: Dán và liên kết Bark</button></div>
+      <p class="al-warn" data-bk role="alert" hidden></p>`;
+    return `<div class="al-gw" data-box="bark"><b>⏰ Đánh thức ban đêm (iPhone)</b>
+      ${body}
+      <p class="muted">Chỉ chạy trên iPhone. Máy Android dùng Telegram.</p>
+      <p class="muted" data-msg></p></div>`;
+  }
+
+  /** Lỗi liên kết Bark hiện ngay dưới nút. */
+  function warnBark(box, text) {
+    const w = box.querySelector('[data-bk]');
+    if (!w) { say(box, text); return; }
+    w.textContent = text; w.hidden = false;
+  }
+
+  /** Ô nhập, không có thì lấy bộ nhớ tạm (iPhone hỏi "Dán"). Phải gọi ngay trong lúc người dùng bấm. */
+  async function barkInput(box) {
+    const typed = box.querySelector('[data-f="barkkey"]').value.trim();
+    if (typed) return typed;
+    try { return (await navigator.clipboard.readText()).trim(); } catch { return ''; }
   }
 
   /** Lỗi liên kết Telegram hiện ngay dưới nút (dòng thông báo chung ở cuối khung dễ bị bỏ sót). */
@@ -114,7 +151,7 @@
 
   const check = (name, text, on) => `<label class="al-check"><input type="checkbox" data-f="${name}" ${on ? 'checked' : ''}> <span>${text}</span></label>`;
 
-  const SERVICE = { telegram: 'Telegram', zalo: 'Zalo', voice: 'Gọi tự động', sms: 'SMS' };
+  const SERVICE = { telegram: 'Telegram', bark: 'Bark (iPhone)', zalo: 'Zalo', voice: 'Gọi tự động', sms: 'SMS' };
   function serviceBox(g) {
     const v = g.services;
     const row = (s) => `<label class="al-check"><input type="checkbox" data-svc="${s.id}" ${s.on && (!s.vip || v.vip.active) ? 'checked' : ''} ${s.vip && !v.vip.active ? 'disabled' : ''}> <span>${SERVICE[s.id]} — ${s.vip ? 'VIP' : 'miễn phí'}${s.available ? '' : ' (máy chủ chưa phục vụ)'}</span></label>`;
@@ -152,7 +189,7 @@
     // chưa từng phân loại → mọi cảnh báo là khẩn (giống máy chủ)
     const levelSelect = (attr, value) => `<select class="al-level" ${attr} aria-label="Mức cảnh báo">${LEVELS.map(([v, t]) => `<option value="${v}" ${v === (value || 'urgent') ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
     const config = !g.owner ? '' : `
-      <p class="muted">Ai có gateway này trong tài khoản đều nhận mọi cảnh báo qua thông báo app và Telegram. Mục "Báo khi nào" chọn cảnh báo được gọi / nhắn Zalo, SMS.</p>
+      <p class="muted">Ai có gateway này trong tài khoản đều nhận mọi cảnh báo qua thông báo app, Telegram và Bark (nếu đã liên kết). Mục "Báo khi nào" chọn cảnh báo được gọi / nhắn Zalo, SMS.</p>
       ${serviceBox(g)}
       ${peopleBox(g)}
       <details ${s ? '' : 'open'}><summary>${s ? 'Báo khi nào' : 'Chưa chọn cảnh báo'}</summary>
@@ -166,7 +203,7 @@
         <p class="muted">Cảnh báo ngưỡng chờ khoảng 1 phút rồi mới gọi. Người nghe bấm phím 1 để xác nhận.</p>
       </details>`;
     const snooze = !g.can.snooze ? '' : `<div class="row">${snoozed ? `<span class="muted">Đang tạm tắt đến ${new Date(g.snoozeUntil).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</span><button type="button" data-act="snooze" data-min="0">Bật lại</button>` : '<button type="button" data-act="snooze" data-min="60">Tạm tắt 1 giờ</button><button type="button" data-act="snooze" data-min="480">Tạm tắt 8 giờ</button>'}</div>`;
-    const on = ['thông báo app', g.telegram && 'Telegram', g.zalo && 'Zalo', g.voice && 'gọi tự động', g.sms && !g.zalo && 'SMS'].filter(Boolean).join(', ');
+    const on = ['thông báo app', g.telegram && 'Telegram', g.bark && 'Bark', g.zalo && 'Zalo', g.voice && 'gọi tự động', g.sms && !g.zalo && 'SMS'].filter(Boolean).join(', ');
     const status = `${g.owner ? '' : 'Bạn là người nhận cảnh báo. '}Đang gửi qua: ${on}.`;
     return `<div class="al-gw" data-g="${idx}"><b>${esc(g.name || g.device)}</b>
       <small style="display:block">${status}</small>
@@ -181,7 +218,7 @@
   function render() {
     const h = host();
     h.hidden = !me;
-    h.innerHTML = me ? `<h2>Cảnh báo: Telegram, Zalo, cuộc gọi, SMS</h2>${phoneBox()}${inviteBox()}${data.map(gatewayBox).join('')}<div class="row"><button type="button" data-act="reload">↻ Tải lại</button></div>` : '';
+    h.innerHTML = me ? `<h2>Cảnh báo: Telegram, Bark, Zalo, cuộc gọi, SMS</h2>${barkBox()}${phoneBox()}${inviteBox()}${data.map(gatewayBox).join('')}<div class="row"><button type="button" data-act="reload">↻ Tải lại</button></div>` : '';
   }
 
   function readSettings(box) {
@@ -212,6 +249,14 @@
       return ['/api/alerts/me/telegram/link', { consent: true }, ''];
     }
     if (act === 'tg-unlink') return await window.IosUI.confirm('Thôi nhận cảnh báo qua Telegram?') ? ['/api/alerts/me/telegram/unlink', {}, 'Đã bỏ liên kết.'] : null;
+    if (act === 'bark-link') {
+      if (!f('barkconsent').checked) { warnBark(box, 'Hãy bật ô đồng ý ở ngay trên rồi bấm lại.'); return null; }
+      const key = await barkInput(box);
+      if (!key) { warnBark(box, 'Chưa lấy được đường dẫn. Hãy sao chép trong app Bark, hoặc dán vào ô ở trên rồi bấm lại.'); return null; }
+      return ['/api/alerts/me/bark/link', { key, consent: true }, 'Đã liên kết Bark. Bấm "Thử chuông khẩn" để nghe thử.'];
+    }
+    if (act === 'bark-test') return ['/api/alerts/me/bark/test', {}, 'Đã gửi chuông khẩn. Nếu iPhone hỏi quyền cảnh báo khẩn, hãy cho phép rồi thử lại.'];
+    if (act === 'bark-unlink') return await window.IosUI.confirm('Thôi nhận cảnh báo qua Bark?') ? ['/api/alerts/me/bark/unlink', {}, 'Đã bỏ liên kết.'] : null;
     if (act === 'verify') return ['/api/alerts/me/phone/verify', { code: f('code').value }, 'Đã xác nhận số.'];
     if (act === 'answer') {
       const i = me.invites[Number(b.closest('[data-i]').dataset.i)];
@@ -232,11 +277,16 @@
     if (act === 'remove') return await window.IosUI.confirm('Bỏ người này? Họ thôi nhận cảnh báo và gateway biến mất khỏi tài khoản của họ ngay.') ? [`${base}/members/remove`, { userId: Number(b.dataset.u) }, 'Đã bỏ.'] : null;
     if (act === 'up') return [`${base}/members/up`, { userId: Number(b.dataset.u) }, 'Đã đổi thứ tự.'];
     if (act === 'save') return [`${base}/settings`, readSettings(box), 'Đã lưu.'];
-    if (act === 'test') return await window.IosUI.confirm('Gửi thử tới những người đã sẵn sàng qua các dịch vụ đang bật? Telegram miễn phí; mỗi cuộc gọi / tin Zalo / SMS trừ 1 điểm.') ? [`${base}/test`, {}, ''] : null;
+    if (act === 'test') return await window.IosUI.confirm('Gửi thử tới những người đã sẵn sàng qua các dịch vụ đang bật? Telegram, Bark miễn phí; mỗi cuộc gọi / tin Zalo / SMS trừ 1 điểm.') ? [`${base}/test`, {}, ''] : null;
     if (act === 'snooze') return [`${base}/snooze`, { minutes: Number(b.dataset.min) }, 'Đã cập nhật.'];
     if (act === 'ack') return [`${base}/ack`, { id: Number(b.dataset.id) }, 'Đã ghi nhận.'];
     return null;
   }
+
+  document.addEventListener('change', (e) => {
+    const c = e.target.closest?.('#alert-call-panel [data-f="barkconsent"]');
+    if (c) barkAgree = c.checked;
+  });
 
   // đổi quyền của người đã nhận: lưu ngay
   document.addEventListener('change', async (e) => {
@@ -272,13 +322,14 @@
     if (!req) { b.disabled = false; return; }
     const r = await call('POST', req[0], req[1]);
     b.disabled = false;
-    if (!r.ok) { (act === 'tg-link' ? warnTelegram : say)(box, ERR[r.body.error] || `Không thực hiện được (${r.body.error}).`); return; }
+    if (!r.ok) { (act === 'tg-link' ? warnTelegram : act === 'bark-link' ? warnBark : say)(box, ERR[r.body.error] || `Không thực hiện được (${r.body.error}).`); return; }
     if (act === 'test') { say(box, r.body.state === 'open' ? 'Đang gọi / nhắn thử…' : `Không gửi: ${WHY[r.body.reason] || r.body.reason || r.body.state}`); return; }
     if (act === 'code') { say(box, req[2]); return; }   // giữ ô nhập mã đang mở
     if (act === 'tg-link') {   // người dùng tự bấm đường liên kết (trình duyệt chặn mở cửa sổ sau khi chờ mạng)
       tgLink = { url: r.body.url, until: Date.now() + r.body.ttlSec * 1000 };
       render(); return;
     }
+    if (act === 'bark-link') barkAgree = false;
     if (act === 'answer') refreshGateways();   // gateway vừa được thêm / gỡ khỏi tài khoản
     await load();
     say(host().querySelector(`.al-gw${where}`) || host().querySelector('.al-gw'), req[2]);

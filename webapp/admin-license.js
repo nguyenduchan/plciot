@@ -35,7 +35,7 @@
 
   /* ---------- gói theo tag, điểm SMS / gọi (cloud/app/src/billing.js) ---------- */
   const PLAN = [['trial', 'Dùng thử'], ['basic', 'Cơ bản'], ['plus', 'Mở rộng'], ['factory', 'Nhà máy']];
-  const SERVICE = { telegram: 'Telegram (miễn phí)', zalo: 'Zalo (VIP)', voice: 'Gọi tự động (VIP)', sms: 'SMS (VIP)' };
+  const SERVICE = { telegram: 'Telegram (miễn phí)', bark: 'Bark iPhone (miễn phí)', zalo: 'Zalo (VIP)', voice: 'Gọi tự động (VIP)', sms: 'SMS (VIP)' };
   /** Công tắc dịch vụ cảnh báo toàn hệ thống (cloud/app/src/alertServices.js). */
   async function loadSwitches() {
     const host = $('#al-switches');

@@ -17,6 +17,7 @@ const USER_TABLES = [
   'gateway_shares',
   'alert_telegram',
   'alert_telegram_links',
+  'alert_bark',
   'alert_vip',
   'alert_members',
   'alert_otp_sends',

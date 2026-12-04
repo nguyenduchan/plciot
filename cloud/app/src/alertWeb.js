@@ -50,13 +50,13 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
       const w = service.webSettings(site, device);
       const settings = owner && w.data ? { ...w.data, recipients: undefined } : null;
       return {
-        site, device, name: nameOf(site, device), owner, member: inside, enabled: info.enabled, voice: info.voice, sms: info.sms, zalo: info.zalo, telegram: info.telegram, balance: owner ? info.points : null, services: owner ? service.serviceView(site, device) : null, snoozeUntil: w.snoozeUntil,
+        site, device, name: nameOf(site, device), owner, member: inside, enabled: info.enabled, voice: info.voice, sms: info.sms, zalo: info.zalo, telegram: info.telegram, bark: info.bark, balance: owner ? info.points : null, services: owner ? service.serviceView(site, device) : null, snoozeUntil: w.snoozeUntil,
         settings, points: owner ? points(site, device) : [], people: owner ? people.list(site, device) : [], sent: owner ? people.sent(site, device) : [],
         can: { ack: inside || Boolean(people.rights(req.user.id, site, device)?.ack), snooze: inside || Boolean(people.rights(req.user.id, site, device)?.snooze) },
         events: info.events.map(({ id, key, text, at, state, reason, round }) => ({ id, key, text, at, state, reason, round })),
       };
     });
-    res.json({ gateways, maxRecipients: MAX_RECIPIENTS, me: { username: req.user.username, phone: people.myPhone(req.user.id), otp: people.otpChannel(), telegram: service.telegram.status(req.user.id), invites: people.invitations(req.user.id).map((i) => ({ ...i, name: nameOf(i.site, i.device) || i.device })) } });
+    res.json({ gateways, maxRecipients: MAX_RECIPIENTS, me: { username: req.user.username, phone: people.myPhone(req.user.id), otp: people.otpChannel(), telegram: service.telegram.status(req.user.id), bark: service.bark.status(req.user.id), invites: people.invitations(req.user.id).map((i) => ({ ...i, name: nameOf(i.site, i.device) || i.device })) } });
   });
 
   /* ---------- số của chính mình ---------- */
@@ -76,6 +76,10 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
 
   mePost('telegram/link', 'alert_telegram_link', (req) => service.telegram.startLink(req.user.id, { consent: req.body?.consent === true }));
   mePost('telegram/unlink', 'alert_telegram_unlink', (req) => service.telegram.unlink(req.user.id));
+
+  mePost('bark/link', 'alert_bark_link', (req) => service.bark.link(req.user.id, { key: req.body?.key, consent: req.body?.consent === true }));
+  mePost('bark/unlink', 'alert_bark_unlink', (req) => service.bark.unlink(req.user.id));
+  mePost('bark/test', 'alert_bark_test', (req) => service.bark.test(req.user.id));
 
   /* ---------- lời mời: người được mời quyết định ---------- */
   const ANSWER = { accept: 'đã đồng ý nhận', decline: 'đã từ chối', leave: 'đã thôi nhận', block: 'đã chặn lời mời', unblock: 'đã bỏ chặn' };
