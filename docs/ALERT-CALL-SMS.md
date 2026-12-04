@@ -1,5 +1,9 @@
 # Cảnh báo
 
+## Từ thông báo tới cảm biến
+
+Mục Thông báo (webapp) và mục Tin cảnh báo (app Android, `?goto=<mã>`) có nút nhảy tới gateway + cảm biến (mục Thông báo không có nút tắt: muốn tắt phải vào cảm biến). Dưới cảm biến đang báo lỗi (`key` = `<thiết bị con>.<field>`) hiện dòng cảnh báo kèm "Tắt cảnh báo này" (`POST /api/alerts/:site/:device/clear`, quyền như "Đã nhận"): ẩn cho mọi người tới khi có cảnh báo mới, cái đang mở tính là đã nhận; không đổi ngưỡng, không sửa lỗi thật. Dòng cũng tự mất sau 24 giờ hoặc khi cảnh báo được đóng vì giá trị đã về trong ngưỡng.
+
 ## ĐÃ BỎ: cảnh báo bằng cuộc gọi tự động / SMS / Zalo (05/12/2026)
 
 Sản phẩm chỉ gửi cảnh báo qua kênh miễn phí: **thông báo app (web push), app Android, Bark (iPhone), Telegram**. Webapp, trang quản trị, trang giới thiệu không còn nhắc tới gọi / SMS / Zalo, gói VIP và điểm.

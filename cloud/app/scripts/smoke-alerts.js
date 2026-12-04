@@ -421,6 +421,15 @@ server.close();
   const past = (await api(moi, 'history')).items;
   ok(past.some((i) => i.id === a5.id && i.station === 'Trại cá' && i.text === 'Oxy thấp 2.1' && i.state === 'acked' && i.canAck === false), 'mục Thông báo: người nhận đọc lại cảnh báo cũ');
   ok(past.every((i) => i.device === 'g13') && !JSON.stringify(past).includes(num), 'mục Thông báo: chỉ gateway mình được xem, không lộ số');
+  const seen = past.find((i) => i.id === a5.id);
+  ok(seen.key === 'ao.oxy' && seen.level === 'low' && seen.cleared === false && seen.canClear === true, 'mục Thông báo: biết cảm biến lỗi, tắt được');
+  await api(chu, 's1/g13/members', { userId: 31, voice: true, ack: false });
+  ok((await api(moi, 's1/g13/clear', { id: a5.id })).error === 'forbidden', 'bỏ quyền "Đã nhận" → không tắt được cảnh báo');
+  await api(chu, 's1/g13/members', { userId: 31, voice: true, ack: true });
+  ok((await api(moi, 's1/g13/clear', { id: 999999 })).error === 'not_found', 'tắt cảnh báo không có thật');
+  ok((await api(moi, 's1/g13/clear', { id: a5.id })).ok, 'tắt cảnh báo dưới cảm biến');
+  const gone = (await api(chu, 'history')).items.filter((i) => i.key === 'ao.oxy' && i.id <= a5.id);
+  ok(gone.length > 0 && gone.every((i) => i.cleared && !i.canClear && i.state !== 'open'), 'đã tắt: mọi người thấy là đã tắt, không còn đang mở');
 
   // rời giữa lúc cảnh báo đang chờ → không gửi nữa
   db.prepare("UPDATE alert_jobs SET state = 'cancelled'").run(); out.length = 0;

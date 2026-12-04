@@ -278,5 +278,14 @@ body.has-a2hs main{padding-bottom:96px}   /* cuộn được nút cuối trang r
 #notif-view .nt-item.open{border-color:#ff3b30}
 #notif-view .nt-item p{margin:2px 0;font-size:16px;font-weight:600;overflow-wrap:anywhere}
 #notif-view .nt-item small{color:var(--mut)}
+/* cảnh báo dưới cảm biến (notif.js) + khung nháy khi nhảy tới */
+.dev-widgets .dw.has-warn{flex-wrap:wrap}
+.dw .pt-warn{flex-basis:100%;width:100%;grid-column:1/-1;box-sizing:border-box;display:flex;flex-direction:column;gap:8px;margin-top:10px;padding:10px 12px;border-radius:12px;background:rgba(255,59,48,.12);border:1px solid #ff3b30;text-align:left}
+.dw .pt-warn b{display:block;color:#ff3b30;font-size:15px}
+.dw .pt-warn span{display:block;font-size:15px;overflow-wrap:anywhere}
+.dw .pt-warn small{display:block;color:var(--mut)}
+.dw .pt-warn button{align-self:flex-end;min-height:36px;padding:6px 14px}
+.pt-flash{animation:pt-flash 1s ease-in-out 4}
+@keyframes pt-flash{50%{box-shadow:0 0 0 4px #ff9500}}
 /* trong app Android (inapp.js): không bán, không dẫn tới mua */
 html.in-android-app [data-ch="upgrade"],html.in-android-app #ch-upgrade,html.in-android-app #upgrade-card,html.in-android-app #support-plan,html.in-android-app #plan-copy,html.in-android-app #ps-copy,html.in-android-app #plan-days-box,html.in-android-app .web-only{display:none!important}

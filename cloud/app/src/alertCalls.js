@@ -87,6 +87,7 @@ export function initAlertTables(db) {
       source TEXT NOT NULL, key TEXT NOT NULL, level TEXT NOT NULL, text TEXT NOT NULL, station TEXT NOT NULL,
       created_at INTEGER NOT NULL, state TEXT NOT NULL, reason TEXT, recipients_enc TEXT, closed_at INTEGER, round INTEGER NOT NULL DEFAULT 1,
       urgent INTEGER NOT NULL DEFAULT 1,
+      cleared_at INTEGER,
       UNIQUE (site, device, event_id)
     );
     CREATE INDEX IF NOT EXISTS idx_alert_events_gw ON alert_events (site, device, created_at);
@@ -114,7 +115,9 @@ export function initAlertTables(db) {
       PRIMARY KEY (site, device)
     );
   `);
-  if (!db.prepare('PRAGMA table_info(alert_events)').all().some((c) => c.name === 'urgent')) db.exec('ALTER TABLE alert_events ADD COLUMN urgent INTEGER NOT NULL DEFAULT 1');
+  const has = new Set(db.prepare('PRAGMA table_info(alert_events)').all().map((c) => c.name));
+  if (!has.has('urgent')) db.exec('ALTER TABLE alert_events ADD COLUMN urgent INTEGER NOT NULL DEFAULT 1');
+  if (!has.has('cleared_at')) db.exec('ALTER TABLE alert_events ADD COLUMN cleared_at INTEGER');   // người dùng đã tắt dòng cảnh báo dưới cảm biến
 }
 
 /* ---------- mật mã: người nhận chỉ nằm trên đĩa ở dạng AES-256-GCM ---------- */
@@ -786,6 +789,16 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     return { ok: true };
   }
 
+  /** "Tắt cảnh báo này" dưới cảm biến: ẩn cảnh báo của điểm đo đó cho tới khi có cảnh báo mới; cái còn mở thì tính là đã nhận. */
+  function clear(site, device, id, now = Date.now()) {
+    const ev = db.prepare('SELECT key FROM alert_events WHERE id = ? AND site = ? AND device = ?').get(id, site, device);
+    if (!ev) return { error: 'not_found', status: 404 };
+    const where = 'site = ? AND device = ? AND key = ? AND id <= ? AND cleared_at IS NULL';
+    for (const r of db.prepare(`SELECT id FROM alert_events WHERE ${where} AND state = 'open'`).all(site, device, ev.key, id)) closeEvent(r.id, 'acked', 'app', now);
+    db.prepare(`UPDATE alert_events SET cleared_at = ? WHERE ${where}`).run(now, site, device, ev.key, id);
+    return { ok: true };
+  }
+
   /** Bấm "Đã nhận" ngay trong Telegram: chỉ người nhận còn quyền xác nhận trên gateway đó. */
   function ackBy(userId, id, now = Date.now()) {
     const ev = db.prepare('SELECT site, device FROM alert_events WHERE id = ?').get(id);
@@ -908,7 +921,7 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     return { vip, list: offered.map((id) => ({ id, vip: VIP_SERVICES.includes(id), on: mine[id], available: have[id] && sys[id] && (!VIP_SERVICES.includes(id) || allowed(site, device)) })) };
   }
 
-  return { refreshShares: shares, audience, mayAck, cfg, providers, services, serviceView, enabled, gradeOf, createEvent, tick, recover, voiceResult, smsResult, setFallback, onStatus, purge, info, observe, ack, snooze, webSettings, saveWeb, gatewayAlert, people, telegram: tg, bark: barks, android: droid, tokenAck, androidReceived, scco, eventKeyOk, stringeeEvent };
+  return { refreshShares: shares, audience, mayAck, cfg, providers, services, serviceView, enabled, gradeOf, createEvent, tick, recover, voiceResult, smsResult, setFallback, onStatus, purge, info, observe, ack, clear, snooze, webSettings, saveWeb, gatewayAlert, people, telegram: tg, bark: barks, android: droid, tokenAck, androidReceived, scco, eventKeyOk, stringeeEvent };
 }
 
 /* ---------- server ---------- */

@@ -57,10 +57,11 @@ class AlarmActivity : Activity() {
         minHeight = 180
     }
 
-    /** Tắt chuông rồi hiện ngay cửa sổ nổi chứa tin vừa báo. */
+    /** Tắt chuông rồi nhảy thẳng vào mục tin cảnh báo, tin vừa báo nằm trên cùng. */
     private fun quiet(alert: JSONObject, ack: Boolean) {
         stopService(Intent(this, AlarmService::class.java))
-        startActivity(Intent(this, PopupActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("alert", alert.toString()).putExtra("ack", ack))
+        startActivity(Intent(this, MessagesActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra("ring", true).putExtra("id", alert.optString("id")).putExtra("alert", alert.toString()).putExtra("ack", ack))
         finish()
     }
 }

@@ -65,10 +65,10 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
   app.get('/api/alerts/history', requireAuth, historyLimit, (req, res) => {
     const list = [];
     for (const { site, device, member: inside } of visible(req.user)) {
-      const canAck = inside || Boolean(people.rights(req.user.id, site, device)?.ack);
+      const canAck = inside || Boolean(people.rights(req.user.id, site, device)?.ack);   // quyền "Đã nhận" cũng là quyền tắt cảnh báo
       const name = nameOf(site, device) || device;
       for (const e of db.prepare('SELECT * FROM alert_events WHERE site = ? AND device = ? ORDER BY id DESC LIMIT 100').all(site, device)) {
-        list.push({ id: e.id, site, device, name, station: e.station || '', type: messages(e).type, text: e.key === 'test' ? '' : e.text, at: e.created_at, urgent: e.urgent !== 0, state: e.state, reason: e.reason, canAck: canAck && e.state === 'open' });
+        list.push({ id: e.id, site, device, name, station: e.station || '', type: messages(e).type, text: e.key === 'test' ? '' : e.text, at: e.created_at, urgent: e.urgent !== 0, state: e.state, reason: e.reason, canAck: canAck && e.state === 'open', key: e.key, level: e.level, source: e.source, cleared: Boolean(e.cleared_at), canClear: canAck && !e.cleared_at });
       }
     }
     res.json({ items: list.sort((a, b) => b.id - a.id).slice(0, 100) });
@@ -155,6 +155,11 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
   route('ack', false, (req, site, device) => {
     const r = service.ack(site, device, Number(req.body?.id));
     if (!r.error) audit(db, 'alert_ack', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device} #${req.body.id}` });
+    return r;
+  }, may('ack'));
+  route('clear', false, (req, site, device) => {
+    const r = service.clear(site, device, Number(req.body?.id));
+    if (!r.error) audit(db, 'alert_clear', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device} #${req.body.id}` });
     return r;
   }, may('ack'));
   route('test', true, (_req, site, device) => {

@@ -29,13 +29,72 @@
     const rows = items.map((i) => `<article class="nt-item${i.id > fresh ? ' new' : ''}${i.state === 'open' ? ' open' : ''}">
       <b>${i.urgent ? '🔴' : '⚠'} ${esc(i.station || i.name)}</b><span>${esc(i.type)}</span>
       ${i.text ? `<p>${esc(i.text)}</p>` : ''}
-      <small>${new Date(i.at).toLocaleString('vi-VN')} · ${esc(i.name)} · ${esc(STATE[i.state] || i.state)}</small>
-      ${i.canAck ? `<button type="button" class="primary" data-ack="${i.id}">Đã nhận</button>` : ''}</article>`).join('');
+      <small>${new Date(i.at).toLocaleString('vi-VN')} · ${esc(i.name)} · ${esc(i.cleared ? 'Đã tắt' : STATE[i.state] || i.state)}</small>
+      ${i.canAck ? `<button type="button" class="primary" data-ack="${i.id}">Đã nhận</button>` : ''}
+      ${i.key && i.key !== 'test' ? `<button type="button" data-go="${i.id}">📍 ${pointOf(i) ? 'Vào cảm biến báo lỗi' : 'Vào gateway'}</button>` : ''}</article>`).join('');
     $('notif-list').innerHTML = rows || `<p class="muted">${failed ? 'Không tải được. Kiểm tra mạng rồi mở lại.' : 'Chưa có cảnh báo nào.'}</p>`;
   }
+  /** Cảm biến mà cảnh báo nói tới: khoá "<thiết bị con>.<field>"; cảnh báo mất kết nối / bảo mật không gắn cảm biến. */
+  function pointOf(i) {
+    const at = String(i.key || '').indexOf('.');
+    return i.source === 'gateway' && at > 0 && !i.key.startsWith('sec.') ? { child: i.key.slice(0, at), field: i.key.slice(at + 1) } : null;
+  }
+  /** Cảnh báo còn phải hiện dưới cảm biến: cái mới nhất của điểm đo, chưa ai tắt, chưa tự hết, trong 24 giờ (hoặc còn đang mở). */
+  function warningFor(site, device, key) {
+    const i = items.find((x) => x.site === site && x.device === device && x.key === key && x.state !== 'cancelled');   // items mới nhất đứng trước
+    if (!i || i.cleared || i.reason === 'recovered') return null;
+    return i.state === 'open' || Date.now() - i.at < 86_400_000 ? i : null;
+  }
+  window.AlertPoints = {
+    html(dev, w) {
+      if (!dev.gw || dev.widgets.find((x) => x.bind === w.bind)?.id !== w.id) return '';   // field có nhiều widget: chỉ hiện ở cái đầu
+      const i = warningFor(dev.gw.site, dev.gw.device, `${dev.childId}.${w.bind}`);
+      if (!i) return '';
+      const what = i.level === 'low' ? 'Xuống dưới ngưỡng thấp' : 'Vượt ngưỡng cao';
+      return `<div class="pt-warn" role="alert"><div><b>⚠ ${what}</b>${i.text ? `<span>${esc(i.text)}</span>` : ''}<small>${new Date(i.at).toLocaleString('vi-VN')}</small></div>
+        ${i.canClear ? `<button type="button" data-pt-clear="${i.id}">Tắt cảnh báo này</button>` : ''}</div>`;
+    },
+  };
+  const redraw = () => window.DevicesUi?.render?.();
+  async function clear(id, button) {
+    const i = items.find((x) => x.id === id);
+    if (!i) return;
+    button.disabled = true;
+    const r = await call('POST', `/api/alerts/${encodeURIComponent(i.site)}/${encodeURIComponent(i.device)}/clear`, { id });
+    if (!r.ok) { button.disabled = false; button.textContent = 'Chưa gửi được, bấm lại'; return; }
+    await load();
+  }
+  /** Đóng mục Thông báo, mở gateway có cảnh báo rồi cuộn tới cảm biến, nháy khung cho dễ thấy. */
+  function go(id) {
+    const i = items.find((x) => x.id === id);
+    if (!i) return false;
+    show(false);
+    window.showTab?.('dash');
+    const p = pointOf(i);
+    const el = window.DevicesUi?.openPoint?.(`${i.site}/${i.device}`, p?.child, p?.field);
+    if (!el) return false;
+    setTimeout(() => {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (el.id !== 'dev-grid') { el.classList.add('pt-flash'); setTimeout(() => el.classList.remove('pt-flash'), 4000); }
+    }, 250);
+    return true;
+  }
+  // app Android mở webapp với ?goto=<mã cảnh báo>: chờ đăng nhập, danh sách cảnh báo và thiết bị rồi nhảy tới, một lần
+  let wanted = Number(new URLSearchParams(location.search).get('goto')) || 0;
+  function follow(left = 40) {
+    if (!wanted) return;
+    if (items.some((x) => x.id === wanted) && window.DevicesUi?.getDashboard?.()?.devices?.length && go(wanted)) { wanted = 0; return; }
+    if (left > 0) setTimeout(() => follow(left - 1), 500);
+  }
+  setTimeout(follow, 1500);
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest?.('[data-pt-clear]');
+    if (b) clear(Number(b.dataset.ptClear), b);
+  });
+
   async function load() {
     const r = await call('GET', '/api/alerts/history');
-    if (r.ok && Array.isArray(r.body.items)) { items = r.body.items; $('notif-open').hidden = false; badge(); }
+    if (r.ok && Array.isArray(r.body.items)) { items = r.body.items; $('notif-open').hidden = false; badge(); redraw(); }
     if (!$('notif-view').hidden) { draw(!r.ok); markRead(); }
   }
   function show(on) {
@@ -48,6 +107,8 @@
   $('notif-close').addEventListener('click', () => show(false));
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') show(false); });
   $('notif-list').addEventListener('click', async (e) => {
+    const to = e.target.closest('[data-go]');
+    if (to) { go(Number(to.dataset.go)); return; }
     const b = e.target.closest('[data-ack]');
     if (!b) return;
     const i = items.find((x) => x.id === Number(b.dataset.ack));

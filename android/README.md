@@ -28,7 +28,7 @@ Xem [PLAY-STORE.md](PLAY-STORE.md).
 ## Cài đặt cảnh báo trong app
 `HomeActivity` ("Cài đặt cảnh báo"): trạng thái sẵn sàng; liên kết tài khoản và chọn cảnh báo (mở webapp `?panel=alerts`); cấp quyền thông báo, toàn màn hình, kênh chuông, pin, Không làm phiền; chỉnh âm lượng Báo thức, âm chuông, rung, thời gian mỗi lần reo (`Ringing.kt`, chỉ lưu trên máy); thử chuông tại máy và từ máy chủ (`cb/android-test`, bằng khoá thiết bị). Chọn mức cảnh báo và người nhận vẫn ở webapp (cần đăng nhập tài khoản).
 
-Khi đổ chuông, app tự đẩy âm Báo thức lên tối đa rồi trả về mức cũ (tắt được). Bấm Đã nhận / Tắt chuông → cửa sổ nổi `PopupActivity` chứa tin vừa báo, mở tiếp danh sách tin được.
+Khi đổ chuông, app tự đẩy âm Báo thức lên tối đa rồi trả về mức cũ (tắt được). Bấm Đã nhận / Tắt chuông → nhảy thẳng vào mục tin cảnh báo (`MessagesActivity`), tin vừa báo trên cùng; máy còn khoá thì chỉ hiện tin đó, mở khoá mới xem tất cả. Nút ✕ góc phải đóng mục này (đến từ màn chuông và đã mở khoá → về bảng điều khiển). Mỗi tin có nút "📍 Vào gateway có cảm biến báo lỗi" (webapp `?goto=<mã>`).
 
 ## Mở app
 Bấm biểu tượng: đã liên kết và đủ điều kiện đổ chuông (`Readiness.kt`) → vào thẳng webapp; còn thiếu → màn cài đặt chuông. Mở màn đó lúc khác: nhấn giữ biểu tượng → **Cài đặt chuông**, hoặc từ webapp (`plciot://setup`).

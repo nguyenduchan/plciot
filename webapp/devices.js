@@ -200,7 +200,14 @@
     return `<div class="dw-fb bad" role="alert"><i class="lamp"></i>⚠ Lệnh ${esc(lab(w, cmdOn))} nhưng cảm biến báo ${esc(lab(w, fbOn))} — kiểm tra relay / dây / cảm biến</div>`;
   }
 
+  /** Widget kèm dòng cảnh báo (notif.js) ở phía dưới, nếu cảm biến này đang báo lỗi. */
   function widgetHtml(dev, w) {
+    const html = widgetBody(dev, w).trim();
+    const warn = w.locked ? '' : window.AlertPoints?.html(dev, w) || '';
+    return warn && html.endsWith('</div>') ? `${html.replace('class="dw', 'class="dw has-warn').slice(0, -'</div>'.length)}${warn}</div>` : html;
+  }
+
+  function widgetBody(dev, w) {
     // Vượt giới hạn widget của gói: làm mờ, KHÔNG hiện/cập nhật số liệu, không điều khiển; bấm vào để biết lý do + nâng gói
     if (w.locked) {
       return `<div class="dw locked" data-locked="1" data-wid="${esc(w.id)}" role="button" tabindex="0" aria-label="Widget bị khoá — bấm để xem lý do"><div class="k">${esc(w.label)}</div><div class="v">🔒 <small>Đã khoá</small></div></div>`;
@@ -431,7 +438,7 @@
   function structSig(order, byId, banner) {
     return JSON.stringify([banner, dashboard?.gateways?.length || 0, activeGw, order.map((id) => {
       const d = byId[id];
-      return d && [d.id, d.title, d.icon, d.color, d.type, d.gw, d.lic?.state, d.lic?.control, d.widgets.map((w) => [w.id, w.kind, w.label, w.locked, w.unit, w.min, w.max, w.step, w.low, w.high, w.onText, w.offText, w.cmd, w.fb, w.toggleMs])];
+      return d && [d.id, d.title, d.icon, d.color, d.type, d.gw, d.lic?.state, d.lic?.control, d.widgets.map((w) => [w.id, w.kind, w.label, w.locked, w.unit, w.min, w.max, w.step, w.low, w.high, w.onText, w.offText, w.cmd, w.fb, w.toggleMs, window.AlertPoints?.html(d, w)])];
     })]);
   }
 
@@ -1226,7 +1233,20 @@
   }
   document.addEventListener('DOMContentLoaded', renderSample);
 
-  window.DevicesUi = { load, onConfig, onTelemetry, onAck, openModal, getDashboard: () => dashboard, catchUp, render: () => render(),
+  /** Từ mục Thông báo: chuyển sang gateway có cảnh báo, trả phần tử widget của cảm biến (hoặc thẻ gateway nếu không gắn cảm biến). */
+  function openPoint(key, child, field) {
+    if (!gwList().some((g) => g.key === key)) return null;
+    activeGw = key; try { LS.set('activeGw', activeGw); } catch { /* */ }
+    lastSig = ''; render();
+    document.dispatchEvent(new Event('gw-active-changed'));
+    const dev = dashboard.devices.find((d) => gwKey(d) === key && d.childId === child);
+    const w = dev?.widgets.find((x) => x.bind === field) || dev?.widgets.find((x) => x.fb === field);
+    const host = $('#dev-grid');
+    const card = dev && host?.querySelector(`.dev-card[data-id="${dev.id}"]`);
+    return (w && card?.querySelector(`.dw[data-wid="${w.id}"]`)) || card || host;
+  }
+
+  window.DevicesUi = { load, onConfig, onTelemetry, onAck, openModal, openPoint, getDashboard: () => dashboard, catchUp, render: () => render(),
     activeBase: () => currentGw()?.base || '', activeName: () => currentGw()?.name || currentGw()?.device || '' };   // topic gốc gw/<mqttId> của tab gateway đang chọn
 
   document.addEventListener('DOMContentLoaded', () => {
