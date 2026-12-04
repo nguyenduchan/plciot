@@ -10,6 +10,7 @@ import { gatewayTags } from './tagPlans.js';
 import { deviceOf } from './gatewayConfig.js';
 import { pushToUser } from './webPush.js';
 import { ALERT_CONSENT_VERSION, MAX_RECIPIENTS } from './alertPeople.js';
+import { messages } from './alertCalls.js';
 
 export function mountAlertWeb(app, { db, requireAuth, service }) {
   const limit = rateLimit({ windowMs: 60_000, max: 30, keyFn: (req) => `${clientIp(req)}:alert-web:${req.user?.id || 'na'}` });
@@ -50,13 +51,27 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
       const w = service.webSettings(site, device);
       const settings = owner && w.data ? { ...w.data, recipients: undefined } : null;
       return {
-        site, device, name: nameOf(site, device), owner, member: inside, enabled: info.enabled, voice: info.voice, sms: info.sms, zalo: info.zalo, telegram: info.telegram, bark: info.bark, balance: owner ? info.points : null, services: owner ? service.serviceView(site, device) : null, snoozeUntil: w.snoozeUntil,
+        site, device, name: nameOf(site, device), owner, member: inside, enabled: info.enabled, voice: info.voice, sms: info.sms, zalo: info.zalo, telegram: info.telegram, bark: info.bark, android: info.android, balance: owner ? info.points : null, services: owner ? service.serviceView(site, device) : null, snoozeUntil: w.snoozeUntil,
         settings, points: owner ? points(site, device) : [], people: owner ? people.list(site, device) : [], sent: owner ? people.sent(site, device) : [],
         can: { ack: inside || Boolean(people.rights(req.user.id, site, device)?.ack), snooze: inside || Boolean(people.rights(req.user.id, site, device)?.snooze) },
         events: info.events.map(({ id, key, text, at, state, reason, round }) => ({ id, key, text, at, state, reason, round })),
       };
     });
-    res.json({ gateways, maxRecipients: MAX_RECIPIENTS, me: { username: req.user.username, phone: people.myPhone(req.user.id), otp: people.otpChannel(), telegram: service.telegram.status(req.user.id), bark: service.bark.status(req.user.id), invites: people.invitations(req.user.id).map((i) => ({ ...i, name: nameOf(i.site, i.device) || i.device })) } });
+    res.json({ gateways, maxRecipients: MAX_RECIPIENTS, me: { username: req.user.username, phone: people.myPhone(req.user.id), otp: people.otpChannel(), telegram: service.telegram.status(req.user.id), bark: service.bark.status(req.user.id), android: service.android.status(req.user.id), invites: people.invitations(req.user.id).map((i) => ({ ...i, name: nameOf(i.site, i.device) || i.device })) } });
+  });
+
+  /* ---------- mục Thông báo trên đỉnh app: cảnh báo cũ của mọi gateway mình xem được ---------- */
+  const historyLimit = rateLimit({ windowMs: 60_000, max: 60, keyFn: (req) => `${clientIp(req)}:alert-history:${req.user?.id || 'na'}` });
+  app.get('/api/alerts/history', requireAuth, historyLimit, (req, res) => {
+    const list = [];
+    for (const { site, device, member: inside } of visible(req.user)) {
+      const canAck = inside || Boolean(people.rights(req.user.id, site, device)?.ack);
+      const name = nameOf(site, device) || device;
+      for (const e of db.prepare('SELECT * FROM alert_events WHERE site = ? AND device = ? ORDER BY id DESC LIMIT 100').all(site, device)) {
+        list.push({ id: e.id, site, device, name, station: e.station || '', type: messages(e).type, text: e.key === 'test' ? '' : e.text, at: e.created_at, urgent: e.urgent !== 0, state: e.state, reason: e.reason, canAck: canAck && e.state === 'open' });
+      }
+    }
+    res.json({ items: list.sort((a, b) => b.id - a.id).slice(0, 100) });
   });
 
   /* ---------- số của chính mình ---------- */
@@ -80,6 +95,9 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
   mePost('bark/link', 'alert_bark_link', (req) => service.bark.link(req.user.id, { key: req.body?.key, consent: req.body?.consent === true }));
   mePost('bark/unlink', 'alert_bark_unlink', (req) => service.bark.unlink(req.user.id));
   mePost('bark/test', 'alert_bark_test', (req) => service.bark.test(req.user.id));
+  mePost('android/code', 'alert_android_code', (req) => service.android.code(req.user.id, { consent: req.body?.consent === true }));
+  mePost('android/unlink', 'alert_android_unlink', (req) => service.android.unlink(req.user.id));
+  mePost('android/test', 'alert_android_test', (req) => service.android.test(req.user.id));
 
   /* ---------- lời mời: người được mời quyết định ---------- */
   const ANSWER = { accept: 'đã đồng ý nhận', decline: 'đã từ chối', leave: 'đã thôi nhận', block: 'đã chặn lời mời', unblock: 'đã bỏ chặn' };

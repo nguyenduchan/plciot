@@ -1,5 +1,8 @@
 /**
- * CẢNH BÁO BẰNG CUỘC GỌI TỰ ĐỘNG / SMS — docs/ALERT-CALL-SMS.md.
+ * CẢNH BÁO — docs/ALERT-CALL-SMS.md. Gửi qua kênh miễn phí: thông báo app, Telegram, Bark, app Android.
+ *
+ *  ĐÃ BỎ khỏi sản phẩm (05/12/2026): cảnh báo bằng cuộc gọi tự động / SMS / Zalo. Phần mã đó nằm im, chỉ chạy khi đặt
+ *  ALERT_PAID_CHANNELS=on (bộ test dùng; production không đặt). SMS gửi MÃ XÁC NHẬN số / đăng nhập không thuộc cảnh báo.
  *
  *  NGƯỜI NHẬN nằm trên server (alertPeople.js): mỗi tài khoản chỉ khai số của chính mình + OTP, chủ gateway chỉ mời tài khoản.
  *  Gateway chỉ gửi SỰ KIỆN (HTTPS ký khoá máy); số điện thoại gateway cũ còn gửi kèm bị BỎ QUA. "Dự phòng trên máy chủ" chỉ còn
@@ -31,6 +34,7 @@ import { createAlertPeople, initAlertPeopleTables, MAX_RECIPIENTS, ALERT_CONSENT
 import { GRADES, formatAlert, noAccent, pushTitle, stationName } from './alertFormat.js';
 import { loadTelegram, initTelegramTables, createAlertTelegram } from './alertTelegram.js';
 import { loadBark, initBarkTables, createAlertBark } from './alertBark.js';
+import { loadAndroid, initAndroidTables, createAlertAndroid } from './alertAndroid.js';
 import { initShareTables, isShared, refreshShares } from './gatewayShares.js';
 import { initServiceTables, createAlertServices, SERVICES, VIP_SERVICES } from './alertServices.js';
 
@@ -44,7 +48,7 @@ const ZALO_WAIT_MS = 180_000;           // chờ Zalo báo kết quả trước 
 const MASS_WINDOW_MS = 120_000;
 const STATUS_DELAY = { offline: 300, plc_fault: 120, fault: 120 };   // giây
 const OPEN_JOBS = "('queued','sending','waiting')";
-const FREE = ['telegram', 'bark'];   // kênh miễn phí: không trừ điểm, cảnh báo khẩn được nhắc dồn
+const FREE = ['telegram', 'bark', 'android'];   // kênh miễn phí: không trừ điểm, cảnh báo khẩn được nhắc dồn
 
 const num = (v, d) => (Number.isFinite(Number(v)) && String(v ?? '') !== '' ? Number(v) : d);
 export function alertConfig(env = process.env) {
@@ -64,6 +68,7 @@ export function alertConfig(env = process.env) {
     tgTimes: Math.min(60, Math.max(1, Math.floor(num(env.ALERT_TELEGRAM_TIMES, 15)))),   // tổng số tin mỗi người, 1 = không nhắc
     hysteresis: num(env.ALERT_HYSTERESIS_PCT, 2) / 100,
     gateways: String(env.ALERT_GATEWAYS || '').split(',').map((s) => s.trim()).filter(Boolean),   // "*" hoặc "site/device,…"
+    paidChannels: env.ALERT_PAID_CHANNELS === 'on',   // gọi / SMS / Zalo cho cảnh báo: mặc định tắt hẳn
     publicUrl: String(env.ALERT_PUBLIC_URL || env.WEBAPP_PUBLIC_URL || 'https://plc.dieukhientudong.net').replace(/\/$/, ''),
     secret: String(env.ALERT_DATA_KEY || env.APP_JWT_SECRET || ''),
   };
@@ -73,6 +78,7 @@ export function initAlertTables(db) {
   initAlertPeopleTables(db);
   initTelegramTables(db);
   initBarkTables(db);
+  initAndroidTables(db);
   initServiceTables(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS alert_events (
@@ -145,6 +151,9 @@ export function cleanText(s, max = 40) {
     .replace(/[^\p{L}\p{M}\p{N} .,:()%/_-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+/** Chi tiết cho app Android: giữ nguyên ký hiệu đo (°C, <, =…) và dài hơn tin nhắn; vẫn bỏ đường dẫn, ký tự điều khiển. */
+const appDetail = (ev) => (ev.key === 'test' ? '' : String(ev.text ?? '').replace(/(https?:\/\/|www\.)\S*/gi, ' ').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, 300));
+
 function typeText(ev) {
   if (ev.key.startsWith('sec.')) return 'cảnh báo bảo mật';
   if (ev.source === 'status') return ev.key === 'offline' ? 'mất kết nối' : ev.key === 'plc_fault' ? 'lỗi kết nối PLC' : 'gateway báo lỗi';
@@ -178,7 +187,7 @@ export function voiceOutcome(q = {}) {
 }
 
 /* ---------- dịch vụ ---------- */
-export function createAlertService(db, { env = process.env, providers = loadProviders(env), telegram = loadTelegram(env), bark = loadBark(env), log = console, notify = null, shares = () => refreshShares(db) } = {}) {
+export function createAlertService(db, { env = process.env, providers = loadProviders(env), telegram = loadTelegram(env), bark = loadBark(env), android = loadAndroid(env), log = console, notify = null, shares = () => refreshShares(db) } = {}) {
   initShareTables(db);
   const cfg = alertConfig(env);
   const inflight = new Map();   // id việc -> kênh: đang chờ nhà cung cấp trả lời
@@ -211,11 +220,12 @@ export function createAlertService(db, { env = process.env, providers = loadProv
   });
 
   const ownerOf = (site, device) => db.prepare('SELECT h.claimed_by AS id FROM hardware_devices h JOIN users u ON u.id = h.claimed_by AND u.disabled = 0 WHERE h.site = ? AND h.device = ?').get(site, device)?.id ?? null;
-  const enabled = () => Boolean(cfg.secret.length >= 16 && (providers.voice || textChannel() || telegram || bark));
+  const enabled = () => Boolean(cfg.secret.length >= 16 && ((cfg.paidChannels && (providers.voice || textChannel())) || telegram || bark || android));
   /* Telegram: kênh miễn phí GỬI THÊM cho người nhận đã liên kết, không thay cuộc gọi / tin nhắn */
   const tg = createAlertTelegram(db, { bot: telegram, people, consentVersion: ALERT_CONSENT_VERSION, log, ack: (userId, id, now) => ackBy(userId, id, now) });
   const barks = createAlertBark(db, { bark, crypt: { seal: (v) => seal(cfg, v), unseal: (v) => unseal(cfg, v) }, consentVersion: ALERT_CONSENT_VERSION, secretOk: () => cfg.secret.length >= 16, openUrl: `${cfg.publicUrl}/#set` });
-  const freeLinked = (userId) => Boolean((telegram && tg.chatOf(userId)) || barks.keyOf(userId));
+  const droid = createAlertAndroid(db, { android, crypt: { seal: (v) => seal(cfg, v), unseal: (v) => unseal(cfg, v) }, consentVersion: ALERT_CONSENT_VERSION, secretOk: () => cfg.secret.length >= 16, publicUrl: cfg.publicUrl });
+  const freeLinked = (userId) => Boolean((telegram && tg.chatOf(userId)) || barks.keyOf(userId) || droid.pushOf(userId));
   /* NGƯỜI CÓ GATEWAY TRONG TÀI KHOẢN (chủ, thành viên, được chia sẻ): mặc định nhận MỌI cảnh báo qua kênh miễn phí. Gọi / SMS / Zalo vẫn chỉ theo lời mời + lựa chọn của chủ. */
   function accountUsers(site, device) {
     const base = 'SELECT u.id, u.username FROM users u WHERE u.disabled = 0 AND ((u.notify_site = ? AND u.notify_device = ?) OR u.id IN (SELECT claimed_by FROM hardware_devices WHERE site = ? AND device = ? AND claimed_by IS NOT NULL)';
@@ -225,7 +235,7 @@ export function createAlertService(db, { env = process.env, providers = loadProv
   /** Người nhận chủ đã mời (đứng trước, giữ thứ tự gọi) + người có gateway đã liên kết Telegram / Bark. */
   function audience(site, device) {
     const list = people.recipients(site, device);
-    if (!telegram && !bark) return list;
+    if (!telegram && !bark && !android) return list;
     const have = new Set(list.map((r) => r.u));
     return [...list, ...accountUsers(site, device).filter((a) => !have.has(a.id) && freeLinked(a.id)).map((a) => ({ u: a.id, name: a.username, voice: false, sms: false, auto: true }))];
   }
@@ -234,7 +244,8 @@ export function createAlertService(db, { env = process.env, providers = loadProv
   const gatewayLabel = (site, device) => { try { return db.prepare('SELECT name FROM gateway_names WHERE site = ? AND device = ?').get(site, device)?.name || device; } catch { return device; } };
   const tgTo = (list, c) => (c.telegram ? list.map((r, i) => (tg.chatOf(r.u) ? i : -1)).filter((i) => i >= 0) : []);
   const barkTo = (list, c) => (c.bark ? list.map((r, i) => (barks.keyOf(r.u) ? i : -1)).filter((i) => i >= 0) : []);
-  const freeTo = (list, c) => [...tgTo(list, c).map((i) => [i, 'telegram']), ...barkTo(list, c).map((i) => [i, 'bark'])];
+  const droidTo = (list, c) => (c.android ? list.map((r, i) => (droid.pushOf(r.u) ? i : -1)).filter((i) => i >= 0) : []);
+  const freeTo = (list, c) => [...droidTo(list, c).map((i) => [i, 'android']), ...tgTo(list, c).map((i) => [i, 'telegram']), ...barkTo(list, c).map((i) => [i, 'bark'])];
   const smsTo = (list, c) => (c.text ? list.map((r, i) => (r.sms ? i : -1)).filter((i) => i >= 0) : []);
 
   /** Mức theo cài đặt của chủ trên điện thoại; chưa phân loại (không có cài đặt / cài đặt cũ) → khẩn, không bỏ cuộc gọi. */
@@ -247,6 +258,7 @@ export function createAlertService(db, { env = process.env, providers = loadProv
   }
   /** Chi phí do số điểm của chủ gateway chặn; ALERT_GATEWAYS (tuỳ chọn) còn giới hạn thêm khi đang chạy thử. */
   function allowed(site, device) {
+    if (!cfg.paidChannels) return false;
     return !cfg.gateways.length || cfg.gateways.includes('*') || cfg.gateways.includes(`${site}/${device}`);
   }
   /** Kênh chạy được trên gateway lúc này: nhà cung cấp đã cấu hình + công tắc quản trị + chủ bật (kênh trả phí: chủ có VIP). */
@@ -256,9 +268,9 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     const voice = paid && on.voice ? providers.voice : null;
     const zalo = (paid && on.zalo && providers.zalo) || null;
     const sms = (paid && on.sms && providers.sms) || null;
-    return { voice, zalo, sms, text: zalo || sms, telegram: on.telegram ? telegram : null, bark: on.bark ? bark : null };
+    return { voice, zalo, sms, text: zalo || sms, telegram: on.telegram ? telegram : null, bark: on.bark ? bark : null, android: on.android ? android : null };
   }
-  const reachable = (site, device) => allowed(site, device) || Boolean(telegram || bark);
+  const reachable = (site, device) => allowed(site, device) || Boolean(telegram || bark || android);
   const jobRef = (job) => `alert-job-${job.id}`;
   /** Báo chủ gateway qua thông báo đẩy khi hết hoặc sắp hết điểm (mỗi 6 giờ một lần). */
   const warned = new Map();
@@ -525,18 +537,19 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     const who = (unseal(cfg, ev.recipients_enc) || [])[job.recipient];
     if (!who || !mayAck(who.u, ev.site, ev.device)) return;
     // qua 5 tin chưa ai nhận: báo đẩy một lần cho mọi người của gateway (cả người chưa liên kết Telegram)
-    if (job.attempt === 5 && !db.prepare("SELECT 1 FROM alert_jobs WHERE event_id = ? AND channel IN ('telegram','bark') AND attempt = 6").get(ev.id)) tell(ev.site, ev.device, '⚠ Chưa ai xác nhận cảnh báo', `${ev.station}: ${typeText(ev)}. Mở app để bấm "Đã nhận".`);
+    if (job.attempt === 5 && !db.prepare("SELECT 1 FROM alert_jobs WHERE event_id = ? AND channel IN ('telegram','bark','android') AND attempt = 6").get(ev.id)) tell(ev.site, ev.device, '⚠ Chưa ai xác nhận cảnh báo', `${ev.station}: ${typeText(ev)}. Mở app để bấm "Đã nhận".`);
     addJob(ev.id, job.recipient, job.channel, job.attempt + 1, now + cfg.tgEveryMs, now);
   }
 
-  /** Tin Telegram / Bark: không trừ điểm; cảnh báo khẩn nhắc dồn, Telegram kèm nút "Đã nhận", Bark đổ chuông khẩn. */
+  /** Tin Telegram / Bark: không trừ điểm; cảnh báo khẩn nhắc dồn. Telegram kèm nút "Đã nhận", Bark đổ chuông khẩn. */
   async function runFree(job, ev, now) {
     const who = (unseal(cfg, ev.recipients_enc) || [])[job.recipient];
     const still = who && (who.auto ? hasAccount(who.u, ev.site, ev.device) : people.sendPhone(ev.site, ev.device, who.u));   // rời / bị bỏ giữa chừng thì thôi
     const isBark = job.channel === 'bark';
-    const to = !still ? null : isBark ? barks.keyOf(who.u) : tg.chatOf(who.u);
+    const to = !still ? null : isBark ? barks.keyOf(who.u) : job.channel === 'android' ? droid.pushOf(who.u) : tg.chatOf(who.u);
     const finish = (state, result) => {
-      db.prepare("UPDATE alert_jobs SET state = ?, result = ?, updated_at = ? WHERE id = ? AND state IN ('queued','sending')").run(state, result, now, job.id);
+      // app Android có thể báo "đã đổ chuông" trước khi lời gọi đẩy trả về: giữ kết quả đó
+      db.prepare("UPDATE alert_jobs SET state = ?, result = CASE WHEN result = 'delivered' THEN result ELSE ? END, updated_at = ? WHERE id = ? AND state IN ('queued','sending')").run(state, result, now, job.id);
       closeIfIdle(ev.id, now);
     };
     const on = channels(ev.site, ev.device, now)[job.channel];
@@ -547,9 +560,17 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     const title = pushTitle(grade, ev.key === 'test' ? 'GỬI THỬ' : '');
     const lines = [job.attempt > 1 ? `Nhắc lần ${job.attempt}/${cfg.tgTimes}: chưa ai bấm "Đã nhận"` : '', `Trạm: ${stationName(m.station)}`, `Sự cố: ${m.type}`, m.fields.chitiet ? `Chi tiết: ${m.fields.chitiet}` : '', `Thời gian: ${m.fields.gio}`];
     const canAck = Boolean(ev.urgent) && mayAck(who.u, ev.site, ev.device);
-    const r = isBark
+    // token riêng cho lượt gửi, DB chỉ giữ hash. App Android cần token cả khi không có quyền nhận (để báo "đã đổ chuông"); quyền kiểm lại lúc bấm
+    const token = job.channel === 'android' ? crypto.randomBytes(16).toString('base64url') : null;
+    if (token) db.prepare('UPDATE alert_jobs SET token_hash = ? WHERE id = ?').run(sha256(token), job.id);
+    const r = job.channel === 'android'
+      ? await android.send(to, { type: 'alert', title, body: lines.filter(Boolean).join('\n'), urgent: ev.urgent ? '1' : '0', canAck: canAck ? '1' : '0', ref: token, url: `${cfg.publicUrl}/#set`,
+        // từng mục để app trình bày rõ trên màn chuông và danh sách tin
+        event: String(ev.id), code: `CB${ev.id}`, attempt: String(job.attempt), station: m.station, gateway: gatewayLabel(ev.site, ev.device), fault: m.type, detail: appDetail(ev), time: m.fields.gio }, now)
+      : isBark
       ? await bark.send(to, { title, body: [...lines, canAck ? 'Chạm để mở app và bấm "Đã nhận".' : ''].filter(Boolean).join('\n'), critical: Boolean(ev.urgent), group: `${ev.site}/${ev.device}`, url: `${cfg.publicUrl}/#set` })
       : await telegram.send(to, [title, ...lines, cfg.publicUrl].filter(Boolean).join('\n'), canAck ? { reply_markup: { inline_keyboard: [[{ text: '✅ Đã nhận', callback_data: `ack:${ev.id}` }]] } } : {});
+    if (r.gone) droid.unlink(who.u);   // app đã gỡ
     if (r.state !== 'accepted') log.error(`[alert] ${job.channel} job ${job.id}: ${r.state} ${r.error || ''}`);
     // bị chặn bot… thì thôi; quá nhịp (429) hay lỗi mạng thì tin sau vẫn đi. Có người bấm "Đã nhận" trong lúc gửi → không xếp thêm.
     if ((r.state !== 'rejected' || r.status === 429) && db.prepare("SELECT 1 FROM alert_jobs WHERE id = ? AND state = 'sending'").get(job.id)) nagFree(job, ev, now);
@@ -729,7 +750,7 @@ export function createAlertService(db, { env = process.env, providers = loadProv
    * trực tuyến, nên gateway đã tắt từ trước không bị báo dồn.
    */
   function watchByDefault(site, device, text, now) {
-    if ((!telegram && !bark) || String(text).trim() !== 'online' || cfg.secret.length < 16) return;
+    if ((!telegram && !bark && !android) || String(text).trim() !== 'online' || cfg.secret.length < 16) return;
     const owner = ownerOf(site, device);
     if (!owner || !accountUsers(site, device).some((a) => freeLinked(a.id))) return;
     db.prepare("INSERT OR IGNORE INTO alert_fallback (site, device, owner_id, data_enc, last_status, updated_at) VALUES (?, ?, ?, ?, 'online', ?)")
@@ -772,6 +793,24 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     const r = ack(ev.site, ev.device, id, now);
     if (r.ok) audit(db, 'alert_ack', { userId, detail: `${ev.site}/${ev.device} #${id} telegram` });
     return r;
+  }
+
+  /** Nút "Đã nhận" trên thông báo app Android. Token của bất kỳ lượt nào trong sự kiện còn mở đều dùng được; quyền kiểm lại lúc bấm. */
+  function tokenAck(token, channel, now = Date.now()) {
+    const job = db.prepare('SELECT * FROM alert_jobs WHERE token_hash = ? AND channel = ?').get(sha256(String(token)), channel);
+    const ev = job && db.prepare('SELECT * FROM alert_events WHERE id = ?').get(job.event_id);
+    if (!ev) return { error: 'not_found', status: 404 };
+    if (ev.state !== 'open') return { error: 'not_open', status: 409 };
+    const who = (unseal(cfg, ev.recipients_enc) || [])[job.recipient];
+    if (!who || !mayAck(who.u, ev.site, ev.device)) return { error: 'forbidden', status: 403 };
+    const r = ack(ev.site, ev.device, ev.id, now);
+    if (r.ok) audit(db, 'alert_ack', { userId: who.u, detail: `${ev.site}/${ev.device} #${ev.id} ${channel}` });
+    return r;
+  }
+  /** App báo đã đổ chuông: ghi vào kết quả của lượt gửi. */
+  function androidReceived(token, now = Date.now()) {
+    const done = db.prepare("UPDATE alert_jobs SET result = 'delivered', updated_at = ? WHERE token_hash = ? AND channel = 'android'").run(now, sha256(String(token)));
+    return done.changes ? { ok: true } : { error: 'not_found', status: 404 };
   }
 
   /** Tạm tắt cảnh báo gọi / nhắn (bảo trì). minutes = 0: bật lại. */
@@ -851,11 +890,11 @@ export function createAlertService(db, { env = process.env, providers = loadProv
   function info(site, device) {
     const events = db.prepare('SELECT id, key, level, text, created_at AS at, state, reason, round FROM alert_events WHERE site = ? AND device = ? ORDER BY id DESC LIMIT 10').all(site, device)
       .map((e) => ({ ...e, results: db.prepare(`SELECT recipient, channel, attempt, state, result FROM alert_jobs j WHERE event_id = ?
-        AND (channel NOT IN ('telegram','bark') OR id = (SELECT MAX(id) FROM alert_jobs WHERE event_id = j.event_id AND recipient = j.recipient AND channel = j.channel)) ORDER BY id`).all(e.id) }));
+        AND (channel NOT IN ('telegram','bark','android') OR id = (SELECT MAX(id) FROM alert_jobs WHERE event_id = j.event_id AND recipient = j.recipient AND channel = j.channel)) ORDER BY id`).all(e.id) }));
     const owner = ownerOf(site, device);
     const bill = owner ? billingSummary(db, owner) : null;
     const c = channels(site, device);
-    return { ok: true, people: [...people.list(site, device).filter((m) => m.state !== 'blocked').map(({ username, state, voice, sms, verified }) => ({ username, state, voice, sms, verified })), ...people.sent(site, device).map((i) => ({ username: `số …${i.tail}`, state: 'pending', voice: i.voice, sms: i.sms, verified: false }))], points: bill ? bill.points : 0, enabled: enabled() && reachable(site, device), voice: Boolean(c.voice), sms: Boolean(c.text), zalo: Boolean(c.zalo), telegram: Boolean(c.telegram), bark: Boolean(c.bark), fallback: ownerFallback(site, device), events };
+    return { ok: true, people: [...people.list(site, device).filter((m) => m.state !== 'blocked').map(({ username, state, voice, sms, verified }) => ({ username, state, voice, sms, verified })), ...people.sent(site, device).map((i) => ({ username: `số …${i.tail}`, state: 'pending', voice: i.voice, sms: i.sms, verified: false }))], points: bill ? bill.points : 0, enabled: enabled() && reachable(site, device), voice: Boolean(c.voice), sms: Boolean(c.text), zalo: Boolean(c.zalo), telegram: Boolean(c.telegram), bark: Boolean(c.bark), android: Boolean(c.android), fallback: ownerFallback(site, device), events };
   }
 
   /** Cho chủ trên webapp: VIP + từng dịch vụ (chủ bật?, hệ thống có đang phục vụ gateway này?). */
@@ -863,12 +902,13 @@ export function createAlertService(db, { env = process.env, providers = loadProv
     const owner = ownerOf(site, device);
     const sys = services.switches();
     const mine = services.prefs(site, device);
-    const have = { telegram: Boolean(telegram), bark: Boolean(bark), zalo: Boolean(providers.zalo), voice: Boolean(providers.voice), sms: Boolean(providers.sms) };
+    const have = { telegram: Boolean(telegram), bark: Boolean(bark), android: Boolean(android), zalo: Boolean(providers.zalo), voice: Boolean(providers.voice), sms: Boolean(providers.sms) };
+    const offered = SERVICES.filter((id) => cfg.paidChannels || !VIP_SERVICES.includes(id));
     const vip = owner === null ? { active: false, until: 0 } : services.vip(owner, now);
-    return { vip, list: SERVICES.map((id) => ({ id, vip: VIP_SERVICES.includes(id), on: mine[id], available: have[id] && sys[id] && (!VIP_SERVICES.includes(id) || allowed(site, device)) })) };
+    return { vip, list: offered.map((id) => ({ id, vip: VIP_SERVICES.includes(id), on: mine[id], available: have[id] && sys[id] && (!VIP_SERVICES.includes(id) || allowed(site, device)) })) };
   }
 
-  return { refreshShares: shares, audience, mayAck, cfg, providers, services, serviceView, enabled, gradeOf, createEvent, tick, recover, voiceResult, smsResult, setFallback, onStatus, purge, info, observe, ack, snooze, webSettings, saveWeb, gatewayAlert, people, telegram: tg, bark: barks, scco, eventKeyOk, stringeeEvent };
+  return { refreshShares: shares, audience, mayAck, cfg, providers, services, serviceView, enabled, gradeOf, createEvent, tick, recover, voiceResult, smsResult, setFallback, onStatus, purge, info, observe, ack, snooze, webSettings, saveWeb, gatewayAlert, people, telegram: tg, bark: barks, android: droid, tokenAck, androidReceived, scco, eventKeyOk, stringeeEvent };
 }
 
 /* ---------- server ---------- */
@@ -938,6 +978,22 @@ export function mountAlertCalls(app, { db, requireAuth = null, service = createA
     const known = service.voiceResult(req.params.token, { key });
     res.json(known && key === '1' ? [{ action: 'talk', text: 'Đã ghi nhận. Xin cảm ơn.', voice: 'female' }] : []);
   });
+  const limitApp = rateLimit({ windowMs: 60_000, max: 60, keyFn: (req) => `${clientIp(req)}:alert-android` });
+  // app Android: không có phiên đăng nhập; xác thực bằng mã liên kết một lần, khoá thiết bị hoặc token của lượt gửi
+  // gạch nối chứ không gạch chéo: "cb/android/ack" trùng route /api/alerts/:site/:device/ack (đòi đăng nhập)
+  const android = (path, handle) => app.post(`/api/alerts/cb/android-${path}`, limitApp, async (req, res) => {
+    const r = await handle(req.body || {});
+    if (path === 'register' && r.ok) audit(db, 'alert_android_link', { userId: r.userId, detail: 'liên kết app Android' });
+    const { userId: _user, status: _status, ...body } = r;
+    res.status(r.error ? r.status : 200).json(body);
+  });
+  android('register', (b) => service.android.register(b));
+  android('test', (b) => service.android.testByKey(b.key));
+  android('refresh', (b) => service.android.refresh(b));
+  android('unlink', (b) => service.android.unlinkByKey(b.key));
+  android('received', (b) => service.androidReceived(b.ref));
+  android('ack', (b) => service.tokenAck(b.ref, 'android'));
+
   app.post('/api/alerts/cb/stringee/event/:key', (req, res) => {
     if (!service.eventKeyOk(req.params.key)) return res.status(404).json({ error: 'not_found' });
     if (service.stringeeEvent(req.body || {})) service.tick().catch((e) => console.error('[alert] tick', e.message));

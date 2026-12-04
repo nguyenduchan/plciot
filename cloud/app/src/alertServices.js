@@ -1,15 +1,15 @@
 /**
  * BẬT / TẮT DỊCH VỤ CẢNH BÁO — docs/ALERT-CALL-SMS.md §Dịch vụ, docs/BILLING.md.
- *  - Miễn phí, mặc định bật: thông báo app (web push, luôn bật) + Telegram + Bark (iPhone).
+ *  - Miễn phí, mặc định bật: thông báo app (web push, luôn bật) + Telegram + Bark (iPhone) + app Android riêng.
  *  - Gói VIP, mặc định tắt: Zalo, gọi tự động, SMS. Quản trị cấp VIP cho tài khoản CHỦ gateway; mỗi lượt trừ điểm của tài khoản viễn thông (billing.js).
  *  - Hai tầng công tắc: quản trị (toàn hệ thống) và chủ gateway (từng gateway). Một kênh chỉ chạy khi cả hai cùng bật.
  */
 import { audit, clientIp } from '@plciot/security';
 import { requireAdminNetwork } from './adminGate.js';
 
-export const SERVICES = ['telegram', 'bark', 'zalo', 'voice', 'sms'];
+export const SERVICES = ['telegram', 'bark', 'android', 'zalo', 'voice', 'sms'];
 export const VIP_SERVICES = ['zalo', 'voice', 'sms'];
-const DEFAULTS = { telegram: true, bark: true, zalo: false, voice: false, sms: false };
+const DEFAULTS = { telegram: true, bark: true, android: true, zalo: false, voice: false, sms: false };
 const MONTH = 30 * 86_400_000;
 
 export function initServiceTables(db) {
@@ -21,7 +21,8 @@ export function initServiceTables(db) {
       PRIMARY KEY (site, device)
     );
   `);
-  if (!db.prepare('PRAGMA table_info(alert_services)').all().some((c) => c.name === 'bark')) db.exec('ALTER TABLE alert_services ADD COLUMN bark INTEGER NOT NULL DEFAULT 1');
+  const have = new Set(db.prepare('PRAGMA table_info(alert_services)').all().map((c) => c.name));
+  for (const c of ['bark', 'android']) if (!have.has(c)) db.exec(`ALTER TABLE alert_services ADD COLUMN ${c} INTEGER NOT NULL DEFAULT 1`);
 }
 
 export function createAlertServices(db) {

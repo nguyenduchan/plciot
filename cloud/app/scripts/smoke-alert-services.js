@@ -35,7 +35,7 @@ const tgSent = [];
 const telegram = T.loadTelegram({ TELEGRAM_BOT_TOKEN: '1:t', TELEGRAM_BOT_USERNAME: 'b' }, async (url, opts) => { tgSent.push(JSON.parse(opts.body)); return { status: 200, json: async () => ({ ok: true, result: { message_id: 1 } }) }; });
 const sent = [];
 const providers = { voice: P.dryRun('voice', sent), sms: P.dryRun('sms', sent), zalo: null };
-const env = { APP_JWT_SECRET: 'x'.repeat(32), ALERT_CONFIRM_SEC: '0', ALERT_ROUNDS: '1' };
+const env = { ALERT_PAID_CHANNELS: 'on', APP_JWT_SECRET: 'x'.repeat(32), ALERT_CONFIRM_SEC: '0', ALERT_ROUNDS: '1' };
 const mk = (extra = {}) => A.createAlertService(db, { env: { ...env, ...extra }, providers, telegram, log: { error() {} }, notify: () => {} });
 const s = mk();
 B.grantPoints(db, owner, 100, { by: 'test' });

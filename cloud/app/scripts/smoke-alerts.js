@@ -125,7 +125,7 @@ const points = () => B.pointsOf(db, 11);
 const sent = [];
 let voiceReply = () => ({ state: 'accepted', ref: 'x' });
 const providers = { voice: P.dryRun('voice', sent, () => voiceReply()), sms: P.dryRun('sms', sent) };
-const baseEnv = { APP_JWT_SECRET: 'test-secret-0123456789', ALERT_COOLDOWN_MIN: '30', ALERT_PHONE_VOICE_PER_HOUR: '50', ALERT_PHONE_SMS_PER_HOUR: '50', ALERT_GATEWAY_VOICE_PER_DAY: '50', ALERT_GATEWAY_SMS_PER_DAY: '50', ALERT_TOTAL_PER_DAY: '500', ALERT_CONFIRM_SEC: '0', ALERT_ROUNDS: '1' };
+const baseEnv = { ALERT_PAID_CHANNELS: 'on', ALERT_ANDROID: 'off', APP_JWT_SECRET: 'test-secret-0123456789', ALERT_COOLDOWN_MIN: '30', ALERT_PHONE_VOICE_PER_HOUR: '50', ALERT_PHONE_SMS_PER_HOUR: '50', ALERT_GATEWAY_VOICE_PER_DAY: '50', ALERT_GATEWAY_SMS_PER_DAY: '50', ALERT_TOTAL_PER_DAY: '500', ALERT_CONFIRM_SEC: '0', ALERT_ROUNDS: '1' };
 const mk = (extra = {}) => A.createAlertService(db, { env: { ...baseEnv, ...extra }, providers, log: { error() {} } });
 const s = mk();
 db.prepare("INSERT INTO users (id, username, password_hash, folder_path, role) VALUES (21,'an','x','f','operator'), (22,'binh','x','f','operator'), (23,'cuong','x','f','operator')").run();
@@ -418,6 +418,9 @@ server.close();
   ok((await api(moi, 's1/g13/ack', { id: a5.id })).error === 'forbidden', 'bỏ quyền "Đã nhận" → không bấm được');
   await api(chu, 's1/g13/members', { userId: 31, voice: true, ack: true });
   ok((await api(moi, 's1/g13/ack', { id: a5.id })).ok, 'có quyền → bấm "Đã nhận"');
+  const past = (await api(moi, 'history')).items;
+  ok(past.some((i) => i.id === a5.id && i.station === 'Trại cá' && i.text === 'Oxy thấp 2.1' && i.state === 'acked' && i.canAck === false), 'mục Thông báo: người nhận đọc lại cảnh báo cũ');
+  ok(past.every((i) => i.device === 'g13') && !JSON.stringify(past).includes(num), 'mục Thông báo: chỉ gateway mình được xem, không lộ số');
 
   // rời giữa lúc cảnh báo đang chờ → không gửi nữa
   db.prepare("UPDATE alert_jobs SET state = 'cancelled'").run(); out.length = 0;

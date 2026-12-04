@@ -33,16 +33,16 @@
       </div></div>`;
   }
 
-  /* ---------- gói theo tag, điểm SMS / gọi (cloud/app/src/billing.js) ---------- */
+  /* ---------- gói theo tag (cloud/app/src/billing.js) ---------- */
   const PLAN = [['trial', 'Dùng thử'], ['basic', 'Cơ bản'], ['plus', 'Mở rộng'], ['factory', 'Nhà máy']];
-  const SERVICE = { telegram: 'Telegram (miễn phí)', bark: 'Bark iPhone (miễn phí)', zalo: 'Zalo (VIP)', voice: 'Gọi tự động (VIP)', sms: 'SMS (VIP)' };
+  const SERVICE = { telegram: 'Telegram', bark: 'Bark iPhone', android: 'App Android' };
   /** Công tắc dịch vụ cảnh báo toàn hệ thống (cloud/app/src/alertServices.js). */
   async function loadSwitches() {
     const host = $('#al-switches');
     if (!host) return;
     try {
       const r = await C().api('/api/admin/alert-services');
-      host.innerHTML = Object.entries(r.switches).map(([id, on]) => `<label style="margin-right:12px"><input type="checkbox" data-sw="${id}" ${on ? 'checked' : ''}> ${SERVICE[id]}</label>`).join('');
+      host.innerHTML = Object.entries(r.switches).filter(([id]) => SERVICE[id]).map(([id, on]) => `<label style="margin-right:12px"><input type="checkbox" data-sw="${id}" ${on ? 'checked' : ''}> ${SERVICE[id]}</label>`).join('');
     } catch (e) { host.textContent = e.message; }
   }
   document.addEventListener('change', async (e) => {
@@ -56,21 +56,15 @@
     const { api, run, esc } = C();
     const out = $('#bl-out'); const act = b.dataset.bl;
     const username = $('#bl-user').value.trim();
-    const val = (id) => $(id)?.value;
     try {
       if (!username) return;
-      if (act === 'points') await run(() => api('/api/admin/billing/points', 'POST', { username, points: Number(val('#bl-points')), note: val('#bl-note') }), 'Đã nạp điểm.');
-      if (act === 'vip') await run(() => api('/api/admin/alert-vip', 'POST', { username, months: Number(b.dataset.off ? 0 : val('#bl-vip')) }), 'Đã cập nhật gói VIP.');
       if (act === 'plan') {
         const box = b.closest('[data-gw]'); const [site, device] = box.dataset.gw.split('/'); const f = (n) => box.querySelector(`[data-f="${n}"]`).value;
         await run(() => api(`/api/admin/gateway-plans/${encodeURIComponent(site)}/${encodeURIComponent(device)}`, 'PUT', { plan: f('plan'), months: Number(f('months')), extraTags: Number(f('extra') || 0), note: f('note') }), 'Đã cập nhật gói.');
       }
       const r = await api(`/api/admin/billing?username=${encodeURIComponent(username)}`);
-      const { vip } = await api(`/api/admin/alert-vip?username=${encodeURIComponent(username)}`);
       const o = $('#bl-out');
-      o.innerHTML = `<p><b>${esc(r.username)}</b>: ${r.points} điểm · ${vip.active ? `VIP đến ${day(vip.until)}` : 'chưa có VIP'}</p>
-        <div class="row" style="gap:6px;flex-wrap:wrap"><input id="bl-vip" type="number" min="1" max="36" value="1" title="Số tháng VIP" style="width:90px"><button class="fit" data-bl="vip">Cấp / gia hạn VIP</button>${vip.active ? '<button class="fit" data-bl="vip" data-off="1">Thu hồi VIP</button>' : ''}</div>
-        <div class="row" style="gap:6px;flex-wrap:wrap"><input id="bl-points" type="number" placeholder="Điểm nạp (âm = trừ)"><input id="bl-note" placeholder="Ghi chú"><button class="fit" data-bl="points">Nạp điểm</button></div>
+      o.innerHTML = `<p><b>${esc(r.username)}</b></p>
         ${r.gateways.map((g) => `<div class="panel" style="margin:6px 0;padding:10px" data-gw="${esc(`${g.site}/${g.device}`)}"><b>${esc(g.name || g.device)}</b> <code>${esc(`${g.site}/${g.device}`)}</code> · ${esc(g.plan.label)}${g.plan.active ? ` đến ${day(g.plan.expiresAt)}` : ''} · ${g.usedTags} tag
           <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px"><select data-f="plan">${PLAN.map(([id, n]) => `<option value="${id}"${g.plan.id === id ? ' selected' : ''}>${n}</option>`).join('')}</select><input data-f="months" type="number" min="1" max="36" value="1" title="Số tháng" style="width:80px"><input data-f="extra" type="number" min="0" placeholder="Tag thêm (Nhà máy)" style="width:160px"><input data-f="note" placeholder="Ghi chú" style="flex:1;min-width:120px"><button class="fit" data-bl="plan">Cấp / gia hạn</button></div></div>`).join('')}`;
     } catch (err) { out.textContent = err.message; }

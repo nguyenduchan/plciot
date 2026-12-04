@@ -25,8 +25,7 @@
     try { const r = await fetch(`${session.apiBase || location.origin}${path}`, { headers: { Authorization: `Bearer ${session.token}` } }); return r.ok ? await r.json() : null; } catch { return null; }
   }
 
-  /* ---------- Gói theo số tag mỗi gateway + điểm SMS / gọi (trả trước) ---------- */
-  const REASON = { send: 'gửi cảnh báo', refund: 'hoàn điểm', grant: 'nạp điểm' };
+  /* ---------- Gói theo số tag mỗi gateway ---------- */
   function planRow(g) {
     const p = g.plan;
     const over = p.tags != null && g.usedTags > p.tags;
@@ -35,15 +34,10 @@
       <small style="display:block">Đang dùng ${g.usedTags}${p.launch ? '' : ` / ${p.tags}`} tag${over ? ` — ${g.usedTags - p.tags} tag bị khoá` : ''} · ${p.historyDays ? `lưu ${p.historyDays} ngày` : 'lưu lịch sử vĩnh viễn'}${until ? ` · ${until}` : ''}</small></div>`;
   }
   function renderPlans(host) {
-    const b = data.billing; const gp = data.plans || { gateways: [], plans: [] };
+    const gp = data.plans || { gateways: [], plans: [] };
     const gateways = gp.gateways.map(planRow).join('') || '<p class="help">Chưa có gateway nào.</p>';
     const prices = `<details class="plan-row"><summary><b>Bảng giá gói</b> (mỗi gateway, chưa VAT)</summary>${gp.plans.map((p) => `<small style="display:block">${esc(p.label)}: ${p.vndMonth ? `${p.id === 'factory' ? 'từ ' : ''}${vnd(p.vndMonth)}/tháng · ${vnd(p.price.year)}/năm` : '0đ'} · ${p.tags} tag${p.extraTagVnd ? `, thêm ${vnd(p.extraTagVnd)}/tag` : ''} · ${p.historyDays ? `lịch sử ${p.historyDays} ngày` : 'lịch sử vĩnh viễn'} · ${p.members ? `${p.members} người dùng` : 'nhiều người dùng'}</small>`).join('')}<small style="display:block">1 tag = 1 giá trị đo hoặc 1 điểm điều khiển. Mua hoặc gia hạn: bấm "Chat để mua".</small></details>`;
-    const sms = !b ? '' : `<div class="plan-row cur"><b style="font-size:20px">SMS / cuộc gọi: còn ${b.points} điểm</b>
-        <small style="display:block">1 tin SMS hoặc 1 cuộc gọi = 1 điểm. Hết điểm thì cảnh báo không được gọi / nhắn.</small>
-        ${b.points <= b.lowPoints ? '<small class="plan-advice" style="display:block">Sắp hết điểm: hãy nạp thêm.</small>' : ''}</div>
-      ${b.packs.length ? `<details class="plan-row"><summary><b>Nạp điểm</b></summary>${b.packs.map((p) => `<small style="display:block">${p.points} điểm: ${vnd(p.vnd)} (${vnd(p.vnd / p.points)} / điểm)</small>`).join('')}<small style="display:block">Bấm "Chat để mua" để nạp.</small></details>` : ''}
-      ${b.pointHistory.length ? `<details class="plan-row"><summary>Lịch sử điểm</summary>${b.pointHistory.map((h) => `<small style="display:block">${new Date(h.ts).toLocaleString('vi-VN')} · ${h.delta > 0 ? '+' : ''}${h.delta} · ${esc(REASON[h.reason] || h.reason)}</small>`).join('')}</details>` : ''}`;
-    host.innerHTML = gateways + prices + sms;
+    host.innerHTML = gateways + (window.IN_ANDROID_APP ? '' : prices);
     document.getElementById('plan-days-box')?.remove();
     window.dispatchEvent(new Event('plan-table-rendered'));
   }
@@ -55,7 +49,7 @@
       const r = await fetch(`${session.apiBase || location.origin}/api/gateway-licenses`, { headers: { Authorization: `Bearer ${session.token}` } });
       if (!r.ok) return;
       data = await r.json();
-      if (data.prices && !data.prices.enabled) { data.billing = await get('/api/billing', session); data.plans = await get('/api/gateway-plans', session); }
+      if (data.prices && !data.prices.enabled) data.plans = await get('/api/gateway-plans', session);
       render();
       window.dispatchEvent(new Event('plan-prices'));
     } catch { /* không tải được: giữ bảng cũ */ }
@@ -113,6 +107,7 @@
           <small>${esc(statusOf(g, p))}</small>${(() => { const a = advice(g, chosen()); return a ? `<small class="plan-advice">💡 ${a}</small>` : ''; })()}</div>`;
       }).join('')
       : '<p class="help">Chưa có gateway nào. Thêm gateway trước, rồi quay lại đây để xem giấy phép.</p>';
+    if (window.IN_ANDROID_APP) { host.innerHTML = rows.replace(/<small class="plan-advice">[\s\S]*?<\/small>/g, ''); return; }   // chỉ xem tình trạng, không giá
     const o = chosen();
     if (o) keepDays = o.days;
     const keepSel = options().length ? `<div class="plan-keep" style="margin:0 0 10px"><label><b>Thời gian lưu lịch sử</b> <select id="plan-keep">${options().map((x) => `<option value="${x.days}"${x.days === keepDays ? ' selected' : ''}>${x.days >= 365 ? Math.round(x.days / 365) + ' năm' : x.days + ' ngày'}</option>`).join('')}</select></label>
@@ -156,6 +151,7 @@
 
   function show(code) {
     document.getElementById('plan-sheet')?.remove();
+    if (window.IN_ANDROID_APP) { window.alert(code === 'widget_locked' ? 'Thiết bị này đang bị khoá theo gói của gateway.' : 'Gói của gateway này chưa có chức năng đó.'); return; }
     const locked = code === 'widget_locked';
     const el = document.createElement('div');
     el.id = 'plan-sheet'; el.className = 'cam-help';
@@ -199,7 +195,6 @@
   window.PlanUi = {
     show, goUpgrade, update, copyRequest, reload: load,
     get plans() { return []; },
-    get billing() { return data?.billing || null; },
     get licenses() { return data; },
     current: () => sub?.plan || 'free',
     currentLabel: () => 'Tính theo gateway',

@@ -1,4 +1,10 @@
-# Cảnh báo bằng cuộc gọi tự động / SMS
+# Cảnh báo
+
+## ĐÃ BỎ: cảnh báo bằng cuộc gọi tự động / SMS / Zalo (05/12/2026)
+
+Sản phẩm chỉ gửi cảnh báo qua kênh miễn phí: **thông báo app (web push), app Android, Bark (iPhone), Telegram**. Webapp, trang quản trị, trang giới thiệu không còn nhắc tới gọi / SMS / Zalo, gói VIP và điểm.
+Mã phía server vẫn còn nhưng nằm im: `ALERT_PAID_CHANNELS` (mặc định tắt, không khai trong compose; bộ test đặt `on`). SMS / Zalo / gọi đọc **mã xác nhận số và mã đăng nhập** không thuộc cảnh báo, giữ nguyên.
+GatewayApp (PC) còn trang chữ "Gọi & SMS", chưa đổi. Các mục bên dưới nói về gọi / SMS / Zalo / VIP / điểm chỉ còn giá trị lịch sử.
 
 **Trạng thái (2026-12-04, người nhận theo lời mời: đã test tại chỗ, CHƯA deploy):** nhà cung cấp gọi / SMS là **eSMS**. Tin nhắn ưu tiên **Zalo ZNS** (qua eSMS), SMS nhà mạng là dự phòng (xem §Zalo; chưa deploy; 04/12 đã gửi thử thật một tin ZNS tới được máy). Đã viết và test bằng adapter giả, đã deploy VPS. **Chưa gọi / gửi thật**.
 Rà soát pháp lý được chủ dự án quyết định để ngoài phạm vi đợt này.
@@ -24,6 +30,7 @@ Rà soát pháp lý được chủ dự án quyết định để ngoài phạm 
 | Thông báo app (web push) | miễn phí | luôn bật |
 | Telegram | miễn phí | bật |
 | Bark (iPhone) | miễn phí | bật |
+| App Android riêng | miễn phí | bật khi có khoá Firebase |
 | Zalo · Gọi tự động · SMS | **VIP** + điểm của tài khoản viễn thông (chủ gateway) | **tắt** |
 
 - Một kênh chỉ chạy khi: máy chủ có cấu hình nhà cung cấp **và** quản trị bật toàn hệ thống **và** chủ bật cho gateway **và** (kênh trả phí) chủ còn VIP. Hết điểm thì không gọi / nhắn.
@@ -55,6 +62,19 @@ Rà soát pháp lý được chủ dự án quyết định để ngoài phạm 
 - Cảnh báo **khẩn**: `level=critical` + `call=1`, nhắc dồn như Telegram (chung `ALERT_TELEGRAM_REPEAT_SEC` / `ALERT_TELEGRAM_TIMES`). Mức thường: một tin `level=active`. Không có nút trong thông báo: chạm mở webapp, bấm **Đã nhận**.
 - Khoá lưu mã hoá (bảng `alert_bark`, schema v21; cột `alert_services.bark`). Server chỉ gọi máy chủ đã cấu hình (`ALERT_BARK_SERVER`, mặc định `https://api.day.app`), đường dẫn máy chủ khác bị từ chối. `ALERT_BARK=off` để tắt.
 - Test: `node cloud/app/scripts/smoke-bark.js` (máy chủ Bark giả). **Thử iPhone thật 04/12/2026** (tài khoản ndhan1, một tin thử `critical` + `call=1`, hẹn gạt im lặng và khoá máy): người dùng xác nhận chuông **to, kéo dài**. Chuỗi nhắc dồn thật cùng ngày: Bark + Telegram gửi 22:44:56 và 22:45:56, bấm **Đã nhận** trên app 22:46:06 → tin thứ 3 bị huỷ; người dùng xác nhận chuông gọi liên tục. Chế độ **Ngủ** cùng ngày (cảnh báo khẩn thử, dặn gạt im lặng + khoá máy): người dùng xác nhận Bark **kêu to**. Chưa thử: để qua đêm. Máy chủ công cộng của tác giả Bark: không có SLA, chưa thấy công bố hạn mức.
+
+## App Android riêng (bản thử) — `android/` + `cloud/app/src/alertAndroid.js`
+
+- Vỏ TWA mở webapp + chuông báo thức (màn hình toàn màn hình, chuông lặp 55 giây qua âm lượng Báo thức, nút **Đã nhận**, danh sách tin). Cảnh báo khẩn nhắc dồn như Telegram / Bark.
+- Đẩy qua Firebase (FCM v1, tin chỉ-dữ-liệu ưu tiên cao). Bật khi có `data/fcm-sa.json` trên VPS; `ALERT_ANDROID=off` để tắt.
+- Liên kết: webapp tạo mã một lần (10 phút) → `plciot://link?code=` → `POST /api/alerts/cb/android-register`; thêm `android-refresh`, `android-unlink`, `android-received` (máy đã đổ chuông → kết quả `delivered`), `android-ack`. Bảng `alert_android`, `alert_android_codes` (schema v23).
+- Đọc lại sau khi tắt chuông (thay cho Telegram trên Android): tin đẩy mang đủ mục (`station`, `fault`, `detail` ≤ 300 ký tự giữ ký hiệu đo, `time`, `gateway`, `code`, `event`, `attempt`). Màn chuông hiện nơi lắp, sự cố, chi tiết cỡ lớn. Mỗi sự cố để lại **một thông báo trên thanh thông báo** (đọc được ở màn khoá, các lần nhắc gộp lại) và một mục trong màn **Tin cảnh báo** (`plciot://messages`, nhấn giữ biểu tượng, hoặc nút trên webapp), bấm **Đã nhận** được ở đó. Lưu 100 cảnh báo trên máy; gỡ app là mất; nhận ở thiết bị khác không đổi trạng thái trên máy. **05/12/2026 Galaxy A36 (app 0.2.0): ảnh chụp màn chuông (#17) và danh sách tin đúng nội dung.**
+- **Mục Thông báo trên đỉnh webapp / app** (`webapp/notif.js`, `GET /api/alerts/history`, 100 cảnh báo gần nhất của gateway mình xem được; "đã đọc" nhớ trên máy). Chuẩn bị lên Google Play: `android/PLAY-STORE.md` (app 0.3.0: dịch vụ `shortService`, bỏ quyền miễn pin, hỏi xác nhận khi liên kết, ẩn mua gói trong app). Thử 05/12 01:25: màn tắt → chuông server làm sáng màn đỏ.
+- Test server: `node cloud/app/scripts/smoke-android.js` (Firebase giả). **05/12/2026, Galaxy A36 5G (Android 15): cài được; chuông thử tại máy hẹn 15 giây khi khoá màn hình reo và hiện màn hình đỏ. Chưa thử: gạt im lặng, Không làm phiền, qua đêm, tin đẩy từ server. Dự án Firebase `plciot-canhbao`; khoá dịch vụ đã ở VPS, Google chấp nhận đăng nhập. Liên kết ndhan1 và **chuông thử từ server khi máy khoá (00:35): người dùng xác nhận reo, màn đỏ**. Cảnh báo khẩn thử #14 (00:38): app đổ chuông sau 2 giây, bấm Đã nhận trong app sau 9 giây → huỷ tin nhắc của cả 4 kênh. Chưa thử: app reo lại mỗi phút khi không bấm, gạt im lặng, qua đêm.** Bấm biểu tượng app nay vào thẳng webapp (đủ quyền + đã liên kết); sửa lỗi bản trước không mở được webapp; thêm `/.well-known/assetlinks.json`, Samsung Internet xác thực tên miền thành công; người dùng xác nhận webapp đã hiện trong app. Cuộc gọi chuông thử #15 chỉ tới app (00:55): đổ chuông sau 1 giây, bấm Đã nhận sau 6 giây (vẫn chưa thấy lần reo thứ hai).
+
+## Đã bỏ: kênh ntfy (Android)
+
+Làm thử 04/12/2026, gỡ 05/12/2026 trước khi commit: trên máy Android thật, thông báo nền đến không tin cậy (có lúc chỉ hiện khi mở lại ntfy). Thay bằng app Android riêng.
 
 ## Telegram (bot, miễn phí)
 

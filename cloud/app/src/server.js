@@ -489,6 +489,11 @@ app.get('/', (_req, res) => {
   res.redirect(302, '/login.html');
 });
 
+// Xác thực tên miền cho app Android (android/): express.static bỏ qua thư mục bắt đầu bằng dấu chấm.
+app.get('/.well-known/assetlinks.json', (_req, res) => {
+  res.sendFile(path.join(SHELL_DIR, '.well-known', 'assetlinks.json'), { dotfiles: 'allow' }, (err) => { if (err && !res.headersSent) res.status(404).end(); });
+});
+
 if (fs.existsSync(SHELL_DIR)) {
   app.use(express.static(SHELL_DIR, {
     index: false,

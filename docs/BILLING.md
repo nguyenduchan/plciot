@@ -1,5 +1,7 @@
 # Gói theo tag + điểm SMS / cuộc gọi
 
+**05/12/2026:** đã bỏ cảnh báo gọi / SMS / Zalo (docs/ALERT-CALL-SMS.md): không còn bán điểm và gói VIP, phần dưới về điểm chỉ còn giá trị lịch sử. Gói theo tag vẫn áp dụng.
+
 Mã: `cloud/app/src/tagPlans.js`, `billing.js`. Cấu hình: `plans.json` → `tagPlans`, `billing`. Test: `node cloud/app/scripts/smoke-tag-plans.js`.
 Không thanh toán trong app: khách chat, thu tiền ngoài hệ thống, admin cấp gói / nạp điểm ở trang quản trị (tab **Giấy phép**).
 

@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "net.dieukhientudong.plc",
+      "sha256_cert_fingerprints": [
+        "CF:33:96:23:EB:91:79:28:40:6A:36:FA:FC:5D:78:3F:9F:4A:60:CB:8B:92:5B:1A:33:FE:22:64:06:E2:DF:24"
+      ]
+    }
+  }
+]

@@ -17,9 +17,14 @@
 <link rel="stylesheet" href="vendor/uPlot.min.css">
 <link rel="stylesheet" href="vendor/gridstack.min.css">
 <link rel="stylesheet" href="style.css?v=20261129lic">
-<link rel="stylesheet" href="ios-app.css?v=20261204tg">
+<link rel="stylesheet" href="ios-app.css?v=20261205play">
 <link rel="stylesheet" href="ios-ui.css?v=20261203splash">
+<script src="inapp.js?v=20261205a"></script>
 <script src="theme.js?v=20261203t"></script>
+<div id="notif-view" class="chat-view" hidden role="dialog" aria-label="Thông báo">
+  <div class="chat-head"><b>Thông báo</b><button type="button" class="fit" id="notif-close" aria-label="Đóng thông báo">✕</button></div>
+  <div id="notif-list" class="nt-list"></div>
+</div>
 <!-- Chat hỗ trợ: vùng riêng (toàn màn hình trên điện thoại, ngăn kéo bên phải trên máy tính), mở bằng nút 💬 trên đỉnh -->
 <div id="chat-view" class="chat-view" hidden role="dialog" aria-label="Chat với quản trị viên">
   <div class="chat-head"><b>Chat với quản trị viên</b> <span id="support-badge" class="tag" hidden></span><button type="button" class="fit" id="chat-close" aria-label="Đóng chat">✕</button></div>
@@ -29,7 +34,7 @@
   </div>
   <div class="panel form" id="support-panel" hidden>
     <details class="sup-note"><summary class="muted">Lưu ý khi chat</summary>
-      <p class="muted"><b>Hỗ trợ kỹ thuật</b>: báo lỗi, hỏi cách dùng. <b>Nâng cấp gói</b>: xem và đồng ý gói. Thanh toán làm trực tiếp với quản trị viên.</p>
+      <p class="muted"><b>Hỗ trợ kỹ thuật</b>: báo lỗi, hỏi cách dùng. <b>Nâng cấp gói</b>: xem và đồng ý gói. <span class="web-only">Thanh toán làm trực tiếp với quản trị viên.</span></p>
       <p class="muted">Đừng gửi mật khẩu, mã xác thực hay số thẻ.</p>
     </details>
     <select id="support-plan" hidden><option value="">— chọn gói —</option></select>
@@ -82,7 +87,7 @@
   <div class="content">
     <header>
       <h1 id="title">Tổng quan</h1>
-      <span class="hdr-r"><button type="button" id="chat-open" class="chat-fab" aria-label="Chat hỗ trợ / nâng cấp gói" title="Chat với quản trị viên" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.8-.8L3 20.5l1.5-4.4A8.2 8.2 0 0 1 3 11.5 8.7 8.7 0 0 1 12 3a8.7 8.7 0 0 1 9 8.5z"/></svg></button><span id="pill" class="pill off">■ Mất kết nối</span></span>
+      <span class="hdr-r"><button type="button" id="notif-open" class="chat-fab nt-btn" aria-label="Thông báo" title="Thông báo" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 7 2 7H4s2-2 2-7M10 20a2 2 0 0 0 4 0"/></svg><span id="notif-badge" class="nt-badge" hidden></span></button><button type="button" id="chat-open" class="chat-fab" aria-label="Chat hỗ trợ / nâng cấp gói" title="Chat với quản trị viên" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.8-.8L3 20.5l1.5-4.4A8.2 8.2 0 0 1 3 11.5 8.7 8.7 0 0 1 12 3a8.7 8.7 0 0 1 9 8.5z"/></svg></button><span id="pill" class="pill off">■ Mất kết nối</span></span>
     </header>
     <div id="alarm-bar" class="alarm-bar comm" role="status" aria-live="polite"><span class="ab-i" aria-hidden="true">■</span><span class="ab-t">Đang kết nối…</span></div>
 
@@ -461,9 +466,10 @@
 <script src="icons-real.js?v=3"></script>
 <script src="chat-image.js?v=2"></script>
 <script src="support.js?v=20keep"></script>
-<script src="alert-settings.js?v=20261204share"></script>
+<script src="alert-settings.js?v=20261205d"></script>
+<script src="notif.js?v=20261205a"></script>
 <script src="account-login.js?v=20261203ui"></script>
-<script src="plan.js?v=20261203ui"></script>
+<script src="plan.js?v=20261205a"></script>
 <script src="settings-tabs.js?v=20261203motion"></script>
 <script src="export-data.js?v=20261118a"></script>
 <script src="viewing.js?v=20261125b"></script>
@@ -473,7 +479,7 @@
 <script src="remote-support.js?v=20261203ui"></script>
 <script src="system-history.js?v=20261203ui"></script>
 <script src="gateway-logic.js?v=20261203ui"></script>
-<script src="app.js?v=20261203splash"></script>
+<script src="app.js?v=20261205a"></script>
 <script src="security/account.js"></script>
 <script src="back-nav.js?v=3"></script>
 </body>

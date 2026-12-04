@@ -232,7 +232,7 @@
 
   /* ---------- hai tab kênh ---------- */
   function setChannel(ch, { focus = false } = {}) {
-    if (!panes[ch]) ch = 'support';
+    if (!panes[ch] || window.IN_ANDROID_APP) ch = 'support';
     activeCh = ch;
     try { localStorage.setItem('chatCh', ch); } catch { /* */ }
     document.querySelectorAll('.chat-tabs button').forEach((b) => { const on = b.dataset.ch === ch; b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });

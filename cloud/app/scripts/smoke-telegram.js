@@ -180,7 +180,7 @@ ok(to222() === n0, 'không còn gateway trong tài khoản → thôi nhận');
   const paidSent = [];
   const P = await import('../src/alertProviders.js');
   const B = await import('../src/billing.js');
-  const p = mk({ ALERT_TELEGRAM_TIMES: '25', ALERT_ROUNDS: '2' }, { voice: null, sms: P.dryRun('sms', paidSent), zalo: null });
+  const p = mk({ ALERT_PAID_CHANNELS: 'on', ALERT_TELEGRAM_TIMES: '25', ALERT_ROUNDS: '2' }, { voice: null, sms: P.dryRun('sms', paidSent), zalo: null });
   B.grantPoints(db, owner, 10, { by: 'test' });
   p.services.setVip(owner, 1);
   p.services.setPrefs(owner, 's', 'g1', { sms: true });

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="alarm_messages"
+        android:icon="@drawable/ic_app"
+        android:shortcutShortLabel="@string/alarm_messages">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="plciot://messages"
+            android:targetClass="net.dieukhientudong.plc.MessagesActivity"
+            android:targetPackage="net.dieukhientudong.plc" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="alarm_setup"
+        android:icon="@drawable/ic_app"
+        android:shortcutShortLabel="@string/alarm_setup">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="plciot://setup"
+            android:targetClass="net.dieukhientudong.plc.HomeActivity"
+            android:targetPackage="net.dieukhientudong.plc" />
+    </shortcut>
+</shortcuts>

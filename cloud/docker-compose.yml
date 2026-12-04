@@ -133,6 +133,8 @@ services:
       # Đánh thức iPhone qua app Bark (docs/ALERT-CALL-SMS.md §Bark). off = tắt
       ALERT_BARK: ${ALERT_BARK:-on}
       ALERT_BARK_SERVER: ${ALERT_BARK_SERVER:-}
+      # App Android riêng: bật khi có khoá Firebase ở data/fcm-sa.json (docs/ALERT-CALL-SMS.md §App Android). off = tắt
+      ALERT_ANDROID: ${ALERT_ANDROID:-}
       ALERT_TELEGRAM_REPEAT_SEC: ${ALERT_TELEGRAM_REPEAT_SEC:-}
       ALERT_TELEGRAM_TIMES: ${ALERT_TELEGRAM_TIMES:-}
       # Đăng nhập dễ (docs/EASY-LOGIN.md). Để trống = tắt

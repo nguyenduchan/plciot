@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Điều khiển tự động</string>
+    <string name="server_url">https://plc.dieukhientudong.net/index.html?src=androidapp</string>
+    <string name="alarm_messages">Tin cảnh báo</string>
+    <string name="alarm_setup">Cài đặt chuông</string>
+    <string name="asset_statements" translatable="false">[{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://plc.dieukhientudong.net\"}}]</string>
+</resources>

@@ -267,3 +267,16 @@ html[data-ic-style=thingsboard] body.ui-simple .dev-card.dev-card .rg-track{stro
 #update-bar .go,body.ui-simple #update-bar .go{background:#0a84ff;color:#fff;padding:0 16px}
 #update-bar .later,body.ui-simple #update-bar .later{background:transparent;color:#fff;opacity:.65;padding:0 10px}
 body.has-a2hs main{padding-bottom:96px}   /* cuộn được nút cuối trang ra khỏi khung gợi ý */
+/* mục Thông báo trên đỉnh (notif.js) */
+.nt-btn{position:relative}
+.nt-btn[hidden]{display:none!important}
+.nt-badge{position:absolute;top:-3px;right:-3px;min-width:18px;height:18px;padding:0 4px;box-sizing:border-box;border-radius:9px;background:#ff3b30;color:#fff;font-size:11px;font-weight:700;line-height:18px;text-align:center}
+.nt-badge[hidden]{display:none}
+#notif-view .nt-list{flex:1;min-height:0;overflow-y:auto;padding:12px 14px calc(12px + env(safe-area-inset-bottom,0px))}
+#notif-view .nt-item{display:flex;flex-direction:column;gap:4px;background:var(--card);border-radius:14px;padding:12px 14px;margin-bottom:10px;border:1px solid var(--line)}
+#notif-view .nt-item.new{border-color:#007aff}
+#notif-view .nt-item.open{border-color:#ff3b30}
+#notif-view .nt-item p{margin:2px 0;font-size:16px;font-weight:600;overflow-wrap:anywhere}
+#notif-view .nt-item small{color:var(--mut)}
+/* trong app Android (inapp.js): không bán, không dẫn tới mua */
+html.in-android-app [data-ch="upgrade"],html.in-android-app #ch-upgrade,html.in-android-app #upgrade-card,html.in-android-app #support-plan,html.in-android-app #plan-copy,html.in-android-app #ps-copy,html.in-android-app #plan-days-box,html.in-android-app .web-only{display:none!important}

@@ -18,6 +18,8 @@ const USER_TABLES = [
   'alert_telegram',
   'alert_telegram_links',
   'alert_bark',
+  'alert_android',
+  'alert_android_codes',
   'alert_vip',
   'alert_members',
   'alert_otp_sends',
