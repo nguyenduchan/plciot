@@ -12,6 +12,9 @@ import {
 
 const USER_TABLES = [
   'push_subs',
+  'alert_phones',
+  'alert_members',
+  'alert_otp_sends',
   'recovery_codes',
   'passkeys',
   'app_sessions',
@@ -55,6 +58,9 @@ export function exportAccountData(db, user, { auditLimit = 500 } = {}) {
     'SELECT site, device, label, claimed_at FROM hardware_devices WHERE claimed_by = ?',
   ).all(u.id);
 
+  const alertPhone = db.prepare('SELECT verified_at, consent_at, consent_version FROM alert_phones WHERE user_id = ?').get(u.id);
+  const alertGateways = db.prepare('SELECT site, device, state, voice, sms, can_ack, can_snooze, invited_at, responded_at, consent_version FROM alert_members WHERE user_id = ?').all(u.id);
+
   return {
     ok: true,
     exportedAt: new Date().toISOString(),
@@ -81,6 +87,10 @@ export function exportAccountData(db, user, { auditLimit = 500 } = {}) {
       stations,
     },
     hardware: hw,
+    alerts: {
+      phone: alertPhone ? { stored: true, verifiedAt: alertPhone.verified_at, consentAt: alertPhone.consent_at, consentVersion: alertPhone.consent_version } : null,
+      gateways: alertGateways,
+    },
     audit: auditRows,
   };
 }
@@ -124,6 +134,10 @@ export function purgeUserAccount(db, userOrId, opts = {}) {
     } catch { /* ignore */ }
     try {
       db.prepare("UPDATE site_invites SET status = 'cancelled' WHERE invited_by = ? AND status = 'pending'").run(u.id);
+    } catch { /* ignore */ }
+    try {
+      db.prepare("DELETE FROM alert_members WHERE owner_id = ? AND state != 'blocked'").run(u.id);
+      db.prepare('DELETE FROM alert_invites WHERE owner_id = ?').run(u.id);
     } catch { /* ignore */ }
     try {
       db.prepare('DELETE FROM admin_home_pcs WHERE user_id = ?').run(u.id);

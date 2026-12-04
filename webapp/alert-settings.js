@@ -1,25 +1,36 @@
 'use strict';
 /**
- * Cài đặt → Thông tin tài khoản → "Cảnh báo bằng cuộc gọi / SMS": người nhận, điểm nào được gọi, mất kết nối, tạm tắt, lịch sử
- * và nút "Đã nhận". Dùng được cho mọi gateway. Server: cloud/app/src/alertWeb.js.
+ * Cài đặt → Thông tin tài khoản → "Cảnh báo bằng cuộc gọi / SMS":
+ *  - SỐ CỦA TÔI: mỗi tài khoản chỉ khai số của chính mình, xác nhận bằng mã (ngay hoặc để sau). Chưa xác nhận thì không được gọi.
+ *  - Lời mời: tài khoản đã xác nhận đúng số được mời thấy thông báo, tự đồng ý / từ chối / chặn (sau đó thôi nhận / bỏ chặn).
+ *  - Gateway của tôi (người quản lý): chọn báo cái gì, nhập SỐ + đặt quyền rồi gửi lời mời; chỉ người đồng ý mới được gọi.
+ * Server: cloud/app/src/alertWeb.js + alertPeople.js.
  */
 (function () {
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ERR = {
-    alerting_disabled: 'Máy chủ chưa bật gọi / SMS.', gateway_not_enabled: 'Gateway này chưa được bật gọi / SMS.', bad_recipients: 'Kiểm tra lại số điện thoại (số di động Việt Nam) và chọn Gọi hoặc SMS.',
-    consent_required: 'Hãy tích ô xác nhận người nhận đã đồng ý rồi lưu lại.', forbidden: 'Chỉ chủ gateway đổi được.', not_open: 'Cảnh báo này đã đóng.', gateway_unclaimed: 'Gateway chưa có chủ.',
+    alerting_disabled: 'Máy chủ chưa bật gọi / SMS.', gateway_not_enabled: 'Gateway này chưa được bật gọi / SMS.', forbidden: 'Chỉ chủ gateway đổi được.', not_open: 'Cảnh báo này đã đóng.', gateway_unclaimed: 'Gateway chưa có chủ.',
+    phone_invalid: 'Đây không phải số di động Việt Nam.', consent_required: 'Hãy tích ô đồng ý rồi lưu lại.', phone_missing: 'Lưu số của bạn trước.', already_verified: 'Số này đã xác nhận rồi.',
+    otp_unavailable: 'Máy chủ chưa gửi được mã. Bạn có thể xác nhận sau.', otp_failed: 'Không gửi được mã tới số này.', otp_busy: 'Hệ thống đang bận, thử lại sau.', code_wait: 'Chờ 1 phút rồi xin mã mới.', code_limit: 'Đã xin mã quá nhiều lần, thử lại sau.', code_wrong: 'Mã chưa đúng.', code_expired: 'Mã đã hết hạn, hãy xin mã mới.',
+    invite_limit: 'Đã gửi quá nhiều lời mời hôm nay.', too_many: 'Tối đa 3 người (kể cả lời mời đang chờ).', no_channel: 'Chọn Gọi hoặc SMS.', no_recipient: 'Chưa có ai đồng ý nhận và đã xác nhận số.', not_found: 'Mục này không còn nữa.',
   };
   const STATE = { open: 'đang xử lý', acked: 'đã có người nhận', done: 'đã xong', cancelled: 'đã huỷ', suppressed: 'không gửi' };
-  const WHY = { recovered: 'đã về bình thường', unconfirmed: 'KHÔNG AI XÁC NHẬN', snoozed: 'đang tạm tắt', stale: 'tin cũ', push_only: 'mức nhẹ: chỉ thông báo app', send_failed: 'TIN NHẮN GỬI THẤT BẠI, đã hoàn điểm', back_online: 'đã có mạng lại', key: 'bấm phím', app: 'bấm trên app' };
-  const CONSENT = 'Tôi xác nhận những người có số trên đã đồng ý nhận cuộc gọi / tin nhắn cảnh báo, và biết số của họ được lưu mã hoá trên máy chủ, chuyển cho nhà cung cấp eSMS để gọi / nhắn.';
+  const WHY = { recovered: 'đã về bình thường', unconfirmed: 'KHÔNG AI XÁC NHẬN', snoozed: 'đang tạm tắt', stale: 'tin cũ', push_only: 'mức nhẹ: chỉ thông báo app', no_recipient: 'chưa có người nhận đã xác nhận số', send_failed: 'TIN NHẮN GỬI THẤT BẠI, đã hoàn điểm', back_online: 'đã có mạng lại', key: 'bấm phím', app: 'bấm trên app' };
+  // đổi lời xác nhận thì tăng ALERT_CONSENT_VERSION (cloud/app/src/alertPeople.js)
+  const CONSENT_PHONE = 'Đây là số của chính tôi. Tôi đồng ý để số được lưu mã hoá trên máy chủ và chuyển cho nhà cung cấp eSMS để gửi mã xác nhận, gọi / nhắn cảnh báo.';
+  const CONSENT_JOIN = 'Bạn đồng ý nhận cuộc gọi / tin nhắn cảnh báo của gateway này? Bạn có thể thôi nhận hoặc chặn bất cứ lúc nào.';
+  const rights = (m) => [m.voice ? 'gọi + SMS' : 'SMS', m.ack ? 'bấm "Đã nhận"' : '', m.snooze ? 'tạm tắt' : ''].filter(Boolean).join(', ');
   let data = [];
+  let me = null;
+  let max = 3;
   const LEVELS = [['urgent', '🔴 Khẩn: gọi + SMS'], ['normal', '⚠ Thường: SMS'], ['light', 'ℹ Nhẹ: thông báo app']];
   const host = () => document.getElementById('alert-call-panel');
-  const say = (box, t) => { const m = box.querySelector('[data-msg]'); if (m) m.textContent = t; };
+  const say = (box, t) => { const m = box?.querySelector('[data-msg]'); if (m) m.textContent = t; };
+  const path = (g) => `${encodeURIComponent(g.site)}/${encodeURIComponent(g.device)}`;
 
-  async function call(method, path, body) {
+  async function call(method, url, body) {
     if (!window.Security?.api) return { ok: false, body: { error: 'offline' } };
-    try { return await window.Security.api(method, path, body); } catch { return { ok: false, body: { error: 'offline' } }; }
+    try { return await window.Security.api(method, url, body); } catch { return { ok: false, body: { error: 'offline' } }; }
   }
   async function load() {
     const h = host();
@@ -27,14 +38,75 @@
     const r = await call('GET', '/api/alerts/settings');
     if (!r.ok) return;
     data = r.body.gateways || [];
+    me = r.body.me || null;
+    max = r.body.maxRecipients || 3;
     render();
+    notice();
   }
 
-  function recipientRow(r, i) {
-    return `<div class="al-row" data-i="${i}"><input data-f="name" placeholder="Tên người ${i + 1}" maxlength="30" value="${esc(r?.name || '')}">
-      <input data-f="phone" type="tel" inputmode="tel" placeholder="${r?.masked ? `${esc(r.masked)} (giữ nguyên)` : 'Số di động'}" ${r?.masked ? `data-keep="${i}"` : ''}>
-      <label><input type="checkbox" data-f="voice" ${!r || r.voice ? 'checked' : ''}> Gọi</label><label><input type="checkbox" data-f="sms" ${!r || r.voice || r.sms ? 'checked' : ''} ${!r || r.voice ? 'disabled' : ''}> SMS</label>
-      ${r?.masked ? '<label><input type="checkbox" data-f="remove"> Xoá</label>' : ''}</div>`;
+  /** Thanh báo trên đầu app khi có lời mời đang chờ (ngoài thông báo đẩy). */
+  function notice() {
+    const n = me?.invites.filter((i) => i.state === 'pending').length || 0;
+    let bar = document.getElementById('alert-invite-bar');
+    if (!n) { bar?.remove(); return; }
+    if (!bar) {
+      bar = document.createElement('button');
+      bar.type = 'button'; bar.id = 'alert-invite-bar';
+      bar.addEventListener('click', () => { bar.remove(); window.showTab?.('set'); window.SettingsTabs?.show('acct'); setTimeout(() => { window.SettingsTabs?.expand('alert-call-panel'); host()?.scrollIntoView({ behavior: 'smooth' }); }, 300); });
+      document.body.appendChild(bar);
+    }
+    bar.textContent = `🔔 Bạn có ${n} lời mời nhận cảnh báo — bấm để xem`;
+  }
+
+  function phoneBox() {
+    const p = me.phone;
+    const verify = p && !p.verified ? (me.otp ? `
+      <div class="row"><button type="button" data-act="code">${me.otp === 'voice' ? 'Gọi đọc mã cho tôi' : 'Gửi mã qua SMS'}</button></div>
+      <label>Mã xác nhận<input data-f="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 chữ số"></label>
+      <div class="row"><button type="button" class="primary" data-act="verify">Xác nhận</button></div>`
+      : '<p class="muted">Máy chủ chưa gửi được mã. Số đã lưu, bạn xác nhận sau.</p>') : '';
+    return `<div class="al-gw" data-box="me"><b>Số của tôi</b>
+      <small style="display:block">${p ? `${esc(p.masked)} — ${p.verified ? '✅ đã xác nhận' : '⚠ CHƯA xác nhận: chưa được gọi / nhắn cảnh báo'}` : 'Chưa khai số.'}</small>
+      ${verify}
+      <details ${p ? '' : 'open'}><summary>${p ? 'Đổi số' : 'Thêm số'}</summary>
+        <label>Số di động của bạn<input data-f="myphone" type="tel" inputmode="tel" autocomplete="tel"></label>
+        <label class="al-check"><input type="checkbox" data-f="myconsent"> <span>${CONSENT_PHONE}</span></label>
+        <p class="muted"><a href="/privacy.html" target="_blank" rel="noopener">Thông báo bảo vệ dữ liệu cá nhân</a></p>
+        <div class="row"><button type="button" class="primary" data-act="phone">Lưu số</button>${p ? '<button type="button" data-act="phone-remove">Xoá số</button>' : ''}</div>
+      </details>
+      <p class="muted" data-msg></p></div>`;
+  }
+
+  function inviteBox() {
+    if (!me.invites.length) return '';
+    const rows = me.invites.map((i, n) => {
+      const buttons = i.state === 'pending' ? '<button type="button" class="primary" data-act="answer" data-do="accept">Đồng ý</button><button type="button" data-act="answer" data-do="decline">Từ chối</button><button type="button" data-act="answer" data-do="block">Chặn</button>'
+        : i.state === 'accepted' ? '<button type="button" data-act="answer" data-do="leave">Thôi nhận</button><button type="button" data-act="answer" data-do="block">Chặn</button>'
+          : '<button type="button" data-act="answer" data-do="unblock">Bỏ chặn</button>';
+      const label = { pending: `mời bạn nhận cảnh báo (${rights(i)})`, accepted: `bạn đang nhận (${rights(i)})`, blocked: 'đã chặn' }[i.state];
+      return `<div class="al-who" data-i="${n}"><span>${esc(i.name)}${i.owner ? ` (chủ: ${esc(i.owner)})` : ''} — ${esc(label)}</span><span class="row">${buttons}</span></div>`;
+    }).join('');
+    return `<div class="al-gw" data-box="invites"><b>Lời mời nhận cảnh báo</b>${rows}<p class="muted" data-msg></p></div>`;
+  }
+
+  const check = (name, text, on) => `<label class="al-check"><input type="checkbox" data-f="${name}" ${on ? 'checked' : ''}> <span>${text}</span></label>`;
+
+  function peopleBox(g) {
+    const status = (m) => (m.state === 'declined' ? 'đã từ chối' : m.state === 'blocked' ? 'đã chặn' : m.verified ? '✅ sẵn sàng' : '⚠ chưa xác nhận số');
+    const who = (m) => (m.self ? 'Tôi' : `${m.username}${m.tail ? ` (…${m.tail})` : ''}`);
+    const toggle = (m, key, text) => `<label><input type="checkbox" data-perm="${key}" data-u="${m.userId}" ${m[key] ? 'checked' : ''}> ${text}</label>`;
+    const members = g.people.map((m, i) => `<div class="al-who"><span>${i + 1}. ${esc(who(m))} · ${status(m)}</span>
+      <span class="row">${i ? `<button type="button" data-act="up" data-u="${m.userId}" aria-label="Gọi trước">↑</button>` : ''}${m.state === 'blocked' ? '' : `<button type="button" data-act="remove" data-u="${m.userId}">Bỏ</button>`}</span>
+      ${m.state === 'accepted' ? `<span class="al-perms" data-m="${m.userId}">${toggle(m, 'voice', 'Gọi')}${m.self ? '' : toggle(m, 'ack', 'Đã nhận') + toggle(m, 'snooze', 'Tạm tắt')}</span>` : ''}</div>`).join('');
+    const waiting = g.sent.map((i) => `<div class="al-who"><span>Số …${esc(i.tail)} · đã gửi lời mời, chờ xác nhận (${esc(rights(i))})</span><span class="row"><button type="button" data-act="cancel" data-u="${i.id}">Huỷ</button></span></div>`).join('');
+    const full = g.people.filter((m) => m.state === 'accepted').length + g.sent.length >= max;
+    const self = g.people.some((m) => m.self);
+    return `<p class="muted">Người nhận (tối đa ${max}, gọi lần lượt từ trên xuống):</p>${members}${waiting}${members || waiting ? '' : '<p class="muted">Chưa có ai.</p>'}
+      ${full ? '' : `<details><summary>Mời thêm người</summary>
+      <label>Số điện thoại người được mời<input data-f="invite" type="tel" inputmode="tel" autocomplete="off"></label>
+      <p class="muted">Quyền:</p>${check('invvoice', 'Gọi điện (kèm SMS). Bỏ tích = chỉ SMS', true)}${check('invack', 'Được bấm "Đã nhận"', true)}${check('invsnooze', 'Được tạm tắt cảnh báo', false)}
+      <div class="row"><button type="button" class="primary" data-act="invite">Gửi lời mời</button>${self ? '' : '<button type="button" data-act="addme">Thêm tôi</button>'}</div>
+      <p class="muted">Người đó thấy lời mời khi đã xác nhận đúng số này trên tài khoản của họ. Chưa đồng ý thì không bị gọi.</p></details>`}`;
   }
 
   function gatewayBox(g, idx) {
@@ -44,24 +116,24 @@
     const events = g.events.slice(0, 6).map((e) => `<small style="display:block">${new Date(e.at).toLocaleString('vi-VN')} · ${esc(e.text)} — ${esc(STATE[e.state] || e.state)}${e.reason ? ` (${esc(WHY[e.reason] || e.reason)})` : ''}</small>`).join('');
     // chưa từng phân loại → mọi cảnh báo là khẩn (giống máy chủ)
     const levelSelect = (attr, value) => `<select class="al-level" ${attr} aria-label="Mức cảnh báo">${LEVELS.map(([v, t]) => `<option value="${v}" ${v === (value || 'urgent') ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
-    const config = !g.owner ? '<p class="muted">Chỉ chủ gateway cài người nhận.</p>' : `
-      <details ${s ? '' : 'open'}><summary>${s ? `Người nhận: ${s.recipients.length}` : 'Chưa cài người nhận'}</summary>
-        ${[0, 1, 2].map((i) => recipientRow(s?.recipients[i], i)).join('')}
+    const config = !g.owner ? '' : `
+      ${peopleBox(g)}
+      <details ${s ? '' : 'open'}><summary>${s ? 'Báo khi nào' : 'Chưa chọn cảnh báo'}</summary>
         <label>Tên nơi lắp (đọc trong cuộc gọi)<input data-f="station" maxlength="40" value="${esc(s?.station || g.name || '')}"></label>
         <p class="muted">Báo khi: (Khẩn = gọi điện kèm SMS · Thường = chỉ SMS · Nhẹ = chỉ thông báo trên app, miễn phí)</p>
         ${g.points.map((p) => `<label class="al-check"><input type="checkbox" data-key="${esc(p.key)}" ${s?.keys.includes(p.key) ? 'checked' : ''}> <span>${esc(p.label)}${p.low != null ? ` thấp hơn ${p.low}` : ''}${p.high != null ? ` cao hơn ${p.high}` : ''} ${esc(p.unit)}</span></label>${levelSelect(`data-level="${esc(p.key)}"`, s?.levels ? s.levels[p.key] : s?.keys.includes(p.key) ? 'urgent' : 'normal')}`).join('') || '<p class="muted">Chưa có điểm nào đặt ngưỡng cao / thấp trên gateway.</p>'}
         <label class="al-check"><input type="checkbox" data-f="offline" ${s ? (s.offline ? 'checked' : '') : 'checked'}> <span>Gateway mất kết nối (mất điện, mất mạng)</span></label>${levelSelect('data-f="offlineLevel"', s?.offlineLevel)}
         <label>Mất kết nối quá (phút)<input data-f="delay" type="number" min="1" max="60" value="${s?.offlineDelayMin || 5}"></label>
         <label class="al-check"><input type="checkbox" data-f="security" ${s?.security ? 'checked' : ''}> <span>Cảnh báo bảo mật</span></label>${levelSelect('data-f="securityLevel"', s?.securityLevel)}
-        <label class="al-check"><input type="checkbox" data-f="consent" ${s?.consented ? 'checked' : ''}> <span>${CONSENT}</span></label>
-        <p class="muted"><a href="/privacy.html" target="_blank" rel="noopener">Thông báo bảo vệ dữ liệu cá nhân</a></p>
         <div class="row"><button type="button" class="primary" data-act="save">Lưu</button>${s && g.enabled ? '<button type="button" data-act="test">Gọi thử</button>' : ''}</div>
-        <p class="muted">Cảnh báo ngưỡng chờ khoảng 1 phút rồi mới gọi. Người nghe bấm phím 1 để xác nhận. Lưu số điện thoại này vào danh bạ để không bỏ lỡ.</p>
+        <p class="muted">Cảnh báo ngưỡng chờ khoảng 1 phút rồi mới gọi. Người nghe bấm phím 1 để xác nhận.</p>
       </details>`;
+    const snooze = !g.can.snooze ? '' : `<div class="row">${snoozed ? `<span class="muted">Đang tạm tắt đến ${new Date(g.snoozeUntil).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</span><button type="button" data-act="snooze" data-min="0">Bật lại</button>` : '<button type="button" data-act="snooze" data-min="60">Tạm tắt 1 giờ</button><button type="button" data-act="snooze" data-min="480">Tạm tắt 8 giờ</button>'}</div>`;
+    const status = !g.enabled ? 'Máy chủ chưa bật gọi / SMS: cài trước được, chưa gọi / nhắn.' : g.owner ? `Còn ${g.balance} điểm${g.balance < 1 ? ' — hết điểm thì không gọi được' : ''}` : 'Bạn là người nhận cảnh báo.';
     return `<div class="al-gw" data-g="${idx}"><b>${esc(g.name || g.device)}</b>
-      <small style="display:block">${g.enabled ? `Còn ${g.balance} điểm${g.balance < 1 ? ' — hết điểm thì không gọi được' : ''}` : 'Máy chủ chưa bật gọi / SMS: lưu số trước được, chưa gọi / nhắn.'}</small>
-      ${open.map((e) => `<div class="al-open"><span>⚠ ${esc(e.text)}</span><button type="button" class="primary" data-act="ack" data-id="${e.id}">Đã nhận</button></div>`).join('')}
-      <div class="row">${snoozed ? `<span class="muted">Đang tạm tắt đến ${new Date(g.snoozeUntil).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</span><button type="button" data-act="snooze" data-min="0">Bật lại</button>` : '<button type="button" data-act="snooze" data-min="60">Tạm tắt 1 giờ</button><button type="button" data-act="snooze" data-min="480">Tạm tắt 8 giờ</button>'}</div>
+      <small style="display:block">${status}</small>
+      ${open.map((e) => `<div class="al-open"><span>⚠ ${esc(e.text)}</span>${g.can.ack ? `<button type="button" class="primary" data-act="ack" data-id="${e.id}">Đã nhận</button>` : ''}</div>`).join('')}
+      ${snooze}
       ${config}
       ${events ? `<details><summary>Gần đây</summary>${events}</details>` : ''}
       <p class="muted" data-msg></p></div>`;
@@ -69,41 +141,63 @@
 
   function render() {
     const h = host();
-    h.hidden = !data.length;
-    h.innerHTML = `<h2>Cảnh báo bằng cuộc gọi / SMS</h2>${data.map(gatewayBox).join('')}<div class="row"><button type="button" data-act="reload">↻ Tải lại</button></div>`;
+    h.hidden = !me;
+    h.innerHTML = me ? `<h2>Cảnh báo bằng cuộc gọi / SMS</h2>${phoneBox()}${inviteBox()}${data.map(gatewayBox).join('')}<div class="row"><button type="button" data-act="reload">↻ Tải lại</button></div>` : '';
   }
 
-  function readForm(box) {
-    const recipients = [...box.querySelectorAll('.al-row')].map((row) => {
-      const f = (n) => row.querySelector(`[data-f="${n}"]`);
-      const phone = f('phone').value.trim();
-      const keep = f('phone').dataset.keep;
-      if (f('remove')?.checked || (!phone && keep === undefined)) return null;
-      return { name: f('name').value.trim(), phone, ...(phone ? {} : { keep: Number(keep) }), voice: f('voice').checked, sms: f('sms').checked };
-    }).filter(Boolean);
+  function readSettings(box) {
+    const f = (n) => box.querySelector(`[data-f="${n}"]`);
     return {
-      recipients, station: box.querySelector('[data-f="station"]').value, keys: [...box.querySelectorAll('[data-key]:checked')].map((c) => c.dataset.key),
+      station: f('station').value, keys: [...box.querySelectorAll('[data-key]:checked')].map((c) => c.dataset.key),
       levels: Object.fromEntries([...box.querySelectorAll('[data-level]')].map((c) => [c.dataset.level, c.value])),
-      consent: box.querySelector('[data-f="consent"]').checked,
-      offlineLevel: box.querySelector('[data-f="offlineLevel"]').value, securityLevel: box.querySelector('[data-f="securityLevel"]').value,
-      offline: box.querySelector('[data-f="offline"]').checked, offlineDelayMin: Number(box.querySelector('[data-f="delay"]').value), security: box.querySelector('[data-f="security"]').checked,
+      offlineLevel: f('offlineLevel').value, securityLevel: f('securityLevel').value,
+      offline: f('offline').checked, offlineDelayMin: Number(f('delay').value), security: f('security').checked,
     };
   }
 
-  // nhập số mới → phải tự tích lại ô đồng ý
-  document.addEventListener('input', (e) => {
-    const phone = e.target.closest?.('#alert-call-panel [data-f="phone"]');
-    const consent = phone?.closest('.al-gw').querySelector('[data-f="consent"]');
-    if (consent) consent.checked = false;
-  });
+  /** → [url, body, lời báo khi xong] | null = người dùng bỏ qua */
+  async function request(b, box) {
+    const act = b.dataset.act;
+    const f = (n) => box.querySelector(`[data-f="${n}"]`);
+    if (act === 'phone') return ['/api/alerts/me/phone', { phone: f('myphone').value.trim(), consent: f('myconsent').checked }, 'Đã lưu số. Xác nhận bằng mã để được gọi.'];
+    if (act === 'phone-remove') return await window.IosUI.confirm('Xoá số của bạn? Bạn sẽ không còn được gọi / nhắn cảnh báo.') ? ['/api/alerts/me/phone', { phone: '' }, 'Đã xoá số.'] : null;
+    if (act === 'code') return ['/api/alerts/me/phone/code', {}, 'Đã gửi mã, hiệu lực 5 phút.'];
+    if (act === 'verify') return ['/api/alerts/me/phone/verify', { code: f('code').value }, 'Đã xác nhận số.'];
+    if (act === 'answer') {
+      const i = me.invites[Number(b.closest('[data-i]').dataset.i)];
+      const action = b.dataset.do;
+      const ask = { accept: CONSENT_JOIN, block: 'Chặn gateway này? Chủ gateway sẽ không mời lại được cho tới khi bạn bỏ chặn.', leave: 'Thôi nhận cảnh báo của gateway này?' }[action];
+      if (ask && !await window.IosUI.confirm(ask)) return null;
+      return [`/api/alerts/me/gateways/${path(i)}`, { action }, 'Đã cập nhật.'];
+    }
+    const g = data[Number(box.dataset.g)];
+    const base = `/api/alerts/${path(g)}`;
+    const perms = () => ({ voice: f('invvoice').checked, sms: true, ack: f('invack').checked, snooze: f('invsnooze').checked });
+    if (act === 'invite') {
+      const phone = f('invite').value.trim();
+      return phone ? [`${base}/members`, { phone, ...perms() }, 'Đã gửi lời mời. Người đó thấy khi đã xác nhận đúng số này.'] : null;
+    }
+    if (act === 'addme') return [`${base}/members`, { self: true, ...perms() }, me.phone?.verified ? 'Đã thêm bạn.' : 'Đã thêm bạn. Xác nhận số của bạn để được gọi.'];
+    if (act === 'cancel') return [`${base}/members/cancel`, { inviteId: Number(b.dataset.u) }, 'Đã huỷ lời mời.'];
+    if (act === 'remove') return await window.IosUI.confirm('Bỏ người này khỏi danh sách nhận?') ? [`${base}/members/remove`, { userId: Number(b.dataset.u) }, 'Đã bỏ.'] : null;
+    if (act === 'up') return [`${base}/members/up`, { userId: Number(b.dataset.u) }, 'Đã đổi thứ tự.'];
+    if (act === 'save') return [`${base}/settings`, readSettings(box), 'Đã lưu.'];
+    if (act === 'test') return await window.IosUI.confirm('Gọi / nhắn thử tới những người đã sẵn sàng? Mỗi lượt trừ 1 điểm.') ? [`${base}/test`, {}, ''] : null;
+    if (act === 'snooze') return [`${base}/snooze`, { minutes: Number(b.dataset.min) }, 'Đã cập nhật.'];
+    if (act === 'ack') return [`${base}/ack`, { id: Number(b.dataset.id) }, 'Đã ghi nhận.'];
+    return null;
+  }
 
-  // đã chọn Gọi thì bắt buộc kèm SMS
-  document.addEventListener('change', (e) => {
-    const voice = e.target.closest?.('#alert-call-panel [data-f="voice"]');
-    if (!voice) return;
-    const sms = voice.closest('.al-row').querySelector('[data-f="sms"]');
-    if (voice.checked) sms.checked = true;
-    sms.disabled = voice.checked;
+  // đổi quyền của người đã nhận: lưu ngay
+  document.addEventListener('change', async (e) => {
+    const c = e.target.closest?.('#alert-call-panel [data-perm]');
+    if (!c) return;
+    const box = c.closest('.al-gw'); const g = data[Number(box.dataset.g)];
+    const m = g.people.find((x) => x.userId === Number(c.dataset.u));
+    const next = { ...m, [c.dataset.perm]: c.checked };
+    const r = await call('POST', `/api/alerts/${path(g)}/members`, { userId: m.userId, voice: next.voice, sms: true, ack: next.ack, snooze: next.snooze });
+    await load();
+    say(host().querySelector(`.al-gw[data-g="${box.dataset.g}"]`), r.ok ? 'Đã đổi quyền.' : ERR[r.body.error] || r.body.error);
   });
 
   document.addEventListener('click', async (e) => {
@@ -111,24 +205,26 @@
     if (!b) return;
     const act = b.dataset.act;
     if (act === 'reload') { load(); return; }
-    const box = b.closest('.al-gw'); const g = data[Number(box.dataset.g)];
-    const base = `/api/alerts/${encodeURIComponent(g.site)}/${encodeURIComponent(g.device)}`;
-    if (act === 'test' && !await window.IosUI.confirm('Gọi / nhắn thử tới danh sách đã lưu? Mỗi lượt trừ 1 điểm.')) return;
+    const box = b.closest('.al-gw');
+    const where = box.dataset.box ? `[data-box="${box.dataset.box}"]` : `[data-g="${box.dataset.g}"]`;
     b.disabled = true;
-    const body = act === 'save' ? readForm(box) : act === 'snooze' ? { minutes: Number(b.dataset.min) } : act === 'ack' ? { id: Number(b.dataset.id) } : {};
-    const r = await call('POST', `${base}/${act === 'save' ? 'settings' : act}`, body);
+    const req = await request(b, box);
+    if (!req) { b.disabled = false; return; }
+    const r = await call('POST', req[0], req[1]);
     b.disabled = false;
     if (!r.ok) { say(box, ERR[r.body.error] || `Không thực hiện được (${r.body.error}).`); return; }
     if (act === 'test') { say(box, r.body.state === 'open' ? 'Đang gọi / nhắn thử…' : `Không gửi: ${WHY[r.body.reason] || r.body.reason || r.body.state}`); return; }
+    if (act === 'code') { say(box, req[2]); return; }   // giữ ô nhập mã đang mở
     await load();
-    const fresh = host().querySelector(`.al-gw[data-g="${box.dataset.g}"]`);
-    if (fresh) say(fresh, act === 'save' ? (r.body.sending === false ? 'Đã lưu số. Máy chủ chưa bật gọi / SMS nên chưa gửi.' : 'Đã lưu.') : act === 'ack' ? 'Đã ghi nhận.' : 'Đã cập nhật.');
+    say(host().querySelector(`.al-gw${where}`) || host().querySelector('.al-gw'), req[2]);
   });
 
-  // tải khi khung cảnh báo lần đầu hiện ra (mở Cài đặt, kể cả từ thông báo đẩy)
+  // tải ngay khi mở app (để hiện thanh báo lời mời), tải lại khi khung cảnh báo hiện ra
   window.addEventListener('load', () => {
+    setTimeout(load, 1500);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
     const anchor = document.getElementById('push-panel');
-    if (!anchor || !('IntersectionObserver' in window)) { load(); return; }
-    new IntersectionObserver((list) => { if (list.some((x) => x.isIntersecting) && !data.length) load(); }).observe(anchor);
+    if (!anchor || !('IntersectionObserver' in window)) return;
+    new IntersectionObserver((list) => { if (list.some((x) => x.isIntersecting) && !me) load(); }).observe(anchor);
   });
 }());

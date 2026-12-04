@@ -85,9 +85,24 @@ const providers = { voice: P.dryRun('voice', sent, () => voiceReply()), sms: P.d
 const baseEnv = { APP_JWT_SECRET: 'test-secret-0123456789', ALERT_COOLDOWN_MIN: '30', ALERT_PHONE_VOICE_PER_HOUR: '50', ALERT_PHONE_SMS_PER_HOUR: '50', ALERT_GATEWAY_VOICE_PER_DAY: '50', ALERT_GATEWAY_SMS_PER_DAY: '50', ALERT_TOTAL_PER_DAY: '500', ALERT_CONFIRM_SEC: '0', ALERT_ROUNDS: '1' };
 const mk = (extra = {}) => A.createAlertService(db, { env: { ...baseEnv, ...extra }, providers, log: { error() {} } });
 const s = mk();
-const people = [{ name: 'An', phone: '0912345678', voice: true, sms: true }, { name: 'Bình', phone: '0987654321', voice: true }];
+db.prepare("INSERT INTO users (id, username, password_hash, folder_path, role) VALUES (21,'an','x','f','operator'), (22,'binh','x','f','operator'), (23,'cuong','x','f','operator')").run();
+const An = { id: 21, phone: '0912345678' }; const Binh = { id: 22, phone: '0987654321' };
+const account = (who) => { s.people.setPhone(who.id, { phone: who.phone, consent: true }); s.people.markVerified(who.id); };
+account(An); account(Binh);
+/** Đặt danh sách người nhận của một gateway: mời rồi người đó đồng ý. */
+const crew = (device, list, owner = 11) => {
+  db.prepare('DELETE FROM alert_members WHERE device = ?').run(device);
+  for (const [who, ch = {}] of list) {
+    db.prepare('DELETE FROM alert_invites').run();   // không đụng hạn mức mời trong ngày
+    const inv = s.people.invite(owner, 's1', device, { phone: who.phone, voice: true, sms: true, ...ch });
+    if (inv.error) throw new Error(`invite ${device}: ${inv.error}`);
+    const answer = s.people.respond(who.id, 's1', device, 'accept');
+    if (answer.error) throw new Error(`accept ${device}: ${answer.error}`);
+  }
+};
+for (let i = 1; i <= 8; i++) crew(`g${i}`, [[An], [Binh]]);
 let t = Date.now();
-const ev = (device, k, id, extra = {}) => s.createEvent({ site: 's1', device, eventId: id, key: k, level: 'high', text: 'Bồn: Mức vượt ngưỡng cao (95 %)', station: 'Trạm bơm', ts: t, recipients: people, ...extra }, t);
+const ev = (device, k, id, extra = {}) => s.createEvent({ site: 's1', device, eventId: id, key: k, level: 'high', text: 'Bồn: Mức vượt ngưỡng cao (95 %)', station: 'Trạm bơm', ts: t, ...extra }, t);
 const run = async (ms = 0) => { t += ms; await s.tick(t); };
 const tokenOf = (msg) => msg.callbackUrl.split('/').pop();
 const state = (id) => db.prepare('SELECT state, reason, recipients_enc FROM alert_events WHERE id = ?').get(id);
@@ -111,22 +126,28 @@ ok(!s.voiceResult(tk, { key: '1' }, t), 'token hết hiệu lực sau khi xong')
 const n0 = sent.length;
 const old = ev('g2', 'tank.level', 'b1', { ts: t - 3_600_000 });
 ok(old.state === 'suppressed' && old.reason === 'stale', 'sự kiện cũ không gọi');
-ok(ev('g2', 'k', 'b2', { recipients: [{ phone: '19001234', voice: true }] }).error === 'bad_recipients', 'từ chối đầu số lạ');
+const injected = ev('g2', 'k', 'b2', { recipients: [{ phone: '0999999999', voice: true }] });
+await run();
+ok(injected.state === 'open' && sent.slice(n0).every((x) => [An.phone, Binh.phone].includes(x.phone)), 'số gateway gửi kèm bị bỏ qua, chỉ gọi tài khoản đã đồng ý');
+db.prepare("UPDATE alert_jobs SET state = 'cancelled'").run();
+const n0b = sent.length;
 
 voiceReply = () => ({ state: 'rejected', error: 'esms_103' });
 const e3 = ev('g3', 'x', 'c1');
 await run(); await run(11_000); await run(121_000);
-ok(sent.slice(n0).filter((m) => m.channel === 'voice').length === 2 && state(e3.id).state === 'done', 'bị từ chối: không gọi lại cùng số, hết người thì đóng');
+ok(sent.slice(n0b).filter((m) => m.channel === 'voice').length === 2 && state(e3.id).state === 'done', 'bị từ chối: không gọi lại cùng số, hết người thì đóng');
 voiceReply = () => ({ state: 'accepted' });
 
 const lim = mk({ ALERT_GATEWAY_VOICE_PER_DAY: '1' });
 const before = sent.filter((m) => m.channel === 'voice').length;
-const e4 = lim.createEvent({ site: 's1', device: 'g4', eventId: 'd1', key: 'y', recipients: [people[1]], ts: t }, t);
+crew('g4', [[Binh, { sms: false }]]);
+const e4 = lim.createEvent({ site: 's1', device: 'g4', eventId: 'd1', key: 'y', ts: t }, t);
 await lim.tick(t); t += 181_000; await lim.tick(t); t += 121_000; await lim.tick(t);
 ok(sent.filter((m) => m.channel === 'voice').length === before + 1 && state(e4.id).state === 'done', 'hạn mức theo gateway chặn gọi thêm');
 
 // khởi động lại giữa lúc đang gửi
-const e5 = ev('g5', 'z', 'e1', { recipients: [people[1]] });
+crew('g5', [[Binh]]);
+const e5 = ev('g5', 'z', 'e1');
 await run();
 db.prepare("UPDATE alert_jobs SET state = 'sending' WHERE event_id = ?").run(e5.id);
 const count = sent.length;
@@ -136,8 +157,9 @@ db.prepare("UPDATE alert_jobs SET state = 'cancelled'").run();
 
 // mất kết nối: chỉ khi bật dự phòng
 s.onStatus('s1', 'g6', 'offline', t);
-ok(!db.prepare("SELECT 1 FROM alert_events WHERE device = 'g6'").get(), 'chưa bật dự phòng: server không có số, không gọi');
-ok(s.setFallback('s1', 'g6', { recipients: [people[0]], station: 'Kho', offlineDelaySec: 300 }, t).stored === 1, 'bật dự phòng');
+ok(!db.prepare("SELECT 1 FROM alert_events WHERE device = 'g6'").get(), 'chưa bật dự phòng: không gọi');
+crew('g6', [[An]]);
+ok(s.setFallback('s1', 'g6', { on: true, station: 'Kho', offlineDelaySec: 300 }, t).stored === 1, 'bật dự phòng');
 let c = sent.length;
 s.onStatus('s1', 'g6', 'offline', t); await run(60_000);
 s.onStatus('s1', 'g6', 'online', t); await run(300_000);
@@ -146,18 +168,20 @@ s.onStatus('s1', 'g6', 'offline', t); await run(301_000);
 ok(sent.length === c + 2, 'quá hạn → SMS + gọi');
 db.prepare("UPDATE hardware_devices SET claimed_by = 12 WHERE device = 'g6'").run();
 s.purge(t);
-ok(!db.prepare("SELECT 1 FROM alert_fallback WHERE device = 'g6'").get(), 'đổi chủ → xoá số dự phòng');
+ok(!db.prepare("SELECT 1 FROM alert_fallback WHERE device = 'g6'").get() && !db.prepare("SELECT 1 FROM alert_members WHERE device = 'g6'").get(), 'đổi chủ → tắt dự phòng, bỏ danh sách người nhận');
 
 // sự cố diện rộng: phải nhiều cả số lượng lẫn tỷ lệ; vẫn nhắn SMS
 const told = [];
 const m = A.createAlertService(db, { env: { ...baseEnv, ALERT_MASS_OFFLINE: '3' }, providers, log: { error() {} }, notify: (...a) => told.push(a) });
 t += 3_600_000;
-for (const d of ['g1', 'g2', 'g3']) { m.setFallback('s1', d, { recipients: [people[0]] }, t); m.onStatus('s1', d, 'offline', t); }
+for (const d of ['g1', 'g2', 'g3']) { crew(d, [[An]]); m.setFallback('s1', d, { on: true }, t); m.onStatus('s1', d, 'offline', t); }
 c = sent.length; t += 301_000; await m.tick(t);
 const burst = sent.slice(c);
 ok(burst.length === 3 && burst.every((x) => x.channel === 'sms') && told.filter((x) => x[2].includes('nhiều nơi')).length === 3, 'rớt diện rộng: không gọi, vẫn nhắn SMS + báo đẩy');
 t += 3_600_000;
-for (let i = 1; i <= 8; i++) m.setFallback('s1', `g${i}`, { recipients: [people[1]] }, t);
+for (const d of ['g1', 'g2', 'g3']) crew(d, [[Binh, { sms: false }]]);
+for (const i of [1, 2, 3, 4, 5, 7, 8]) m.setFallback('s1', `g${i}`, { on: true }, t);
+crew('g6', [[An]], 12); db.prepare("INSERT INTO alert_fallback (site, device, owner_id, data_enc, last_status, updated_at) VALUES ('s1','g6',12,'v1.x','online',0)").run();
 db.prepare("UPDATE alert_jobs SET state = 'cancelled'").run();
 db.prepare("UPDATE alert_events SET state = 'done' WHERE state = 'open'").run();
 for (const d of ['g1', 'g2', 'g3']) m.onStatus('s1', d, 'offline', t);
@@ -180,13 +204,10 @@ const w = A.createAlertService(db, { env: { ...baseEnv, ALERT_CONFIRM_SEC: '60',
 const alert = { key: 'bon.muc', level: 'high', text: 'Bồn: Mức vượt ngưỡng cao (95)' };
 t += 3_600_000;
 ok(w.gatewayAlert('s1', 'g7', alert, t, t) === null, 'chưa cài trên điện thoại: không gọi');
-ok(w.saveWeb('s1', 'g7', { recipients: [people[1]], station: 'Trại', keys: ['bon.muc'] }, t).error === 'consent_required', 'số mới chưa xác nhận đồng ý → không lưu');
-ok(w.saveWeb('s1', 'g7', { recipients: [people[1]], station: 'Trại', keys: ['bon.muc'], consent: true }, t).consented === 1, 'lưu cài đặt trên điện thoại');
-const first = w.webSettings('s1', 'g7').data.recipients[0];
-ok(first.consentAt === t && first.consentVersion === A.ALERT_CONSENT_VERSION && first.consentBy === 11, 'ghi thời điểm, phiên bản, người xác nhận');
-ok(w.saveWeb('s1', 'g7', { recipients: [{ name: 'B', keep: 0, voice: true }], station: 'Trại', keys: ['bon.muc'] }, t).ok && w.webSettings('s1', 'g7').data.recipients[0].phone === '0987654321', 'giữ số cũ khi không nhập lại');
-ok(w.webSettings('s1', 'g7').data.recipients[0].consentAt === first.consentAt, 'số cũ giữ nguyên thời điểm đồng ý');
-ok(w.saveWeb('s1', 'g7', { recipients: [{ keep: 0, voice: true }, people[0]], station: 'Trại', keys: ['bon.muc'] }, t).error === 'consent_required', 'thêm số mới phải xác nhận lại');
+crew('g7', []);
+ok(w.saveWeb('s1', 'g7', { station: 'Trại', keys: ['bon.muc'], recipients: [{ phone: '0999999999', voice: true }] }, t).stored === 0, 'số nhập tay trong cài đặt gateway không được lưu');
+ok(w.webSettings('s1', 'g7').data.recipients === undefined, 'cài đặt gateway không chứa số điện thoại');
+crew('g7', [[Binh]]);
 c = sent.length;
 let a1 = w.gatewayAlert('s1', 'g7', alert, t, t);
 await w.tick(t);
@@ -212,11 +233,12 @@ w.snooze('s1', 'g7', 0, t);
 db.prepare("UPDATE alert_jobs SET state = 'cancelled'").run();
 
 const only = mk({ ALERT_GATEWAYS: 's1/g1' });
-ok(only.createEvent({ site: 's1', device: 'g7', eventId: 'z', key: 'k', recipients: people }).error === 'gateway_not_enabled', 'ALERT_GATEWAYS giới hạn gateway khi chạy thử');
+ok(only.createEvent({ site: 's1', device: 'g7', eventId: 'z', key: 'k' }).error === 'gateway_not_enabled', 'ALERT_GATEWAYS giới hạn gateway khi chạy thử');
 
 /* ---------- điểm trả trước ---------- */
 db.prepare("UPDATE alert_jobs SET state = 'cancelled'").run();
 t += 3_600_000;
+crew('g7', [[An], [Binh]]);
 const c0 = points();
 const p1 = ev('g7', 'diem', 'p1');
 await run();
@@ -244,8 +266,9 @@ const signed = (op, payload, tamper) => {
   const sig = crypto.sign('sha256', Buffer.from(requestMessage(`alert-${op}-${hash}`, 's1', 'g8', ts)), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
   return fetch(`${base}/api/v1/gateway/alert/${op}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ site: 's1', device: 'g8', pubkey: spki, ts, sig, payload: tamper || payload }) });
 };
-const payload = JSON.stringify({ eventId: 'h1', k: 'test', lv: 'high', txt: 'thử', station: 'Nhà', ts: Date.now(), recipients: [people[0]] });
-let res = await signed('send', payload, payload.replace('0912345678', '0999999999'));
+crew('g8', [[An]]);
+const payload = JSON.stringify({ eventId: 'h1', k: 'test', lv: 'high', txt: 'thử', station: 'Nhà', ts: Date.now() });
+let res = await signed('send', payload, payload.replace('Nhà', 'Kho'));
 ok(res.status === 403, 'sửa nội dung sau khi ký → từ chối');
 res = await signed('send', payload);
 ok(res.status === 200 && (await res.json()).state === 'open', 'gửi qua route có chữ ký');
@@ -261,12 +284,11 @@ server.close();
   const zsent = []; const pushed = [];
   const zp = { voice: P.dryRun('voice', zsent), sms: P.dryRun('sms', zsent) };
   const z = A.createAlertService(db, { env: { ...baseEnv, ALERT_ROUNDS: '2' }, providers: zp, log: { error() {} }, notify: (...a) => pushed.push(a) });
-  const two = [{ name: 'An', phone: '0912345678', voice: true, sms: false }];
-  const mkEv = (device, id, extra = {}) => z.createEvent({ site: 's1', device, eventId: id, key: 'tank.level', level: 'high', text: 'Mức 95 %', station: 'Trạm bơm', ts: t, recipients: two, ...extra }, t);
+    const mkEv = (device, id, extra = {}) => z.createEvent({ site: 's1', device, eventId: id, key: 'tank.level', level: 'high', text: 'Mức 95 %', station: 'Trạm bơm', ts: t, ...extra }, t);
   const go = async (ms = 0) => { t += ms; await z.tick(t); };
   const channels = (from) => zsent.slice(from).map((m) => m.channel).join(',');
   db.prepare('DELETE FROM alert_sends').run();
-  for (const d of ['g9', 'g10', 'g11', 'g12']) addHw(d);
+  for (const d of ['g9', 'g10', 'g11', 'g12']) { addHw(d); crew(d, [[An, { sms: false }]]); }
   B.grantPoints(db, 11, 100, { by: 'test' });
 
   let n = zsent.length;
@@ -285,40 +307,108 @@ server.close();
   await go();
   ok(light.state === 'suppressed' && light.reason === 'push_only' && zsent.length === n, 'nhẹ: không gửi trả phí (chỉ web push)');
 
-  const saved = z.saveWeb('s1', 'g12', { recipients: two, station: 'Kho', keys: ['a.x', 'a.y'], levels: { 'a.x': 'normal', 'a.y': 'light' }, offlineLevel: 'urgent', securityLevel: 'normal', consent: true }, t);
+  const saved = z.saveWeb('s1', 'g12', { station: 'Kho', keys: ['a.x', 'a.y'], levels: { 'a.x': 'normal', 'a.y': 'light' }, offlineLevel: 'urgent', securityLevel: 'normal' }, t);
   ok(saved.ok && z.gradeOf('s1', 'g12', 'a.x') === 'normal' && z.gradeOf('s1', 'g12', 'a.y') === 'light' && z.gradeOf('s1', 'g12', 'offline', 'status') === 'urgent' && z.gradeOf('s1', 'g12', 'sec.pair') === 'normal' && z.gradeOf('s1', 'g12', 'b.z') === 'urgent', 'mức theo cài đặt; điểm chưa phân loại = khẩn');
-  z.saveWeb('s1', 'g12', { recipients: two, station: 'Kho', keys: ['a.x'] }, t);
+  z.saveWeb('s1', 'g12', { station: 'Kho', keys: ['a.x'] }, t);
   ok(z.gradeOf('s1', 'g12', 'a.x') === 'normal', 'app cũ lưu lại không mất phân loại');
   const sms = A.messages({ id: 1, station: 'Trạm bơm số một rất dài', source: 'gateway', key: 'a.x', level: 'high', text: 'x '.repeat(80), urgent: 1, created_at: t }).sms;
   ok(sms.length <= 160 && /^\[KHAN CAP\] Tram .* Luc \d\d:\d\d \d\d\/\d\d\.$/.test(sms), 'SMS chuẩn ≤160, giữ giờ');
 }
 
-/* ---------- 5. trọn luồng: số nhập trong Cài đặt (webapp) → gọi / nhắn ---------- */
+/* ---------- 5. trọn luồng qua route webapp: số của chính mình + OTP, mời tài khoản, đồng ý / từ chối / chặn ---------- */
 {
-  addHw('g13'); B.grantPoints(db, 11, 20, { by: 'test' });
-  db.prepare('DELETE FROM alert_sends').run(); db.prepare("UPDATE alert_jobs SET state = 'cancelled'").run();
+  addHw('g13'); B.grantPoints(db, 11, 50, { by: 'test' });
+  db.prepare('DELETE FROM alert_sends').run(); db.prepare("UPDATE alert_jobs SET state = 'cancelled'").run(); db.prepare('DELETE FROM alert_invites').run();
+  db.prepare("INSERT INTO users (id, username, password_hash, folder_path, role) VALUES (31,'moi','x','f','operator')").run();
   const { mountAlertWeb } = await import('../src/alertWeb.js');
   const out = [];
-  const on = { current: false };
   const prov = { voice: null, sms: null };
   const svc5 = A.createAlertService(db, { env: { ...baseEnv }, providers: prov, log: { error() {} }, notify: () => {} });
   const web = express(); web.use(express.json());
-  mountAlertWeb(web, { db, service: svc5, requireAuth: (req, _res, next) => { req.user = db.prepare('SELECT * FROM users WHERE id = 11').get(); next(); } });
+  mountAlertWeb(web, { db, service: svc5, requireAuth: (req, _res, next) => { req.user = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(req.headers['x-user'])); next(); } });
   const srv = await new Promise((res) => { const x = web.listen(0, '127.0.0.1', () => res(x)); });
-  const api = async (p, body) => { const r = await fetch(`http://127.0.0.1:${srv.address().port}/api/alerts/${p}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined); return r.json(); };
-  const saved = await api('s1/g13/settings', { recipients: [{ name: 'Chủ', phone: '0912 345 678', voice: true }], station: 'Trại cá', keys: ['ao.oxy'], offline: true, consent: true });
-  ok(saved.ok && saved.sending === false && db.prepare("SELECT COUNT(*) n FROM alert_fallback WHERE device = 'g13'").get().n === 1, 'chưa bật kênh vẫn lưu được số (cả dự phòng mất kết nối)');
-  const shown = (await api('settings')).gateways.find((g) => g.device === 'g13');
-  ok(shown.enabled === false && shown.settings.recipients[0].masked === '091xxxx678' && !JSON.stringify(shown).includes('0912345678'), 'hiện số dạng che');
-  prov.voice = P.dryRun('voice', out); prov.sms = P.dryRun('sms', out);   // bật kênh: dùng ngay số đã lưu
+  const api = async (uid, p, body) => { const res = await fetch(`http://127.0.0.1:${srv.address().port}/api/alerts/${p}`, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'x-user': String(uid) }, body: body && JSON.stringify(body) }); return res.json(); };
+  const chu = 11; const moi = 31;
+
+  ok((await api(moi, 'me/phone', { phone: '0911 222 333' })).error === 'consent_required', 'số của mình: phải đồng ý mới lưu');
+  ok((await api(moi, 'me/phone', { phone: '19001234', consent: true })).error === 'phone_invalid', 'từ chối đầu số lạ');
+  const p = await api(moi, 'me/phone', { phone: '0911 222 333', consent: true });
+  ok(p.ok && p.phone.masked === '091xxxx333' && p.phone.verified === false, 'lưu số, chưa xác nhận');
+  ok(!JSON.stringify(db.prepare('SELECT * FROM alert_phones').all()).includes('0911222333'), 'số của tài khoản được mã hoá trong DB');
+  ok((await api(moi, 'me/phone/code', {})).error === 'otp_unavailable', 'chưa có đường gửi mã: xác nhận để sau');
+
+  const num = '0911222333';
+  ok((await api(moi, 's1/g13/members', { phone: num, voice: true })).error === 'forbidden', 'không phải chủ: không mời được');
+  ok((await api(chu, 's1/g13/members', { phone: '19001234', voice: true })).error === 'phone_invalid', 'mời: chỉ số di động VN');
+  const nobody = await api(chu, 's1/g13/members', { phone: '0977000111', voice: true });
+  const some = await api(chu, 's1/g13/members', { phone: num, voice: true, ack: true });
+  ok(some.state === 'sent' && JSON.stringify(some) === JSON.stringify(nobody), 'mời theo số: trả lời giống nhau dù số có tài khoản hay không');
+  ok(!JSON.stringify(db.prepare('SELECT * FROM alert_invites').all()).includes('0977000111'), 'số được mời chỉ lưu mã băm + 3 số cuối');
+  ok((await api(moi, 'settings')).me.invites.length === 0, 'số chưa xác nhận: chưa thấy lời mời');
+  ok(svc5.people.recipients('s1', 'g13').length === 0, 'mới mời → không ai bị gọi');
+
+  prov.voice = P.dryRun('voice', out); prov.sms = P.dryRun('sms', out);
+  ok((await api(moi, 'me/phone/code', {})).channel === 'sms', 'gửi mã xác nhận');
+  const code = out.at(-1).text.match(/\d{6}/)[0];
+  ok((await api(moi, 'me/phone/code', {})).error === 'code_wait', 'chờ 60 giây mới xin mã mới');
+  ok((await api(moi, 'me/phone/verify', { code: code === '000000' ? '111111' : '000000' })).error === 'code_wrong', 'sai mã');
+  ok((await api(moi, 'me/phone/verify', { code })).phone.verified === true, 'đúng mã → đã xác nhận');
+  const inv = (await api(moi, 'settings'));
+  ok(inv.me.invites[0]?.state === 'pending' && !inv.gateways.some((g) => g.device === 'g13'), 'xác nhận xong: thấy lời mời, chưa thấy gateway');
+  ok(svc5.people.recipients('s1', 'g13').length === 0, 'chưa đồng ý → không nhận');
+  ok((await api(moi, 'me/gateways/s1/g13', { action: 'accept' })).ok && svc5.people.recipients('s1', 'g13').length === 1, 'đồng ý → thành người nhận');
+
+  const shown = (await api(chu, 'settings')).gateways.find((g) => g.device === 'g13');
+  ok(shown.people[0].username === 'moi' && shown.people[0].tail === '333' && shown.sent.length === 1 && !JSON.stringify(shown).includes(num), 'chủ thấy người đã nhận + lời mời đang chờ, không thấy số đầy đủ');
+  const mineView = (await api(moi, 'settings')).gateways.find((g) => g.device === 'g13');
+  ok(mineView && mineView.owner === false && mineView.member === false && mineView.points.length === 0 && mineView.people.length === 0 && mineView.balance === null, 'người nhận chỉ xem cảnh báo');
+  ok((await api(moi, 's1/g13/settings', { keys: [] })).error === 'forbidden' && (await api(moi, 's1/g13/snooze', { minutes: 60 })).error === 'forbidden', 'không được cấp quyền: không đổi cài đặt / tạm tắt');
+  await api(chu, 's1/g13/members', { userId: 31, voice: true, ack: true, snooze: true });
+  ok((await api(moi, 's1/g13/snooze', { minutes: 60 })).ok && (await api(moi, 's1/g13/snooze', { minutes: 0 })).ok, 'chủ cấp quyền tạm tắt → làm được');
+  await api(chu, 's1/g13/members', { userId: 31, voice: true, ack: false });
+  await api(chu, 's1/g13/settings', { station: 'Trại cá', keys: ['ao.oxy'], offline: true });
+  out.length = 0;
   const t5 = Date.now();
-  svc5.gatewayAlert('s1', 'g13', { key: 'ao.oxy', level: 'low', text: 'Oxy thấp 2.1' }, t5, t5);
+  const a5 = svc5.gatewayAlert('s1', 'g13', { key: 'ao.oxy', level: 'low', text: 'Oxy thấp 2.1' }, t5, t5);
   await svc5.tick(t5 + 61_000);
-  ok(out.map((m) => m.channel).sort().join() === 'sms,voice' && out.every((m) => m.phone === '0912345678'), 'cảnh báo thật → gọi + SMS tới số trong Cài đặt');
-  out.length = 0; db.prepare("UPDATE alert_jobs SET state = 'cancelled'").run();
-  ok((await api('s1/g13/test', {})).state === 'open', 'nút Gọi thử');
+  ok(out.map((m) => m.channel).sort().join() === 'sms,voice' && out.every((m) => m.phone === '0911222333'), 'cảnh báo thật → gọi + SMS tới người đã đồng ý');
+  ok((await api(moi, 's1/g13/ack', { id: a5.id })).error === 'forbidden', 'bỏ quyền "Đã nhận" → không bấm được');
+  await api(chu, 's1/g13/members', { userId: 31, voice: true, ack: true });
+  ok((await api(moi, 's1/g13/ack', { id: a5.id })).ok, 'có quyền → bấm "Đã nhận"');
+
+  // rời giữa lúc cảnh báo đang chờ → không gửi nữa
+  db.prepare("UPDATE alert_jobs SET state = 'cancelled'").run(); out.length = 0;
+  const t6 = t5 + 7_200_000;
+  const a6 = svc5.gatewayAlert('s1', 'g13', { key: 'ao.oxy', level: 'low', text: 'Oxy thấp 2.0' }, t6, t6);
+  await api(moi, 'me/gateways/s1/g13', { action: 'block' });
+  await svc5.tick(t6 + 61_000);
+  ok(a6.state === 'open' && out.length === 0, 'chặn giữa chừng: cảnh báo đang chờ cũng không gửi');
+  await api(chu, 's1/g13/members', { phone: num, voice: true });
+  ok((await api(moi, 'settings')).me.invites.every((i) => i.state === 'blocked'), 'đã chặn: lời mời mới không hiện');
+  ok((await api(chu, 's1/g13/members/remove', { userId: 31 })).error === 'not_found', 'chủ không xoá được dấu chặn');
+  ok((await api(chu, 's1/g13/test', {})).error === 'no_recipient', 'không còn người nhận');
+  await api(moi, 'me/gateways/s1/g13', { action: 'unblock' });
+  await api(chu, 's1/g13/members', { phone: num, voice: true });
+  ok((await api(moi, 'me/gateways/s1/g13', { action: 'decline' })).ok, 'từ chối');
+  await api(chu, 's1/g13/members', { phone: num, voice: true });
+  ok((await api(moi, 'settings')).me.invites.length === 0, 'vừa từ chối: lời mời mới chưa hiện trong 24 giờ');
+  for (const i of (await api(chu, 'settings')).gateways.find((g) => g.device === 'g13').sent) await api(chu, 's1/g13/members/cancel', { inviteId: i.id });
+  ok((await api(chu, 'settings')).gateways.find((g) => g.device === 'g13').sent.length === 0, 'chủ huỷ lời mời');
+
+  ok((await api(chu, 's1/g13/members', { self: true, voice: true })).state === 'accepted', 'chủ tự thêm mình: không cần lời mời');
+  await api(chu, 'me/phone', { phone: '0933444555', consent: true }); svc5.people.markVerified(chu);
+  out.length = 0;
+  ok((await api(chu, 's1/g13/test', {})).state === 'open', 'nút Gọi thử');
   for (let i = 0; i < 20 && out.length < 2; i++) await new Promise((x) => setTimeout(x, 50));
-  ok(out.length === 2, 'gọi thử gửi tới số đã lưu');
+  ok(out.length === 2 && out.every((m) => m.phone === '0933444555'), 'gọi thử tới số của chủ');
+  await api(moi, 'me/phone', { phone: '0933444555', consent: true });
+  svc5.people.markVerified(31);
+  ok((await api(chu, 'settings')).me.phone.verified === false, 'số được xác nhận ở tài khoản khác → tài khoản cũ mất xác nhận');
+  for (const phone of ['0912345678', '0987654321']) await api(chu, 's1/g13/members', { phone, voice: true });
+  ok((await api(chu, 's1/g13/members', { phone: '0966000222', voice: true })).error === 'too_many', 'tối đa 3 người (kể cả lời mời đang chờ)');
+  let blockedByLimit = false;
+  for (let i = 0; i < 12 && !blockedByLimit; i++) blockedByLimit = (await api(chu, 's1/g13/members', { phone: '0912345678', voice: true })).error === 'invite_limit';
+  ok(blockedByLimit, 'giới hạn số lời mời mỗi ngày');
   srv.close();
 }
 /* ---------- 6. kết quả SMS báo về sau (eSMS CallbackUrl) ---------- */
@@ -333,11 +423,12 @@ server.close();
   const cb = (msg, q) => fetch(`http://127.0.0.1:${srv.address().port}${new URL(msg.callbackUrl).pathname}?${q}`).then((r) => r.status);
   const send = async (id) => {
     const t6 = Date.now() + out.length * 1000;
-    const e = svc6.createEvent({ site: 's1', device: 'g14', eventId: id, key: 'test', text: 'x', station: 'Kho', recipients: [{ name: 'An', phone: '0912345678', sms: true }] }, t6);
+    const e = svc6.createEvent({ site: 's1', device: 'g14', eventId: id, key: 'test', text: 'x', station: 'Kho' }, t6);
     await svc6.tick(t6);
     return e;
   };
   const job = (e) => db.prepare('SELECT state, result FROM alert_jobs WHERE event_id = ?').get(e.id);
+  crew('g14', [[An, { voice: false }]]);
   const before = B.pointsOf(db, 11);
   const bad = await send('s6a');
   ok(/\/api\/alerts\/cb\/esms-sms\/[\w-]{20,}$/.test(out.at(-1).callbackUrl) && B.pointsOf(db, 11) === before - 1, 'SMS kèm địa chỉ báo kết quả');

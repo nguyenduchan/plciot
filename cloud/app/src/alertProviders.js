@@ -39,13 +39,13 @@ function esmsVoice(env, fetchImpl) {
   return {
     name: 'esms',
     missing: need.filter((k) => !env[k]),
-    async send({ phone, vars, requestId, callbackUrl }) {
+    async send({ phone, vars, requestId, callbackUrl, values }) {
       const q = new URLSearchParams({
         ApiKey: env.ALERT_ESMS_API_KEY, SecretKey: env.ALERT_ESMS_SECRET, TemplateId: env.ALERT_ESMS_VOICE_TEMPLATE, Phone: phone,
         // thứ tự biến trong kịch bản đăng ký (mẫu chuẩn): {trạm}, {sự cố}, {thời gian}; đổi bằng ALERT_ESMS_VOICE_VARS
-        VariableListStr: String(env.ALERT_ESMS_VOICE_VARS || 'station,type,time').split(',').map((k) => String(vars[k.trim()] || '').replaceAll('|', ' ')).join('||'),
+        VariableListStr: (values || String(env.ALERT_ESMS_VOICE_VARS || 'station,type,time').split(',').map((k) => vars[k.trim()])).map((v) => String(v || '').replaceAll('|', ' ')).join('||'),
         Voice: env.ALERT_ESMS_VOICE || 'female', Speed: env.ALERT_ESMS_SPEED || '0',
-        RequestId: requestId, CallbackUrl: callbackUrl,
+        RequestId: requestId, ...(callbackUrl ? { CallbackUrl: callbackUrl } : {}),
       });
       const r = await call(fetchImpl, `https://voiceapi.esms.vn/MainService.svc/json/MakeCallTemplate_V2?${q}`, { method: 'GET' });
       return r.fail || esmsResult(r.body);
@@ -101,6 +101,13 @@ export function dryRun(channel, sent = [], reply = () => accepted(`dry-${sent.le
 
 const VOICE = { esms: esmsVoice };
 const SMS = { esms: esmsSms, speedsms: speedSms };
+
+/** Cuộc gọi đọc mã xác nhận: kịch bản riêng, dùng được cả khi CHƯA có kịch bản cảnh báo (kênh gọi cảnh báo còn tắt). */
+export function otpVoiceProvider(env = process.env, fetchImpl = fetch) {
+  if (!env.ALERT_ESMS_OTP_VOICE_TEMPLATE) return null;
+  const p = esmsVoice({ ...env, ALERT_ESMS_VOICE_TEMPLATE: env.ALERT_ESMS_OTP_VOICE_TEMPLATE }, fetchImpl);
+  return p.missing.length ? null : p;
+}
 
 /** ALERT_VOICE_PROVIDER / ALERT_SMS_PROVIDER: để trống = kênh TẮT. Thiếu khoá cấu hình → tắt kênh, ghi tên biến còn thiếu. */
 export function loadProviders(env = process.env, fetchImpl = fetch) {

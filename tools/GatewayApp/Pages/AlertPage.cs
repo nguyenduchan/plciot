@@ -4,8 +4,8 @@ using GatewayApp.Ui;
 namespace GatewayApp;
 
 /// <summary>
-/// Trang "Gọi &amp; SMS": người nhận cảnh báo (lưu trên gateway này), loại cảnh báo cần gọi, tuỳ chọn lưu dự phòng trên máy chủ
-/// để báo khi gateway mất kết nối, gọi thử và kết quả gần đây. Xem docs/ALERT-CALL-SMS.md.
+/// Trang "Gọi &amp; SMS": loại cảnh báo cần gọi, dự phòng khi gateway mất kết nối, gọi thử và kết quả gần đây. Người nhận chỉ XEM
+/// ở đây: chủ gateway mời tài khoản trên webapp, mỗi người tự khai và xác nhận số của mình. Xem docs/ALERT-CALL-SMS.md.
 /// </summary>
 sealed class AlertPage : UserControl
 {
@@ -16,7 +16,7 @@ sealed class AlertPage : UserControl
     readonly CheckBox _on = Check("Bật cảnh báo bằng cuộc gọi / SMS");
     readonly CheckBox _threshold = Check("Khi giá trị vượt ngưỡng");
     readonly CheckBox _security = Check("Khi có cảnh báo bảo mật");
-    readonly CheckBox _fallback = Check("Lưu người nhận (mã hoá) trên máy chủ để báo khi gateway MẤT KẾT NỐI");
+    readonly CheckBox _fallback = Check("Máy chủ tự báo khi gateway MẤT KẾT NỐI");
     readonly TextBox _station = new() { Width = 260, MaxLength = 40 };
     readonly NumericUpDown _delay = new() { Width = 70, Minimum = 1, Maximum = 60, Value = 5 };
 
@@ -34,12 +34,9 @@ sealed class AlertPage : UserControl
         _app = app;
         BackColor = Theme.Bg; Padding = new Padding(18, 8, 18, 14);
         Skin.Grid(_list); Skin.Grid(_events); Skin.Input(_station); Skin.Input(_delay);
-        _list.Columns.Add("name", "Tên"); _list.Columns.Add("phone", "Số di động");
-        _list.Columns.Add(new DataGridViewCheckBoxColumn { Name = "voice", HeaderText = "Gọi" });
-        _list.Columns.Add(new DataGridViewCheckBoxColumn { Name = "sms", HeaderText = "SMS" });
-        _list.Columns["name"]!.Width = 220; _list.Columns["phone"]!.Width = 200; _list.Columns["voice"]!.Width = 80; _list.Columns["sms"]!.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
-        _list.AllowUserToAddRows = false; _list.AllowUserToDeleteRows = false; _list.ReadOnly = false;
-        _list.RowCount = NotifyStore.MaxContacts;
+        _list.Columns.Add("name", "Tài khoản"); _list.Columns.Add("how", "Nhận bằng"); _list.Columns.Add("state", "Trạng thái");
+        _list.Columns["name"]!.Width = 220; _list.Columns["how"]!.Width = 140; _list.Columns["state"]!.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+        _list.ReadOnly = true;
         foreach (var (n, t, w) in new[] { ("at", "Thời gian", 150), ("k", "Cảnh báo", 360), ("st", "Trạng thái", 140), ("r", "Kết quả", 240) })
         { _events.Columns.Add(n, t); _events.Columns[n]!.Width = w; }
         _events.Columns["r"]!.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill; _events.ReadOnly = true;
@@ -53,7 +50,7 @@ sealed class AlertPage : UserControl
         reload.Click += async (_, _) => await Guard(LoadEventsAsync);
         bar.Controls.AddRange(new Control[] { save, test, reload });
 
-        var setCard = new Card { Title = "Người nhận (tối đa 3, gọi lần lượt từ trên xuống)", Sub = "Số điện thoại lưu trên gateway này · người nghe bấm phím 1 để xác nhận", Dock = DockStyle.Top, Height = 360, Padding = new Padding(8, 46, 8, 6) };
+        var setCard = new Card { Title = "Cảnh báo và người nhận", Sub = "Mời người nhận trên webapp: Cài đặt → Cảnh báo bằng cuộc gọi / SMS · ở đây chỉ xem", Dock = DockStyle.Top, Height = 360, Padding = new Padding(8, 46, 8, 6) };
         // Dock=Top xếp ngược thứ tự thêm: thêm từ dưới lên
         foreach (var c in new Control[] { Row(_fallback), Row(Text_("Mất kết nối quá (phút) thì báo:"), _delay), Row(_threshold, _security), _list, Row(Text_("Tên trạm đọc trong cuộc gọi:"), _station), Row(_on) })
             setCard.Controls.Add(c);
@@ -77,7 +74,7 @@ sealed class AlertPage : UserControl
         "gateway_not_enabled" => "gateway này chưa được máy chủ cho phép dùng gọi / SMS.",
         "gateway_unclaimed" => "gateway chưa có chủ (chưa ai quét QR).",
         "not_allowed" => "máy chủ không nhận chữ ký của gateway này (gateway bị khoá, chuyển máy, hoặc giờ máy sai).",
-        "bad_recipients" => "danh sách người nhận không hợp lệ.",
+        "bad_recipients" => "máy chủ chưa được cập nhật theo bản gateway này.",
         _ => code,
     };
 
@@ -86,32 +83,13 @@ sealed class AlertPage : UserControl
         var s = _app.Notify;
         _on.Checked = s.Enabled; _threshold.Checked = s.Threshold; _security.Checked = s.Security; _fallback.Checked = s.ServerFallback;
         _station.Text = s.Station; _delay.Value = Math.Clamp(s.OfflineDelayMin, 1, 60);
-        for (var i = 0; i < NotifyStore.MaxContacts; i++)
-        {
-            var c = i < s.Contacts.Count ? s.Contacts[i] : null;
-            _list.Rows[i].SetValues(c?.Name ?? "", c?.Phone ?? "", c?.Voice ?? true, c?.Sms ?? false);
-        }
     }
 
-    NotifySettings Read()
+    NotifySettings Read() => new()
     {
-        _list.EndEdit();
-        var s = new NotifySettings
-        {
-            Enabled = _on.Checked, Threshold = _threshold.Checked, Security = _security.Checked, ServerFallback = _fallback.Checked,
-            Station = _station.Text.Trim(), OfflineDelayMin = (int)_delay.Value,
-        };
-        for (var i = 0; i < NotifyStore.MaxContacts; i++)
-        {
-            var cells = _list.Rows[i].Cells;
-            var raw = (cells["phone"].Value as string ?? "").Trim();
-            if (raw.Length == 0) continue;
-            var phone = NotifyStore.NormalizePhone(raw) ?? throw new InvalidOperationException($"dòng {i + 1}: \"{raw}\" không phải số di động Việt Nam.");
-            s.Contacts.Add(new NotifyContact { Name = (cells["name"].Value as string ?? "").Trim(), Phone = phone, Voice = cells["voice"].Value is true, Sms = cells["sms"].Value is true });
-        }
-        if (s.Enabled && !s.Contacts.Any(c => c.Voice || c.Sms)) throw new InvalidOperationException("bật cảnh báo thì cần ít nhất một số chọn Gọi hoặc SMS.");
-        return s;
-    }
+        Enabled = _on.Checked, Threshold = _threshold.Checked, Security = _security.Checked, ServerFallback = _fallback.Checked,
+        Station = _station.Text.Trim(), OfflineDelayMin = (int)_delay.Value,
+    };
 
     async Task SaveAsync()
     {
@@ -124,16 +102,34 @@ sealed class AlertPage : UserControl
     async Task TestAsync()
     {
         if (!_app.Notify.Enabled) { Say("Bật cảnh báo và bấm Lưu trước khi gửi thử.", true); return; }
-        if (!Ask.Yes(FindForm(), "Gọi / nhắn thử tới danh sách ĐÃ LƯU? Cuộc gọi thử có thể bị tính phí.", "Gửi thử")) return;
+        if (!Ask.Yes(FindForm(), "Gọi / nhắn thử tới những người đã sẵn sàng? Cuộc gọi thử có thể bị tính phí.", "Gửi thử")) return;
         var r = await _app.AlertApiAsync("send", _app.Forwarder.TestPayload());
         var state = r.TryGetProperty("state", out var st) ? st.GetString() : "";
         Say(state == "open" ? "Máy chủ đã nhận, đang gọi / nhắn. Bấm ↻ Tải lại để xem kết quả." : "Máy chủ không thực hiện: " + (r.TryGetProperty("reason", out var why) ? why.GetString() : state), state != "open");
+    }
+
+    void FillPeople(JsonElement r)
+    {
+        _list.Rows.Clear();
+        if (!r.TryGetProperty("people", out var people)) return;
+        foreach (var p in people.EnumerateArray())
+        {
+            var state = p.GetProperty("state").GetString() switch
+            {
+                "pending" => "chờ người đó đồng ý",
+                "declined" => "đã từ chối",
+                _ => p.GetProperty("verified").GetBoolean() ? "sẵn sàng" : "chưa xác nhận số",
+            };
+            _list.Rows.Add(p.GetProperty("username").GetString(), p.GetProperty("voice").GetBoolean() ? "gọi + SMS" : "SMS", state);
+        }
+        _list.ClearSelection();
     }
 
     async Task LoadEventsAsync()
     {
         var r = await _app.AlertApiAsync("info", "{}");
         bool B(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.True;
+        FillPeople(r);
         _events.Rows.Clear();
         foreach (var e in r.GetProperty("events").EnumerateArray())
         {

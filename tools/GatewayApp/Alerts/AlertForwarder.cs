@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace GatewayApp;
 
 /// <summary>
-/// Cảnh báo của gateway → máy chủ gọi điện / nhắn tin: ghép người nhận (lưu tại máy) vào sự kiện rồi gửi qua HTTPS ký khoá máy.
+/// Cảnh báo của gateway → máy chủ gọi điện / nhắn tin: gửi SỰ KIỆN qua HTTPS ký khoá máy; ai được gọi do máy chủ quyết định.
 /// Mất mạng: thử lại tối đa 15 phút (máy chủ cũng bỏ sự kiện cũ hơn). Mã sự kiện giữ nguyên giữa các lần thử nên không gọi đôi.
 /// </summary>
 sealed class AlertForwarder
@@ -30,17 +30,11 @@ sealed class AlertForwarder
 
     public int Pending => _queue.Count;
 
-    static object[] Recipients(NotifySettings s) =>
-        s.Contacts.Where(c => (c.Voice || c.Sms) && NotifyStore.NormalizePhone(c.Phone) != null).Take(NotifyStore.MaxContacts)
-            .Select(c => (object)new { name = c.Name, phone = NotifyStore.NormalizePhone(c.Phone), voice = c.Voice, sms = c.Sms }).ToArray();
-
     /// <summary>Nội dung gửi máy chủ cho một cảnh báo; null = cấu hình không yêu cầu gọi cho cảnh báo này.</summary>
     public string? Build(byte[] alert)
     {
         var s = _settings();
         if (!s.Enabled) return null;
-        var to = Recipients(s);
-        if (to.Length == 0) return null;
         try
         {
             using var d = JsonDocument.Parse(alert);
@@ -50,23 +44,18 @@ sealed class AlertForwarder
             if (k.Length == 0) return null;
             if (k.StartsWith("sec.", StringComparison.Ordinal) ? !s.Security : !s.Threshold) return null;
             var ts = r.TryGetProperty("ts", out var t) && t.TryGetInt64(out var ms) ? ms : _now();
-            return JsonSerializer.Serialize(new { eventId = Guid.NewGuid().ToString("N"), k, lv = Str("lv"), txt = Str("txt"), ts, station = s.Station, recipients = to });
+            return JsonSerializer.Serialize(new { eventId = Guid.NewGuid().ToString("N"), k, lv = Str("lv"), txt = Str("txt"), ts, station = s.Station });
         }
         catch (JsonException) { return null; }
     }
 
-    /// <summary>Gọi thử tới đúng danh sách đang lưu (tính vào hạn mức của máy chủ).</summary>
-    public string TestPayload()
-    {
-        var s = _settings();
-        return JsonSerializer.Serialize(new { eventId = Guid.NewGuid().ToString("N"), k = "test", lv = "high", txt = "gửi thử", ts = _now(), station = s.Station, recipients = Recipients(s) });
-    }
+    /// <summary>Gọi thử tới những người đã đồng ý nhận (tính vào hạn mức của máy chủ).</summary>
+    public string TestPayload() => JsonSerializer.Serialize(new { eventId = Guid.NewGuid().ToString("N"), k = "test", lv = "high", txt = "gửi thử", ts = _now(), station = _settings().Station });
 
     public string FallbackPayload()
     {
         var s = _settings();
-        var on = s.Enabled && s.ServerFallback;
-        return JsonSerializer.Serialize(new { recipients = on ? Recipients(s) : Array.Empty<object>(), station = s.Station, offlineDelaySec = Math.Clamp(s.OfflineDelayMin, 1, 60) * 60 });
+        return JsonSerializer.Serialize(new { on = s.Enabled && s.ServerFallback, station = s.Station, offlineDelaySec = Math.Clamp(s.OfflineDelayMin, 1, 60) * 60 });
     }
 
     /// <summary>Gắn vào ScadaHost.AlertRaised.</summary>
@@ -86,7 +75,7 @@ sealed class AlertForwarder
         try
         {
             var s = _settings();
-            if (s.FallbackDirty && await SyncFallbackAsync() is { } err) _log("Chưa cập nhật được danh sách dự phòng trên máy chủ: " + err, true);
+            if (s.FallbackDirty && await SyncFallbackAsync() is { } err) _log("Chưa cập nhật được chế độ dự phòng trên máy chủ: " + err, true);
             while (_queue.TryPeek(out var item))
             {
                 if (_now() - item.At > KeepMs) { _queue.TryDequeue(out _); _log("Bỏ một cảnh báo: quá 15 phút vẫn chưa gửi được lên máy chủ.", true); continue; }
@@ -99,7 +88,7 @@ sealed class AlertForwarder
         finally { _busy.Release(); }
     }
 
-    /// <summary>Đưa (hoặc xoá) danh sách dự phòng trên máy chủ theo cấu hình. null = xong; còn lại là lỗi, sẽ thử lại.</summary>
+    /// <summary>Bật (hoặc tắt) dự phòng mất kết nối trên máy chủ theo cấu hình. null = xong; còn lại là lỗi, sẽ thử lại.</summary>
     public async Task<string?> SyncFallbackAsync()
     {
         try

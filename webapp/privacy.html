@@ -22,7 +22,7 @@
 <body>
 <main>
   <h1>Thông báo bảo vệ dữ liệu cá nhân</h1>
-  <p class="meta">Phiên bản <strong id="ver">2026-11-01</strong> · Áp dụng dịch vụ giám sát/điều khiển IoT plciot · Bổ sung mục cảnh báo gọi / tin nhắn ngày 04/12/2026</p>
+  <p class="meta">Phiên bản <strong id="ver">2026-11-01</strong> · Áp dụng dịch vụ giám sát/điều khiển IoT plciot · Sửa mục cảnh báo gọi / tin nhắn ngày 04/12/2026</p>
 
   <div class="card">
     <h2>1. Mục đích xử lý</h2>
@@ -35,17 +35,19 @@
       <li>Vận hành IoT: sự kiện MQTT/telemetry gắn site/device theo gói lưu trữ.</li>
       <li>Đăng nhập bằng mã tin nhắn (tuỳ chọn): máy chủ chỉ lưu mã băm của số điện thoại và 3 số cuối; số được chuyển cho nhà cung cấp tin nhắn trong nước để gửi mã.</li>
       <li>Đăng nhập bằng Google / Facebook (tuỳ chọn): chỉ lưu mã định danh do Google / Facebook cấp, không lấy email hay tên.</li>
-      <li>Cảnh báo gọi tự động / tin nhắn (tuỳ chọn): cài trên GatewayApp thì số lưu trên gateway, máy chủ chỉ giữ bản mã hoá khi đang gửi hoặc khi bạn bật dự phòng mất kết nối; cài trên điện thoại (webapp) thì máy chủ lưu số ở dạng mã hoá đến khi bạn xoá. Chi tiết ở mục 2a.</li>
+      <li>Cảnh báo gọi tự động / tin nhắn (tuỳ chọn): số điện thoại do chính chủ tài khoản khai, máy chủ lưu ở dạng mã hoá đến khi chủ tài khoản xoá. Chi tiết ở mục 2a.</li>
       <li>Sinh trắc học (Face ID / vân tay) chỉ xử lý trên thiết bị của bạn; máy chủ chỉ lưu khoá công khai WebAuthn.</li>
     </ul>
 
     <h2 id="canh-bao">2a. Cảnh báo bằng cuộc gọi / tin nhắn</h2>
     <ul>
-      <li>Dữ liệu: tên gợi nhớ và số điện thoại người nhận, tên nơi lắp, nội dung cảnh báo (thiết bị, sự cố, thời gian), kết quả gọi / gửi.</li>
+      <li>Dữ liệu: số điện thoại bạn tự khai, trạng thái xác nhận, gateway bạn đồng ý nhận hoặc đã chặn, tên nơi lắp, nội dung cảnh báo (thiết bị, sự cố, thời gian), kết quả gọi / gửi.</li>
+      <li>Mỗi tài khoản chỉ khai được số của chính mình. Số được xác nhận bằng mã gửi tới số đó; số chưa xác nhận không được gọi / nhắn cảnh báo.</li>
+      <li>Mời nhận cảnh báo: người quản lý trạm nhập số điện thoại để gửi lời mời. Máy chủ chỉ lưu mã băm và 3 số cuối của số được mời (tối đa 30 ngày), không gọi / nhắn tới số đó và không cho người mời biết số đã có tài khoản hay chưa. Chỉ tài khoản đã xác nhận đúng số mới thấy lời mời.</li>
+      <li>Bạn đồng ý, từ chối, thôi nhận hoặc chặn theo từng gateway; chưa đồng ý thì không bị gọi. Máy chủ ghi lại thời điểm và phiên bản lời xác nhận.</li>
       <li>Bên nhận: số điện thoại và nội dung cảnh báo được chuyển cho nhà cung cấp dịch vụ gọi / tin nhắn trong nước <strong>eSMS (ViHAT)</strong> và qua nhà mạng di động để gọi / nhắn. Không dùng để quảng cáo.</li>
-      <li>Người nhận không phải bạn: bạn phải được họ đồng ý trước khi nhập số. Khi lưu trên webapp, bạn xác nhận điều này; máy chủ ghi lại thời điểm, tài khoản xác nhận và phiên bản lời xác nhận.</li>
-      <li>Lưu giữ: số cài trên webapp được lưu mã hoá đến khi bạn xoá; bản sao trong cảnh báo đang gửi bị xoá khi cảnh báo đóng; lịch sử cảnh báo (không có số điện thoại) giữ theo thời hạn nhật ký.</li>
-      <li>Ngừng nhận: người nhận yêu cầu chủ trạm xoá số (Cài đặt → Thông tin tài khoản → Cảnh báo bằng cuộc gọi / SMS), hoặc gửi yêu cầu cho đầu mối ở mục Liên hệ.</li>
+      <li>Lưu giữ: số được lưu mã hoá đến khi bạn xoá số hoặc xoá tài khoản; lịch sử cảnh báo (không có số điện thoại) giữ theo thời hạn nhật ký.</li>
+      <li>Ngừng nhận: Cài đặt → Thông tin tài khoản → Cảnh báo bằng cuộc gọi / SMS, bấm “Thôi nhận”, “Chặn” hoặc “Xoá số”; hoặc gửi yêu cầu cho đầu mối ở mục Liên hệ.</li>
     </ul>
 
     <h2>3. Căn cứ &amp; đồng ý</h2>

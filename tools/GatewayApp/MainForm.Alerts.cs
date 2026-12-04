@@ -3,7 +3,7 @@ using Plciot.Scada.Services.Ui;
 
 namespace GatewayApp;
 
-/// <summary>Cảnh báo gọi tự động / SMS: người nhận lưu tại máy này, máy chủ chỉ thực hiện cuộc gọi. docs/ALERT-CALL-SMS.md.</summary>
+/// <summary>Cảnh báo gọi tự động / SMS: gateway chọn báo cái gì, người nhận là tài khoản trên webapp. docs/ALERT-CALL-SMS.md.</summary>
 public sealed partial class MainForm
 {
     AlertPage _alertPage = null!;
@@ -18,7 +18,7 @@ public sealed partial class MainForm
     void SaveNotify()
     {
         try { NotifyStore.Save(NotifyStore.PathFor(SettingsPath), Notify); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _log.Add("WARN", "gọi/SMS", "Không lưu được danh sách người nhận: " + e.Message); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _log.Add("WARN", "gọi/SMS", "Không lưu được cài đặt cảnh báo: " + e.Message); }
     }
 
     internal async Task<JsonElement> AlertApiAsync(string op, string payload)
@@ -36,10 +36,10 @@ public sealed partial class MainForm
         FormClosed += (_, _) => _alertTimer.Dispose();
     }
 
-    /// <summary>Lưu danh sách người nhận (cần mở khoá như sửa cấu hình) rồi cập nhật bản dự phòng trên máy chủ. null = xong.</summary>
+    /// <summary>Lưu cài đặt cảnh báo (cần mở khoá như sửa cấu hình) rồi cập nhật chế độ dự phòng trên máy chủ. null = xong.</summary>
     internal async Task<string?> SaveNotifyAsync(NotifySettings next)
     {
-        if (!await EnsureUnlockedAsync("Nhập mật khẩu gateway để đổi người nhận cảnh báo")) return "Chưa mở khoá gateway — không thay đổi gì.";
+        if (!await EnsureUnlockedAsync("Nhập mật khẩu gateway để đổi cài đặt cảnh báo")) return "Chưa mở khoá gateway — không thay đổi gì.";
         var hadFallback = Notify.ServerFallback || Notify.FallbackDirty;
         next.FallbackDirty = hadFallback || next.ServerFallback;
         _notify = next;
