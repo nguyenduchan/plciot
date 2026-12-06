@@ -19,7 +19,7 @@
   a { color: inherit; }
 </style>
 </head>
-<body>
+<body data-parent="index.html">
 <main>
   <h1>Thông báo bảo vệ dữ liệu cá nhân</h1>
   <p class="meta">Phiên bản <strong id="ver">2026-11-01</strong> · Áp dụng dịch vụ giám sát/điều khiển IoT plciot · Sửa mục cảnh báo ngày 05/12/2026</p>
@@ -34,6 +34,7 @@
       <li>Bảo mật: băm mật khẩu, khoá công khai passkey, TOTP đã mã hoá, thiết bị tin cậy, địa chỉ IP trong nhật ký.</li>
       <li>Vận hành IoT: sự kiện MQTT/telemetry gắn site/device theo gói lưu trữ.</li>
       <li>Đăng nhập bằng mã tin nhắn (tuỳ chọn): máy chủ chỉ lưu mã băm của số điện thoại và 3 số cuối; số được chuyển cho nhà cung cấp tin nhắn trong nước để gửi mã.</li>
+      <li>Đăng nhập bằng mã qua Telegram (tuỳ chọn): chỉ lưu mã băm của mã chat Telegram, không lấy số điện thoại hay tên; mã đăng nhập được gửi qua máy chủ Telegram (ngoài Việt Nam).</li>
       <li>Đăng nhập bằng Google / Facebook (tuỳ chọn): chỉ lưu mã định danh do Google / Facebook cấp, không lấy email hay tên.</li>
       <li>Cảnh báo (tuỳ chọn): số điện thoại do chính chủ tài khoản khai để nhận lời mời, máy chủ lưu ở dạng mã hoá đến khi chủ tài khoản xoá. Chi tiết ở mục 2a.</li>
       <li>Sinh trắc học (Face ID / vân tay) chỉ xử lý trên thiết bị của bạn; máy chủ chỉ lưu khoá công khai WebAuthn.</li>
@@ -96,5 +97,6 @@ fetch('/api/auth/config').then((r) => r.json()).then((c) => {
   if (parts.length) document.getElementById('dpo').textContent = 'Đầu mối BVDLCN / DPO: ' + parts.join(' · ');
 }).catch(() => {});
 </script>
+<script src="/back-nav.js?v=4"></script>
 </body>
 </html>

@@ -28,13 +28,15 @@ import { adoptSolution, listUsers, createUser, updateUser, deleteUser, applyBoot
 import { retentionInfo, defaultDays } from './retention.js';
 import { gatewayRetentionFloor, gatewayRetentionInfo } from './gatewayLicense.js';
 import { mountLicenseRoutes } from './licenseRoutes.js';
+import { mountDbBrowser } from './dbBrowser.js';
 import { mountBilling } from './billing.js';
 import { mountAlertAdmin } from './alertServices.js';
 import { clearLicenseCache } from './gatewayLicense.js';
-import { mountEasyLogin } from './easyLogin.js';
+import { mountEasyLogin, TG_START_PREFIX } from './easyLogin.js';
+import { mountQrLogin } from './qrLogin.js';
 import { mountPlcControl } from './plcControlRoutes.js';
 import { mountHwReports } from './hwReports.js';
-import { mountMcuOta } from './mcuOta.js';
+import { mountMcuOta, mountOtaAdmin } from './mcuOta.js';
 import { plcControlConfig } from './plcCommands.js';
 import { startControlPublisher } from './controlPublisher.js';
 import { mountSite } from './siteRoutes.js';
@@ -298,9 +300,11 @@ mountHwReports(app, { db, requireAuth, security: controlApi });
 mountMcuOta(app, { db, requireAuth, security: controlApi, releasesDir: path.resolve(process.env.RELEASES_DIR || path.join(DATA_DIR, '..', '..', '..', 'releases')) });
 /* ---------- Nhà máy tự phục vụ: nhận thiết bị, mời thành viên, ghép PC ---------- */
 mountSite(app, { db, requireAuth, reauth });
-mountEasyLogin(app, { db, security: controlApi, registrationContext: { dataDir: DATA_DIR, webappSrc: WEBAPP_SRC } });   // mã SMS / Google / Facebook — docs/EASY-LOGIN.md
+const easy = mountEasyLogin(app, { db, security: controlApi, registrationContext: { dataDir: DATA_DIR, webappSrc: WEBAPP_SRC } });   // mã Telegram / SMS / Google / Facebook — docs/EASY-LOGIN.md
+mountQrLogin(app, { db, security: controlApi });   // PC ngang: QR + xác nhận trên điện thoại — docs/PC-QR-LOGIN.md
 mountPush(app, { db, requireAuth, dataDir: DATA_DIR });
-mountAlertCalls(app, { db, requireAuth });   // gọi tự động / SMS: gateway gửi sự kiện + người nhận (ký khoá máy) — docs/ALERT-CALL-SMS.md
+const alerts = mountAlertCalls(app, { db, requireAuth });   // gọi tự động / SMS: gateway gửi sự kiện + người nhận (ký khoá máy) — docs/ALERT-CALL-SMS.md
+alerts.telegram.setLoginHandler(TG_START_PREFIX, easy.telegramStart);   // bấm START trên bot → gửi mã đăng nhập
 /* ---------- Nền tảng đa tenant: admin tenants + partner API (MQTTS provision) ---------- */
 mountPartnerRoutes(app, { db, requireAuth, reauth });
 /* ---------- Gateway enroll: kéo MQTT + seed từ tem QR (không hard-code) ---------- */
@@ -326,9 +330,10 @@ setSolutionChangedHook((d, site, device, sol) => {
 });
 /* ---------- Trang kích hoạt gateway trên điện thoại: Internet + đăng nhập admin + BẮT BUỘC Face ID ---------- */
 /* ---------- Console vận hành: gói / thiết bị / DB ---------- */
-const radmin = mountRemoteAdmin(app, { db, requireAuth });   // GatewayAdmin cài đặt gateway từ xa (ký bằng khoá máy, chủ gateway phải cho phép)
+const radmin = mountRemoteAdmin(app, { db, requireAuth, requireAdmin, reauth });   // GatewayAdmin cài đặt gateway từ xa (ký bằng khoá máy, chủ gateway phải cho phép)
 mountGatewayLogic(app, { db, requireAuth, security: controlApi, admin: radmin });   // chương trình logic: admin đề xuất (text) → chủ trạm duyệt; chủ trạm tự cài hẹn giờ
 mountDeviceLibrary(app, { db, admin: radmin });   // thư viện thiết bị mẫu RS485: GatewayAdmin soạn, board Waveshare tải cho trang cài đặt điện thoại (docs/MOBILE-SETUP.md)
+mountOtaAdmin(app, { db, admin: radmin, releasesDir: path.resolve(process.env.RELEASES_DIR || path.join(DATA_DIR, '..', '..', '..', 'releases')) });   // admin xem OTA (chỉ đọc)
 mountAdminOps(app, {
   db, requireAuth, requireAdmin, reauth,
   dataDir: DATA_DIR,
@@ -348,6 +353,7 @@ mountLicenseRoutes(app, {
   adminWrite: rateLimit({ windowMs: 60_000, max: Number(process.env.RATE_LIMIT_ADMIN || 30), keyFn: (req) => `${clientIp(req)}:admin-license:${req.user?.id || 'na'}` }),
 });
 mountCapacity(app, { db, requireAuth, requireAdmin, dataDir: DATA_DIR });
+mountDbBrowser(app, { db, requireAuth, requireAdmin });   // tab DB của admin: xem bảng chỉ đọc, whitelist cột, tìm theo trường, phân trang
 app.get('/api/admin/server-profile', requireAuth, requireAdmin, (_req, res) => res.json(serverProfileInfo()));
 
 /* ---------- Chat hỗ trợ người dùng ↔ admin (chỉ văn bản; xem docs/CHAT-COMPLIANCE.md) ---------- */

@@ -1,0 +1,65 @@
+/* ======================= GIAO DIỆN PC NGANG (phòng điều khiển) — docs/PC-QR-LOGIN.md
+   Lớp phủ dùng chung cho MỌI giải pháp: nằm trong index.html nên theme / spec của từng solution (solutions/<id>/webapp) vẫn áp dụng.
+   Bật khi html.pc (pc.js: màn ≥1000px, nằm ngang, có chuột). Màn treo tường: html.pc-wall. Thu nhỏ thanh bên: html.pc-rail. ======================= */
+#pc-tools{display:none}
+html.pc #pc-tools{display:flex;align-items:center;gap:8px;margin-right:6px}
+#pc-tools .pc-clock{display:flex;flex-direction:column;align-items:flex-end;line-height:1.1;margin-right:8px;font-variant-numeric:tabular-nums}
+#pc-tools .pc-clock b{font-size:22px;font-weight:600;letter-spacing:-.01em}
+#pc-tools .pc-clock small{font-size:12px;color:var(--mut)}
+#pc-tools button{min-height:36px;min-width:36px;padding:0 10px;border-radius:10px;border:0;background:var(--fill,#8881);color:var(--fg);font-size:15px;line-height:1;cursor:pointer}
+#pc-tools button:hover{background:var(--accbg,#007aff22)}
+#pc-tools button.on{background:var(--acc);color:#fff}
+#pc-tools .pc-zoom{font-size:13px;color:var(--mut);min-width:42px;text-align:center}
+
+html.pc{--pc-zoom:1}
+html.pc .content{zoom:var(--pc-zoom)}
+html.pc nav{width:216px;padding:18px 10px;transition:width .18s ease}
+html.pc nav button{font-size:15px;min-height:44px}
+html.pc main{max-width:none;padding:6px 28px 28px}
+html.pc .content>header{padding:16px 28px 8px;position:sticky;top:0;z-index:6;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(14px)}
+html.pc h1{font-size:28px}
+html.pc .hdr-r{display:flex;align-items:center;gap:8px}
+
+/* nhiều thẻ thiết bị cạnh nhau, đọc được từ xa */
+html.pc #dev-grid,html.pc #tab-dash.phone-home{max-width:none}
+html.pc .gw-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:18px;align-items:start}
+html.pc .dev-card{padding:18px;gap:14px}
+html.pc .dev-card header h3{font-size:1.2rem}
+html.pc .dev-widgets{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+html.pc .dev-widgets .dw .v{font-size:1.75rem}
+html.pc .dev-widgets .dw .k{font-size:13px}
+html.pc .gw-tabs{flex-wrap:wrap}
+html.pc #status-card{max-width:none}
+html.pc .set-pane{max-width:900px}
+html.pc .cols{grid-template-columns:repeat(2,minmax(0,1fr))}
+html.pc .chat-view{width:460px}
+
+/* thanh bên thu gọn: chỉ còn biểu tượng */
+html.pc.pc-rail nav{width:72px;padding-left:6px;padding-right:6px}
+html.pc.pc-rail nav button{justify-content:center;padding-left:0;padding-right:0}
+html.pc.pc-rail nav button span,html.pc.pc-rail nav .brand span{display:none}
+html.pc.pc-rail nav .brand{justify-content:center;padding-left:0;padding-right:0}
+
+/* chiều cao thấp (laptop 768px): gọn lại để thấy nhiều thẻ hơn */
+@media (max-height:760px){
+  html.pc .content>header{padding-top:10px;padding-bottom:4px}
+  html.pc h1{font-size:24px}
+  html.pc .dev-card{padding:14px}
+}
+/* màn lớn: nhiều cột hơn */
+@media (min-width:1700px){html.pc .gw-cards{grid-template-columns:repeat(auto-fill,minmax(400px,1fr))}}
+
+/* MÀN TREO (wallboard): toàn màn hình, không thanh bên; thao tác vẫn dùng được */
+html.pc-wall nav,html.pc-wall #dev-add,html.pc-wall .dev-head button,html.pc-wall #chat-open{display:none!important}
+html.pc-wall .content>header{padding:10px 24px;background:none;backdrop-filter:none;position:static}
+html.pc-wall main{padding:4px 20px 20px}
+html.pc-wall #pc-tools .pc-clock b{font-size:30px}
+html.pc-wall #pc-tools [data-pc="rail"],html.pc-wall #pc-tools [data-pc="ui"]{display:none}
+html.pc-wall body{overflow-x:hidden}
+
+/* tắt giao diện PC → nút nhỏ để bật lại (chỉ hiện trên màn PC) */
+#pc-back{display:none}
+@media (min-width:1000px) and (orientation:landscape) and (hover:hover) and (pointer:fine){
+  html:not(.pc) #pc-back{display:block;position:fixed;right:14px;bottom:14px;z-index:30;min-height:38px;padding:0 14px;border-radius:19px;border:0;background:#1c1c1ee6;color:#fff;font-size:14px;cursor:pointer;box-shadow:0 6px 20px #0004}
+}
+@media (prefers-reduced-motion:reduce){html.pc nav{transition:none}}

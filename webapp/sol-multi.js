@@ -28,7 +28,7 @@ window.PLCIOT_MULTI = true;   // báo cho engine: không tự chạy bản một
   const unmountOne = (base) => { const i = inst.get(base); if (i) { try { i.h?.unmount(); } catch (e) { console.warn('sol unmount', e); } inst.delete(base); } };
   let engineP = null;   // engine + CSS chung của mọi giải pháp: một bản ở shell, nạp lười khi có gateway dùng giải pháp
   const ensureEngine = () => engineP || (engineP = (async () => {
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'industry.css'; document.head.appendChild(l);
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'industry.css?v=20261206ios'; document.head.appendChild(l);
     return window.IndustryEngine ? true : loadJs('industry-engine.js');
   })());
   async function ensureSpec(id, m, my) {

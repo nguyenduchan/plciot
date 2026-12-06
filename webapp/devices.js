@@ -256,10 +256,12 @@
       const on = Number(v) === 1 || v === true;
       const c = w.cmd || {};
       // ★ = lệnh nguy hiểm: mỗi lần phải xác nhận (Face ID / Authenticator / mật khẩu). Tem có thể đặt sẵn (khoá, không bỏ được).
-      const star = c.key != null
+      // Server tắt xác thực thêm (đăng nhập là đủ) → ★ không còn tác dụng, ẩn đi
+      const confirms = confirmOn();
+      const star = c.key != null && confirms
         ? `<button type="button" class="dw-star ${c.critical ? 'on' : ''}" data-dev="${esc(dev.id)}" data-wid="${esc(w.id)}" data-key="${esc(c.key)}" data-crit="${c.critical ? 1 : 0}" ${c.criticalLocked ? 'disabled' : ''} title="${c.critical ? (c.criticalLocked ? 'Lệnh nguy hiểm do tem đặt' : 'Bỏ đánh dấu nguy hiểm') : 'Đánh dấu lệnh nguy hiểm'}">${c.critical ? '★' : '☆'}</button>`
         : '';
-      const info = [c.critical ? `⚠ Nguy hiểm — xác nhận từng lần${c.criticalLocked ? ' (tem đặt)' : ''}` : '', c.limits ? `Giới hạn ${c.limits.min}–${c.limits.max}` : '',
+      const info = [c.critical && confirms ? `⚠ Nguy hiểm — xác nhận từng lần${c.criticalLocked ? ' (tem đặt)' : ''}` : '', c.limits ? `Giới hạn ${c.limits.min}–${c.limits.max}` : '',
         w.toggleMs > 0 ? `Tối thiểu ${secTxt(w.toggleMs)} giữa 2 lần bật/tắt` : ''].filter(Boolean).join(' · ');
       const left = coolLeft(dev, w);
       // Huy hiệu độ tin cậy: có đầu vào phản hồi (cảm biến / tiếp điểm) = lệnh được kiểm chứng bằng tín hiệu thật; không có = chỉ biết gateway đã ghi lệnh
@@ -355,6 +357,18 @@
   // Trước đây mỗi gói telemetry gọi render() → gán lại innerHTML cả lưới: thanh trượt đang kéo bị huỷ/nhảy về giá trị cũ,
   // thanh bồn/gauge mất hiệu ứng chuyển động. Giờ: cấu trúc không đổi thì chỉ "vá" (morph) phần số liệu; phần tử giữ nguyên.
   let lastSig = '';
+  // Server có đòi xác nhận khi điều khiển không (CONTROL_STEPUP). Hỏi một lần; chưa biết thì coi như không (mặc định của server).
+  let stepUp = false; let stepUpAsked = false;
+  function confirmOn() {
+    if (!stepUpAsked && window.Security) {
+      stepUpAsked = true;
+      window.Security.api('GET', '/api/control/status').then((r) => {
+        if (!r.ok) { stepUpAsked = false; return; }
+        if (Boolean(r.body.stepUp) !== stepUp) { stepUp = Boolean(r.body.stepUp); lastSig = ''; render(); }
+      }).catch(() => { stepUpAsked = false; });
+    }
+    return stepUp;
+  }
   let activeSlider = null;                 // thanh trượt người dùng đang kéo/vừa thả: không đụng tới trong lúc đó
   const hold = new Map();                  // "<gw>|<child>|<field>" → { v, until }: giá trị vừa gửi, bỏ qua telemetry cũ cho tới khi gateway xác nhận
   const holdKey = (dev, w) => `${lk(dev)}|${w.bind}`;
@@ -511,23 +525,26 @@
   function renderGwTabs() {
     const el = $('#gw-tabs'); if (!el) return;
     const l = gwList();
-    if (l.length < 2) { if (!el.hidden) { el.hidden = true; el.innerHTML = ''; el.__h = ''; } return; }
+    if (l.length < 2 && !window.PendingUpdates?.any()) { if (!el.hidden) { el.hidden = true; el.innerHTML = ''; el.__h = ''; } return; }   // 1 gateway: chỉ hiện thanh tab khi có cập nhật cần duyệt
     const cur = currentGw();
     el.hidden = false;
     const total = l.reduce((n, g) => n + (unseen[g.base] | 0), 0);
     const html = (total ? `<div class="gw-total">⚠ <b>${total > 99 ? '99+' : total}</b> cảnh báo chưa xem</div>` : '') + `<div class="gw-row">` + l.map((g) => {
       const t = window.SolMulti?.title?.(g.solution) || '';
-      return `<button type="button" role="tab" class="${g.key === cur.key ? 'on' : ''}${isOn(g) ? ' gw-on' : ''}" data-gw="${esc(g.key)}" title="${esc(g.key)}"><b>${esc(g.name || g.device)}${unseen[g.base] ? `<i class="gw-badge" title="Cảnh báo chưa xem">${unseen[g.base] > 99 ? '99+' : unseen[g.base]}</i>` : ''}</b><small>${esc(t || g.site)}</small></button>`;
+      return `<button type="button" role="tab" class="${g.key === cur.key ? 'on' : ''}${isOn(g) ? ' gw-on' : ''}" data-gw="${esc(g.key)}" title="${esc(g.key)}"><b>${esc(g.name || g.device)}${unseen[g.base] ? `<i class="gw-badge" title="Cảnh báo chưa xem">${unseen[g.base] > 99 ? '99+' : unseen[g.base]}</i>` : ''}</b><small>${esc(t || g.site)}</small>${window.PendingUpdates?.label(g.key) ? `<span role="button" tabindex="0" class="gw-upd" data-upd="${esc(g.key)}" title="Bấm để duyệt / cho phép">${esc(window.PendingUpdates.label(g.key))}</span>` : ''}</button>`;
     }).join('') + '</div>';
     if (el.__h === html) return;   // mỗi gói telemetry gọi tới đây: không đổi thì không dựng lại DOM + gắn lại sự kiện
     el.__h = html; el.innerHTML = html;
     el.querySelectorAll('button').forEach((b) => {
-      b.onclick = () => {
+      b.onclick = (ev) => {
+        const u = ev.target.closest?.('.gw-upd');
+        if (u) { ev.stopPropagation(); window.PendingUpdates?.open(u.dataset.upd, u); return; }   // nút vàng: mở bảng duyệt, không đổi tab
         activeGw = b.dataset.gw; try { LS.set('activeGw', activeGw); } catch { /* */ } lastSig = ''; render();
         document.dispatchEvent(new Event('gw-active-changed'));   // app.js: trạng thái kết nối theo gateway đang chọn
       };
     });
   }
+  document.addEventListener('pending-updates-changed', () => renderGwTabs());
   const unseen = {};   // base gateway → số cảnh báo chưa xem (engine giải pháp báo lên)
   document.addEventListener('plc-ind-unseen', (e) => { unseen[e.detail.base] = e.detail.n | 0; renderGwTabs(); });
   let lastGwSig = '';
@@ -1139,6 +1156,8 @@
   async function submitQr() {
     // QR in trên tem / hiện ở gateway là link login.html?claim=… → lấy phần claim (chuỗi thô vẫn dùng được)
     let qr = ($('#dev-qr')?.value || '').trim();
+    // QR đăng nhập máy tính (hiện trên màn PC): chuyển sang hộp xác nhận, không phải mã thiết bị
+    if (window.PcApprove?.fromText(qr)) { stopCamera(); closeModal(); if ($('#dev-qr')) $('#dev-qr').value = ''; return; }
     const m = /[?&#]claim=([^&#\s]+)/.exec(qr);
     if (m) { try { qr = decodeURIComponent(m[1]); } catch { qr = m[1]; } }
     if (!qr) return toast('Chưa có mã QR. Hãy dán chuỗi mã in trên tem hoặc do quản trị viên cấp vào ô trống.', true);

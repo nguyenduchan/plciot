@@ -80,6 +80,7 @@ void storeBegin() {
   g_lockReason = s_nvs.getString("lock", ""); g_locked = g_lockReason.length() > 0;
   if (g_locked) { logf("⚠ Thiết bị đang bị KHOÁ (%s) — chờ server mở khoá", g_lockReason.c_str()); }
   if (!LittleFS.begin(true)) { logErr("LittleFS lỗi — chạy với cấu hình mặc định (không lưu được)"); }
+  modemBegin();          // cài đặt modem 4G (/modem.json) — trước storeApply (UART RS485 thuộc modem hay Modbus)
   // config.tmp còn lại và đọc được = lần lưu trước mất điện sau khi ghi xong nhưng trước khi đổi tên → bản MỚI hơn, dùng nó.
   // File ghi dở thì JSON thiếu ngoặc đóng → không đọc được → bỏ, dùng config.json (bản cũ nhưng đầy đủ).
   bool ok = false;
@@ -111,6 +112,7 @@ void wipeOwnerData() {
   LittleFS.remove(kTmp);
   LittleFS.remove(kPath);
   for (const char* f : {"/offline.json", "/offline.tmp", "/events.log", "/events.old", "/bf0.q", "/bf1.q", "/bf.pos"}) { LittleFS.remove(f); }
+  modemForget();
   s_nvs.remove("cloud_pw");
   apiForgetAdmins();   // mọi PC admin phải ghép lại (nhấn BOOT)
   defaults();
@@ -224,9 +226,6 @@ bool wireOk(const String& s) {
 String storeValidate(JsonObjectConst c) {
   if (!safeName(c["Site"] | "", 48) || !safeName(c["Device"] | "", 48)) { return "Site/Device chỉ gồm chữ, số, '_' và '-'."; }
   if (static_cast<int>(c["PollMs"] | 1000) < 100) { return "Chu kỳ đọc tối thiểu 100 ms."; }
-  const String modemPort = c["ModemPort"] | "Off";
-  if (modemPort != "Off" && modemPort != "Rs485") { return "ModemPort phải là Off hoặc Rs485."; }
-  if (modemPort != "Off") { return "Chế độ modem 4G chưa hoàn thiện và chưa thể bật."; }
   bool useRtu = false, useTcp = false;
   std::map<String, String> seenWire;
   for (JsonObjectConst p : c["Pack"].as<JsonArrayConst>()) {
@@ -238,7 +237,7 @@ String storeValidate(JsonObjectConst c) {
     if (proto != "ModbusRtu" && proto != "ModbusTcp") {
       return what + ": gateway Waveshare chỉ chạy Modbus RTU (RS485) và Modbus TCP" + (proto.length() ? " — không chạy " + proto + "." : " — field chưa gán giao thức.");
     }
-    if (modemPort == "Rs485" && proto == "ModbusRtu" && String(p["Params"]["unit"] | "1") != "0") { return "Modem dùng RS485: không thể khai báo thiết bị Modbus RTU ngoài trên cùng bus."; }
+    if (modemEnabled() && proto == "ModbusRtu" && String(p["Params"]["unit"] | "1") != "0") { return what + ": cổng RS485 đang dành cho modem 4G — tắt modem (Cài đặt → 4G) rồi mới thêm thiết bị RS485."; }
     Field tmp; tmp.type = typeOf(p["DataType"]);
     const String unit = p["Params"]["unit"] | "";
     if (unit.length() == 0 || unit.toInt() < 0 || (unit.toInt() == 0 && unit != "0")) { return what + ": thiếu Unit ID."; }

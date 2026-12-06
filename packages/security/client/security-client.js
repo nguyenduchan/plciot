@@ -1531,7 +1531,7 @@
       const m = st.body.methods;
       const on = [m.passkey && 'Face ID / vân tay', m.totp && 'Authenticator'].filter(Boolean);
       const left = st.body.recoveryCodesLeft;
-      $('#ctl-state').textContent = !st.body.stepUp ? 'Đang tắt trên máy chủ.'
+      $('#ctl-state').textContent = !st.body.stepUp ? 'Đã đăng nhập là điều khiển được, không hỏi xác nhận thêm.'
         : !m.enrolled ? 'Chưa thiết lập — cần thiết lập để điều khiển.'
         : `Đã bật: ${on.join(', ')}. Mã khôi phục còn ${left}.${left ? '' : ' Hãy tạo mã mới.'}${st.body.unlocked ? ' Đang mở khoá.' : ''}`;
       if (st.body.pendingDevices > 0 && !refresh.prompted) { refresh.prompted = true; reviewDevices(); }

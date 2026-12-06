@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0f766e">
+<meta name="robots" content="noindex,nofollow">
+<title>Logic offline — Quản trị PLC</title>
+<link rel="icon" href="icon.svg?v=3">
+<link rel="stylesheet" href="style.css?v=20261117b">
+<link rel="stylesheet" href="admin-logic.css?v=20261207a">
+<script src="no-zoom.js?v=1"></script>
+</head>
+<body data-parent="admin.html">
+<h1 style="font-size:20px;margin:0 0 10px">Logic offline cho gateway / board Waveshare</h1>
+<p id="msg" role="status"></p>
+<div class="lg-wrap">
+  <aside class="panel" id="lg-gws" aria-label="Gateway">
+    <h2>Gateway</h2>
+    <input id="lg-find" type="search" placeholder="Lọc theo tên / chủ / mã" aria-label="Lọc gateway">
+    <div id="lg-list"></div>
+  </aside>
+
+  <section class="panel lg-edit" id="lg-main" hidden>
+    <div class="lg-head"><b id="lg-title"></b><span id="lg-tags"></span><span class="lg-sp"></span>
+      <button type="button" id="lg-load" class="fit" title="Nạp lại chương trình đang chạy">↺ Nạp bản đang chạy</button></div>
+    <div id="lg-info" class="lg-info"></div>
+    <div class="lg-tabs" role="tablist"><button type="button" data-tab="ui" class="on">🧩 Giao diện</button><button type="button" data-tab="map">🗺 Bản đồ I/O</button><button type="button" data-tab="sim">🧪 Mô phỏng</button><button type="button" data-tab="code">⌨ Code</button></div>
+    <div id="lg-map" class="lg-map" hidden></div>
+    <div id="lg-sim" class="lg-simw" hidden></div>
+    <div id="lg-ui" class="lg-ui"></div>
+    <div class="lg-bar" id="lg-snip" aria-label="Chèn nhanh" hidden></div>
+    <div class="lg-ed" id="lg-ed" hidden><pre id="lg-hl" aria-hidden="true"></pre><textarea id="lg-text" spellcheck="false" rows="16" aria-label="Chương trình logic (text)" placeholder="tz 7&#10;do1: need di3=1, hold | block do2 | maxon 30m | offline 2m: off"></textarea></div>
+    <div id="lg-warn" class="lg-warn" aria-live="polite"></div>
+    <p class="help" id="lg-state">—</p>
+    <label class="lg-note">Ghi chú cho chủ trạm (hiện trên thông báo duyệt)<input id="lg-note" maxlength="300" placeholder="vd: thêm liên động bơm 1 / bơm 2"></label>
+    <div class="row"><button type="button" id="lg-check" class="fit">Kiểm tra</button>
+      <button type="button" id="lg-send" class="primary fit" disabled>Gửi đề xuất cho chủ trạm</button></div>
+    <p class="help">Đề xuất chỉ chạy sau khi <b>chủ trạm bấm Duyệt</b> trên webapp (hoặc tại GatewayApp). Server dịch sang JSON và gửi xuống board qua MQTT; board kiểm lại tên field, lỗi thì từ chối.</p>
+  </section>
+
+  <section class="lg-side" id="lg-side" hidden>
+    <div class="panel"><h2>Bảng hiệu lực (bản dịch)</h2><div id="lg-rows" class="help">Chưa kiểm tra.</div></div>
+    <div class="panel"><h2>Tên có thể dùng</h2><div id="lg-names" class="lg-names help"></div></div>
+    <div class="panel"><h2>Đề xuất gần đây</h2><div id="lg-props" class="help"></div></div>
+    <details class="panel"><summary>Cú pháp</summary><pre class="lg-cheat">tz 7
+do1: need di3=1, hold | block do2 | maxon 30m
+     timer 06:00-06:30 t2-t6
+     offline 2m: level bon.muc on&lt;=20 off&gt;=90 age 60s
+bientan.run: need bon.muc&gt;=10, hold | block do2
+offline: hold | off | on | schedule 18:00-05:30
+         follow di2 [invert] | cycle on 10m off 20m</pre>
+      <p class="help">Chi tiết: docs/GATEWAY-LOGIC.md. Kiểu luật mới cần firmware mới.</p></details>
+  </section>
+</div>
+<script src="admin-nav.js?v=20261207c"></script>
+<script src="admin-logic.js?v=20261207b"></script>
+<script src="admin-logic-ui.js?v=20261207a"></script>
+<script src="admin-logic-tools.js?v=20261207a"></script>
+<script src="back-nav.js?v=4"></script>
+</body>
+</html>

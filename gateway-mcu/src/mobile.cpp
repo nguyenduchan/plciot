@@ -16,6 +16,7 @@
 //   POST /api/m/dio {Kind:"do"|"di",Ch,Title,Icon,Fb,Child?}             POST /api/m/probe {Child} | {Template,Unit}
 //   POST /api/m/write {Child,Field,Value}                                POST /api/m/do {Ch,On}   (thử chân DO trước khi đặt tên)
 //   POST /api/m/finish              → tắt trang (chạy thật)              POST /api/m/logout
+//   PUT  /api/m/modem {Enabled,Baud,Apn,User,Pass,Auth,CheckHours}       POST /api/m/modem/run {Op: apply|info|restart|balance|data|promo}
 #include "gw.h"
 #include "https.h"
 #include "consts.h"
@@ -80,7 +81,7 @@ String refreshCatalog(JsonDocument& cache) {
   String url = base + "/api/v1/device-templates";
   if (have) { url += "?since=" + String(static_cast<double>(cache["rev"] | 0.0), 0); }
   String resp;
-  const int st = httpsGet(url, resp);
+  const int st = httpsGetOnCloud(url, resp);   // TLS ~3 s: KHÔNG chạy trên task lan (core 0 cùng task di → watchdog di) mà nhờ task cloud (core 1)
   if (st == 304 && have) { return ""; }
   if (st == 200) {
     JsonDocument n;
@@ -237,7 +238,29 @@ void hState() {
     }
     o["Kind"] = kind; if (unit >= 0) { o["Unit"] = unit; } if (ch) { o["Ch"] = ch; } if (paused) { o["Paused"] = true; }
   }
+  modemStatus(d["Modem"].to<JsonObject>());
   sendDoc(d);
+}
+
+// ---------------------------------------------------------------- modem 4G (modem.cpp): cài đặt + việc (đọc SIM, hỏi số dư…)
+void hModem() {
+  JsonDocument d; if (!body(d)) { return; }
+  const bool on = d["Enabled"] | false;
+  const String e = modemPut(d.as<JsonObjectConst>());
+  if (e.length()) { fail("invalid", e); return; }
+  const String w = s_who + ": " + (on ? "bật / sửa cài đặt modem 4G (APN " + String(d["Apn"] | "") + ")" : String("tắt modem 4G"));
+  g_rev++; s_lastBy = s_who; s_lastWhat = "modem 4G"; s_lastRev = g_rev;
+  evLog("mobile_cfg", w);
+  okMsg(on ? "Đã lưu — board đang cấu hình modem." : "Đã tắt modem — cổng RS485 trở lại cho thiết bị Modbus.");
+}
+
+void hModemRun() {
+  JsonDocument d; if (!body(d)) { return; }
+  const String op = d["Op"] | "";
+  const String e = modemRun(op);
+  if (e.length()) { fail("modem", e, 409); return; }
+  logf("%s: modem — %s", s_who.c_str(), op.c_str());
+  okMsg();
 }
 
 void hCatalog() {
@@ -420,6 +443,7 @@ String errVi(const String& e) {
   if (e.startsWith("logic_")) { return "Chương trình logic chặn lệnh này"; }
   if (e == "plc_error") { return "Thiết bị không nhận lệnh ghi"; }
   if (e == "device_paused") { return "Thiết bị đang tạm dừng"; }
+  if (e == "modem_owns_rs485") { return "Cổng RS485 đang dành cho modem 4G (Cài đặt → 4G)"; }
   return e;
 }
 
@@ -563,6 +587,7 @@ const MRoute kRoutes[] = {
   {"POST", "/api/m/probe", hProbe, true}, {"POST", "/api/m/write", hWrite, false}, {"POST", "/api/m/do", hDo, false},
   {"POST", "/api/m/finish", hFinish, false}, {"POST", "/api/m/logout", hLogout, false},
   {"POST", "/api/m/account/start", hAccountStart, false}, {"POST", "/api/m/account/poll", hAccountPoll, false},
+  {"PUT", "/api/m/modem", hModem, false}, {"POST", "/api/m/modem/run", hModemRun, false},   // modem 4G: chỉ tại chỗ (gửi tin nhắn, chiếm RS485)
 };
 }  // namespace
 

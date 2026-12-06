@@ -1,5 +1,7 @@
 # Bảo mật đăng nhập & điều khiển
 
+> **Từ 05/12/2026 mặc định `CONTROL_STEPUP=false`: đã đăng nhập là điều khiển được.** Không hỏi Face ID / Authenticator / mật khẩu, không xác nhận từng lệnh nguy hiểm, không ép bật yếu tố. Cùng công tắc này cũng bỏ bước xác thực khi hẹn giờ, duyệt logic, cho phép cập nhật firmware và báo mất / khoá gateway. Vẫn giữ: vai trò, gateway chia sẻ chỉ xem, giấy phép / gói, gateway bị khoá, khoảng giá trị, chống bật tắt nhanh, nút vật lý (nếu đặt `CONTROL_PHYSICAL_BIT`). Phần dưới mô tả chế độ `CONTROL_STEPUP=true`.
+
 > Muốn hiểu **nguyên lý và lý do** đằng sau từng lớp bảo mật: đọc [SECURITY-DESIGN.md](SECURITY-DESIGN.md). Tài liệu này là cấu hình/API chi tiết.
 
 > **Mã nguồn bảo mật cố định nằm ở một vùng riêng: [`packages/security`](../packages/security/README.md) (`@plciot/security`)** để tái sử dụng cho mọi app/khách hàng.

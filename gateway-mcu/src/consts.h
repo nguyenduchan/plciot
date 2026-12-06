@@ -231,3 +231,41 @@ const uint32_t kLedTickMs = 500;
 const uint32_t kSerialBaud = 115200;         // cổng USB (log + cài Wi-Fi qua cáp)
 const uint32_t kI2cHz = 100000;
 const int kRtuDefaultBaud = 19200;           // RS485 khi cấu hình chưa ghi tốc độ
+
+// ---------------------------------------------------------------- 7. MODEM 4G USR-DR502 trên RS485 (modem.cpp, docs/MODEM-4G.md)
+const int kModemDefaultBaud = 115200;        // mặc định hãng: 115200 8-N-1 (AT+UART)
+constexpr std::array<int, 5> kModemBauds = {115200, 9600, 19200, 38400, 57600};   // chọn được + dò khi modem không trả lời
+const char* const kModemDefaultApn = "v-internet";   // APN Viettel
+const size_t kModemApnMax = 50;              // giới hạn của AT+APN
+// Hỏi tổng đài bằng SMS. Số và nội dung CỐ ĐỊNH (không cho gõ tự do): tin nhắn tuỳ ý có thể đăng ký gói cước / gọi dịch vụ tính tiền.
+const char* const kModemSmsNumber = "191";
+struct ModemQuery { const char* id; const char* title; const char* sms; };
+constexpr std::array<ModemQuery, 3> kModemQueries = {{{"balance", "số dư tài khoản", "TK"}, {"data", "dung lượng data", "KTTK"}, {"promo", "tài khoản khuyến mãi", "KMKM"}}};
+const int kModemAutoQueries = 2;             // tự kiểm tra theo lịch: số dư + data (hai mục đầu)
+const int kModemCheckHoursMin = 6, kModemCheckHoursMax = 720;
+#ifdef GW_SIM
+const uint32_t kModemCheckMs = 8000, kModemRecheckMs = 2000, kModemRestartGapMs = 20000, kModemRestartGapMaxMs = 60000;   // bản giả lập: rút ngắn để thử
+const uint32_t kModemRebootMinMs = 1500, kModemRebootMaxMs = 20000, kModemRegisterMs = 12000, kModemSmsReplyMs = 8000, kModemSmsQuietMs = 1500;
+#else
+const uint32_t kModemCheckMs = 5UL * 60 * 1000;        // đọc sóng + chế độ mạng định kỳ
+const uint32_t kModemRecheckMs = 60000;                // đang không ở 4G: kiểm lại sau
+const uint32_t kModemRestartGapMs = 10UL * 60 * 1000, kModemRestartGapMaxMs = 60UL * 60 * 1000;   // giữa hai lần tự khởi động lại modem (giãn dần)
+const uint32_t kModemRebootMinMs = 10000;              // sau AT+S / AT+Z: chờ trước khi thử vào lại
+const uint32_t kModemRebootMaxMs = 90000;              // …và chờ tối đa
+const uint32_t kModemRegisterMs = 60000;               // chờ modem đăng ký 4G trước khi gửi tin
+const uint32_t kModemSmsReplyMs = 90000;               // chờ tổng đài trả lời
+const uint32_t kModemSmsQuietMs = 8000;                // đã có tin: im lặng ngần này = hết
+#endif
+const int kModemNonLteMax = 3;               // không ở 4G ngần này lần liền → khởi động lại modem
+const uint32_t kModemStartMs = 3000;         // sau khi board khởi động: đưa cấu hình xuống modem
+const uint32_t kModemFirstAutoMs = 10UL * 60 * 1000;   // lần tự hỏi số dư đầu tiên sau khi khởi động
+const uint32_t kModemGuardMs = 600;          // im lặng trước "+++" (lớn hơn thời gian đóng gói 10–500 ms của modem)
+const uint32_t kModemEnterAckMs = 1500;      // chờ "a" sau "+++"
+const uint32_t kModemEnterOkMs = 3000;       // chờ "+ok"
+const uint32_t kModemAtReplyMs = 2000;
+const uint32_t kModemRetryMs = 3000;
+const uint32_t kModemSmsSettleMs = 1000;     // sau AT+ENTM, trước khi ghi nội dung tin
+const uint32_t kModemPollMs = 20, kModemIdleMs = 500;
+const size_t kModemRxMax = 700;              // trả lời dài nhất giữ lại
+const uint32_t kStackModem = 8192;
+const size_t kModemUartRx = 1024;            // bộ đệm nhận UART khi modem dùng RS485 (tin nhắn dài)

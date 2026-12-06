@@ -13,9 +13,21 @@ export function initEasyLoginTables(db) {
     );
     CREATE TABLE IF NOT EXISTS login_code_sends (phone_hmac TEXT NOT NULL, ip TEXT NOT NULL, ts INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_login_code_sends ON login_code_sends (ts);
+    CREATE TABLE IF NOT EXISTS login_telegram (
+      token_hash TEXT PRIMARY KEY, challenge TEXT NOT NULL, link_user_id INTEGER, subject TEXT, code_hmac TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0, sends INTEGER NOT NULL DEFAULT 0, expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_login_telegram_challenge ON login_telegram (challenge);
     CREATE TABLE IF NOT EXISTS oauth_states (
       state_hash TEXT PRIMARY KEY, provider TEXT NOT NULL, challenge TEXT NOT NULL, verifier TEXT NOT NULL, nonce TEXT NOT NULL,
       link_user_id INTEGER, subject TEXT, ticket_hash TEXT, expires_at INTEGER NOT NULL
     );
+  
+    CREATE TABLE IF NOT EXISTS qr_logins (
+      id TEXT PRIMARY KEY, challenge TEXT NOT NULL, pin_hash TEXT NOT NULL, status TEXT NOT NULL,
+      user_id INTEGER, ip TEXT, agent TEXT, device_id TEXT, sid TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, scanned_at INTEGER, approved_at INTEGER, used_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_qr_logins_user ON qr_logins (user_id, status);
   `);
 }

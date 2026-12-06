@@ -103,6 +103,11 @@ DI/DO + trạng thái, giá trị, KTV nào đang đăng nhập, ai sửa gần 
 - Mẫu có baud/khung khác cổng hiện tại → nhắc "mọi thiết bị trên cùng dây phải cùng tốc độ".
 - Đọc thử lỗi → câu chẩn đoán: không trả lời (dây A+/B-, ID, baud), nhiễu/CRC (baud, parity, điện trở cuối), sai địa chỉ (mẫu không hợp model).
 
+## Modem 4G (tab "4G")
+
+Cấu hình USR-DR502 (SIM Viettel) trên cổng RS485: APN, tốc độ, đọc thông tin SIM, hỏi số dư qua SMS; modem dùng riêng cổng RS485.
+`PUT /api/m/modem`, `POST /api/m/modem/run {Op}` chỉ tại chỗ; trạng thái ở `Modem` trong `/api/m/state`. Chi tiết, đấu dây, bước thử: [MODEM-4G.md](MODEM-4G.md).
+
 ## Giới hạn hiện tại
 
 - Chỉ RS485 (Modbus RTU) và DI/DO của board. Modbus TCP, coil (FC01/05), mã lỗi dạng bitmask: chưa.

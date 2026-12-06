@@ -39,13 +39,16 @@ const hostOf = (req) => String(req.headers.host || '').toLowerCase().replace(/:\
 const ADMIN_PAGES = new Set([
   '/admin-login.html', '/admin-login.js', '/admin-settings.html', '/admin-settings.js',
   '/admin.html', '/admin.js', '/console.html', '/console.js', '/admin-nav.js', '/admin-chat.html', '/admin-chat.js',
+  '/admin-logic.html', '/admin-logic.js', '/admin-logic-ui.js', '/admin-logic-tools.js', '/admin-board.html', '/admin-board.js', '/admin-ota.html', '/admin-ota.js',
+  '/admin-find.js', '/admin-db.js', '/admin-find.css', '/admin-license.js',   // tab Tìm kiếm / Giấy phép của admin.html
+  // soạn logic offline, cài đặt board, OTA (thay GatewayAdmin)
 ]);
 /** Tệp dùng chung mà trang admin cần (có trên cả hai tên miền). */
 const SHARED_FILES = new Set([
-  '/style.css', '/icon.svg', '/icon-180.png', '/icon-192.png', '/errors.js', '/control.js', '/plan.js', '/chat-image.js', '/favicon.ico',
+  '/style.css', '/admin-logic.css', '/admin-board.css', '/back-nav.js', '/no-zoom.js', '/icon.svg', '/icon-180.png', '/icon-192.png', '/errors.js', '/ios-ui.css', '/ios-ui.js', '/metric-icons.js', '/control.js', '/plan.js', '/chat-image.js', '/favicon.ico',
   '/gateway-login.html', '/gateway-login.js',   // trang tạo mã ghép (OTP) kết nối gateway: dùng được ở cả hai tên miền
 ]);
-const ADMIN_API_PREFIXES = ['/api/v1/gateway/connect-code', '/api/admin-site/', '/api/admin/', '/api/health', '/api/me', '/api/logout', '/api/login/activity', '/api/control/'];
+const ADMIN_API_PREFIXES = ['/api/v1/gateway/connect-code', '/api/v1/radmin/', '/api/admin-site/', '/api/admin/', '/api/health', '/api/me', '/api/logout', '/api/login/activity', '/api/control/'];
 
 const isApi = (p) => p === '/api' || p.startsWith('/api/');
 const apiAllowedOnAdminHost = (p) => ADMIN_API_PREFIXES.some((x) => (x.endsWith('/') ? p.startsWith(x) : p === x));

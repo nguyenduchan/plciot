@@ -90,9 +90,9 @@ class MessagesActivity : Activity() {
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
 
-    /** Đến từ màn chuông thì đóng là về bảng điều khiển (máy còn khoá: về màn khoá); đến từ nơi khác thì về lại nơi đó. */
+    /** Đến từ màn chuông hoặc không có màn nào phía dưới thì đóng là về bảng điều khiển (máy còn khoá: về màn khoá); còn lại về màn trước. */
     private fun close() {
-        if (intent.getBooleanExtra("ring", false) && !keyguard().isKeyguardLocked) startActivity(Web.intent(this))
+        if ((intent.getBooleanExtra("ring", false) || isTaskRoot) && !keyguard().isKeyguardLocked) startActivity(Web.intent(this))
         finish()
     }
 

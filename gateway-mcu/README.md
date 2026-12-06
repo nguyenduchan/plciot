@@ -114,6 +114,11 @@ Nguyên tắc: **ai cầm thiết bị được setup** (người cầm thiết 
 PC quản trị / GatewayAdmin bật lại (`PUT /api/mobile`). Field Modbus có thêm `Params.fc` (3/4), `Params.wfc` (16), `Params.bswap` (1); địa chỉ 0–65535.
 Chi tiết + thử tự động (`python tools/mobile_setup_test.py`): [../docs/MOBILE-SETUP.md](../docs/MOBILE-SETUP.md).
 
+## Modem 4G USR-DR502
+
+Tab **4G** trên trang `/m`: cấu hình modem (SIM Viettel) qua cổng RS485, đọc thông tin SIM, hỏi số dư. Modem dùng riêng cổng RS485;
+dữ liệu lên cloud chưa đi qua modem; **chưa thử với modem thật**. Thử PC: `python tools/modem_test.py`. [../docs/MODEM-4G.md](../docs/MODEM-4G.md).
+
 ## LED
 
 xanh lá = PLC online + cloud ổn · vàng = PLC lỗi / chưa có thiết bị · xanh dương = đang nối cloud · đỏ = mất mạng · **tím nhấp nháy = TCA9554 (DO) không trả lời** · **cam nhấp nháy = chế độ an toàn**.

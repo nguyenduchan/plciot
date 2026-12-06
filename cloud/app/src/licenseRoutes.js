@@ -22,20 +22,24 @@ export function mountLicenseRoutes(app, { db, requireAuth, requireAdmin, reauth,
 
   app.get('/api/admin/gateway-licenses', ...gate, (req, res) => {
     const q = String(req.query.q || '').trim().toLowerCase();
-    const rows = db.prepare(`
+    const rows0 = db.prepare(`
       SELECT h.site, h.device, h.claimed_by AS ownerId, u.username AS owner, n.name AS name, c.version AS version, c.last_seen AS lastSeen
       FROM hardware_devices h
       LEFT JOIN users u ON u.id = h.claimed_by
       LEFT JOIN gateway_names n ON n.site = h.site AND n.device = h.device
       LEFT JOIN gateway_clients c ON c.site = h.site AND c.device = h.device
-      ORDER BY h.site, h.device`).all()
-      .filter((r) => !q || [r.site, r.device, r.owner, r.name].some((v) => String(v || '').toLowerCase().includes(q)))
-      .slice(0, 500)
+      ORDER BY h.site, h.device`).all();
+    const rows = rows0
+      .filter((r) => !q || [r.site, r.device, r.owner, r.name].some((v) => String(v || '').toLowerCase().includes(q)));
+    // số lượng rất lớn: không liệt kê khi chưa tìm; có tìm thì tối đa `limit` (mặc định 30)
+    const total = rows.length;
+    const lim = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
+    const shown = (q ? rows.slice(0, lim) : [])
       .map((r) => {
         const row = licenseRow(db, r.site, r.device);
         return { ...r, ...gatewayEntitlement(db, r.site, r.device), note: row?.note || '', grantedBy: row?.granted_by || '', lastActiveAt: row?.last_active_at ?? null, transferredFrom: row?.transferred_from || null };
       });
-    res.json({ gateways: rows, prices: licensePrices(), terms: TERMS });
+    res.json({ gateways: shown, total, prices: licensePrices(), terms: TERMS });
   });
 
   app.put('/api/admin/gateway-licenses/:site/:device', ...writeGate, (req, res) => {

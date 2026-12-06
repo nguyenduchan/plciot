@@ -102,7 +102,7 @@ class HomeActivity : Activity() {
     private fun draw() {
         shown?.let { position = it.scrollY }
         val box = Ui.column(this).apply { setPadding(44, 24, 44, 60) }
-        box.addView(Ui.text(this, "Cài đặt cảnh báo", 26f, bold = true))
+        box.addView(Ui.backHeader(this, "Cài đặt cảnh báo") { back() })
         val missing = listOf(Store.key(this) != null, Readiness.notifications(this), Readiness.channel(this), Readiness.fullScreen(this), Readiness.volume(this)).count { !it }
         box.addView(Ui.text(this, if (missing == 0) "✅ Máy này sẵn sàng đổ chuông." else "⚠ Còn $missing mục cần làm để chuông kêu được.", 17f, bold = true))
         box.addView(Ui.button(this, "Mở bảng điều khiển") { startActivity(Web.intent(this)) })
@@ -116,6 +116,12 @@ class HomeActivity : Activity() {
         setContentView(Ui.screen(this, scroll))
         scroll.post { scroll.scrollTo(0, at) }   // vẽ lại sau khi đổi một mục thì giữ chỗ đang xem
         shown = scroll
+    }
+
+    /** Màn cha là bảng điều khiển: mở từ đó thì đóng là về; mở thẳng từ biểu tượng app thì phải tự mở nó. */
+    private fun back() {
+        if (isTaskRoot) startActivity(Web.intent(this))
+        finish()
     }
 
     private fun title(box: LinearLayout, value: String) = box.addView(Ui.text(this, value, 20f, bold = true).apply { setPadding(0, 48, 0, 4) })

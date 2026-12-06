@@ -26,7 +26,7 @@ struct Slot {
   void* task;                    // task gắn với slot (wdtArm) → wdtFeedSelf
 };
 Slot s_slots[WD_COUNT] = {{"loop", 0, 0, 0, nullptr}, {"lan", 0, 0, 0, nullptr}, {"cloud", 0, 0, 0, nullptr}, {"dns", 0, 0, 0, nullptr},
-                          {"poll", 0, 0, 0, nullptr}, {"di", 0, 0, 0, nullptr}};
+                          {"poll", 0, 0, 0, nullptr}, {"di", 0, 0, 0, nullptr}, {"modem", 0, 0, 0, nullptr}};
 String s_boot = "unknown";
 
 // RAM

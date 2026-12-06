@@ -7,6 +7,7 @@
 //   thread chờ I/O, xong thì đẩy phần xử lý vào hàng đợi main:
 //   "lan"   (core 0) : socket API LAN (HTTPS/HTTP + UDP), Modbus TCP slave, Wi-Fi/hotspot, cài Wi-Fi qua USB
 //   "cloud" (core 1) : socket MQTTS, HTTPS tới server, tải firmware
+//   "modem" (core 0) : modem 4G USR-DR502 trên RS485 (modem.cpp)
 //   "poll"  (core 1) : giao dịch RS485 / Modbus TCP · "dns" (core 0): phân giải tên · "di" (core 0): lấy mẫu DI 2 ms · "wdt": giám sát
 // Watchdog: MỀM theo từng thread (wdt.cpp, ≤ 15 s, ghi tên thread rồi khởi động lại) + CỨNG (Task WDT của ESP-IDF, panic → khởi động lại):
 //   main + task giám sát đăng ký Task WDT cứng (kHwWdtSec), Interrupt WDT (300 ms) canh ngắt treo. Quá hạn → board TỰ KHỞI ĐỘNG LẠI.
@@ -117,6 +118,7 @@ void setup() {
   apiBegin();
   cloudBegin();
   engineBegin();
+  modemStart();          // modem 4G trên RS485 (nếu đã bật trong cài đặt)
   netDnsBegin();
   logf("Thiết bị %s/%s · mã phần cứng %s · %u field", g_cfg.site.c_str(), g_cfg.device.c_str(), idHw().c_str(), static_cast<unsigned>(g_cfg.pack.size()));
   xTaskCreatePinnedToCore(lanTask, "lan", kStackLan, nullptr, 1, nullptr, 0);

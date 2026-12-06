@@ -1,6 +1,13 @@
-# Đăng nhập dễ: mã SMS, Google, Facebook
+# Đăng nhập dễ: Telegram, mã SMS, Google, Facebook
 
 Mã: `cloud/app/src/easyLogin.js`, `webapp/easy-login.js`, phần liên kết trong `webapp/account-login.js` (Cài đặt → Thông tin tài khoản; `oauth-return.js` giữ vé khi app khoá lúc quay về). Test: `node cloud/app/scripts/smoke-easy-login.js`.
+
+## Telegram (miễn phí)
+
+1. Trang đăng nhập → **Đăng nhập bằng Telegram** → **Mở Telegram và bấm START**.
+2. Bot (chung với bot cảnh báo) gửi mã 6 số → nhập vào đúng trang đó.
+
+Bật sẵn khi có `TELEGRAM_BOT_TOKEN` và `TELEGRAM_BOT_POLLING` khác `false`; tắt riêng bằng `LOGIN_TELEGRAM=false`. Đường dẫn và mã sống 10 phút, sai 5 lần thì bỏ, mỗi đường gửi tối đa 5 mã và chỉ gắn với một chat. Mã chỉ dùng được trên trình duyệt đã xin. Server chỉ giữ HMAC của mã chat (bảng `login_telegram`, schema v25), không xin số điện thoại. Liên kết vào tài khoản cũ: Cài đặt → Thông tin tài khoản. Đăng nhập kiểu này không tự bật cảnh báo Telegram. Rủi ro: ai lừa được người dùng đọc mã cho họ thì vào xem và điều khiển được.
 
 ## Quy tắc
 
@@ -8,12 +15,12 @@ Mã: `cloud/app/src/easyLogin.js`, `webapp/easy-login.js`, phần liên kết tr
 - Không tự gộp tài khoản. Người đã có tài khoản: đăng nhập như cũ rồi **Liên kết**; nếu bấm đăng nhập kiểu mới trước thì sẽ thành tài khoản mới (trống).
 - Tài khoản quản trị không dùng được.
 - Lỡ đăng nhập kiểu mới trước rồi mới liên kết: tài khoản sinh ra còn RỖNG (không mật khẩu / vân tay, không gateway, thiết bị, điểm) thì định danh được chuyển sang tài khoản đang đăng nhập và tài khoản rỗng bị khoá; có dữ liệu thì từ chối (`identity_taken`).
-- **Điều khiển thiết bị vẫn cần vân tay / Face ID hoặc TOTP** như trước. Các thao tác nhạy cảm (xuất / xoá tài khoản, liên kết) cần xác thực lại; tài khoản tạo bằng SMS / Google / Facebook không có mật khẩu nên phải thêm vân tay / Face ID trước — chưa thử trên điện thoại thật.
-- Rủi ro của SMS: bị chiếm SIM thì kẻ gian xem được dữ liệu (không điều khiển được nếu không có vân tay).
+- **Điều khiển: đã đăng nhập là đủ** (`CONTROL_STEPUP=false`, xem CONTROL-SECURITY.md). Các thao tác nhạy cảm (xuất / xoá tài khoản, liên kết) cần xác thực lại; tài khoản tạo bằng SMS / Google / Facebook không có mật khẩu nên phải thêm vân tay / Face ID trước — chưa thử trên điện thoại thật.
+- Rủi ro của SMS: bị chiếm SIM thì kẻ gian xem được dữ liệu (và điều khiển được thiết bị).
 
 ## Giữ đăng nhập
 
-Phiên đăng nhập bằng SMS / Google / Facebook không khoá khi app ở nền hay mở lại; chỉ hết sau `EASY_KEEP_DAYS` (30) ngày không dùng, hoặc khi đăng xuất / "Đăng xuất mọi máy". Phiên này chỉ để **xem**: điều khiển vẫn cần vân tay / Face ID / TOTP. Mất máy không khoá màn hình = người nhặt được xem được dữ liệu và sửa được cài đặt cảnh báo → dùng "Đăng xuất mọi máy". Tài khoản mật khẩu giữ luật khoá cũ.
+Phiên đăng nhập bằng Telegram / SMS / Google / Facebook không khoá khi app ở nền hay mở lại; chỉ hết sau `EASY_KEEP_DAYS` (30) ngày không dùng, hoặc khi đăng xuất / "Đăng xuất mọi máy". Mất máy không khoá màn hình = người nhặt được xem được dữ liệu, **điều khiển được thiết bị** và sửa được cài đặt cảnh báo → dùng "Đăng xuất mọi máy". Tài khoản mật khẩu giữ luật khoá cũ.
 
 ## Bật (`cloud/.env`)
 

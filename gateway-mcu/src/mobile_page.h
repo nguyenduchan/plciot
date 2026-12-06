@@ -35,7 +35,7 @@ button.sel{background:var(--ac);color:#04201d;border-color:var(--ac)}button.dan{
 .foot button{flex:1}
 </style></head><body>
 <header><b>Cài đặt gateway</b> <span id="hdr" class="sub"></span>
-<div class="tabs" id="tabs" style="display:none"><button id="tb-rs" class="sel" onclick="tab('rs')">RS485</button><button id="tb-io" onclick="tab('io')">DI / DO</button><button id="tb-ac" onclick="tab('ac')">Tài khoản</button></div></header>
+<div class="tabs" id="tabs" style="display:none"><button id="tb-rs" class="sel" onclick="tab('rs')">RS485</button><button id="tb-io" onclick="tab('io')">DI / DO</button><button id="tb-4g" onclick="tab('4g')">4G</button><button id="tb-ac" onclick="tab('ac')">Tài khoản</button></div></header>
 <main id="main"></main>
 <div class="foot" id="foot" style="display:none"><button class="pri" onclick="finish()">▶ Chạy bình thường (kết thúc cài đặt)</button><button onclick="logout()">Đăng xuất</button></div>
 <div class="sheet" id="sheet" onclick="if(event.target===this)closeSheet()"><div class="in" id="sheetIn"></div></div>
@@ -73,11 +73,12 @@ async function start(){api('POST','/api/m/catalog',{}).then(j=>{if(j.Ok&&!CAT){C
   if(S&&S.Rev!==REV){const lc=S.LastChange;if(REV>=0&&lc&&lc.Rev===S.Rev&&lc.By!==S.Who)toast(`${lc.By} vừa sửa: ${lc.What}`,'ok');REV=S.Rev;render()}else renderLive()},2000)}
 async function refresh(){const j=await api('GET','/api/m/state');if(j.Ok)S=j;
   if(S)$('hdr').textContent=`· ${S.Who||''} · Cloud: ${({Connected:'đã nối',Connecting:'đang nối',Disconnected:'mất nối',Disabled:'chưa cài'})[S.Cloud]||S.Cloud}`+(S.Gateway?' · chế độ gateway PC':'')+(S.Techs&&S.Techs.length>1?' · cùng cài: '+S.Techs.join(', '):'')+(S.SafeMode?' · ⚠ an toàn':'')}
-function tab(t){TAB=t;for(const k of['rs','io','ac'])$('tb-'+k).className=t===k?'sel':'';render()}
-function render(){if(!S)return;$('main').innerHTML=TAB==='rs'?rsHtml():TAB==='io'?ioHtml():acHtml()}
+function tab(t){TAB=t;for(const k of['rs','io','4g','ac'])$('tb-'+k).className=t===k?'sel':'';render()}
+function render(){if(!S)return;$('main').innerHTML=TAB==='rs'?rsHtml():TAB==='io'?ioHtml():TAB==='4g'?mdHtml():acHtml()}
 function renderLive(){if(!S)return;
   if(TAB==='ac'){if(!AC)$('main').innerHTML=acHtml();return}
   if(TAB==='io'){$('main').innerHTML=ioHtml();return}
+  if(TAB==='4g'){const e=$('mdlive');if(e)e.innerHTML=mdLive();const b=$('mdsv');if(b)b.disabled=!!(S.Modem||{}).Busy;return}   // chỉ vẽ lại phần trạng thái: không đè ô đang gõ
   for(const d of S.Devices.filter(d=>d.Kind==='rs485')){const e=$('v-'+d.Child);if(e)e.innerHTML=valsHtml(d)}}
 const devs=k=>S.Devices.filter(d=>d.Kind===k);
 function valsHtml(d){const r=d.Fields.filter(f=>f.Access!=='Write').map(f=>`${esc(f.Label)}: <b>${fmt(f.Value)}</b> ${esc(f.Unit)}`);return r.join(' · ')||'<span class="muted">—</span>'}
@@ -179,6 +180,40 @@ function dioSheet(kind,ch){const d=chOwner(kind,ch);let fb=0;
   <div class="acts" style="margin-top:16px"><button onclick="closeSheet()">Huỷ</button><button class="pri" onclick="saveDio()">Lưu</button></div>`)}
 async function saveDio(){const b={Kind:F.kind,Ch:F.ch,Title:$('dn').value.trim(),Icon:F.icon,Fb:F.kind==='do'?+$('fb').value:0,Child:F.child||undefined};
   const j=await mut('POST','/api/m/dio',b);if(!j.Ok){toast(j.Msg||j.Err,'bad');return}closeSheet();toast('Đã lưu','ok');await refresh();render()}
+// ---------------- modem 4G USR-DR502 trên cổng RS485
+const age=s=>s<90?s+' giây trước':s<5400?Math.round(s/60)+' phút trước':Math.round(s/3600)+' giờ trước';
+const bars=c=>c<0||c===99||c===undefined?'không rõ':c>21?'mạnh':c>=16?'khá':c>=4?'yếu':'rất yếu';
+function mdLive(){const m=S.Modem||{},i=m.Info;if(!m.Enabled)return'';
+  const row=(k,v)=>`<div class="chk" style="justify-content:space-between"><span class="muted">${k}</span><b style="text-align:right;word-break:break-all">${v}</b></div>`;
+  let h=`<div class="card"><h3>Trạng thái</h3>`;
+  if(m.Busy)h+=`<p>⏳ ${esc(m.Step||m.Op||'đang làm…')}</p>`;
+  if(m.Err)h+=`<p class="errtx">⚠ ${esc(m.Err)}</p>`;
+  if(i){h+=`<p><span class="dot ${i.Lte?'on':'bad'}"></span><b>${i.Lte?'Đang ở mạng 4G (LTE)':'KHÔNG ở 4G: '+esc(i.Net||'không rõ')}</b> <span class="muted">· ${age(i.AgeSec)}</span></p>`+
+    row('Sóng',`${bars(i.Csq)}${i.Dbm!==undefined?' ('+i.Dbm+' dBm)':''}`)+row('Số thuê bao',esc(i.Number||'SIM không ghi số'))+row('ICCID (số SIM)',esc(i.Iccid||'—'))+row('IMEI modem',esc(i.Imei||'—'))+
+    row('APN',esc(i.Apn||'—'))+row('Địa chỉ IP 4G',esc(i.Ip||'—'))+row('Chế độ làm việc',esc(i.Mode||'—'))+row('Giờ mạng',esc(i.Time||'—'))+row('Firmware modem',esc(i.Version||'—'))}
+  else if(!m.Busy)h+='<p class="muted">Chưa đọc được thông tin từ modem.</p>';
+  if(m.Restarts)h+=`<p class="muted">Board đã khởi động lại modem ${m.Restarts} lần.</p>`;
+  const dis=m.Busy?'disabled':'';
+  h+=`<div class="acts"><button ${dis} onclick="mdRun('info')">Đọc thông tin</button><button ${dis} onclick="mdRun('restart')">Khởi động lại modem</button></div></div>
+  <div class="card"><h3>Tài khoản SIM (hỏi tổng đài ${esc(m.SmsNumber)} bằng SMS)</h3><p class="muted">Mỗi lần hỏi mất khoảng 1–3 phút: modem chuyển sang chế độ SMS rồi trở lại.</p>`;
+  for(const q of m.Queries||[]){h+=`<div class="acts"><button class="pri" ${dis} onclick="mdRun('${q.Id}')">Kiểm tra ${esc(q.Title)} (${esc(q.Sms)})</button></div>`;
+    if(q.AgeSec!==undefined)h+=`<div class="probe">${q.Text?`<div style="white-space:pre-wrap">${esc(q.Text)}</div>`:''}${q.Err?`<div class="errtx">${esc(q.Err)}</div>`:''}<div class="muted">${age(q.AgeSec)}</div></div>`}
+  return h+'</div>'}
+function mdHtml(){const m=S.Modem||{},ext=devs('rs485');
+  const opt=(list,v)=>list.map(([x,n])=>`<option value="${x}" ${x===v?'selected':''}>${n}</option>`).join('');
+  return`<div class="card"><h3>Modem 4G USR-DR502</h3><p class="muted">Nối A↔A, B↔B vào cổng RS485 của board; modem cấp nguồn riêng 9–36 V DC. Modem dùng <b>riêng</b> cổng RS485 (không chung dây với thiết bị Modbus).<br>Mạng: <b>chỉ 4G</b> — không có tuỳ chọn khác.</p>
+  ${!m.Enabled&&ext.length?`<p class="errtx">Đang có thiết bị RS485 (${ext.map(d=>esc(d.Title)).join(', ')}) — xoá trước khi bật modem.</p>`:''}
+  <label class="chk"><input type="checkbox" id="mden" ${m.Enabled?'checked':''}><span>Dùng modem 4G trên cổng RS485</span></label>
+  <label>APN của nhà mạng (Viettel: v-internet)</label><input id="mdapn" autocapitalize="off" value="${esc(m.Apn)}">
+  <div class="row"><div><label>Tài khoản APN (thường để trống)</label><input id="mdus" autocapitalize="off" value="${esc(m.User)}"></div><div><label>Mật khẩu APN</label><input id="mdpw" type="password" placeholder="${m.HasPass?'(giữ nguyên)':''}"></div></div>
+  <div class="row"><div><label>Xác thực APN</label><select id="mdau">${opt([[0,'Không'],[1,'PAP (1)'],[2,'CHAP (2)']],m.Auth)}</select></div>
+  <div><label>Tốc độ cổng nối tiếp</label><select id="mdbd">${opt([115200,57600,38400,19200,9600].map(b=>[b,b]),m.Baud)}</select></div></div>
+  <label>Tự kiểm tra số dư + data</label><select id="mdch">${opt([[0,'Tắt (chỉ khi bấm)'],[12,'12 giờ một lần'],[24,'Mỗi ngày'],[168,'Mỗi tuần']],m.CheckHours)}</select>
+  <p><button id="mdsv" class="pri" style="width:100%" ${m.Busy?'disabled':''} onclick="mdSave()">Lưu và cấu hình modem</button></p></div><div id="mdlive">${mdLive()}</div>`}
+async function mdSave(){const b={Enabled:$('mden').checked,Apn:$('mdapn').value.trim(),User:$('mdus').value.trim(),Auth:+$('mdau').value,Baud:+$('mdbd').value,CheckHours:+$('mdch').value};
+  if($('mdpw').value||!b.User)b.Pass=$('mdpw').value;
+  const j=await api('PUT','/api/m/modem',b);toast(j.Msg||j.Err||'Đã lưu',j.Ok?'ok':'bad');if(!j.Ok)return;await refresh();REV=S.Rev;render()}
+async function mdRun(op){const j=await api('POST','/api/m/modem/run',{Op:op});if(!j.Ok)toast(j.Msg||j.Err,'bad');await refresh();renderLive()}
 // ---------------- gắn tài khoản chủ trạm (mã 8 số, chủ trạm duyệt trên webapp — điện thoại không nhập mật khẩu)
 let AC=null,acT=null;
 function acHtml(){const a=S.Account||{};

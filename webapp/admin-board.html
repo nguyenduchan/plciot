@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0f766e">
+<meta name="robots" content="noindex,nofollow">
+<title>Cài đặt board — Quản trị PLC</title>
+<link rel="icon" href="icon.svg?v=3">
+<link rel="stylesheet" href="style.css?v=20261117b">
+<link rel="stylesheet" href="admin-logic.css?v=20261206a">
+<link rel="stylesheet" href="admin-board.css?v=20261207a">
+<script src="no-zoom.js?v=1"></script>
+</head>
+<body data-parent="admin.html">
+<h1 style="font-size:20px;margin:0 0 10px">Cài đặt board Waveshare từ xa</h1>
+<p id="msg" role="status"></p>
+<div class="lg-wrap bd-wrap">
+  <aside class="panel" id="lg-gws" aria-label="Board">
+    <h2>Board Waveshare</h2>
+    <input id="lg-find" type="search" placeholder="Lọc theo chủ / mã" aria-label="Lọc board">
+    <div id="lg-list"></div>
+    <p class="help">Chủ trạm phải bật <b>Hỗ trợ từ xa</b> (Cài đặt → Gateway) thì mới cài đặt được.</p>
+  </aside>
+  <section id="bd-main" hidden>
+    <div class="panel">
+      <div class="lg-head"><b id="bd-title"></b><span id="bd-tags"></span><span class="lg-sp"></span>
+        <span class="help" id="bd-who"></span></div>
+      <div id="bd-banner"></div>
+      <div class="bd-tabs" role="tablist"><button type="button" data-t="rs" class="on">RS485 / thiết bị</button><button type="button" data-t="io">DI / DO</button><button type="button" data-t="tpl">Thiết bị mẫu</button><button type="button" data-t="adv">Nâng cao</button></div>
+    </div>
+    <div class="panel" id="bd-body"></div>
+  </section>
+</div>
+<div id="bd-sheet" class="bd-sheet" hidden><div class="bd-sheet-in" id="bd-sheet-in"></div></div>
+<script src="admin-nav.js?v=20261207c"></script>
+<script src="admin-board.js?v=20261207a"></script>
+<script src="back-nav.js?v=4"></script>
+</body>
+</html>

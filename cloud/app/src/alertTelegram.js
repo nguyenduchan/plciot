@@ -59,6 +59,8 @@ export function createAlertTelegram(db, { bot, people, ack, consentVersion, log 
     const row = mine(userId);
     return row && people.phoneKey(userId) === row.phone_hmac ? row.chat_id : null;
   }
+  let login = null;   // đăng nhập bằng mã qua Telegram (easyLogin.js) dùng chung bot
+  const setLoginHandler = (prefix, handle) => { login = { prefix, handle }; };
   const status = (userId) => (bot ? { linked: Boolean(chatOf(userId)), bot: bot.username } : null);
 
   function unlink(userId) {
@@ -91,6 +93,7 @@ export function createAlertTelegram(db, { bot, people, ack, consentVersion, log 
   const done = { reply_markup: { remove_keyboard: true } };
 
   async function onStart(chatId, token, now) {
+    if (login && token.startsWith(login.prefix)) { const m = login.handle(chatId, token, now); return say(chatId, m.text, m.extra); }
     const link = token && db.prepare('SELECT l.user_id, u.username FROM alert_telegram_links l JOIN users u ON u.id = l.user_id AND u.disabled = 0 WHERE l.token_hash = ? AND l.expires_at > ?').get(sha256(token), now);
     if (!link) return say(chatId, 'Để nhận cảnh báo ở đây: mở app giám sát → Cài đặt → Cảnh báo → lưu số của bạn → "Liên kết Telegram", rồi mở đường liên kết đó (hiệu lực 10 phút).');
     db.prepare('UPDATE alert_telegram_links SET chat_id = NULL WHERE chat_id = ?').run(chatId);
@@ -163,5 +166,5 @@ export function createAlertTelegram(db, { bot, people, ack, consentVersion, log 
     return () => { stopped = true; };
   }
 
-  return { bot, chatOf, status, startLink, unlink, handleUpdate, startPolling };
+  return { bot, chatOf, status, startLink, unlink, handleUpdate, startPolling, setLoginHandler };
 }

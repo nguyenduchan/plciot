@@ -148,11 +148,11 @@ export function mountDeviceLibrary(app, { db, admin }) {
   });
 
   // ---- GatewayAdmin (ký khoá máy, remoteAdmin.js)
-  app.get('/api/v1/radmin/templates', admin.limit, admin.requireAdminKey, (_req, res) => {
+  app.get('/api/v1/radmin/templates', admin.limit, admin.requireAdminAny, (_req, res) => {
     res.json({ rev: libraryRev(db), templates: listTemplates(db, { includeDeleted: true }) });
   });
 
-  app.put('/api/v1/radmin/templates/:id', admin.limit, admin.requireAdminKey, (req, res) => {
+  app.put('/api/v1/radmin/templates/:id', admin.limit, admin.requireAdminAny, admin.writeGuard, (req, res) => {
     let tpl;
     try { tpl = validateTemplate(req.body, req.params.id); } catch (e) { return bad(res, 400, 'template_invalid', e.message); }
     const rev = putTemplate(db, tpl, req.radmin.label);
@@ -160,7 +160,7 @@ export function mountDeviceLibrary(app, { db, admin }) {
     res.json({ ok: true, id: tpl.id, rev, template: tpl });
   });
 
-  app.delete('/api/v1/radmin/templates/:id', admin.limit, admin.requireAdminKey, (req, res) => {
+  app.delete('/api/v1/radmin/templates/:id', admin.limit, admin.requireAdminAny, admin.writeGuard, (req, res) => {
     const id = String(req.params.id || '').toLowerCase();
     const now = Math.max(Date.now(), libraryRev(db) + 1);
     const r = db.prepare('UPDATE device_templates SET deleted = 1, updated_at = ?, updated_by = ? WHERE id = ? AND deleted = 0').run(now, req.radmin.label, id);

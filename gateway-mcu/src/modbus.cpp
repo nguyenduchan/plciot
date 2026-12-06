@@ -13,6 +13,25 @@ NetworkClient s_tcp;
 String s_tcpHost; int s_tcpPort = 0;
 uint16_t s_tid = 0;
 int s_baud = 0; String s_parity;
+bool s_modemUart = false;      // UART đang đặt cho modem 4G (đổi dưới BusLock + s_uartMx)
+SemaphoreHandle_t s_uartMx = xSemaphoreCreateRecursiveMutex();   // khoá LÁ cho Serial1 khi modem dùng: đọc tin không phải chờ BusLock (Modbus TCP chậm)
+struct UartLock {
+  UartLock() { xSemaphoreTakeRecursive(s_uartMx, portMAX_DELAY); }
+  ~UartLock() { xSemaphoreGiveRecursive(s_uartMx); }
+  UartLock(const UartLock&) = delete; UartLock& operator=(const UartLock&) = delete; UartLock(UartLock&&) = delete; UartLock& operator=(UartLock&&) = delete;
+};
+
+/// Gọi khi đang giữ BusLock + UartLock.
+void uartStart(int baud, uint32_t mode, bool modem) {
+  Serial1.end();
+#ifndef GW_SIM
+  Serial1.setRxBufferSize(modem ? kModemUartRx : size_t{256});   // phải đặt trước begin()
+#endif
+  Serial1.begin(static_cast<unsigned>(baud), mode, RS485_RX, RS485_TX);
+  Serial1.setPins(RS485_RX, RS485_TX, -1, RS485_RTS);
+  Serial1.setMode(UART_MODE_RS485_HALF_DUPLEX);
+  s_modemUart = modem; s_baud = baud;
+}
 
 uint16_t crc16(const uint8_t* p, size_t n) {
   uint16_t c = 0xFFFF;
@@ -26,6 +45,7 @@ const char* exName(uint8_t e) {
 
 // ---------------------------------------------------------------- RTU
 bool rtuTransact(const uint8_t* req, size_t n, uint8_t* resp, size_t want, String& err) {
+  if (modemEnabled()) { err = "modem_owns_rs485"; return false; }   // đọc thử / cầu Modbus TCP slave: không được ghi gì ra dây của modem
   bool has = false; { const Lock l; has = g_cfg.rtu.has; }   // main có thể đang thay g_cfg: đọc dưới khoá (thứ tự BusLock → Lock)
   if (!has) { err = "no_rtu_connection"; return false; }
   uint8_t frame[260];
@@ -124,22 +144,44 @@ bool localWrite(int addr, const uint16_t* w, int count, String& err) {
 void modbusBegin() { modbusReconfigure(); }
 
 void modbusReconfigure() {
-  const BusLock b; const Lock l;
-  if (g_cfg.modemPort == "Rs485") {
-    if (s_baud != 0) { Serial1.end(); }
-    s_baud = 0; s_parity = "";
+  const int mbaud = modemBaud();   // đọc trước khi khoá (khoá của modem.cpp là khoá lá)
+  const BusLock b; const Lock l; const UartLock u;
+  if (modemEnabled()) {
+    // đã ở chế độ modem: không đụng (task modem có thể đang dò tốc độ khác)
+    if (!s_modemUart) { uartStart(mbaud, SERIAL_8N1, true); s_parity = ""; logf("RS485: dành cho modem 4G, %d baud 8-N-1", mbaud); }
     return;
   }
+  if (s_modemUart) { Serial1.end(); s_modemUart = false; s_baud = 0; s_parity = ""; }
   if (!g_cfg.rtu.has) { return; }
   const int baud = g_cfg.rtu.port > 0 ? g_cfg.rtu.port : kRtuDefaultBaud;
   if (baud == s_baud && g_cfg.rtu.parity == s_parity) { return; }
   const uint32_t mode = g_cfg.rtu.parity == "None" ? SERIAL_8N1 : g_cfg.rtu.parity == "Odd" ? SERIAL_8O1 : SERIAL_8E1;
-  Serial1.end();
-  Serial1.begin(static_cast<unsigned>(baud), mode, RS485_RX, RS485_TX);
-  Serial1.setPins(RS485_RX, RS485_TX, -1, RS485_RTS);
-  Serial1.setMode(UART_MODE_RS485_HALF_DUPLEX);
-  s_baud = baud; s_parity = g_cfg.rtu.parity;
+  uartStart(baud, mode, false);
+  s_parity = g_cfg.rtu.parity;
   logf("RS485: %d baud, parity %s", baud, s_parity.c_str());
+}
+
+bool rs485ModemOpen(int baud) {
+  const BusLock b; const UartLock u;
+  if (!modemEnabled()) { return false; }
+  if (!s_modemUart || baud != s_baud) { uartStart(baud, SERIAL_8N1, true); s_parity = ""; }
+  return true;
+}
+
+size_t rs485ModemRead(uint8_t* buf, size_t max) {
+  const UartLock u;
+  if (buf == nullptr || !s_modemUart || !modemEnabled()) { return 0; }
+  size_t n = 0;
+  while (n < max && Serial1.available()) { buf[n++] = lo8(static_cast<uint32_t>(Serial1.read())); }
+  return n;
+}
+
+bool rs485ModemWrite(const uint8_t* p, size_t n) {
+  const UartLock u;
+  if (p == nullptr || !s_modemUart || !modemEnabled()) { return false; }
+  const bool ok = Serial1.write(p, n) == n;
+  Serial1.flush();
+  return ok;
 }
 
 bool mbRead(const Field& f, int addr, int count, uint16_t* out, String& err) {

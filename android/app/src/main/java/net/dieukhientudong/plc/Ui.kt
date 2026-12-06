@@ -47,5 +47,15 @@ object Ui {
         setOnClickListener { onTap() }
     }
 
+    /** Đầu màn có nút ‹ bên trái để về màn cha. */
+    fun backHeader(c: Context, title: String, onBack: () -> Unit) = LinearLayout(c).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(button(c, "‹", onBack).apply {
+            textSize = 28f
+            contentDescription = "Quay lại"
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = 24 })
+        addView(text(c, title, 24f, bold = true), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+    }
+
     private fun row() = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
 }

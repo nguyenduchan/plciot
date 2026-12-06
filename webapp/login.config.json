@@ -12,12 +12,16 @@
     "auth-app.js",
     "account-login.js",
     "easy-login.js",
+    "vendor/qrcode-generator.js",
+    "vendor/qr-canvas.js",
+    "pc-login.js",
     "ios-app.js",
     "login-update.js"
   ],
   "appStyles": [
     "ios-app.css",
     "ios-ui.css",
-    "easy-login.css"
+    "easy-login.css",
+    "pc-login.css"
   ]
 }

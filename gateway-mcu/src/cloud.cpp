@@ -880,6 +880,7 @@ void cloudLoop() {
   return;   // CHỈ bản thử quay về firmware cũ (build dev): giả lập firmware mới làm mất kết nối cloud
 #endif
   s_cloudThread = selfThread();
+  cloudRunPendingGet();
   noteLoopGap();
   const bool hasIp = netUplink();   // hotspot cài đặt (192.168.4.1) không phải đường ra Internet: nối thử chỉ sinh lỗi DNS
   // không dùng NTP bên thứ ba: giờ lấy từ server (askServerTime / header Date HTTPS tới plc.dieukhientudong.net)
@@ -1005,5 +1006,34 @@ void cloudGoingDown(const char* st) {
 }
 
 int httpsGet(const String& url, String& resp) { return httpsJson(url, "", "", resp, true); }
+
+// GET HTTPS do task CLOUD (core 1) chạy thay người gọi: bắt tay TLS ~3 s làm đứng cả core 0 (task di bị watchdog giết), nên lệnh từ
+// task lan (trang /m tải thư viện mẫu) không tự gọi httpsGet mà nhờ đây. Một việc mỗi lúc (api giữ s_apiMx). 0 rảnh · 1 xếp hàng · 3 đang chạy · 2 xong.
+namespace {
+struct CloudGet { String url; String resp; int st = -1; volatile int state = 0; } s_cg;
+}
+int httpsGetOnCloud(const String& url, String& resp) {
+  if (selfThread() == s_cloudThread) { return httpsGet(url, resp); }
+  if (s_cg.state != 0) { s_httpsErr = "busy"; return -1; }
+  s_cg.url = url; s_cg.resp = ""; s_cg.st = -1; s_cg.state = 1;
+  if (s_cloudTask) { xTaskNotifyGive(s_cloudTask); }
+  const uint32_t t0 = millis();
+  for (;;) {
+    wdtFeedSelf();
+    if (s_cg.state == 2) { break; }
+    // state 3 (đang chạy): chờ tới khi xong — httpsJson tự có hạn kHttpTimeoutMs, không bỏ giữa chừng (để state không kẹt)
+    if (s_cg.state == 1 && millis() - t0 > kHttpWaitMs) { s_cg.state = 0; s_httpsErr = "busy"; return -1; }   // cloud chưa kịp nhận → bỏ
+    delay(25);
+  }
+  resp = s_cg.resp; const int st = s_cg.st; s_cg.state = 0;
+  return st;
+}
+/// Gọi đầu cloudLoop (thread cloud).
+void cloudRunPendingGet() {
+  if (s_cg.state != 1) { return; }
+  s_cg.state = 3;
+  s_cg.st = httpsJson(s_cg.url, "", "", s_cg.resp, true);
+  s_cg.state = 2;
+}
 int httpsPost(const String& path, const String& body, String& resp) { return httpsJson(apiBase("") + path, body, "", resp); }   // POST JSON tới server cloud (đường dẫn /api/…)
 String httpsLastError() { return s_httpsErr; }
