@@ -33,7 +33,7 @@
       if (!h) return;
       if (!p.classList.contains('set-fold')) {
         p.classList.add('set-fold');
-        setOpen(p, opened[p.id] ?? p.parentElement.dataset.pane === 'plan', { remember: false });
+        setOpen(p, isPc() || (opened[p.id] ?? p.parentElement.dataset.pane === 'plan'), { remember: false });
       }
       if (!h.hasAttribute('aria-expanded')) {   // tiêu đề mới (khung được vẽ lại)
         h.tabIndex = 0; h.setAttribute('role', 'button'); h.setAttribute('aria-expanded', p.classList.contains('open') ? 'true' : 'false');
@@ -41,13 +41,21 @@
     });
   }
   const foldOf = (t) => { const h = t.closest?.('.set-fold > h2:first-child'); return h ? h.parentElement : null; };
-  const flip = (p) => setOpen(p, p.classList.contains('ios-closing') || !p.classList.contains('open'), { animate: true });
+  /* Giao diện PC: mọi khung mở sẵn (bố cục nhiều cột, pc.css); về điện thoại thì trả lại trạng thái đã nhớ. */
+  const isPc = () => document.documentElement.classList.contains('pc');
+  function syncPc() {
+    tab?.querySelectorAll('.set-pane > .panel.set-fold').forEach((p) => {
+      setOpen(p, isPc() ? true : (opened[p.id] ?? p.parentElement.dataset.pane === 'plan'), { remember: false });
+    });
+  }
+  new MutationObserver(syncPc).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  const flip = (p) => isPc() || setOpen(p, p.classList.contains('ios-closing') || !p.classList.contains('open'), { animate: true });
   tab?.addEventListener('click', (e) => { const p = foldOf(e.target); if (p) flip(p); });
   tab?.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const p = foldOf(e.target); if (p) { e.preventDefault(); flip(p); }
   });
-  decorate();
+  decorate(); syncPc();
   if (tab) new MutationObserver(decorate).observe(tab, { childList: true, subtree: true });   // alert-settings.js vẽ nội dung sau
   /** Mở sẵn một mục khi nơi khác dẫn người dùng tới đó. */
   const expand = (id) => { const p = document.getElementById(id); if (p?.classList.contains('set-fold')) setOpen(p, true, { remember: false }); };

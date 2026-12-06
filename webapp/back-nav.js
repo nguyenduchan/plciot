@@ -112,7 +112,7 @@
   /* ---------- trang con riêng: <body data-parent="..."> ---------- */
   function pageBack() {
     const parent = document.body.dataset.parent;
-    if (!parent || document.querySelector('.page-back')) return;
+    if (!parent || document.querySelector('.page-back') || window.top !== window) return;   // trong khung của thanh tab admin: không cần nút quay lại
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'nav-back page-back'; b.textContent = 'Quay lại'; b.setAttribute('aria-label', 'Quay lại');
     b.addEventListener('click', () => {

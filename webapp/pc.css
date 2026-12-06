@@ -1,6 +1,6 @@
 /* ======================= GIAO DIỆN PC NGANG (phòng điều khiển) — docs/PC-QR-LOGIN.md
    Lớp phủ dùng chung cho MỌI giải pháp: nằm trong index.html nên theme / spec của từng solution (solutions/<id>/webapp) vẫn áp dụng.
-   Bật khi html.pc (pc.js: màn ≥1000px, nằm ngang, có chuột). Màn treo tường: html.pc-wall. Thu nhỏ thanh bên: html.pc-rail. ======================= */
+   Bật khi html.pc (pc.js: thiết bị có chuột — PC luôn ngang, điện thoại luôn dọc). Màn treo tường: html.pc-wall. Thu nhỏ thanh bên: html.pc-rail. ======================= */
 #pc-tools{display:none}
 html.pc #pc-tools{display:flex;align-items:center;gap:8px;margin-right:6px}
 #pc-tools .pc-clock{display:flex;flex-direction:column;align-items:flex-end;line-height:1.1;margin-right:8px;font-variant-numeric:tabular-nums}
@@ -30,7 +30,6 @@ html.pc .dev-widgets .dw .v{font-size:1.75rem}
 html.pc .dev-widgets .dw .k{font-size:13px}
 html.pc .gw-tabs{flex-wrap:wrap}
 html.pc #status-card{max-width:none}
-html.pc .set-pane{max-width:900px}
 html.pc .cols{grid-template-columns:repeat(2,minmax(0,1fr))}
 html.pc .chat-view{width:460px}
 
@@ -59,7 +58,25 @@ html.pc-wall body{overflow-x:hidden}
 
 /* tắt giao diện PC → nút nhỏ để bật lại (chỉ hiện trên màn PC) */
 #pc-back{display:none}
-@media (min-width:1000px) and (orientation:landscape) and (hover:hover) and (pointer:fine){
+@media (hover:hover) and (pointer:fine){
   html:not(.pc) #pc-back{display:block;position:fixed;right:14px;bottom:14px;z-index:30;min-height:38px;padding:0 14px;border-radius:19px;border:0;background:#1c1c1ee6;color:#fff;font-size:14px;cursor:pointer;box-shadow:0 6px 20px #0004}
 }
 @media (prefers-reduced-motion:reduce){html.pc nav{transition:none}}
+
+/* ======================= CÀI ĐẶT trên PC: thanh mục dọc bên trái + các thẻ dàn nhiều cột (không còn một cột dọc trống bên phải) ======================= */
+html.pc #tab-set:not([hidden]){display:grid;grid-template-columns:210px minmax(0,1fr);gap:8px 28px;align-items:start}
+html.pc #tab-set .set-tabs{grid-column:1;grid-row:1;position:sticky;top:84px;flex-direction:column;gap:4px;margin:0;padding:8px;border-radius:14px;box-shadow:0 0 0 1px var(--line,#e5e7eb)}
+html.pc #tab-set .set-tabs>button{flex:none;text-align:left;padding:11px 14px;font-size:14px;min-height:0;border-radius:10px;white-space:normal;letter-spacing:0}
+html.pc body.ui-simple #tab-set .set-tabs>button{background:transparent!important;box-shadow:none!important}
+html.pc body.ui-simple #tab-set .set-tabs>button:hover{background:var(--fill,#8881)!important}
+html.pc body.ui-simple #tab-set .set-tabs>button.on{background:var(--accbg,#e8f0fe)!important;color:var(--acc,#2563eb);box-shadow:inset 0 0 0 1px var(--acc,#2563eb)!important}
+html.pc #tab-set .set-tabs .seg-thumb{display:none}
+html.pc #tab-set .set-pane:not([hidden]){grid-column:2;grid-row:1;display:block;column-width:440px;column-gap:16px;animation:none}
+html.pc #tab-set .set-pane>.panel,html.pc #tab-set .set-pane>details{margin:0 0 16px!important;max-width:none;min-width:0;break-inside:avoid}
+html.pc #tab-set .set-pane>[hidden]{display:none!important}
+/* mọi khung luôn mở (không cần bấm) — tiêu đề thành nhãn tĩnh */
+html.pc #tab-set .set-fold>h2:first-child{cursor:default;pointer-events:none}
+html.pc #tab-set .set-fold>h2:first-child::after{display:none}
+html.pc #tab-set .panel.set-fold,html.pc body.ui-simple #tab-set .panel.set-fold{padding:16px 18px}
+html.pc #tab-set .set-fold.open>h2:first-child{margin-bottom:10px}
+@media (min-width:1500px){html.pc #tab-set .set-pane:not([hidden]){column-width:480px}}

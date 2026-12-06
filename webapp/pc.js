@@ -1,7 +1,7 @@
 'use strict';
 /**
  * Giao diện PC ngang (phòng điều khiển) cho MỌI giải pháp — chỉ thêm lớp pc.css + thanh công cụ trên đầu trang.
- *   • tự bật trên màn ≥1000px nằm ngang có chuột; ?pc=0 tắt, ?pc=1 bật lại (nhớ trong localStorage 'pc-ui')
+ *   • PC (có chuột: hover + pointer:fine) LUÔN giao diện ngang, bất kể cỡ cửa sổ; điện thoại LUÔN giao diện dọc (khoá hướng dọc nếu hệ điều hành cho); ?pc=0 tắt, ?pc=1 bật lại (nhớ trong localStorage 'pc-ui')
  *   • đồng hồ, cỡ chữ (zoom 85–175 %), thu gọn thanh bên, toàn màn hình (F), MÀN TREO (W): ẩn thanh bên, giữ màn hình sáng
  * Không đụng dữ liệu / điều khiển: mọi thứ khác là app.js / devices.js như trên điện thoại.
  */
@@ -9,7 +9,7 @@
   const root = document.documentElement;
   const KEY = 'pc-ui';
   const ZOOMS = [0.85, 1, 1.15, 1.3, 1.5, 1.75];
-  const mq = matchMedia('(min-width:1000px) and (orientation:landscape) and (hover:hover) and (pointer:fine)');
+  const mq = matchMedia('(hover:hover) and (pointer:fine)');
   let pref = { mode: 'auto', zoom: 1, rail: false };
   try { pref = { ...pref, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { /* mặc định */ }
   const q = new URLSearchParams(location.search).get('pc');
@@ -115,5 +115,7 @@
   back.onclick = () => { pref.mode = 'auto'; save(); apply(); };
   window.addEventListener('DOMContentLoaded', () => { document.body.appendChild(back); apply(); });
   mq.addEventListener?.('change', apply);
+  // điện thoại: khoá hướng dọc (chỉ có tác dụng khi app cài / toàn màn hình; trình duyệt thường từ chối thì bỏ qua — giao diện vẫn là dọc)
+  if (!mq.matches) { try { screen.orientation?.lock?.('portrait')?.catch(() => {}); } catch { /* không hỗ trợ */ } }
   window.addEventListener('beforeunload', () => clearInterval(clockT));
 })();
