@@ -7,6 +7,14 @@
 (function () {
   const S = window.Security; if (!S) return;
   const { api, unlock, LS } = S;
+  // Nhiều mô-đun (mục này + nút vàng "Logic mới") hỏi cùng một địa chỉ trong lúc nạp trang → dùng chung kết quả trong 2 giây, đỡ chạm giới hạn 429.
+  if (!S.getShared) {
+    const memo = new Map();
+    S.getShared = (path, ttl = 2000) => {
+      const h = memo.get(path); if (h && Date.now() - h.t < ttl) return h.p;
+      const p = api('GET', path); memo.set(path, { t: Date.now(), p }); return p;
+    };
+  }
   const sec = document.getElementById('sh-sec'); const body = document.getElementById('sh-body'); const msgEl = document.getElementById('sh-msg');
   if (!sec || !body) return;
   S.addErrors({
@@ -74,12 +82,12 @@
   let pollT = 0;
   async function load(quiet) {
     if (!quiet) body.innerHTML = '<span class="muted">Đang tải…</span>';
-    const g = await api('GET', '/api/v1/remote-support');
+    const g = await S.getShared('/api/v1/remote-support');
     if (!g.ok) { body.textContent = ''; return msg(S.errText(g.body.error), true); }
     const gws = g.body.gateways || [];
     for (const x of gws) names.set(`${x.site}/${x.device}`, x.name || '');
     if (!gws.length) { body.innerHTML = '<span class="muted">Chưa có gateway nào.</span>'; return; }
-    const hs = await Promise.all(gws.map((x) => api('GET', `/api/v1/system-history?gw=${encodeURIComponent(`${x.site}/${x.device}`)}`)));
+    const hs = await Promise.all(gws.map((x) => S.getShared(`/api/v1/system-history?gw=${encodeURIComponent(`${x.site}/${x.device}`)}`)));
     body.innerHTML = hs.filter((h) => h.ok).map((h) => card(h.body)).join('');
     // còn gateway đang chờ cài: hỏi lại mỗi 15 s (khi mục đang mở) để đổi sang "Đang chạy bản mới nhất" ngay khi board báo phiên bản mới
     clearTimeout(pollT);

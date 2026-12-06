@@ -107,7 +107,9 @@ app.use('/api/', (_req, res, next) => { res.setHeader('Cache-Control', 'no-store
 // Tải gói webapp (≈45 tệp mỗi lần đăng nhập/cập nhật) có hạn mức riêng; nếu dùng chung 120 yêu cầu/phút thì đăng nhập lần 2 trong 1 phút sẽ bị 429.
 const apiLimit = rateLimit({ windowMs: 60_000, max: Number(process.env.RATE_LIMIT_API || 120) });
 const bundleLimit = rateLimit({ windowMs: 60_000, max: Number(process.env.RATE_LIMIT_BUNDLE || 600) });
-app.use('/api/', (req, res, next) => (req.path.startsWith('/bundle/') ? bundleLimit : apiLimit)(req, res, next));
+// Yêu cầu có Bearer (người đã đăng nhập: điện thoại + PC + nhiều lần tải lại cùng một IP nhà/văn phòng) có hạn mức rộng hơn; chưa đăng nhập giữ 120/phút/IP.
+const apiLimitAuthed = rateLimit({ windowMs: 60_000, max: Number(process.env.RATE_LIMIT_API_AUTH || 600), keyFn: (req) => `${clientIp(req)}:authed` });
+app.use('/api/', (req, res, next) => (req.path.startsWith('/bundle/') ? bundleLimit : (/^Bearer\s+\S{20,}/.test(String(req.headers.authorization || '')) ? apiLimitAuthed : apiLimit))(req, res, next));
 // Kill-switch đăng nhập (Console Monitor)
 app.use(loginGateMiddleware);
 mountDebugTrace(app);

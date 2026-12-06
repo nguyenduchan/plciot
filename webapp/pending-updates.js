@@ -41,12 +41,12 @@
     if (busy || !LS.get('session', null)?.token) return;
     busy = true;
     try {
-      const g = await api('GET', '/api/v1/remote-support');
+      const g = await (window.Security?.getShared ? window.Security.getShared('/api/v1/remote-support') : api('GET', '/api/v1/remote-support'));
       if (!g.ok) return;
       const next = [];
       await Promise.all((g.body.gateways || []).map(async (x) => {
         const gw = `${x.site}/${x.device}`; names.set(gw, x.name || '');
-        const [L, H] = await Promise.all([api('GET', `/api/v1/gateway-logic?gw=${encodeURIComponent(gw)}`), api('GET', `/api/v1/system-history?gw=${encodeURIComponent(gw)}`)]);
+        const [L, H] = await Promise.all([api('GET', `/api/v1/gateway-logic?gw=${encodeURIComponent(gw)}`), (window.Security?.getShared || ((p) => api('GET', p)))(`/api/v1/system-history?gw=${encodeURIComponent(gw)}`)]);
         if (L.ok && L.body.pending) next.push({ type: 'logic', gw, id: L.body.pending.id, by: L.body.pending.by, note: L.body.pending.note, changed: L.body.pending.changed || [] });
         if (H.ok && H.body.kind === 'mcu' && H.body.updateAvailable && H.body.release) {
           next.push(H.body.pending ? { type: 'ota-wait', gw, version: H.body.release.version } : { type: 'ota', gw, version: H.body.release.version, notes: H.body.release.notes });
