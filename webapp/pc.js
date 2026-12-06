@@ -60,6 +60,8 @@
     tools.querySelector('[data-pc="rail"]').classList.toggle('on', pref.rail);
     tools.querySelector('[data-pc="wall"]').classList.toggle('on', root.classList.contains('pc-wall'));
     tools.querySelector('[data-pc="full"]').classList.toggle('on', Boolean(document.fullscreenElement));
+    const ui = tools.querySelector('[data-pc="ui"]'); const pcOn = on();
+    ui.textContent = pcOn ? '📱' : '🖥'; ui.title = ui.ariaLabel = pcOn ? 'Về giao diện điện thoại' : 'Giao diện PC';
   }
   const step = (dir) => {
     const i = ZOOMS.findIndex((z) => Math.abs(z - pref.zoom) < 0.01);
@@ -87,7 +89,7 @@
       else if (k === 'rail') { pref.rail = !pref.rail; save(); paint(); }
       else if (k === 'full') toggleFull();
       else if (k === 'wall') setWall(!root.classList.contains('pc-wall'));
-      else if (k === 'ui') { pref.mode = 'off'; save(); apply(); }
+      else if (k === 'ui') { pref.mode = on() ? 'off' : 'auto'; save(); apply(); }
     });
     tick(); clockT = setInterval(tick, 1000);
     paint();
@@ -96,6 +98,8 @@
   function apply() {
     const yes = on();
     root.classList.toggle('pc', yes);
+    root.classList.toggle('pc-dev', mq.matches);   // máy có chuột: thanh công cụ (zoom, toàn màn hình…) luôn có, kể cả khi xem giao diện điện thoại
+    if (mq.matches) build();
     if (!yes) { root.classList.remove('pc-wall'); keepAwake(false); }
     else build();
     paint();

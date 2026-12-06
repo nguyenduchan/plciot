@@ -2,7 +2,9 @@
    Lớp phủ dùng chung cho MỌI giải pháp: nằm trong index.html nên theme / spec của từng solution (solutions/<id>/webapp) vẫn áp dụng.
    Bật khi html.pc (pc.js: thiết bị có chuột — PC luôn ngang, điện thoại luôn dọc). Màn treo tường: html.pc-wall. Thu nhỏ thanh bên: html.pc-rail. ======================= */
 #pc-tools{display:none}
-html.pc #pc-tools{display:flex;align-items:center;gap:8px;margin-right:6px}
+html.pc #pc-tools,html.pc-dev #pc-tools{display:flex;align-items:center;gap:8px;margin-right:6px}
+/* PC đang xem giao diện điện thoại: còn đồng hồ, chữ A−/A+, toàn màn hình và nút về giao diện PC */
+html.pc-dev:not(.pc) #pc-tools [data-pc="rail"],html.pc-dev:not(.pc) #pc-tools [data-pc="wall"]{display:none}
 #pc-tools .pc-clock{display:flex;flex-direction:column;align-items:flex-end;line-height:1.1;margin-right:8px;font-variant-numeric:tabular-nums}
 #pc-tools .pc-clock b{font-size:22px;font-weight:600;letter-spacing:-.01em}
 #pc-tools .pc-clock small{font-size:12px;color:var(--mut)}
@@ -11,8 +13,8 @@ html.pc #pc-tools{display:flex;align-items:center;gap:8px;margin-right:6px}
 #pc-tools button.on{background:var(--acc);color:#fff}
 #pc-tools .pc-zoom{font-size:13px;color:var(--mut);min-width:42px;text-align:center}
 
-html.pc{--pc-zoom:1}
-html.pc .content{zoom:var(--pc-zoom)}
+html.pc,html.pc-dev{--pc-zoom:1}
+html.pc .content,html.pc-dev .content{zoom:var(--pc-zoom)}
 html.pc nav{width:216px;padding:18px 10px;transition:width .18s ease}
 html.pc nav button{font-size:15px;min-height:44px}
 html.pc main{max-width:none;padding:6px 28px 28px}
@@ -57,7 +59,7 @@ html.pc-wall #pc-tools [data-pc="rail"],html.pc-wall #pc-tools [data-pc="ui"]{di
 html.pc-wall body{overflow-x:hidden}
 
 /* tắt giao diện PC → nút nhỏ để bật lại (chỉ hiện trên màn PC) */
-#pc-back{display:none}
+#pc-back{display:none!important}   /* thay bằng nút 🖥 trên thanh công cụ */
 @media (hover:hover) and (pointer:fine){
   html:not(.pc) #pc-back{display:block;position:fixed;right:14px;bottom:14px;z-index:30;min-height:38px;padding:0 14px;border-radius:19px;border:0;background:#1c1c1ee6;color:#fff;font-size:14px;cursor:pointer;box-shadow:0 6px 20px #0004}
 }
