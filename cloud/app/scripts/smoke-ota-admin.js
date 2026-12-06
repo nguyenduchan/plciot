@@ -21,7 +21,7 @@ const requireAdmin = (req, res, next) => (req.user.role === 'admin' ? next() : r
 const admin = R.mountRemoteAdmin(app, { db, requireAuth, requireAdmin, reauth: (q, s, n) => n() });
 O.mountOtaAdmin(app, { db, admin, releasesDir: rel });
 const srv = app.listen(0); const base = `http://127.0.0.1:${srv.address().port}`;
-const get = (u) => fetch(`${base}/api/v1/radmin/ota`, { headers: u ? { 'x-u': u } : {} }).then(async (r) => ({ s: r.status, j: await r.json().catch(() => ({})) }));
+const get = (u) => fetch(`${base}/api/v1/radmin/ota?q=mcu`, { headers: u ? { 'x-u': u } : {} }).then(async (r) => ({ s: r.status, j: await r.json().catch(() => ({})) }));
 let r = await get(); ok(r.s === 401, 'không đăng nhập → 401');
 r = await get('usr'); ok(r.s === 403, 'người thường → 403');
 r = await get('adm');

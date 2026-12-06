@@ -28,6 +28,7 @@ import { adoptSolution, listUsers, createUser, updateUser, deleteUser, applyBoot
 import { retentionInfo, defaultDays } from './retention.js';
 import { gatewayRetentionFloor, gatewayRetentionInfo } from './gatewayLicense.js';
 import { mountLicenseRoutes } from './licenseRoutes.js';
+import { mountDbBrowser } from './dbBrowser.js';
 import { mountBilling } from './billing.js';
 import { mountAlertAdmin } from './alertServices.js';
 import { clearLicenseCache } from './gatewayLicense.js';
@@ -352,6 +353,7 @@ mountLicenseRoutes(app, {
   adminWrite: rateLimit({ windowMs: 60_000, max: Number(process.env.RATE_LIMIT_ADMIN || 30), keyFn: (req) => `${clientIp(req)}:admin-license:${req.user?.id || 'na'}` }),
 });
 mountCapacity(app, { db, requireAuth, requireAdmin, dataDir: DATA_DIR });
+mountDbBrowser(app, { db, requireAuth, requireAdmin });   // tab DB của admin: xem bảng chỉ đọc, whitelist cột, tìm theo trường, phân trang
 app.get('/api/admin/server-profile', requireAuth, requireAdmin, (_req, res) => res.json(serverProfileInfo()));
 
 /* ---------- Chat hỗ trợ người dùng ↔ admin (chỉ văn bản; xem docs/CHAT-COMPLIANCE.md) ---------- */

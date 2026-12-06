@@ -87,7 +87,7 @@
         return;
       }
       host.innerHTML = (p ? `<p class="help">Giá tham khảo / thiết bị (sửa trong plans.json → gatewayLicense.retentionOptions): ${(p.retentionOptions || []).map((o) => `lưu ${o.days} ngày: ${vnd(o.month)} tháng · ${vnd(o.year)} năm · ${vnd(o.lifetime)} trọn đời`).join(' | ')}</p>` : '')
-        + (last.gateways.map(row).join('') || '<p class="help">Không có gateway.</p>');
+        + (q ? ((last.gateways.map(row).join('') || '<p class="help">Không có gateway khớp.</p>') + (last.total > last.gateways.length ? `<p class="help">Hiện ${last.gateways.length}/${last.total} — gõ thêm để thu hẹp.</p>` : '')) : `<p class="help">Có <b>${last.total ?? 0}</b> gateway. Gõ tên, site, gateway hoặc chủ để tìm — không liệt kê hết.</p>`);
     } catch (e) { host.textContent = e.message; void esc; }
   }
 

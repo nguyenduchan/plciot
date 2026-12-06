@@ -24,6 +24,12 @@
     button.danger:hover{background:var(--bad,#c4262e);color:#fff}
     /* dải tab cuộn ngang: bỏ thanh cuộn thô của hệ điều hành */
     .tabs{scrollbar-width:none}.tabs::-webkit-scrollbar{display:none}
+    /* mục thu gọn / mở rộng (mọi .panel có tiêu đề h2 đầu tiên) */
+    .panel>h2:first-child.adm-cl{cursor:pointer;user-select:none;display:flex;align-items:center;gap:6px}
+    .panel>h2:first-child.adm-cl::before{content:'▾';font-size:12px;color:var(--mut,#667);transition:transform .15s;flex:none}
+    .panel.adm-closed>h2:first-child.adm-cl::before{transform:rotate(-90deg)}
+    .panel.adm-closed>:not(h2:first-child){display:none!important}
+    .panel.adm-closed>h2:first-child{margin-bottom:0}
     @media(max-width:640px){.admin-bar .ab-brand{display:none}.admin-bar a{padding:7px 9px;font-size:13px}}`;
   document.head.appendChild(css);
 
@@ -34,10 +40,39 @@
   bar.innerHTML = '<span class="ab-brand">Quản trị PLC</span>'
     + items.map(([h, t]) => `<a href="${h}"${h === here ? ' class="on" aria-current="page"' : ''}>${t}</a>`).join('')
     + '<span class="ab-sp"></span>'
+    + '<button type="button" id="admin-fold" title="Thu gọn / mở rộng tất cả mục">⊟ Thu gọn</button>'
     + '<span class="ab-idle" id="admin-idle" hidden></span>'
     + `<span class="ab-user">${s?.username ? s.username.replace(/[<>&"]/g, '') : ''}</span>`
     + '<button type="button" id="admin-logout">Đăng xuất</button>';
   document.body.insertBefore(bar, document.body.firstChild);
+
+  // ---- thu gọn / mở rộng các mục để nhìn bao quát; nhớ trạng thái theo trang + tên mục
+  const titleOf = (h) => h.textContent.replace(/\s*\(\d+\)\s*/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const ckey = (h) => `admc:${here}:${titleOf(h)}`;
+  const panels = () => [...document.querySelectorAll('.panel')].filter((p) => p.firstElementChild?.tagName === 'H2');
+  function enhance() {
+    for (const p of panels()) {
+      const h = p.firstElementChild; if (h.classList.contains('adm-cl')) continue;
+      h.classList.add('adm-cl'); h.setAttribute('role', 'button'); h.tabIndex = 0;
+      let saved = null; try { saved = localStorage.getItem(ckey(h)); } catch {}
+      const closed = saved === null ? p.dataset.closed === '1' : saved === '1';
+      p.classList.toggle('adm-closed', closed); h.setAttribute('aria-expanded', String(!closed));
+    }
+  }
+  function fold(p, closed) {
+    const h = p.firstElementChild; p.classList.toggle('adm-closed', closed); h.setAttribute('aria-expanded', String(!closed));
+    try { localStorage.setItem(ckey(h), closed ? '1' : '0'); } catch {}
+  }
+  const hit = (e) => { const h = e.target.closest?.('.panel>h2:first-child.adm-cl'); return h && !e.target.closest('a,button,input,select,textarea') ? h.parentElement : null; };
+  document.addEventListener('click', (e) => { const p = hit(e); if (p) fold(p, !p.classList.contains('adm-closed')); });
+  document.addEventListener('keydown', (e) => { if (e.key !== 'Enter' && e.key !== ' ') return; const p = hit(e); if (p) { e.preventDefault(); fold(p, !p.classList.contains('adm-closed')); } });
+  document.getElementById('admin-fold').addEventListener('click', (e) => {
+    const ps = panels(); const anyOpen = ps.some((p) => !p.classList.contains('adm-closed'));
+    ps.forEach((p) => fold(p, anyOpen)); e.target.textContent = anyOpen ? '⊞ Mở rộng' : '⊟ Thu gọn';
+  });
+  let mo = null; const later = () => { clearTimeout(mo); mo = setTimeout(enhance, 150); };
+  new MutationObserver(later).observe(document.body, { childList: true, subtree: true });
+  enhance();
 
   const auth = () => ({ Authorization: `Bearer ${s?.token || ''}` });
   async function logout(why) {

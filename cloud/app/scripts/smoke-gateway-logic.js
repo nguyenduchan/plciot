@@ -267,7 +267,9 @@ ok(r.status === 409, 'báo lại lần hai → 409');
 
 // ---------------------------------------------------------------- admin vào bằng PHIÊN WEB (admin-logic.html), không cần khoá máy
 r = await user('adminweb', 'GET', '/api/v1/radmin/gateways');
-ok(r.status === 200 && r.j.gateways.some((g) => g.device === 'gw01'), 'web admin: danh sách gateway');
+ok(r.status === 200 && r.j.gateways.length === 0 && r.j.total >= 1, 'web admin: chưa tìm thì KHÔNG liệt kê (chỉ trả tổng)');
+r = await user('adminweb', 'GET', '/api/v1/radmin/gateways?q=gw01');
+ok(r.status === 200 && r.j.gateways.some((g) => g.device === 'gw01'), 'web admin: tìm gw01 thấy gateway');
 r = await user('owner1', 'GET', '/api/v1/radmin/gateways');
 ok(r.status === 403, 'người thường KHÔNG vào được route quản trị bằng phiên web');
 r = await user('owner1', 'POST', '/api/v1/radmin/logic/propose', { site: 'siteA', device: 'gw01', text: 'do1: offline: off' }, true);

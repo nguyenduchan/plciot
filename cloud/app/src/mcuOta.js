@@ -251,7 +251,13 @@ export function mountOtaAdmin(app, { db, admin, releasesDir }) {
       JOIN gateway_clients g ON g.site = d.site AND g.device = d.device WHERE d.mqtt_id IS NOT NULL AND d.mqtt_id != '' AND g.version LIKE 'mcu%'
       ORDER BY g.last_seen DESC`).all();
     const now = Date.now();
-    const boards = rows.map((r) => {
+    // số lượng rất lớn: chỉ liệt kê khi có từ khoá q (mặc định tối đa 30); luôn trả tổng và số board có bản mới
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const lim = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
+    const updatable = rows.filter((r) => { const rel = rels[channelOf(r.version) === 'dev' ? 'dev' : 'stable']; return rel && rel.version !== r.version; }).length;
+    const terms = q.split(/\s+/).filter(Boolean);
+    const pickRows = !req.radmin?.web ? rows : terms.length ? rows.filter((r) => terms.every((t) => `${r.site}/${r.device} ${r.version}`.toLowerCase().includes(t))) : [];
+    const boards = pickRows.slice(0, req.radmin?.web ? lim : 5000).map((r) => {
       const ch = channelOf(r.version) === 'dev' ? 'dev' : 'stable';
       const rel = rels[ch];
       const ap = db.prepare(`SELECT a.ts, u.username FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
@@ -262,6 +268,6 @@ export function mountOtaAdmin(app, { db, admin, releasesDir }) {
         updateAvailable: Boolean(rel && rel.version !== r.version), approval: until > now ? { by: ap.username || '', until } : null,
       };
     });
-    res.json({ releases: { stable: pub(rels.stable), dev: pub(rels.dev) }, windowSec: OTA_WINDOW_SEC, boards });
+    res.json({ releases: { stable: pub(rels.stable), dev: pub(rels.dev) }, windowSec: OTA_WINDOW_SEC, total: rows.length, updatable, matched: pickRows.length, boards });
   });
 }

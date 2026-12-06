@@ -18,8 +18,10 @@
   function userCard(u, o) {
     const gws = u.gateways.length ? u.gateways.map((g) => `<span class="fd-chip" title="${E(g.label)}">${E(g.site)}/${E(g.device)}</span>`).join('') : '<span class="muted">chưa gắn gateway</span>';
     return `<article class="fd-card${u.disabled ? ' dis' : ''}" data-kind="user" data-id="${u.id}">
-      <header><b>${E(u.username)}</b> <span class="tag ${E(u.role)}">${E(u.role)}</span>${u.disabled ? ' <span class="tag viewer">đã khoá</span>' : ''}
-        <small>#${u.id} · tạo ${E(core().fmtTs(u.createdAt))} · tenant ${E(u.tenantId)} · ${u.widgets} widget · ${E(u.plan.label || u.plan.id)}${u.plan.active ? '' : ' (hết hạn / chưa kích hoạt)'}</small></header>
+      <header class="fd-sum" tabindex="0" role="button" aria-expanded="false"><span class="fd-caret">▸</span><b>${E(u.username)}</b> <span class="tag ${E(u.role)}">${E(u.role)}</span>${u.disabled ? ' <span class="tag viewer">đã khoá</span>' : ''}
+        <small>${u.gateways.length} gateway · ${E(u.plan.label || u.plan.id)}${u.plan.active ? '' : ' (hết hạn)'} · ${u.widgets} widget</small></header>
+      <div class="fd-body" hidden>
+      <p class="fd-meta">#${u.id} · tạo ${E(core().fmtTs(u.createdAt))} · tenant ${E(u.tenantId)}</p>
       <div class="fd-grid">
         <label>Vai trò<select data-f="role">${opts(o.roles, u.role)}</select></label>
         <label>Site<input data-f="site" value="${E(u.site)}" autocapitalize="off" autocomplete="off"></label>
@@ -31,24 +33,37 @@
       </div>
       <div class="fd-scopes"><span class="muted">Phạm vi xem:</span> ${o.scopes.map((sc) => `<label class="fd-chk"><input data-sc="${E(sc)}" type="checkbox"${u.scopes.includes(sc) ? ' checked' : ''}> ${E(SCOPE_LABEL[sc] || sc)}</label>`).join('')}</div>
       <div class="fd-gws"><span class="muted">Gateway đã gắn:</span> ${gws}</div>
-      <footer><button data-act="save" class="primary fit">Lưu thay đổi</button><span class="fd-st" role="status"></span></footer>
+      <footer><button data-act="save" class="primary fit">Lưu thay đổi</button>
+        <details class="fd-menu"><summary title="Thao tác khác">⋯</summary><div class="fd-mi"><button data-act="logout">Đăng xuất mọi máy</button><button data-act="udel" class="danger">Xoá tài khoản…</button></div></details>
+        <span class="fd-st" role="status"></span></footer>
+      </div>
     </article>`;
   }
 
   function gwCard(g, o) {
     const kids = g.children.length ? g.children.map((c) => `<span class="fd-chip" title="${c.fields} field">${E(c.name || c.id)}</span>`).join('') : '<span class="muted">chưa có setting</span>';
+    const sols = (o.gatewaySolutions || o.solutions || []);
     return `<article class="fd-card" data-kind="gw" data-site="${E(g.site)}" data-device="${E(g.device)}">
-      <header><b>${E(g.label || `${g.site}/${g.device}`)}</b> ${g.claimed ? '<span class="tag">đã gắn</span>' : '<span class="tag viewer">chưa gắn</span>'}${g.activated ? ' <span class="tag">đã kích hoạt</span>' : ''}
-        <small><code>${E(g.site)}</code> / <code>${E(g.device)}</code> · tạo ${E(core().fmtTs(g.createdAt))}${g.claimedUsername ? ` · user ${E(g.claimedUsername)}` : ''}</small></header>
+      <header class="fd-sum" tabindex="0" role="button" aria-expanded="false"><span class="fd-caret">▸</span><b>${E(g.label || `${g.site}/${g.device}`)}</b> ${g.claimed ? '<span class="tag">đã gắn</span>' : '<span class="tag viewer">chưa gắn</span>'}${g.activated ? ' <span class="tag">đã kích hoạt</span>' : ''}
+        <small><code>${E(g.site)}/${E(g.device)}</code>${g.claimedUsername ? ` · ${E(g.claimedUsername)}` : ''} · ${E(g.solutionTitle || 'Cơ bản')}</small></header>
+      <div class="fd-body" hidden>
+      <p class="fd-meta">tạo ${E(core().fmtTs(g.createdAt))}</p>
       <div class="fd-grid">
         <label>Tên gateway<input data-f="label" value="${E(g.label)}" maxlength="80" autocomplete="off"></label>
         <label>Ghi chú<input data-f="note" value="${E(g.note)}" maxlength="200" autocomplete="off"></label>
         <label>Profile<input data-f="profile" value="${E(g.profile)}" list="fd-profiles" autocapitalize="off" autocomplete="off"></label>
+        <label title="Chỉ chọn cách hiển thị; lệnh điều khiển do chủ gateway gửi">Kiểu giao diện<select data-sol><option value="">Cơ bản</option>${sols.filter((x) => x.id !== 'basic').map((x) => `<option value="${E(x.id)}"${x.id === g.solution ? ' selected' : ''}>${E(x.title)}</option>`).join('')}</select></label>
       </div>
       <div class="fd-ro"><span class="muted">ID máy</span> ${g.activatedHw ? `<code>${E(g.activatedHw)}</code>` : '—'} · <span class="muted">ID MQTT</span> ${g.mqttId ? `<code>${E(g.mqttId)}</code>${g.mqttStatus && g.mqttStatus !== 'active' ? ` (${E(g.mqttStatus)})` : ''}` : '—'}
         · <span class="muted">Setting</span> ${g.config ? `rev ${g.config.rev}: ${g.config.devices} thiết bị, ${g.config.fields} field` : 'chưa có'}</div>
       <div class="fd-gws"><span class="muted">Thiết bị con:</span> ${kids}</div>
-      <footer><button data-act="save" class="primary fit">Lưu thay đổi</button><button data-act="qr" class="fit">Xem / in QR</button><span class="fd-st" role="status"></span></footer>
+      <footer><button data-act="save" class="primary fit">Lưu thay đổi</button><button data-act="qr" class="fit">Xem / in QR</button>
+        <details class="fd-menu"><summary title="Thao tác khác">⋯</summary><div class="fd-mi">
+          ${g.activated ? '<button data-act="unbind">Gỡ máy đã gắn</button>' : ''}
+          ${g.claimed ? '<button data-act="revoke" class="danger">Thu hồi &amp; cấp QR mới…</button>' : '<button data-act="reissue">Phát hành lại tem…</button>'}
+          <button data-act="gdel" class="danger">Xoá đăng ký…</button></div></details>
+        <span class="fd-st" role="status"></span></footer>
+      </div>
     </article>`;
   }
 
@@ -64,7 +79,14 @@
 
   async function search() {
     const my = ++seq;
-    const r = await core().api(`/api/admin/search?limit=30&q=${encodeURIComponent($('#fd-q').value.trim())}`);
+    const q = $('#fd-q').value.trim();
+    if (!q) {   // số lượng rất lớn: chưa gõ từ khoá thì không liệt kê
+      data = { ...(data || {}), users: [], gateways: [], moreUsers: 0, moreGateways: 0 };
+      $('#fd-users').innerHTML = ''; $('#fd-gws').innerHTML = ''; $('#fd-more-u').textContent = ''; $('#fd-more-g').textContent = '';
+      $('#fd-sum').textContent = 'Gõ từ khoá để tìm người dùng và gateway — danh sách không liệt kê hết.';
+      return;
+    }
+    const r = await core().api(`/api/admin/search?limit=30&q=${encodeURIComponent(q)}`);
     if (my !== seq) return;   // đã có lần tìm mới hơn
     data = r; render();
   }
@@ -97,20 +119,68 @@
     await core().api(`/api/admin/hardware/${encodeURIComponent(g.site)}/${encodeURIComponent(g.device)}`, 'PATCH', patch);
   }
 
+  const gw = (card) => ({ site: card.dataset.site, device: card.dataset.device });
+  const gwUrl = (card, tail = '') => `/api/admin/hardware/${encodeURIComponent(card.dataset.site)}/${encodeURIComponent(card.dataset.device)}${tail}`;
+  const gwOf = (card) => data.gateways.find((x) => x.site === card.dataset.site && x.device === card.dataset.device);
+  async function act(card, name) {
+    const ui = window.IosUI;
+    if (name === 'save') { await (card.dataset.kind === 'user' ? saveUser(card) : saveGw(card)); return 'saved'; }
+    if (name === 'qr') { await core().showQr(await core().api(gwUrl(card, '/qr'))); return 'keep'; }
+    if (card.dataset.kind === 'user') {
+      const u = data.users.find((x) => String(x.id) === card.dataset.id);
+      if (name === 'logout') { if (!await ui.confirm(`Đăng xuất ${u.username} khỏi mọi thiết bị?`)) return 'keep'; await core().api(`/api/admin/users/${u.id}`, 'PATCH', { revokeSessions: true }); return 'Đã đăng xuất mọi máy.'; }
+      if (name === 'udel') { if (!await ui.confirm(`Xoá vĩnh viễn ${u.username}? Không thể hoàn tác (nên dùng "Khoá tài khoản" nếu chỉ tạm dừng).`)) return 'keep'; await core().api(`/api/admin/users/${u.id}`, 'DELETE'); return 'refresh:Đã xoá tài khoản.'; }
+    } else {
+      const g = gwOf(card); const id = `${g.site}/${g.device}`;
+      if (name === 'unbind') { if (!await ui.confirm(`Gỡ ràng buộc máy của ${id}?\n\nTem và tài khoản MQTT giữ nguyên; máy mới gắn được lần kế tiếp.`)) return 'keep'; await core().api(gwUrl(card, '/unbind'), 'POST', {}); return 'refresh:Đã gỡ ràng buộc máy.'; }
+      if (name === 'reissue') { if (!await ui.confirm('Tem cũ sẽ hết hiệu lực. Tiếp tục?')) return 'keep'; await core().showQr(await core().api(gwUrl(card, '/reissue'), 'POST', {})); return 'refresh:Đã phát hành tem mới.'; }
+      if (name === 'revoke') { if (!await ui.confirm(`Thu hồi ${id}?\n\n• Gỡ thiết bị khỏi tài khoản ${g.claimedUsername || 'đang dùng'} (mất quyền xem/điều khiển).\n• QR cũ và kit gateway cũ hết hiệu lực.\n• Tạo QR mới để thêm lại.`)) return 'keep'; await core().showQr(await core().api(gwUrl(card, '/revoke'), 'POST', {})); return 'refresh:Đã thu hồi; QR mới đang hiện.'; }
+      if (name === 'gdel') { if (!await ui.confirm(`Xoá đăng ký ${id}? Người dùng sẽ không claim được tem cũ.`)) return 'keep'; await core().api(gwUrl(card) + (g.claimed ? '?force=1' : ''), 'DELETE'); return 'refresh:Đã xoá thiết bị.'; }
+    }
+    return 'keep';
+  }
+  const reopen = async (card, text) => {
+    const key = card.dataset.kind === 'user' ? `[data-id="${card.dataset.id}"]` : `[data-site="${card.dataset.site}"][data-device="${card.dataset.device}"]`;
+    await search(); const again = document.querySelector(`.fd-card[data-kind="${card.dataset.kind}"]${key}`);
+    if (again) { toggle(again, true); status(again, text); }
+  };
+  function toggle(card, open) {
+    const body = card.querySelector('.fd-body'); const head = card.querySelector('.fd-sum'); if (!body) return;
+    if (open) document.querySelectorAll('.fd-card.open').forEach((c) => { if (c !== card) toggle(c, false); });   // chỉ một thẻ mở
+    body.hidden = !open; card.classList.toggle('open', open); head.setAttribute('aria-expanded', String(open)); head.querySelector('.fd-caret').textContent = open ? '▾' : '▸';
+  }
   function bind() {
     $('#fd-q')?.addEventListener('input', debounce(() => search().catch((e) => core().msg(e.message, 'err'))));
-    $('#fd-res')?.addEventListener('click', async (e) => {
+    const res = $('#fd-res'); if (!res) return;
+    res.addEventListener('click', async (e) => {
+      const head = e.target.closest('.fd-sum');
+      if (head && !e.target.closest('button,a,input,select')) { const card = head.closest('.fd-card'); toggle(card, !card.classList.contains('open')); return; }
       const b = e.target.closest('button[data-act]'); const card = e.target.closest('.fd-card'); if (!b || !card) return;
-      b.disabled = true; status(card, 'Đang lưu…');
+      b.closest('details')?.removeAttribute('open');
+      b.disabled = true; status(card, 'Đang xử lý…');
       try {
-        if (b.dataset.act === 'save') {
-          await (card.dataset.kind === 'user' ? saveUser(card) : saveGw(card));
-          if ($('.fd-st', card).textContent === 'Đang lưu…') { await search(); const again = document.querySelector(`.fd-card[data-kind="${card.dataset.kind}"][data-${card.dataset.kind === 'user' ? 'id' : 'site'}="${card.dataset.kind === 'user' ? card.dataset.id : card.dataset.site}"]`); if (again) status(again, 'Đã lưu.'); }
-        } else if (b.dataset.act === 'qr') {
-          const r = await core().api(`/api/admin/hardware/${encodeURIComponent(card.dataset.site)}/${encodeURIComponent(card.dataset.device)}/qr`);
-          await core().showQr(r); status(card, '');
-        }
+        const r = await act(card, b.dataset.act);
+        if (r === 'saved') { if ($('.fd-st', card).textContent === 'Đang xử lý…') await reopen(card, 'Đã lưu.'); }
+        else if (r.startsWith('refresh:')) { await search(); core().msg(r.slice(8), 'ok'); }
+        else if (r === 'keep') status(card, '');
+        else await reopen(card, r);
       } catch (er) { status(card, er.message, true); } finally { b.disabled = false; }
+    });
+    res.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList?.contains('fd-sum')) { e.preventDefault(); const card = e.target.closest('.fd-card'); toggle(card, !card.classList.contains('open')); } });
+    // đổi kiểu giao diện: phải gõ lại tên tài khoản chủ gateway để xác nhận (chống chọn nhầm)
+    res.addEventListener('change', async (e) => {
+      const sel = e.target.closest('select[data-sol]'); if (!sel) return;
+      const card = sel.closest('.fd-card'); const g = gwOf(card); const want = sel.value;
+      const title = (data.options.gatewaySolutions || data.options.solutions || []).find((x) => x.id === want)?.title || 'Cơ bản';
+      const who = g.claimedUsername || g.label || `${g.site}/${g.device}`;
+      const typed = await window.IosUI.prompt(`ĐẶT KIỂU GIAO DIỆN "${title}" cho:\n\n  Tài khoản: ${who}\n  Gateway: ${g.site}/${g.device}\n  Hiện tại: ${g.solutionTitle || 'Cơ bản'}\n\nChỉ đổi cách hiển thị (không điều khiển được thiết bị). Chủ gateway sẽ được báo.\n\nGõ lại "${who}" để xác nhận:`);
+      if (typed === null) { sel.value = g.solution || ''; return; }
+      try {
+        const r = await core().api(gwUrl(card), 'PATCH', { solution: want, confirm: typed });
+        const need = r?.solutionResult?.required || [];
+        if (need.length) await window.IosUI.alert(`Đã đặt "${title}".\nGateway cần khai báo các field sau:\n${need.map((n) => `• ${n.fields.join(' / ')} → ${n.label}`).join('\n')}\n\n${r.solutionResult.why || ''}`);
+        await reopen(card, 'Đã đổi kiểu giao diện.');
+      } catch (er) { sel.value = g.solution || ''; status(card, er.message, true); }
     });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind); else bind();

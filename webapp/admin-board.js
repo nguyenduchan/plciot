@@ -45,15 +45,26 @@
   const toast = (t, cls) => msg(t, cls === 'ok' ? 'ok' : cls === 'bad' ? 'err' : '');
 
   /* ---------- danh sách board ---------- */
+  let total = 0; let matched = 0;
   function drawList() {
-    const q = $('#lg-find').value.trim().toLowerCase();
-    $('#lg-list').innerHTML = gws.filter((g) => !q || `${keyOf(g)} ${g.owner || ''}`.toLowerCase().includes(q)).map((g) => `
+    const q = $('#lg-find').value.trim();
+    const hint = !q ? `<p class="help">Có <b>${total}</b> board. Gõ tên chủ, ID hoặc phiên bản để tìm.</p>` : '';
+    $('#lg-list').innerHTML = hint + gws.map((g) => `
       <button type="button" class="lg-gw${cur && keyOf(cur) === keyOf(g) ? ' on' : ''}" data-k="${esc(keyOf(g))}">
-        <b>${esc(g.owner || '(chưa có chủ)')}</b> <span class="tag ${g.allowed ? 'ok' : 'bad'}">${g.allowed ? 'cho phép' : 'chưa cho phép'}</span>
-        <small>${esc(keyOf(g))}${g.version ? ` · ${esc(g.version)}` : ''}${g.lastSeen ? ` · ${esc(when(g.lastSeen))}` : ''}</small></button>`).join('') || '<p class="help">Không có board Waveshare.</p>';
+        <b>${esc(g.name || g.owner || '(chưa có chủ)')}</b> <span class="tag ${g.allowed ? 'ok' : 'bad'}">${g.allowed ? 'cho phép' : 'chưa cho phép'}</span>
+        <small>${esc(keyOf(g))}${g.owner ? ` · ${esc(g.owner)}` : ''}${g.version ? ` · ${esc(g.version)}` : ''}${g.lastSeen ? ` · ${esc(when(g.lastSeen))}` : ''}</small></button>`).join('')
+      + (q && !gws.length ? '<p class="help">Không có board khớp.</p>' : '') + (q && matched > gws.length ? `<p class="help">Hiện ${gws.length}/${matched} — gõ thêm để thu hẹp.</p>` : '');
+  }
+  let findSeq = 0;
+  async function search(extra) {
+    const q = $('#lg-find').value.trim(); const my = ++findSeq;
+    const j = await web(`/api/v1/radmin/gateways?kind=mcu&limit=30&q=${encodeURIComponent(q)}${extra || ''}`);
+    if (my !== findSeq) return;
+    gws = (j.gateways || []).filter((g) => g.kind === 'mcu'); total = j.total ?? gws.length; matched = j.matched ?? gws.length; drawList();
   }
   $('#lg-list').addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b) pick(gws.find((g) => keyOf(g) === b.dataset.k)); });
-  $('#lg-find').addEventListener('input', drawList);
+  let findT = null;
+  $('#lg-find').addEventListener('input', () => { clearTimeout(findT); findT = setTimeout(() => search().catch((e) => msg(e.message, 'err')), 300); });
 
   async function pick(g) {
     if (!g) return;
@@ -239,8 +250,8 @@
 
   (async () => {
     try {
-      gws = ((await web('/api/v1/radmin/gateways')).gateways || []).filter((g) => g.kind === 'mcu'); drawList();
-      const k = new URLSearchParams(location.search).get('gw'); if (k) pick(gws.find((g) => keyOf(g) === k));
+      const k = new URLSearchParams(location.search).get('gw');
+      if (k) { await search(`&gw=${encodeURIComponent(k)}`); pick(gws.find((g) => keyOf(g) === k)); } else await search();
     } catch (e) { msg(e.message, 'err'); }
   })();
 })();

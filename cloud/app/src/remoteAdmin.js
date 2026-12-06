@@ -18,6 +18,7 @@
  *   rpcr (gateway → server): {"rid","i","n","st","z":<một phần base64 của gzip(thân trả lời)>} — chia phần ≤ 3000 ký tự
  *                            vì đường ingest chặn gói > 4 KB.
  */
+import { migrateGatewayNames } from './gatewayNames.js';
 import { initShareTables, isShared } from './gatewayShares.js';
 import { gatewayName } from './gatewayNames.js';
 import crypto from 'node:crypto';
@@ -179,18 +180,29 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
 
   /** Danh sách gateway: chỉ gateway có MQTT id (đã đăng ký); Allowed = chủ đã cho phép. */
   app.get('/api/v1/radmin/gateways', limit, requireAdminAny, (req, res) => {
-    const rows = db.prepare(`
+    // Số lượng rất lớn: KHÔNG liệt kê hết. Chỉ trả khi có từ khoá q (hoặc gw=site/device chính xác); tối đa `limit` (mặc định 30).
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const exact = String(req.query.gw || '');
+    const mcuOnly = req.query.kind === 'mcu';
+    const lim = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
+    migrateGatewayNames(db);   // bảng tên hiển thị (idempotent)
+    const base = `
       SELECT d.site, d.device, d.mqtt_id AS mqttId, g.version, g.last_seen AS lastSeen,
-        COALESCE(c.enabled, 0) AS allowed,
+        COALESCE(c.enabled, 0) AS allowed, n.name AS name,
         (SELECT u.username FROM users u WHERE (u.notify_site = d.site AND u.notify_device = d.device)
            OR EXISTS (SELECT 1 FROM user_devices ud WHERE ud.user_id = u.id AND ud.site = d.site AND ud.gateway_device = d.device
              AND NOT EXISTS (SELECT 1 FROM gateway_shares s WHERE s.user_id = u.id AND s.site = d.site AND s.device = d.device)) LIMIT 1) AS owner
       FROM devices d
       LEFT JOIN gateway_clients g ON g.site = d.site AND g.device = d.device
       LEFT JOIN remote_admin_consent c ON c.site = d.site AND c.device = d.device
-      WHERE d.mqtt_id IS NOT NULL AND d.mqtt_id != ''
-      ORDER BY g.last_seen IS NULL, g.last_seen DESC`).all();
-    res.json({ gateways: rows.map((r) => ({ ...r, allowed: Boolean(r.allowed), kind: String(r.version || '').startsWith('mcu') ? 'mcu' : 'pc' })) });
+      LEFT JOIN gateway_names n ON n.site = d.site AND n.device = d.device
+      WHERE d.mqtt_id IS NOT NULL AND d.mqtt_id != ''${mcuOnly ? " AND g.version LIKE 'mcu%'" : ''}`;
+    const all = db.prepare(`SELECT * FROM (${base}) ORDER BY lastSeen IS NULL, lastSeen DESC`).all();
+    const hay = (r) => `${r.site}/${r.device} ${r.owner || ''} ${r.name || ''} ${r.version || ''}`.toLowerCase();
+    const terms = q.split(/\s+/).filter(Boolean);
+    // khoá máy GatewayAdmin (đã tạm dừng) vẫn nhận danh sách đầy đủ như trước; phiên web phải tìm mới thấy
+    const hit = req.radmin?.web ? all.filter((r) => (exact ? `${r.site}/${r.device}` === exact : terms.length > 0 && terms.every((t) => hay(r).includes(t)))) : all;
+    res.json({ total: all.length, matched: hit.length, gateways: hit.slice(0, req.radmin?.web ? lim : 5000).map((r) => ({ ...r, allowed: Boolean(r.allowed), kind: String(r.version || '').startsWith('mcu') ? 'mcu' : 'pc' })) });
   });
 
   /** Gọi một route API LAN của gateway qua MQTT. Thân: {site, device, method, path, body}. */
