@@ -4,6 +4,7 @@
   let s = null;
   try { s = JSON.parse(localStorage.getItem('session')); } catch {}
   const here = location.pathname.split('/').pop() || 'admin.html';
+  const framed = window.top !== window;   // trang nằm trong khung của thanh tab cha: không dựng thanh riêng
   const items = [['admin.html', 'Người dùng & gateway'], ['console.html', 'Console IoT'], ['gateway-login.html', 'Mã ghép gateway (OTP)'], ['admin-board.html', 'Cài đặt board'], ['admin-logic.html', 'Logic offline'], ['admin-ota.html', 'Firmware & giờ board'], ['admin-chat.html', 'Hỗ trợ'], ['admin-settings.html', 'Cài đặt']];
 
   // Kiểu riêng của trang quản trị. Thanh dùng <div role="navigation"> chứ KHÔNG dùng <nav>: style.css của app có luật `nav{…}`
@@ -11,7 +12,7 @@
   const css = document.createElement('style');
   css.textContent = `
     .admin-bar{position:sticky;top:0;z-index:20;display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin:0 0 16px;padding:6px 8px;border-radius:12px;background:var(--card,#fff);box-shadow:0 0 0 1px var(--line,#ddd),0 2px 8px rgba(0,0,0,.06)}
-    .admin-bar .ab-brand{font-weight:700;font-size:14px;padding:0 10px 0 6px;letter-spacing:.02em;white-space:nowrap}
+    .admin-title{font-weight:700;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut,#667);margin:2px 4px 6px}
     .admin-bar a{padding:8px 12px;border-radius:9px;text-decoration:none;font-weight:600;font-size:14px;color:var(--mut,#667);white-space:nowrap}
     .admin-bar a:hover{background:var(--bg,#f2f2f2);color:var(--fg,#111)}
     .admin-bar a.on{background:var(--accbg,#e6f4f1);color:var(--acc,#0f766e)}
@@ -33,18 +34,21 @@
     @media(max-width:640px){.admin-bar .ab-brand{display:none}.admin-bar a{padding:7px 9px;font-size:13px}}`;
   document.head.appendChild(css);
 
-  const bar = document.createElement('div');
-  bar.className = 'admin-bar';
-  bar.setAttribute('role', 'navigation');
-  bar.setAttribute('aria-label', 'Quản trị');
-  bar.innerHTML = '<span class="ab-brand">Quản trị PLC</span>'
-    + items.map(([h, t]) => `<a href="${h}"${h === here ? ' class="on" aria-current="page"' : ''}>${t}</a>`).join('')
-    + '<span class="ab-sp"></span>'
-    + '<button type="button" id="admin-fold" title="Thu gọn / mở rộng tất cả mục">⊟ Thu gọn</button>'
-    + '<span class="ab-idle" id="admin-idle" hidden></span>'
-    + `<span class="ab-user">${s?.username ? s.username.replace(/[<>&"]/g, '') : ''}</span>`
-    + '<button type="button" id="admin-logout">Đăng xuất</button>';
-  document.body.insertBefore(bar, document.body.firstChild);
+  const bar = framed ? null : document.createElement('div');
+  if (bar) {
+    bar.className = 'admin-bar';
+    bar.setAttribute('role', 'navigation');
+    bar.setAttribute('aria-label', 'Quản trị');
+    bar.innerHTML = ''
+      + items.map(([h, t]) => `<a href="${h}"${h === here ? ' class="on" aria-current="page"' : ''}>${t}</a>`).join('')
+      + '<span class="ab-sp"></span>'
+      + '<button type="button" id="admin-fold" title="Thu gọn / mở rộng tất cả mục">⊟ Thu gọn</button>'
+      + '<span class="ab-idle" id="admin-idle" hidden></span>'
+      + `<span class="ab-user">${s?.username ? s.username.replace(/[<>&"]/g, '') : ''}</span>`
+      + '<button type="button" id="admin-logout">Đăng xuất</button>';
+    const ttl = document.createElement('div'); ttl.className = 'admin-title'; ttl.textContent = 'Quản trị PLC';
+    document.body.insertBefore(bar, document.body.firstChild); bar.before(ttl);
+  }
 
   // ---- thu gọn / mở rộng các mục để nhìn bao quát; nhớ trạng thái theo trang + tên mục
   const titleOf = (h) => h.textContent.replace(/\s*\(\d+\)\s*/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
@@ -66,13 +70,48 @@
   const hit = (e) => { const h = e.target.closest?.('.panel>h2:first-child.adm-cl'); return h && !e.target.closest('a,button,input,select,textarea') ? h.parentElement : null; };
   document.addEventListener('click', (e) => { const p = hit(e); if (p) fold(p, !p.classList.contains('adm-closed')); });
   document.addEventListener('keydown', (e) => { if (e.key !== 'Enter' && e.key !== ' ') return; const p = hit(e); if (p) { e.preventDefault(); fold(p, !p.classList.contains('adm-closed')); } });
-  document.getElementById('admin-fold').addEventListener('click', (e) => {
-    const ps = panels(); const anyOpen = ps.some((p) => !p.classList.contains('adm-closed'));
-    ps.forEach((p) => fold(p, anyOpen)); e.target.textContent = anyOpen ? '⊞ Mở rộng' : '⊟ Thu gọn';
+  const foldAll = () => { const ps = panels(); const anyOpen = ps.some((p) => !p.classList.contains('adm-closed')); ps.forEach((p) => fold(p, anyOpen)); return anyOpen ? '⊞ Mở rộng' : '⊟ Thu gọn'; };
+  window.__admFold = foldAll;
+  const frames = {};
+  const activeFrame = () => Object.values(frames).find((f) => !f.hidden) || null;
+  document.getElementById('admin-fold')?.addEventListener('click', (e) => {
+    const fr = activeFrame();
+    e.target.textContent = fr?.contentWindow?.__admFold ? fr.contentWindow.__admFold() : foldAll();
   });
   let mo = null; const later = () => { clearTimeout(mo); mo = setTimeout(enhance, 150); };
   new MutationObserver(later).observe(document.body, { childList: true, subtree: true });
   enhance();
+
+  // ---- bấm mục trên thanh: chỉ đổi nội dung (khung nhúng, giữ trạng thái từng trang), không tải lại / không mở cửa sổ khác
+  if (bar) {
+    const holder = document.createElement('div'); holder.className = 'adm-frames'; holder.hidden = true;
+    bar.after(holder);
+    const st = document.createElement('style');
+    st.textContent = 'body.adm-fv>:not(.admin-bar):not(.admin-title):not(.adm-frames):not(script):not(style){display:none!important}.adm-frames iframe{width:100%;height:calc(100vh - 80px);border:0;background:transparent;display:block}.adm-frames iframe[hidden]{display:none}';
+    document.head.appendChild(st);
+    const show = (h) => {
+      const other = h !== here;
+      document.body.classList.toggle('adm-fv', other); holder.hidden = !other;
+      for (const [k, f] of Object.entries(frames)) f.hidden = k !== h;
+      if (other && !frames[h]) {
+        const f = document.createElement('iframe'); f.src = h; f.title = h; holder.appendChild(f); frames[h] = f;
+      }
+      for (const a of bar.querySelectorAll('a[href]')) {
+        const on = a.getAttribute('href') === h; a.classList.toggle('on', on);
+        if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+      }
+      const fb = document.getElementById('admin-fold'); if (fb) fb.textContent = '⊟ Thu gọn';
+      try { history.replaceState(null, '', other ? `#${h.replace(/\.html$/, '')}` : location.pathname); } catch {}
+    };
+    bar.addEventListener('click', (e) => {
+      const a = e.target.closest('a[href]'); if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+      e.preventDefault(); show(a.getAttribute('href'));
+    });
+    const want = items.find(([h]) => h.replace(/\.html$/, '') === location.hash.slice(1));
+    if (want && want[0] !== here) show(want[0]);
+  }
+  window.__admTouch = () => { lastActive = Date.now(); };
+  let lastActive = Date.now();
 
   const auth = () => ({ Authorization: `Bearer ${s?.token || ''}` });
   async function logout(why) {
@@ -80,23 +119,22 @@
     try { localStorage.removeItem('session'); localStorage.removeItem('ctl'); } catch {}
     location.replace(`admin-login.html${why ? `?why=${why}` : ''}`);
   }
-  document.getElementById('admin-logout').addEventListener('click', () => logout(''));
+  document.getElementById('admin-logout')?.addEventListener('click', () => logout(''));
 
   // Số tin chưa đọc trên mục "Hỗ trợ"
-  const chatLink = bar.querySelector('a[href="admin-chat.html"]');
+  const chatLink = bar?.querySelector('a[href="admin-chat.html"]');
   const unread = () => fetch('/api/admin/support/threads', { headers: auth() }).then((r) => (r.ok ? r.json() : null)).then((j) => {
     if (j && chatLink) chatLink.textContent = j.unread ? `Hỗ trợ (${j.unread})` : 'Hỗ trợ';
   }).catch(() => {});
-  if (s?.token) { unread(); setInterval(unread, 30000); }
+  if (s?.token && !framed) { unread(); setInterval(unread, 30000); }
 
   // Phiên quản trị (DB + cấp gói): chỉ gia hạn khi người quản trị ĐANG thao tác. Bỏ máy IDLE_MS → tự đăng xuất, có cảnh báo trước 1 phút.
   // Trước đây trang ping 60 giây/lần vô điều kiện nên một tab bỏ quên giữ phiên sống mãi.
   const IDLE_MS = 15 * 60_000;
-  let lastActive = Date.now();
   for (const ev of ['pointerdown', 'pointermove', 'keydown', 'scroll', 'touchstart']) {
-    document.addEventListener(ev, () => { lastActive = Date.now(); }, { passive: true, capture: true });
+    document.addEventListener(ev, () => { lastActive = Date.now(); try { if (framed) window.top.__admTouch?.(); } catch {} }, { passive: true, capture: true });
   }
-  if (s?.token) {
+  if (s?.token && !framed) {
     setInterval(() => {
       const idle = Date.now() - lastActive;
       const note = document.getElementById('admin-idle');
