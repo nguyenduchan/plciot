@@ -82,3 +82,7 @@ html.pc #tab-set .set-fold>h2:first-child::after{display:none}
 html.pc #tab-set .panel.set-fold,html.pc body.ui-simple #tab-set .panel.set-fold{padding:16px 18px}
 html.pc #tab-set .set-fold.open>h2:first-child{margin-bottom:10px}
 @media (min-width:1500px){html.pc #tab-set .set-pane:not([hidden]){column-width:480px}}
+
+/* Điện thoại / giao diện dọc: bỏ chữ tiêu đề trên cùng (Thiết bị / Cài đặt) — bị chip trạng thái đè mất chữ; thanh dưới đã cho biết đang ở mục nào */
+html:not(.pc) .content>header>#title{display:none}
+html:not(.pc) .content>header>.hdr-r{margin-left:auto}
