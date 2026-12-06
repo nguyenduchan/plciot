@@ -525,23 +525,26 @@
   function renderGwTabs() {
     const el = $('#gw-tabs'); if (!el) return;
     const l = gwList();
-    if (l.length < 2) { if (!el.hidden) { el.hidden = true; el.innerHTML = ''; el.__h = ''; } return; }
+    if (l.length < 2 && !window.PendingUpdates?.any()) { if (!el.hidden) { el.hidden = true; el.innerHTML = ''; el.__h = ''; } return; }   // 1 gateway: chỉ hiện thanh tab khi có cập nhật cần duyệt
     const cur = currentGw();
     el.hidden = false;
     const total = l.reduce((n, g) => n + (unseen[g.base] | 0), 0);
     const html = (total ? `<div class="gw-total">⚠ <b>${total > 99 ? '99+' : total}</b> cảnh báo chưa xem</div>` : '') + `<div class="gw-row">` + l.map((g) => {
       const t = window.SolMulti?.title?.(g.solution) || '';
-      return `<button type="button" role="tab" class="${g.key === cur.key ? 'on' : ''}${isOn(g) ? ' gw-on' : ''}" data-gw="${esc(g.key)}" title="${esc(g.key)}"><b>${esc(g.name || g.device)}${unseen[g.base] ? `<i class="gw-badge" title="Cảnh báo chưa xem">${unseen[g.base] > 99 ? '99+' : unseen[g.base]}</i>` : ''}</b><small>${esc(t || g.site)}</small></button>`;
+      return `<button type="button" role="tab" class="${g.key === cur.key ? 'on' : ''}${isOn(g) ? ' gw-on' : ''}" data-gw="${esc(g.key)}" title="${esc(g.key)}"><b>${esc(g.name || g.device)}${unseen[g.base] ? `<i class="gw-badge" title="Cảnh báo chưa xem">${unseen[g.base] > 99 ? '99+' : unseen[g.base]}</i>` : ''}</b><small>${esc(t || g.site)}</small>${window.PendingUpdates?.label(g.key) ? `<span role="button" tabindex="0" class="gw-upd" data-upd="${esc(g.key)}" title="Bấm để duyệt / cho phép">${esc(window.PendingUpdates.label(g.key))}</span>` : ''}</button>`;
     }).join('') + '</div>';
     if (el.__h === html) return;   // mỗi gói telemetry gọi tới đây: không đổi thì không dựng lại DOM + gắn lại sự kiện
     el.__h = html; el.innerHTML = html;
     el.querySelectorAll('button').forEach((b) => {
-      b.onclick = () => {
+      b.onclick = (ev) => {
+        const u = ev.target.closest?.('.gw-upd');
+        if (u) { ev.stopPropagation(); window.PendingUpdates?.open(u.dataset.upd, u); return; }   // nút vàng: mở bảng duyệt, không đổi tab
         activeGw = b.dataset.gw; try { LS.set('activeGw', activeGw); } catch { /* */ } lastSig = ''; render();
         document.dispatchEvent(new Event('gw-active-changed'));   // app.js: trạng thái kết nối theo gateway đang chọn
       };
     });
   }
+  document.addEventListener('pending-updates-changed', () => renderGwTabs());
   const unseen = {};   // base gateway → số cảnh báo chưa xem (engine giải pháp báo lên)
   document.addEventListener('plc-ind-unseen', (e) => { unseen[e.detail.base] = e.detail.n | 0; renderGwTabs(); });
   let lastGwSig = '';
