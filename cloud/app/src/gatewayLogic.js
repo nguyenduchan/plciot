@@ -17,6 +17,8 @@ import { pushToGatewayUsers } from './webPush.js';
 import { parseLogic, formatLogic, describeLogic, LogicError, idOf, sortOuts } from './logicDsl.js';
 import { verifyProof, requestMessage, ensureKeyColumns, parsePubkey } from './gatewayKey.js';
 import { isHwBlocked } from './hwBlock.js';
+import { queryLastEvent } from './historyStore.js';
+import { gatewayName } from './gatewayNames.js';
 
 /**
  * Gateway tự chứng minh danh tính (khoá riêng của gateway, như /api/v1/gateway/qr): {site, device, pubkey, ts, sig}, sig ký `${kind}|site|device|ts`.
@@ -255,6 +257,30 @@ export function mountGatewayLogic(app, { db, requireAuth, security, admin }) {
       if (e instanceof LogicError) return out(res, 400, { error: 'logic_syntax', message: e.message });
       throw e;
     }
+  });
+
+  /** Thông tin đầy đủ của MỘT gateway cho trang soạn logic admin: chủ, tên, bản, trực tuyến, quyền hỗ trợ, số liệu mới nhất. */
+  app.get('/api/v1/radmin/logic/info', radmLimit, requireAdminKey, (req, res) => {
+    const dev = devOf(req.query.site, req.query.device);
+    if (!dev) return out(res, 404, { error: 'gateway_not_found' });
+    const { site, device } = dev;
+    const gc = db.prepare('SELECT version, api_level, first_seen, last_seen, last_backup_at, lan FROM gateway_clients WHERE site = ? AND device = ?').get(site, device) || {};
+    const consent = Boolean(db.prepare('SELECT enabled FROM remote_admin_consent WHERE site = ? AND device = ?').get(site, device)?.enabled);
+    const users = db.prepare(`SELECT DISTINCT u.username, EXISTS (SELECT 1 FROM gateway_shares s WHERE s.user_id = u.id AND s.site = ? AND s.device = ?) AS shared
+      FROM users u WHERE (u.notify_site = ? AND u.notify_device = ?)
+        OR EXISTS (SELECT 1 FROM user_devices ud WHERE ud.user_id = u.id AND ud.site = ? AND ud.gateway_device = ?)`).all(site, device, site, device, site, device);
+    const tele = queryLastEvent(db, { site, device, kind: 'telemetry' });
+    const teleAt = tele?.ts || null;
+    const st = queryLastEvent(db, { site, device, kind: 'status' });
+    let d = null; try { d = JSON.parse(tele?.payload || 'null')?.d || null; } catch { d = null; }
+    const cur = currentLogic(db, site, device);
+    res.json({
+      site, device, mqttId: dev.mqtt_id, name: gatewayName(db, site, device), kind: kindOf(db, site, device),
+      version: gc.version || '', apiLevel: gc.api_level ?? null, firstSeen: gc.first_seen || null, lastSeen: gc.last_seen || null, lastBackupAt: gc.last_backup_at || null, lan: gc.lan || '',
+      owners: users.filter((u) => !u.shared).map((u) => u.username), sharedWith: users.filter((u) => u.shared).map((u) => u.username),
+      remoteSupport: consent, status: st ? String(st.payload).slice(0, 60) : '', statusAt: st?.ts || null,
+      telemetryAt: teleAt, values: d, logicRev: cur?.rev ?? null, logicAt: cur?.updatedAt || null, names: cur?.names || {},
+    });
   });
 
   /** Chương trình hiện tại (text) + các đề xuất gần đây của một gateway. */

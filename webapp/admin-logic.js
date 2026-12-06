@@ -47,6 +47,8 @@
     $('#lg-main').hidden = false; $('#lg-side').hidden = false;
     $('#lg-title').textContent = keyOf(g);
     $('#lg-tags').innerHTML = `<span class="tag ${g.allowed ? 'ok' : ''}">${g.kind === 'mcu' ? 'Waveshare' : 'Gateway PC'}</span>`;
+    $('#lg-main').scrollIntoView({ block: 'start' });
+    loadInfo(g);
     await load(true);
   }
   async function load(fresh) {
@@ -55,11 +57,38 @@
       current = j.current;
       if (fresh || !$('#lg-text').value.trim() || confirm('Bỏ nội dung đang soạn và nạp bản đang chạy?')) $('#lg-text').value = current?.text || 'tz 7\n';
       drawNames(current?.names); drawProps(j.proposals || []);
+      document.dispatchEvent(new CustomEvent('lg-names', { detail: current?.names || {} })); document.dispatchEvent(new Event('lg-text-set'));
       if (current) drawRows(current.rows, []);
       okText = ''; $('#lg-send').disabled = true; state('Đã nạp bản đang chạy' + (current ? ` (rev ${current.rev}, ${when(current.updatedAt)})` : ' (gateway chưa báo chương trình)') + '.');
     } catch (e) { msg(e.message, 'err'); }
   }
   $('#lg-load').addEventListener('click', () => load(false));
+
+  /* ---------- thông tin gateway ---------- */
+  const ago = (t) => { if (!t) return '—'; const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 90 ? `${s} giây trước` : s < 5400 ? `${Math.round(s / 60)} phút trước` : s < 129600 ? `${Math.round(s / 3600)} giờ trước` : `${Math.round(s / 86400)} ngày trước`; };
+  async function loadInfo(g) {
+    const box = $('#lg-info'); box.innerHTML = '<p class="help">Đang tải thông tin gateway…</p>';
+    try {
+      const i = await api(`/api/v1/radmin/logic/info?site=${encodeURIComponent(g.site)}&device=${encodeURIComponent(g.device)}`);
+      if (cur !== g) return;
+      document.dispatchEvent(new CustomEvent('lg-info', { detail: i }));
+      const online = i.telemetryAt && Date.now() - i.telemetryAt < 300000;
+      const kv = [
+        ['Tên hiển thị', i.name || '(chưa đặt)'], ['ID', `${i.site}/${i.device}`], ['Loại', i.kind === 'mcu' ? 'Board Waveshare' : 'Gateway PC'], ['Phiên bản', `${i.version || '—'}${i.apiLevel != null ? ` · api ${i.apiLevel}` : ''}`],
+        ['Chủ', i.owners.join(', ') || '(chưa có chủ)'], ['Chia sẻ cho', i.sharedWith.join(', ') || '—'],
+        ['Trạng thái', `${online ? '🟢 Trực tuyến' : '⚪ Không có số liệu mới'}${i.status ? ` · ${i.status}` : ''}`], ['Số liệu mới nhất', ago(i.telemetryAt)], ['Kết nối gần nhất', ago(i.lastSeen)],
+        ['Hỗ trợ từ xa', i.remoteSupport ? '✔ Chủ đã cho phép' : '✖ Chủ chưa bật (chỉ soạn + gửi đề xuất)'], ['Logic đang chạy', i.logicRev != null ? `rev ${i.logicRev} · ${ago(i.logicAt)}` : 'chưa báo'],
+        ['Địa chỉ LAN', (() => { try { const l = JSON.parse(i.lan); return [l.wifi && `Wi-Fi ${l.wifi}`, l.eth && `Ethernet ${l.eth}`].filter(Boolean).join(' · ') || '—'; } catch { return i.lan || '—'; } })()], ['Sao lưu', i.lastBackupAt ? ago(i.lastBackupAt * 1000) : '—'], ['Đăng ký lần đầu', when(i.firstSeen)],
+      ];
+      const vals = Object.entries(i.values || {}).map(([dv, f]) => `<div><b>${esc(dv)}</b> ${Object.entries(f || {}).map(([k, v]) => `<span class="lg-chip" title="${esc(dv)}.${esc(k)}">${esc(k)}=${esc(v)}</span>`).join('')}</div>`).join('');
+      const n = i.names || {};
+      const nm = [['DO', n.do, 'do'], ['DI', n.di, 'di']].map(([t, o, p]) => Object.entries(o || {}).map(([c, v]) => `<span class="lg-chip">${p}${esc(c)} · ${esc(v)}</span>`).join('')).join('')
+        + Object.entries(n.out || {}).map(([k, v]) => `<span class="lg-chip">${esc(k)} · ${esc(v)}</span>`).join('');
+      box.innerHTML = `<details open><summary><b>Thông tin gateway</b></summary><div class="lg-kv">${kv.map(([k, v]) => `<div><small>${esc(k)}</small>${esc(v)}</div>`).join('')}</div>
+        <div class="lg-vals"><small>Giá trị hiện tại</small>${vals || '<span class="help">Chưa có số liệu.</span>'}</div>
+        <div class="lg-vals"><small>Tên đầu vào / đầu ra</small>${nm || '<span class="help">Chưa báo.</span>'}</div></details>`;
+    } catch (e) { box.innerHTML = `<p class="help">Không tải được thông tin gateway: ${esc(e.message)}</p>`; }
+  }
 
   /* ---------- hiển thị ---------- */
   const state = (t, cls) => { const s = $('#lg-state'); s.textContent = t; s.className = `help ${cls || ''}`; $('#lg-text').classList.toggle('bad', cls === 'bad'); };

@@ -34,3 +34,6 @@ Gọi API LAN của board qua `POST /api/v1/radmin/rpc` (cùng `/api/m/*` với 
 1. Các trang GatewayAdmin còn lại: hỗ trợ từ xa (khoá máy), chat.
 2. Board slave của gateway PC (không có internet): giờ + firmware qua LAN (`BoardTimeSync`, `BoardOtaRelay.cs`) chưa có đường thay.
 3. Chỉ tại chỗ như trên (ghi thử, DO, modem 4G, mạng).
+
+## Trang soạn logic — 4 tab + Code nâng cao (2026-12-07)
+`admin-logic.html` có tab **🧩 Giao diện** (form theo đầu ra, bộ chọn 📂 thanh ghi/đầu ra theo cây thiết bị kèm giá trị hiện tại, mẫu dựng sẵn), **🗺 Bản đồ I/O** (nguồn đọc → đầu ra, liên động), **🧪 Mô phỏng** (đặt DI/thanh ghi/giờ/mất mạng giả, xem từng đầu ra bật hay tắt và lý do — gần đúng, board mới là chuẩn) và **⌨ Code** (text DSL có tô màu, đánh dấu dòng lỗi, gợi ý tên). Cảnh báo giới hạn/xung đột hiện dưới mọi tab. Mọi tab dùng chung MỘT text (`#lg-text`); form viết lại text nên bỏ chú thích `#`. Phần gì form không biểu diễn được thì viết ở tab Code. Thông tin gateway: `GET /api/v1/radmin/logic/info`. File: `webapp/admin-logic-ui.js` (form), `admin-logic-tools.js` (bản đồ, mô phỏng, cảnh báo, trình soạn Code).
