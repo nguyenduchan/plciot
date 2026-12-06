@@ -3,7 +3,9 @@
 #easy-login .ez-label { font-size: 18px; font-weight: 600; }
 #easy-login input[type="tel"], #easy-login #ez-code { font-size: 24px; min-height: 56px; letter-spacing: 1px; }
 #easy-login .ez-btn { font-size: 19px; min-height: 58px; width: 100%; border-radius: 12px; }
-#ez-code-row { display: flex; flex-direction: column; gap: 12px; }
+#ez-code-row, #ez-tg-row { display: flex; flex-direction: column; gap: 12px; }
+#easy-login #ez-tg-code { font-size: 24px; min-height: 56px; letter-spacing: 1px; }
+#easy-login a.tg-open { display: flex; align-items: center; justify-content: center; text-decoration: none; background: #229ed9; color: #fff; font-weight: 600; }
 #easy-login [hidden] { display: none !important; }
 #ez-msg { font-size: 17px; margin: 0; color: #ff8a80; }
 #ez-msg:empty { display: none; }

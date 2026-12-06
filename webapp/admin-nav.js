@@ -4,7 +4,7 @@
   let s = null;
   try { s = JSON.parse(localStorage.getItem('session')); } catch {}
   const here = location.pathname.split('/').pop() || 'admin.html';
-  const items = [['admin.html', 'Người dùng & gateway'], ['console.html', 'Console IoT'], ['gateway-login.html', 'Mã ghép gateway (OTP)'], ['admin-chat.html', 'Hỗ trợ'], ['admin-settings.html', 'Cài đặt']];
+  const items = [['admin.html', 'Người dùng & gateway'], ['console.html', 'Console IoT'], ['gateway-login.html', 'Mã ghép gateway (OTP)'], ['admin-board.html', 'Cài đặt board'], ['admin-logic.html', 'Logic offline'], ['admin-ota.html', 'Firmware & giờ board'], ['admin-chat.html', 'Hỗ trợ'], ['admin-settings.html', 'Cài đặt']];
 
   // Kiểu riêng của trang quản trị. Thanh dùng <div role="navigation"> chứ KHÔNG dùng <nav>: style.css của app có luật `nav{…}`
   // (thanh đáy trên điện thoại / cột bên cao 100vh trên máy tính) từng biến thanh này thành một khối cao hết màn hình, đẩy nội dung xuống dưới.

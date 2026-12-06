@@ -1,6 +1,7 @@
 /**
  * Phần điều khiển RIÊNG của app PLC: nhận lệnh ghi/đọc thanh ghi, kiểm tra whitelist + khoảng giá trị, nút vật lý,
  * rồi publish qua MQTT. Mọi xác thực (Passkey/TOTP, khoá điều khiển, PC ghép cặp) do @plciot/security đảm nhiệm.
+ * CONTROL_STEPUP=false (mặc định trong docker-compose): chỉ cần đăng nhập, không hỏi xác thực thêm.
  */
 import crypto from 'crypto';
 import { rateLimit, clientIp, audit, enrollState, checkControlSession, factorSummary } from '@plciot/security';
@@ -118,7 +119,8 @@ export function mountPlcControl(app, { db, requireAuth, security }) {
         return out(res, a.status, a);
       }
       via = a.via || 'pending';
-      if (v.critical && a.via !== 'station') {
+      // via 'off' (CONTROL_STEPUP=false): đăng nhập là đủ, kể cả lệnh đánh dấu nguy hiểm
+      if (v.critical && a.via !== 'station' && a.via !== 'off') {
         const now = Date.now();
         for (const [id, challenge] of commandChallenges) if (challenge.expires <= now) commandChallenges.delete(id);
         const challengeId = String(req.headers['x-command-challenge'] || '');
@@ -173,7 +175,7 @@ export function mountPlcControl(app, { db, requireAuth, security }) {
       pendingConfirm.delete(req.params.id);
       return out(res, 403, { error: 'forbidden' });
     }
-    if (p.via !== 'station' && !checkControlSession(db, req.user.id, p.controlToken, clientIp(req)).ok) {
+    if (p.via !== 'station' && p.via !== 'off' && !checkControlSession(db, req.user.id, p.controlToken, clientIp(req)).ok) {
       pendingConfirm.delete(req.params.id);
       return out(res, 401, { error: 'step_up_required' });
     }

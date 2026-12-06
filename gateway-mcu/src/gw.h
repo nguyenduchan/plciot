@@ -65,7 +65,6 @@ struct Cfg {
   String cloudWsHost, cloudWsPath;   // broker WSS (kênh cloud DUY NHẤT của firmware này) — server cấp qua kit / hỏi cấu hình
   int cloudWsPort = 443;
   int cloudPort = CLOUD_DEFAULT_PORT;
-  String modemPort = "Off";          // Off | Rs485 (modem owns UART1)
   bool sendData = true;
   int teleMinMs = 1000, idleMs = 0, cmdMaxAgeSec = 10, remoteCmdPerSec = 5;
   int retentionDays = 1, histIntervalSec = 10;   // gửi bù dữ liệu offline: thời hạn lưu của gói cloud, chu kỳ một mẫu
@@ -198,6 +197,22 @@ void modbusBegin();
 void modbusReconfigure();                        // sau khi cấu hình đổi (baud/parity/host)
 bool mbRead(const Field& f, int addr, int count, uint16_t* out, String& err);
 bool mbWrite(const Field& f, int addr, const uint16_t* words, int count, String& err);
+
+// Modem 4G chiếm cổng RS485: modbusReconfigure đặt UART cho modem, giao dịch Modbus RTU ngoài bị từ chối ("modem_owns_rs485").
+bool rs485ModemOpen(int baud);                   // đặt UART 8-N-1 theo baud (false = modem đã tắt)
+size_t rs485ModemRead(uint8_t* buf, size_t max); // đọc những byte đang chờ (không chặn)
+bool rs485ModemWrite(const uint8_t* p, size_t n);
+
+// ---------------------------------------------------------------- modem.cpp: modem 4G USR-DR502 trên RS485 (docs/MODEM-4G.md)
+void modemBegin();                               // storeBegin: đọc /modem.json (sau LittleFS)
+void modemStart();                               // setup: chạy task "modem"
+void modemForget();                              // xoá dữ liệu chủ
+bool modemEnabled();
+int modemBaud();
+String modemPut(JsonObjectConst in);             // main: lưu cài đặt {Enabled,Baud,Apn,User,Pass,Auth,CheckHours}; "" = ok
+bool modemRaw(const String& list);   // bản dev: dò lệnh AT qua cáp USB
+String modemRun(const String& op);               // xếp một việc: apply | info | restart | balance | data | promo; "" = ok
+void modemStatus(JsonObject out);                // cài đặt (không có mật khẩu) + thông tin SIM + trả lời của tổng đài
 
 // ---------------------------------------------------------------- slave.cpp: CHẾ ĐỘ GATEWAY (lease) + Modbus TCP slave
 // Mặc định board chạy ĐỘC LẬP: tự đọc thiết bị, đẩy MQTTS lên cloud. Khi một PC admin (GatewayApp/C# gateway) xin LEASE qua API mã hoá
@@ -347,6 +362,8 @@ String evRecent(int n);                          // JSON array các sự kiện 
 bool evNextAlert(String& out);                   // cảnh báo bảo mật chờ gửi (cloudLoop)
 void evAlertSent();
 int httpsGet(const String& url, String& resp);
+int httpsGetOnCloud(const String& url, String& resp);   // cloud.cpp: như httpsGet nhưng chạy trên task cloud (core 1) — dùng từ task lan
+void cloudRunPendingGet();
 int httpsPost(const String& path, const String& body, String& resp);   // cloud.cpp: POST JSON tới <server>/<path> (không token)
 String httpsLastError();                          // cloud.cpp: tên lỗi ESP-IDF của lần HTTPS gần nhất ("" = không lỗi)   // cloud.cpp: GET HTTPS (CA của ESP-IDF)
 
@@ -354,11 +371,11 @@ String httpsLastError();                          // cloud.cpp: tên lỗi ESP-I
 // MÔ HÌNH: VÒNG LẶP SỰ KIỆN trên MAIN THREAD + thread phụ chỉ chờ I/O (không thread nào được im lặng quá kMaxBlockMs):
 //   main = loop() (core 1): HÀNG ĐỢI TÁC VỤ (actions.cpp) — MỌI logic / đổi trạng thái, lần lượt — + việc định kỳ (BOOT, ioTick, LED, RTC…)
 //   "lan" (core 0): socket API LAN, Modbus TCP slave, Wi-Fi · "cloud" (core 1): socket MQTT, HTTPS, tải firmware
-//   "poll" (core 1): giao dịch RS485/TCP · "dns" (core 0): phân giải tên (lwIP chặn tới ~21 s) · "di" (core 0): lấy mẫu DI 2 ms
+//   "modem" (core 0): modem 4G trên RS485 · "poll" (core 1): giao dịch RS485/TCP · "dns" (core 0): phân giải tên (lwIP chặn tới ~21 s) · "di" (core 0): lấy mẫu DI 2 ms
 //   Thread phụ chờ xong → đẩy phần xử lý vào hàng đợi main (actRun / actPost).
 // Mỗi task gọi wdtFeed() (hoặc wdtFeedSelf() trong hàm dùng chung) — mỗi thao tác chặn có timeout < kMaxBlockMs và báo sống giữa các bước.
 // Quá hạn → ghi tên task vào NVS ("wdt") → khởi động lại (DO về TẮT ở ioBegin). Thiếu RAM kéo dài (rò bộ nhớ) → khởi động lại "mem".
-enum WdId : uint8_t { WD_LOOP, WD_LAN, WD_CLOUD, WD_DNS, WD_POLL, WD_DI, WD_COUNT };
+enum WdId : uint8_t { WD_LOOP, WD_LAN, WD_CLOUD, WD_DNS, WD_POLL, WD_DI, WD_MODEM, WD_COUNT };
 void wdtBegin();                                 // gọi ĐẦU TIÊN trong setup(): ghi nhận lý do khởi động, chạy task giám sát
 void wdtArm(int id, uint32_t timeoutMs);         // bắt đầu canh (hoặc đổi hạn) — gọi trong CHÍNH task đó (gắn task ↔ slot)
 void wdtDisarm(int id);                          // thôi canh (task rảnh chờ việc vô hạn, vd. "dns")

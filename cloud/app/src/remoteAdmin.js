@@ -130,7 +130,7 @@ export async function callGateway(mqttId, { method, path, body, label, mcu = fal
 }
 
 // ------------------------------------------------------------------ route
-export function mountRemoteAdmin(app, { db, requireAuth }) {
+export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, reauth = null }) {
   initRemoteAdminTables(db);
   const seen = new Map();   // nonce → hết hạn
   const limit = rateLimit({ windowMs: 60_000, max: Number(process.env.RATE_LIMIT_RADMIN || 600), keyFn: (req) => `${clientIp(req)}:radmin` });
@@ -160,10 +160,25 @@ export function mountRemoteAdmin(app, { db, requireAuth }) {
     next();
   }
 
+  /**
+   * Hai cách vào các route quản trị logic: khoá máy GatewayAdmin (header x-radm-key) HOẶC phiên đăng nhập quản trị trên webapp
+   * (Bearer, trang admin-logic.html — docs/ADMIN-WEB-LOGIC.md). Phiên web phải là admin dashboard; ghi (đề xuất) còn phải qua reauth.
+   */
+  function requireAdminAny(req, res, next) {
+    if (req.get('x-radm-key')) return requireAdminKey(req, res, next);
+    if (!requireAdmin) return bad(res, 401, 'radmin_unsigned');
+    return requireAuth(req, res, (e) => {
+      if (e) return next(e);
+      return requireAdmin(req, res, () => { req.radmin = { keyId: 'web', label: `web:${req.user.username}`, web: true }; next(); });
+    });
+  }
+  /** Chỉ phiên web cần xác thực lại khi ghi; khoá máy đã ký từng yêu cầu. */
+  const writeGuard = (req, res, next) => (req.radmin?.web && reauth ? reauth(req, res, next) : next());
+
   const consentOf = (site, device) => Boolean(db.prepare('SELECT enabled FROM remote_admin_consent WHERE site = ? AND device = ?').get(site, device)?.enabled);
 
   /** Danh sách gateway: chỉ gateway có MQTT id (đã đăng ký); Allowed = chủ đã cho phép. */
-  app.get('/api/v1/radmin/gateways', limit, requireAdminKey, (req, res) => {
+  app.get('/api/v1/radmin/gateways', limit, requireAdminAny, (req, res) => {
     const rows = db.prepare(`
       SELECT d.site, d.device, d.mqtt_id AS mqttId, g.version, g.last_seen AS lastSeen,
         COALESCE(c.enabled, 0) AS allowed,
@@ -179,7 +194,13 @@ export function mountRemoteAdmin(app, { db, requireAuth }) {
   });
 
   /** Gọi một route API LAN của gateway qua MQTT. Thân: {site, device, method, path, body}. */
-  app.post('/api/v1/radmin/rpc', limit, requireAdminKey, async (req, res) => {
+  // Phiên web phải xác thực lại khi GHI (PUT/POST). Đọc thử trên thiết bị (catalog, probe) chỉ đọc → không cần.
+  const READ_ONLY_POST = new Set(['/api/m/catalog', '/api/m/probe']);
+  const rpcGuard = (req, res, next) => {
+    const m = String(req.body?.method || '').toUpperCase(), p = String(req.body?.path || '');
+    return m === 'GET' || READ_ONLY_POST.has(p) ? next() : writeGuard(req, res, next);
+  };
+  app.post('/api/v1/radmin/rpc', limit, requireAdminAny, rpcGuard, async (req, res) => {
     const { site, device } = req.body || {};
     const method = String(req.body?.method || '').toUpperCase(), path = String(req.body?.path || '');
     const body = req.body?.body == null ? '' : String(req.body.body);
@@ -218,5 +239,5 @@ export function mountRemoteAdmin(app, { db, requireAuth }) {
     res.json({ ok: true, allowed: on });
   });
 
-  return { requireAdminKey, limit, consentOf, owns };
+  return { requireAdminKey, requireAdminAny, writeGuard, limit, consentOf, owns };
 }

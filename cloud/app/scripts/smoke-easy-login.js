@@ -21,7 +21,8 @@ fs.mkdirSync(process.env.MQTT_CONFIG_DIR, { recursive: true });
 const { openDb } = await import('../src/db.js');
 await import('../src/securityAdapter.js');
 const { configure, mountAuthentication, PRIVACY_NOTICE_VERSION } = await import('@plciot/security');
-const { mountEasyLogin, easyLoginConfig } = await import('../src/easyLogin.js');
+const { mountEasyLogin, easyLoginConfig, TG_START_PREFIX } = await import('../src/easyLogin.js');
+const { createAlertTelegram, initTelegramTables } = await import('../src/alertTelegram.js');
 const { mountBilling } = await import('../src/billing.js');
 const { migrateUserDevices } = await import('../src/userDevices.js');
 
@@ -45,7 +46,12 @@ const fakeFetch = async (url) => {
   if (u.includes('/me?')) return json({ id: 'f-9' });
   throw new Error(u);
 };
-mountEasyLogin(app, { db, security: api, registrationContext: { dataDir: process.env.DATA_DIR, webappSrc }, fetchImpl: fakeFetch, sms: { send: async (m) => { sms.push(m); return { state: 'accepted' }; } } });
+const tgSent = [];
+const bot = { username: 'test_bot', polling: true, call: async () => ({ state: 'accepted', result: {} }), send: async (chat, text) => { tgSent.push({ chat, text }); return { state: 'accepted' }; } };
+const easy = mountEasyLogin(app, { db, security: api, registrationContext: { dataDir: process.env.DATA_DIR, webappSrc }, fetchImpl: fakeFetch, telegram: bot, sms: { send: async (m) => { sms.push(m); return { state: 'accepted' }; } } });
+initTelegramTables(db);
+const tg = createAlertTelegram(db, { bot, people: {}, ack: () => ({}), consentVersion: 't' });
+tg.setLoginHandler(TG_START_PREFIX, easy.telegramStart);
 mountBilling(app, { db, requireAuth: api.requireAuth, requireAdmin: (_q, _s, n) => n(), reauth: api.reauth, adminWrite: (_q, _s, n) => n() });
 const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -56,7 +62,7 @@ const call = async (p, body, token, device = 'dev-abcdefgh') => {
 const consent = { consent: true, privacyVersion: PRIVACY_NOTICE_VERSION };
 
 let r = await call('/api/login/easy/config');
-ok(r.body.sms && r.body.google && r.body.facebook, 'bật đủ 3 cách');
+ok(r.body.telegram && r.body.sms && r.body.google && r.body.facebook, 'bật đủ 4 cách');
 ok(easyLoginConfig({}).facebookButton && !easyLoginConfig({ LOGIN_FACEBOOK_BUTTON: 'false' }).facebookButton, 'công tắc ẩn nút Facebook');
 ok((await call('/api/login/otp/send', { phone: '19001234' })).body.error === 'phone_invalid', 'chặn đầu số lạ');
 r = await call('/api/login/otp/send', { phone: '0912 345 678' });
@@ -129,6 +135,48 @@ db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(uid);
 o = await start('facebook');
 ok((await call('/api/login/oauth/finish', { ticket: o.ticket, secret })).body.error === 'easy_login_not_allowed', 'quản trị không được đăng nhập kiểu này');
 db.prepare("UPDATE users SET role = 'operator' WHERE id = ?").run(uid);
+
+// Telegram
+const sha64 = (s) => crypto.createHash('sha256').update(s).digest('base64url');
+const tgNew = async (path = '/api/login/telegram/start', auth) => {
+  const sec = crypto.randomBytes(32).toString('base64url');
+  const res = await call(path, { challenge: sha64(sec) }, auth);
+  return { sec, res, payload: res.body.url ? new URL(res.body.url).searchParams.get('start') : '' };
+};
+const press = (chat, payload) => tg.handleUpdate({ message: { chat: { type: 'private', id: chat }, from: { id: chat }, text: `/start ${payload}` } });
+const tgCode = () => tgSent.at(-1).text.match(/<code>(\d{6})<\/code>/)[1];
+const verify = (sec, c, extra = {}) => call('/api/login/telegram/verify', { secret: sec, code: c, ...extra });
+const wrong = (c) => (c === '000000' ? '111111' : '000000');
+let t = await tgNew();
+ok(t.res.body.url?.startsWith('https://t.me/test_bot?start=login_') && t.payload.length <= 64, 'Telegram: đường t.me');
+ok((await verify(t.sec, '123456')).body.error === 'telegram_not_started', 'Telegram: chưa bấm START');
+await press(555, t.payload);
+ok(tgSent.at(-1).chat === '555' && /KHÔNG đưa mã/.test(tgSent.at(-1).text), 'Telegram: bot gửi mã kèm cảnh báo');
+const n = tgSent.length;
+await press(666, t.payload);
+ok(tgSent.length === n + 1 && !/<code>/.test(tgSent.at(-1).text), 'Telegram: chat khác không lấy được mã của đường đã gắn');
+tgSent.pop();
+ok((await verify('khac', tgCode())).body.error === 'telegram_expired', 'Telegram: mã chỉ dùng được trên trình duyệt đã xin');
+ok((await verify(t.sec, wrong(tgCode()))).body.error === 'code_wrong', 'Telegram: mã sai');
+ok((await verify(t.sec, tgCode())).body.error === 'privacy_consent_required', 'Telegram: tài khoản mới cần đồng ý');
+r = await verify(t.sec, tgCode(), consent);
+ok(r.body.token && r.body.created, `Telegram: tạo tài khoản (${r.body.error || ''})`);
+const tUser = r.body.userId;
+ok((await verify(t.sec, tgCode())).body.error === 'telegram_expired', 'Telegram: mã dùng một lần');
+t = await tgNew(); await press(555, t.payload);
+r = await verify(t.sec, tgCode());
+ok(r.body.userId === tUser && !r.body.created, 'Telegram: lần sau vào đúng tài khoản');
+t = await tgNew(); await press(555, t.payload);
+for (let i = 0; i < 5; i++) await verify(t.sec, wrong(tgCode()));
+await press(555, t.payload);
+ok((await verify(t.sec, tgCode())).body.error === 'telegram_expired', 'Telegram: sai 5 lần thì bỏ, xin gửi lại không xoá số lần sai');
+t = await tgNew('/api/account/identities/telegram/start', token); await press(777, t.payload);
+ok(/LIÊN KẾT/.test(tgSent.at(-1).text), 'Telegram: tin liên kết ghi rõ tài khoản');
+r = await verify(t.sec, tgCode());
+ok(r.body.linked === 'telegram' && !r.body.token, 'Telegram: liên kết vào tài khoản đang dùng');
+t = await tgNew(); await press(777, t.payload);
+ok((await verify(t.sec, tgCode())).body.userId === uid, 'Telegram: vào tài khoản đã liên kết');
+ok(!JSON.stringify(db.prepare("SELECT * FROM login_identities WHERE provider = 'telegram'").all()).match(/\b(555|777)\b/), 'Telegram: DB không giữ mã chat');
 
 r = await call('/api/billing', null, token);
 ok(r.body.points === 0 && r.body.packs.length === 3, 'API điểm');

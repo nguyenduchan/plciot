@@ -256,10 +256,12 @@
       const on = Number(v) === 1 || v === true;
       const c = w.cmd || {};
       // ★ = lệnh nguy hiểm: mỗi lần phải xác nhận (Face ID / Authenticator / mật khẩu). Tem có thể đặt sẵn (khoá, không bỏ được).
-      const star = c.key != null
+      // Server tắt xác thực thêm (đăng nhập là đủ) → ★ không còn tác dụng, ẩn đi
+      const confirms = confirmOn();
+      const star = c.key != null && confirms
         ? `<button type="button" class="dw-star ${c.critical ? 'on' : ''}" data-dev="${esc(dev.id)}" data-wid="${esc(w.id)}" data-key="${esc(c.key)}" data-crit="${c.critical ? 1 : 0}" ${c.criticalLocked ? 'disabled' : ''} title="${c.critical ? (c.criticalLocked ? 'Lệnh nguy hiểm do tem đặt' : 'Bỏ đánh dấu nguy hiểm') : 'Đánh dấu lệnh nguy hiểm'}">${c.critical ? '★' : '☆'}</button>`
         : '';
-      const info = [c.critical ? `⚠ Nguy hiểm — xác nhận từng lần${c.criticalLocked ? ' (tem đặt)' : ''}` : '', c.limits ? `Giới hạn ${c.limits.min}–${c.limits.max}` : '',
+      const info = [c.critical && confirms ? `⚠ Nguy hiểm — xác nhận từng lần${c.criticalLocked ? ' (tem đặt)' : ''}` : '', c.limits ? `Giới hạn ${c.limits.min}–${c.limits.max}` : '',
         w.toggleMs > 0 ? `Tối thiểu ${secTxt(w.toggleMs)} giữa 2 lần bật/tắt` : ''].filter(Boolean).join(' · ');
       const left = coolLeft(dev, w);
       // Huy hiệu độ tin cậy: có đầu vào phản hồi (cảm biến / tiếp điểm) = lệnh được kiểm chứng bằng tín hiệu thật; không có = chỉ biết gateway đã ghi lệnh
@@ -355,6 +357,18 @@
   // Trước đây mỗi gói telemetry gọi render() → gán lại innerHTML cả lưới: thanh trượt đang kéo bị huỷ/nhảy về giá trị cũ,
   // thanh bồn/gauge mất hiệu ứng chuyển động. Giờ: cấu trúc không đổi thì chỉ "vá" (morph) phần số liệu; phần tử giữ nguyên.
   let lastSig = '';
+  // Server có đòi xác nhận khi điều khiển không (CONTROL_STEPUP). Hỏi một lần; chưa biết thì coi như không (mặc định của server).
+  let stepUp = false; let stepUpAsked = false;
+  function confirmOn() {
+    if (!stepUpAsked && window.Security) {
+      stepUpAsked = true;
+      window.Security.api('GET', '/api/control/status').then((r) => {
+        if (!r.ok) { stepUpAsked = false; return; }
+        if (Boolean(r.body.stepUp) !== stepUp) { stepUp = Boolean(r.body.stepUp); lastSig = ''; render(); }
+      }).catch(() => { stepUpAsked = false; });
+    }
+    return stepUp;
+  }
   let activeSlider = null;                 // thanh trượt người dùng đang kéo/vừa thả: không đụng tới trong lúc đó
   const hold = new Map();                  // "<gw>|<child>|<field>" → { v, until }: giá trị vừa gửi, bỏ qua telemetry cũ cho tới khi gateway xác nhận
   const holdKey = (dev, w) => `${lk(dev)}|${w.bind}`;
@@ -1139,6 +1153,8 @@
   async function submitQr() {
     // QR in trên tem / hiện ở gateway là link login.html?claim=… → lấy phần claim (chuỗi thô vẫn dùng được)
     let qr = ($('#dev-qr')?.value || '').trim();
+    // QR đăng nhập máy tính (hiện trên màn PC): chuyển sang hộp xác nhận, không phải mã thiết bị
+    if (window.PcApprove?.fromText(qr)) { stopCamera(); closeModal(); if ($('#dev-qr')) $('#dev-qr').value = ''; return; }
     const m = /[?&#]claim=([^&#\s]+)/.exec(qr);
     if (m) { try { qr = decodeURIComponent(m[1]); } catch { qr = m[1]; } }
     if (!qr) return toast('Chưa có mã QR. Hãy dán chuỗi mã in trên tem hoặc do quản trị viên cấp vào ô trống.', true);

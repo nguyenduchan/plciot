@@ -1,0 +1,19 @@
+/* Trang đăng nhập PC ngang: QR bên trái, form hiện có bên phải (pc-login.js). */
+body.pc-login .login-wrap{max-width:1080px;width:100%;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:28px;align-items:start;padding-top:6vh}
+body.pc-login .login-brand{grid-column:1/-1}
+.pc-qr{padding:24px 26px}
+.panel.pc-qr h2{margin:0 0 14px;font-size:20px;text-transform:none;letter-spacing:0;color:var(--fg)}
+.pcq-body{display:flex;gap:26px;align-items:flex-start}
+.pcq-code{flex:none;text-align:center}
+.pcq-code canvas{width:240px;height:240px;border-radius:14px;background:#fff;box-shadow:0 0 0 .5px #3c3c4340;transition:opacity .2s,filter .2s}
+.pc-qr.dead .pcq-code canvas{opacity:.18;filter:blur(3px)}
+.pcq-code small{display:block;margin-top:8px;color:var(--mut);font-variant-numeric:tabular-nums}
+.pcq-how ol{margin:0 0 14px;padding-left:20px;line-height:1.55;color:var(--fg)}
+.pcq-how li{margin:6px 0}
+.pcq-pin{display:inline-flex;align-items:center;gap:12px;padding:10px 16px;border-radius:14px;background:var(--fill,#f2f2f7);font-size:14px;color:var(--mut)}
+.pcq-pin b{font-size:34px;letter-spacing:.28em;color:var(--fg);font-variant-numeric:tabular-nums}
+#pcq-msg{min-height:22px;margin:12px 0 4px;color:var(--mut);font-size:15px}
+#pcq-msg.good{color:var(--ok,#1a8f3c);font-weight:600}
+#pcq-msg.warn{color:#ff3b30;font-weight:600}
+.pcq-foot{margin:16px 0 0;font-size:13px;color:var(--mut)}
+@media (max-width:1100px){.pcq-body{flex-direction:column;align-items:center}.pcq-how{width:100%}}

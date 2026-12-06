@@ -1,10 +1,13 @@
 /**
- * ĐĂNG NHẬP DỄ cho người lớn tuổi: mã SMS, tài khoản Google, tài khoản Facebook (docs/EASY-LOGIN.md).
+ * ĐĂNG NHẬP DỄ cho người lớn tuổi: mã qua Telegram, mã SMS, tài khoản Google, tài khoản Facebook (docs/EASY-LOGIN.md).
  *
  *  - Server KHÔNG lưu số điện thoại: chỉ HMAC của số (+ 3 số cuối để hiển thị). Google/Facebook: chỉ mã định danh, không email/tên.
+ *    Telegram: chỉ HMAC của mã chat; không xin số điện thoại.
+ *  - Telegram: trình duyệt xin đường t.me/<bot>?start=login_<mã một lần>, người dùng bấm START, bot gửi mã 6 số, nhập lại trên
+ *    ĐÚNG trình duyệt đã xin (giữ mã bí mật, server giữ băm). Bot nhận tin bằng long polling của alertTelegram.js.
  *  - Không bao giờ tự gộp tài khoản theo email/số: muốn dùng cách đăng nhập mới cho tài khoản cũ thì đăng nhập rồi "Liên kết".
  *  - Tài khoản quản trị KHÔNG được đăng nhập bằng các cách này.
- *  - Đăng nhập chỉ cho XEM; điều khiển vẫn cần bước xác nhận như trước (vân tay / Face ID / TOTP).
+ *  - Đăng nhập xong là xem được; điều khiển theo CONTROL_STEPUP (mặc định tắt: không cần xác nhận thêm).
  *  - OAuth chạy phía server (authorization code + PKCE): không nạp script bên thứ ba vào trang. Vé trả về chỉ dùng được bởi
  *    trình duyệt đã bắt đầu (giữ mã bí mật, server giữ băm) → không bị ép đăng nhập vào tài khoản người khác.
  */
@@ -14,11 +17,15 @@ import {
 } from '@plciot/security';
 import { loadProviders, zaloOtpSender } from './alertProviders.js';
 import { normalizePhone } from './alertCalls.js';
+import { loadTelegram } from './alertTelegram.js';
 import { isDashboardAdmin } from './roles.js';
 
 const CODE_TTL = 5 * 60_000;
 const CODE_TRIES = 5;
 const STATE_TTL = 10 * 60_000;
+const TG_TTL = 10 * 60_000;
+const TG_SENDS = 5;
+export const TG_START_PREFIX = 'login_';
 const OAUTH = ['google', 'facebook'];
 const num = (v, d) => (Number(v) >= 0 && String(v ?? '') !== '' ? Number(v) : d);
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('base64url');
@@ -36,6 +43,7 @@ export function easyLoginConfig(env = process.env) {
     facebook: env.LOGIN_FACEBOOK_APP_ID && env.LOGIN_FACEBOOK_APP_SECRET ? { id: env.LOGIN_FACEBOOK_APP_ID, secret: env.LOGIN_FACEBOOK_APP_SECRET, version: env.LOGIN_FACEBOOK_API_VERSION || 'v21.0' } : null,
     // false = ẩn nút trên webapp (vd ứng dụng Meta chưa Publish); khoá và đường dẫn đăng nhập vẫn giữ
     facebookButton: String(env.LOGIN_FACEBOOK_BUTTON || '').toLowerCase() !== 'false',
+    telegram: String(env.LOGIN_TELEGRAM || '').toLowerCase() !== 'false',
     publicUrl: String(env.WEBAPP_PUBLIC_URL || 'http://localhost:3080').replace(/\/$/, ''),
     secret: String(env.LOGIN_ID_KEY || env.APP_JWT_SECRET || ''),
   };
@@ -50,6 +58,7 @@ function codeProvider(env, fetchImpl) {
 export function mountEasyLogin(app, {
   db, security, registrationContext = {}, env = process.env, fetchImpl = fetch,
   sms = easyLoginConfig(env).smsEnabled ? codeProvider(env, fetchImpl) : null,
+  telegram = loadTelegram(env, fetchImpl),
 }) {
   const cfg = easyLoginConfig(env);
   const { requireAuth, authStrict, sensitiveStrict, reauth, loginPayload } = security;
@@ -57,6 +66,7 @@ export function mountEasyLogin(app, {
   const asyncRoute = (h) => (req, res, next) => Promise.resolve().then(() => h(req, res)).catch(next);
   const hmac = (label, s) => crypto.createHmac('sha256', Buffer.from(crypto.hkdfSync('sha256', cfg.secret, 'plciot-login', label, 32))).update(String(s)).digest('hex');
   const smsOn = () => Boolean(cfg.smsEnabled && sms);
+  const telegramOn = () => Boolean(cfg.telegram && telegram?.polling && cfg.secret.length >= 16);
   const verifyLimit = rateLimit({ windowMs: 60_000, max: num(env.LOGIN_VERIFY_PER_MIN, 10), keyFn: (req) => `${clientIp(req)}:easy-verify` });
 
   const identity = (provider, subject) => db.prepare('SELECT * FROM login_identities WHERE provider = ? AND subject = ?').get(provider, subject);
@@ -101,7 +111,7 @@ export function mountEasyLogin(app, {
     noteLogin(db, user, { deviceId, ip: clientIp(req), method });
     markDeviceTrusted(db, user.id, deviceId);
     audit(db, 'login_ok', { userId: user.id, ip: clientIp(req), detail: method });
-    // giữ đăng nhập để XEM: mở lại app không phải xin mã SMS mới; điều khiển vẫn cần xác nhận
+    // giữ đăng nhập: mở lại app không phải xin mã mới
     const long = keepSession(db, payload.token, rawSecret());
     return long ? { ...payload, token: long, keep: true } : payload;
   }
@@ -138,7 +148,7 @@ export function mountEasyLogin(app, {
     return { ok: true, linked: provider, username: user.username, ...(taken ? { replacedEmpty: true } : {}) };
   }
 
-  app.get('/api/login/easy/config', (_req, res) => res.json({ sms: smsOn(), zalo: smsOn() && Boolean(sms.name?.startsWith('zalo')), google: Boolean(cfg.google), facebook: Boolean(cfg.facebook) && cfg.facebookButton }));
+  app.get('/api/login/easy/config', (_req, res) => res.json({ telegram: telegramOn(), sms: smsOn(), zalo: smsOn() && Boolean(sms.name?.startsWith('zalo')), google: Boolean(cfg.google), facebook: Boolean(cfg.facebook) && cfg.facebookButton }));
 
   /* ---------- mã SMS ---------- */
   async function sendCode(rawPhone, purpose, userId, req) {
@@ -211,6 +221,67 @@ export function mountEasyLogin(app, {
     if (n) audit(db, 'identity_removed', { userId: req.user.id, ip: clientIp(req), detail: String(req.body.provider) });
     return reply(res, { ok: true, removed: n });
   });
+
+  /* ---------- mã qua Telegram ---------- */
+  async function telegramRequest(challenge, linkUserId, req) {
+    if (!telegramOn()) return { error: 'telegram_login_disabled', status: 503 };
+    if (!/^[A-Za-z0-9_-]{43}$/.test(String(challenge || ''))) return { error: 'bad_request', status: 400 };
+    if (!telegram.username) {
+      const me = await telegram.call('getMe');
+      telegram.username = me.state === 'accepted' ? me.result?.username || '' : '';
+      if (!telegram.username) return { error: 'telegram_unreachable', status: 502 };
+    }
+    const token = rand(18); const now = Date.now();
+    db.prepare('DELETE FROM login_telegram WHERE expires_at < ? OR challenge = ?').run(now, challenge);
+    if (db.prepare('SELECT COUNT(*) AS n FROM login_telegram').get().n > 5000) return { error: 'login_busy', status: 503 };
+    db.prepare('INSERT INTO login_telegram (token_hash, challenge, link_user_id, expires_at) VALUES (?, ?, ?, ?)').run(sha(token), challenge, linkUserId, now + TG_TTL);
+    return { ok: true, url: `https://t.me/${telegram.username}?start=${TG_START_PREFIX}${token}`, ttlSec: TG_TTL / 1000 };
+  }
+
+  /** Người dùng bấm START trên bot (chat riêng): gắn chat vào yêu cầu và trả về tin nhắn chứa mã. */
+  function telegramStart(chatId, payload, now = Date.now()) {
+    const expired = { text: 'Đường đăng nhập đã hết hạn. Quay lại trang đăng nhập và bấm "Đăng nhập bằng Telegram" lần nữa.' };
+    if (!telegramOn()) return expired;
+    const key = sha(String(payload).slice(TG_START_PREFIX.length));
+    const row = db.prepare('SELECT * FROM login_telegram WHERE token_hash = ? AND expires_at > ?').get(key, now);
+    if (!row) return expired;
+    const subject = hmac('telegram', chatId);
+    if ((row.subject && row.subject !== subject) || row.sends >= TG_SENDS) return expired;
+    const target = row.link_user_id ? userById(row.link_user_id) : null;
+    const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+    // gửi lại mã KHÔNG xoá số lần nhập sai
+    db.prepare('UPDATE login_telegram SET subject = ?, code_hmac = ?, sends = sends + 1 WHERE token_hash = ?').run(subject, hmac('tgcode', `${key}|${code}`), key);
+    const what = target ? `Mã LIÊN KẾT Telegram này với tài khoản "${String(target.username).replace(/[<>&]/g, '')}"` : 'Mã đăng nhập';
+    return {
+      text: `${what}: <code>${code}</code>\n\nNhập mã vào trang bạn vừa mở (hết hạn sau vài phút).\n⚠ KHÔNG đưa mã này cho ai. Nếu bạn không tự bấm đăng nhập, hãy bỏ qua tin này.`,
+      extra: { parse_mode: 'HTML' },
+    };
+  }
+
+  app.post('/api/login/telegram/start', authStrict, asyncRoute(async (req, res) => reply(res, await telegramRequest(req.body?.challenge, null, req))));
+  app.post('/api/account/identities/telegram/start', requireAuth, sensitiveStrict, reauth, asyncRoute(async (req, res) => reply(res, await telegramRequest(req.body?.challenge, req.user.id, req))));
+  app.post('/api/login/telegram/verify', verifyLimit, asyncRoute(async (req, res) => {
+    const row = db.prepare('SELECT * FROM login_telegram WHERE challenge = ? AND expires_at > ?').get(sha(req.body?.secret || ''), Date.now());
+    if (!telegramOn() || !row || row.attempts >= CODE_TRIES) return reply(res, { error: 'telegram_expired', status: 401 });
+    if (!row.subject) return reply(res, { error: 'telegram_not_started', status: 409 });
+    const given = Buffer.from(hmac('tgcode', `${row.token_hash}|${String(req.body?.code || '').replace(/\D/g, '')}`));
+    if (!crypto.timingSafeEqual(given, Buffer.from(row.code_hmac))) {
+      db.prepare('UPDATE login_telegram SET attempts = attempts + 1 WHERE token_hash = ?').run(row.token_hash);
+      return reply(res, { error: 'code_wrong', status: 401 });
+    }
+    const done = () => db.prepare('DELETE FROM login_telegram WHERE token_hash = ?').run(row.token_hash);
+    if (row.link_user_id) { const r = link('telegram', row.subject, '', row.link_user_id, req); done(); return reply(res, r); }
+    let user = linkedUser('telegram', row.subject);
+    let created = false;
+    if (!user) {
+      const r = await createUser('telegram', row.subject, '', req);
+      if (r.error) return reply(res, r);          // chưa đồng ý thông báo dữ liệu: mã vẫn dùng được cho lần bấm sau
+      ({ user, created } = r);
+    }
+    done();
+    const s = session(user, req, 'Telegram');
+    return reply(res, s.error ? s : { ...s, created });
+  }));
 
   /* ---------- Google / Facebook ---------- */
   const redirectUri = (p) => `${cfg.publicUrl}/api/login/oauth/${p}/callback`;
@@ -295,4 +366,6 @@ export function mountEasyLogin(app, {
     const s = session(user, req, row.provider === 'google' ? 'Google' : 'Facebook');
     return reply(res, s.error ? s : { ...s, created });
   }));
+
+  return { telegramStart };
 }

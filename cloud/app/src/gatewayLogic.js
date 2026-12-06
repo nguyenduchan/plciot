@@ -228,7 +228,7 @@ export function timersOffOf(db, site, device) {
 export function mountGatewayLogic(app, { db, requireAuth, security, admin }) {
   initGatewayLogicTables(db);
   const { authorize } = security;
-  const { requireAdminKey, limit: radmLimit } = admin;
+  const { requireAdminAny: requireAdminKey, writeGuard, limit: radmLimit } = admin;   // khoá máy GatewayAdmin HOẶC phiên admin web
   const limit = rateLimit({ windowMs: 60_000, max: 30, keyFn: (req) => `${clientIp(req)}:logic:${req.user?.id || 'na'}` });
   const out = (res, st, b) => res.status(st).json(b);
   const mine = (req, gw) => gatewaysOfUser(db, req.user).find((g) => `${g.site}/${g.device}` === gw);
@@ -271,7 +271,7 @@ export function mountGatewayLogic(app, { db, requireAuth, security, admin }) {
   });
 
   /** Gửi đề xuất cho chủ trạm duyệt: {site, device, text, note}. Đề xuất cũ đang chờ → "superseded". */
-  app.post('/api/v1/radmin/logic/propose', radmLimit, requireAdminKey, (req, res) => {
+  app.post('/api/v1/radmin/logic/propose', radmLimit, requireAdminKey, writeGuard, (req, res) => {
     const dev = devOf(req.body?.site, req.body?.device);
     if (!dev) return out(res, 404, { error: 'gateway_not_found' });
     let program;

@@ -1,0 +1,32 @@
+#!/usr/bin/env node
+/** Smoke: GET /api/v1/radmin/ota (admin web xem OTA, chỉ đọc) — người thường bị chặn, thấy bản phát hành + trạng thái duyệt của chủ trạm. */
+import fs from 'fs'; import os from 'os'; import path from 'path'; import express from 'express';
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'plc-ota-'));
+process.env.APP_JWT_SECRET = 'x'.repeat(32); process.env.DATA_DIR = tmp;
+const { openDb } = await import('../src/db.js');
+const R = await import('../src/remoteAdmin.js');
+const O = await import('../src/mcuOta.js');
+const { recordGatewayClient } = await import('../src/gatewayUpdate.js');
+let fails = 0; const ok = (c, l) => { if (!c) { fails++; console.error('FAIL', l); } else console.log('ok  ', l); };
+const db = openDb(tmp);
+for (const [n, role] of [['adm', 'admin'], ['usr', 'operator']]) db.prepare('INSERT INTO users (username, password_hash, folder_path, role) VALUES (?, ?, ?, ?)').run(n, 'x', 'f', role);
+db.prepare(`INSERT INTO devices (tenant_id, site, device, mqtt_user, mqtt_pass, created_at, updated_at, mqtt_id) VALUES ('default','s1','b1','u','p',?,?,?)`).run(Date.now(), Date.now(), 'a1b2c3d4e5f60718');
+recordGatewayClient(db, 's1', 'b1', { 'x-gateway-version': 'mcu-0.4.0' });
+const rel = path.join(tmp, 'rel'); fs.mkdirSync(path.join(rel, 'mcu'), { recursive: true });
+fs.writeFileSync(path.join(rel, 'mcu', 'firmware-mcu-0.5.0.bin'), 'x');
+fs.writeFileSync(path.join(rel, 'mcu', 'manifest.json'), JSON.stringify({ version: 'mcu-0.5.0', file: 'firmware-mcu-0.5.0.bin', sha256: 'a'.repeat(64), sig: 'sig', builtAt: 1 }));
+const app = express(); app.use(express.json());
+const requireAuth = (req, res, next) => { const u = db.prepare('SELECT * FROM users WHERE username = ?').get(req.get('x-u') || ''); if (!u) return res.status(401).end(); req.user = u; next(); };
+const requireAdmin = (req, res, next) => (req.user.role === 'admin' ? next() : res.status(403).json({ error: 'forbidden' }));
+const admin = R.mountRemoteAdmin(app, { db, requireAuth, requireAdmin, reauth: (q, s, n) => n() });
+O.mountOtaAdmin(app, { db, admin, releasesDir: rel });
+const srv = app.listen(0); const base = `http://127.0.0.1:${srv.address().port}`;
+const get = (u) => fetch(`${base}/api/v1/radmin/ota`, { headers: u ? { 'x-u': u } : {} }).then(async (r) => ({ s: r.status, j: await r.json().catch(() => ({})) }));
+let r = await get(); ok(r.s === 401, 'không đăng nhập → 401');
+r = await get('usr'); ok(r.s === 403, 'người thường → 403');
+r = await get('adm');
+ok(r.s === 200 && r.j.releases.stable.version === 'mcu-0.5.0' && r.j.releases.dev === null, 'admin thấy bản phát hành chính thức, dev chưa có');
+ok(r.j.boards.length === 1 && r.j.boards[0].updateAvailable && r.j.boards[0].latest === 'mcu-0.5.0' && r.j.boards[0].approval === null, 'board mcu-0.4.0: có bản mới, chủ chưa duyệt');
+db.prepare(`INSERT INTO audit_log (ts, event, user_id, detail) VALUES (?, 'ota_approve', (SELECT id FROM users WHERE username='usr'), 's1/b1 mcu-0.4.0 → mcu-0.5.0 (15 phút)')`).run(Date.now());
+r = await get('adm'); ok(r.j.boards[0].approval?.by === 'usr', 'chủ đã duyệt → hiện người duyệt + hạn');
+srv.close(); console.log(fails ? `\n${fails} FAIL` : '\nTẤT CẢ OK'); process.exit(fails ? 1 : 0);

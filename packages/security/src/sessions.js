@@ -62,10 +62,11 @@ export function factorSummary(db, userId) {
 /**
  * Người thuộc nhóm điều khiển (config.canControl) phải bật vân tay/Authenticator trong CONTROL_ENROLL_GRACE_DAYS ngày
  * (mặc định 3, "off" = không ép). Hết hạn → khoá điều khiển (vẫn xem được) cho tới khi bật.
+ * CONTROL_STEPUP=false (chỉ cần đăng nhập là điều khiển) → không ép.
  */
 export function enrollState(db, user, now = Date.now()) {
   const f = factorSummary(db, user.id);
-  if (f.passkeys || f.totp || !getConfig().canControl(user)) return { needed: false, locked: false, deadline: null };
+  if (!securityConfig().stepUp || f.passkeys || f.totp || !getConfig().canControl(user)) return { needed: false, locked: false, deadline: null };
   const raw = String(env.CONTROL_ENROLL_GRACE_DAYS ?? '3').toLowerCase();
   if (raw === 'off' || Number(raw) < 0) return { needed: true, locked: false, deadline: null };
   let deadline = db.prepare('SELECT enroll_deadline FROM users WHERE id = ?').get(user.id)?.enroll_deadline;

@@ -1,0 +1,18 @@
+/* Cài đặt board Waveshare từ xa (admin-board.html): dùng chung khung với admin-logic. */
+.bd-wrap{grid-template-columns:280px minmax(0,1fr)}
+#bd-main{display:grid;gap:14px}
+.bd-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.bd-tabs button{width:auto;min-height:34px;padding:2px 14px;border-radius:9px}.bd-tabs button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+#bd-banner .warn{background:#d977061f;border-radius:10px;padding:10px 12px;margin:8px 0;font-size:14px}
+#bd-banner .warn button{margin-left:8px;width:auto;min-height:30px}
+.bd-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.bd-card{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--card)}
+.bd-card h3{margin:0 0 4px;font-size:15px}.bd-card .m{color:var(--mut);font-size:12px;margin-bottom:6px}
+.bd-vals{font-size:13px;line-height:1.5;min-height:20px}.bd-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.bd-acts button{width:auto;min-height:30px;padding:2px 10px;font-size:13px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#9994;margin-right:6px}.dot.on{background:var(--ok)}.dot.bad{background:var(--bad)}
+.bd-row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}.bd-row label{flex:1;min-width:140px;font-size:13px;color:var(--mut)}.bd-row select,.bd-row input{width:100%}
+.bd-sheet{position:fixed;inset:0;z-index:60;background:#0007;display:flex;align-items:center;justify-content:center;padding:20px}
+.bd-sheet-in{background:var(--card);color:var(--fg);border-radius:14px;padding:18px;width:min(640px,100%);max-height:90vh;overflow:auto}
+.bd-tpl{padding:8px 10px;border:1px solid var(--line);border-radius:10px;margin:6px 0;cursor:pointer}.bd-tpl.sel{border-color:var(--acc);background:var(--accbg)}
+.bd-chk{display:flex;gap:8px;align-items:center;margin:4px 0;font-size:14px}.bd-chk input{width:auto}
+.bd-json{width:100%;box-sizing:border-box;font:13px/1.45 ui-monospace,Consolas,monospace;min-height:380px;white-space:pre}
+.bd-probe{font-size:13px;margin-top:6px}

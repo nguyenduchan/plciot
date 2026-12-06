@@ -237,3 +237,31 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
     });
   });
 }
+
+/**
+ * ADMIN (phiên web hoặc khoá máy GatewayAdmin): tổng quan OTA mọi board — bản phát hành từng kênh, bản board đang chạy, chủ trạm đã duyệt
+ * chưa (cửa sổ 15 phút). CHỈ ĐỌC: admin không duyệt thay chủ, không đẩy firmware (cần chữ ký nhà phát triển + chủ trạm bấm duyệt).
+ * Giờ board KHÔNG cần admin chỉnh: board tự hỏi server qua MQTT (fwq q:"time"), gói giờ ký cmd1 + nonce; nguồn giờ xem ở /api/state → TimeSource.
+ */
+export function mountOtaAdmin(app, { db, admin, releasesDir }) {
+  app.get('/api/v1/radmin/ota', admin.limit, admin.requireAdminAny, (req, res) => {
+    const rels = { stable: readMcuRelease(releasesDir, ''), dev: readMcuRelease(releasesDir, 'dev') };
+    const pub = (r) => (r ? { version: r.version, size: r.size, builtAt: r.builtAt, notes: r.notes, signed: Boolean(r.sig) } : null);
+    const rows = db.prepare(`SELECT d.site, d.device, g.version, g.last_seen AS lastSeen FROM devices d
+      JOIN gateway_clients g ON g.site = d.site AND g.device = d.device WHERE d.mqtt_id IS NOT NULL AND d.mqtt_id != '' AND g.version LIKE 'mcu%'
+      ORDER BY g.last_seen DESC`).all();
+    const now = Date.now();
+    const boards = rows.map((r) => {
+      const ch = channelOf(r.version) === 'dev' ? 'dev' : 'stable';
+      const rel = rels[ch];
+      const ap = db.prepare(`SELECT a.ts, u.username FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
+        WHERE a.event = 'ota_approve' AND a.detail LIKE ? ORDER BY a.ts DESC LIMIT 1`).get(`${r.site}/${r.device} %`);
+      const until = ap ? Number(ap.ts) + OTA_WINDOW_SEC * 1000 : 0;
+      return {
+        site: r.site, device: r.device, version: r.version, lastSeen: r.lastSeen, channel: ch, latest: rel?.version || null,
+        updateAvailable: Boolean(rel && rel.version !== r.version), approval: until > now ? { by: ap.username || '', until } : null,
+      };
+    });
+    res.json({ releases: { stable: pub(rels.stable), dev: pub(rels.dev) }, windowSec: OTA_WINDOW_SEC, boards });
+  });
+}

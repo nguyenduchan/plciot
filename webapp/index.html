@@ -19,6 +19,7 @@
 <link rel="stylesheet" href="style.css?v=20261129lic">
 <link rel="stylesheet" href="ios-app.css?v=20261205warn">
 <link rel="stylesheet" href="ios-ui.css?v=20261203splash">
+<link rel="stylesheet" href="pc.css?v=20261206a">
 <script src="inapp.js?v=20261205a"></script>
 <script src="theme.js?v=20261203t"></script>
 <div id="notif-view" class="chat-view" hidden role="dialog" aria-label="Thông báo">
@@ -239,8 +240,9 @@
 
           <details class="sec" id="li-sec" hidden>
             <summary>Đăng nhập bằng Google</summary>
-            <p class="muted">Liên kết để lần sau bấm "Đăng nhập bằng Google" là vào đúng tài khoản này. Điều khiển thiết bị vẫn cần vân tay / Face ID / Authenticator.</p>
+            <p class="muted">Liên kết để lần sau bấm "Đăng nhập bằng Google" là vào đúng tài khoản này.</p>
             <div id="li-list"></div>
+            <style>#li-tg{display:flex;flex-direction:column;gap:10px}#li-tg .tg-open{display:block;text-align:center;padding:14px;border-radius:12px;background:#229ed9;color:#fff;font-weight:600;text-decoration:none}</style>
             <p class="muted" id="li-msg" role="status"></p>
           </details>
 
@@ -284,6 +286,12 @@
             <div class="row" style="margin-top:8px"><button id="acct-delete" class="danger">Xoá tài khoản</button></div>
           </details>
           <p class="muted" id="acct-msg"></p>
+        </div>
+        <div class="panel form" id="pc-login-panel">
+          <h2>Máy tính đã đăng nhập</h2>
+          <p class="muted">Mở trang đăng nhập trên máy tính, quét mã QR bằng ứng dụng này rồi nhập 4 số hiện trên màn hình máy tính. Đăng xuất từng máy ngay tại đây.</p>
+          <div class="row"><button type="button" class="primary" id="pc-scan">Quét QR đăng nhập máy tính</button></div>
+          <div id="pc-sessions"></div>
         </div>
         <div class="panel form" id="alert-call-panel" hidden></div>
         <div class="panel form" id="push-panel">
@@ -468,20 +476,22 @@
 <script src="support.js?v=20keep"></script>
 <script src="alert-settings.js?v=20261205d"></script>
 <script src="notif.js?v=20261205go"></script>
-<script src="account-login.js?v=20261203ui"></script>
+<script src="account-login.js?v=20261205tg"></script>
 <script src="plan.js?v=20261205a"></script>
 <script src="settings-tabs.js?v=20261203motion"></script>
 <script src="export-data.js?v=20261118a"></script>
 <script src="viewing.js?v=20261125b"></script>
 <script src="sol-multi.js?v=5"></script>
-<script src="devices.js?v=20261205warn"></script>
+<script src="pc-approve.js?v=20261206a"></script>
+<script src="pc.js?v=20261206a"></script>
+<script src="devices.js?v=20261205ctl"></script>
 <script src="lost.js?v=20261204share"></script>
 <script src="remote-support.js?v=20261203ui"></script>
 <script src="system-history.js?v=20261203ui"></script>
 <script src="gateway-logic.js?v=20261203ui"></script>
 <script src="app.js?v=20261205a"></script>
 <script src="security/account.js"></script>
-<script src="back-nav.js?v=3"></script>
+<script src="back-nav.js?v=4"></script>
 </body>
 </html>
 

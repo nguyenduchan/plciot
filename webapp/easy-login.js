@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Đăng nhập dễ trên trang đăng nhập: nút to cho SỐ ĐIỆN THOẠI (mã SMS), Google, Facebook (server: cloud/app/src/easyLogin.js).
+ * Đăng nhập dễ trên trang đăng nhập: nút to cho Telegram (bot gửi mã), SỐ ĐIỆN THOẠI (mã SMS), Google, Facebook (server: cloud/app/src/easyLogin.js).
  * Chạy cùng security/login.js (dùng finishLogin của trang). Cách đăng nhập bằng tên + mật khẩu vẫn ở bên dưới.
  */
 (function () {
@@ -22,6 +22,11 @@
     registration_busy: 'Đang có quá nhiều đăng ký mới. Thử lại sau.',
     rate_limited: 'Bạn thử quá nhiều lần. Đợi vài phút.',
     offline: 'Không kết nối được máy chủ. Kiểm tra mạng.',
+    telegram_expired: 'Phiên đã hết hạn hoặc nhập sai quá nhiều lần. Bấm "Đăng nhập bằng Telegram" lần nữa.',
+    telegram_not_started: 'Chưa thấy bạn bấm START trên Telegram. Bấm bước 1 trước.',
+    telegram_login_disabled: 'Đăng nhập bằng Telegram đang tắt.',
+    telegram_unreachable: 'Chưa kết nối được Telegram. Thử lại sau.',
+    login_busy: 'Hệ thống đang bận. Thử lại sau.',
   };
   let box; let privacyVersion = '';
 
@@ -64,6 +69,29 @@
     return r.body.error === 'privacy_consent_required' ? needConsent($('#ez-verify'), verify) : fail(r.body.error);
   }
 
+  /* ---------- Telegram ---------- */
+  function telegramSteps(saved) {
+    window.TelegramLogin.panel($('#ez-tg-row'), saved, submitTelegram);
+  }
+  async function startTelegram() {
+    const btn = $('#ez-telegram'); btn.disabled = true; say('');
+    const r = await window.TelegramLogin.begin((challenge) => call('/api/login/telegram/start', { challenge }), false);
+    btn.disabled = false;
+    return r.ok ? telegramSteps(r.saved) : fail(r.body.error);
+  }
+  async function submitTelegram(code, saved) {
+    const T = window.TelegramLogin;
+    const r = await T.verify(code, saved, consent());
+    if (r.ok) {
+      T.clear();
+      if (r.body.linked) { $('#ez-tg-row').hidden = true; return say(T.linkedText(r.body), true); }
+      return enter(r.body);
+    }
+    if (r.body.error === 'privacy_consent_required') return needConsent($('#ez-tg-ok'), () => submitTelegram(code, saved));
+    if (r.body.error === 'telegram_expired') { T.clear(); $('#ez-tg-row').hidden = true; }
+    return fail(r.body.error);
+  }
+
   /* ---------- Google / Facebook ---------- */
   const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   async function startOauth(provider) {
@@ -82,10 +110,11 @@
 
   function build(cfg) {
     const pane = $('#pane-login');
-    if (!pane || !(cfg.sms || cfg.google || cfg.facebook)) return;
+    if (!pane || !(cfg.telegram || cfg.sms || cfg.google || cfg.facebook)) return;
     box = document.createElement('div');
     box.id = 'easy-login';
     box.innerHTML = `
+      ${cfg.telegram ? '<button type="button" id="ez-telegram" class="ez-btn">✈️ Đăng nhập bằng <b>Telegram</b></button><div id="ez-tg-row" hidden></div>' : ''}
       ${cfg.sms ? `<label class="ez-label">Số điện thoại<input id="ez-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="0912 345 678"></label>
       <button type="button" id="ez-send" class="ez-btn primary">📩 Gửi mã qua ${cfg.zalo ? 'Zalo' : 'tin nhắn'}</button>
       <div id="ez-code-row" hidden><label class="ez-label">Mã 6 số trong tin nhắn<input id="ez-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••"></label>
@@ -96,6 +125,9 @@
       <p id="ez-msg" role="status"></p>`;
     const slot = $('#alt-login');   // dưới Face ID, trên nút "Đăng nhập bằng tên đăng nhập"
     if (slot) slot.after(box); else pane.prepend(box);
+    $('#ez-telegram')?.addEventListener('click', startTelegram);
+    const waiting = cfg.telegram && window.TelegramLogin.saved();
+    if (waiting) telegramSteps(waiting);
     $('#ez-send')?.addEventListener('click', sendCode);
     $('#ez-verify')?.addEventListener('click', verify);
     $('#ez-code')?.addEventListener('input', (e) => { if (e.target.value.replace(/\D/g, '').length === 6) verify(); });

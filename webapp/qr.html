@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Đăng nhập máy tính</title></head>
+<body style="font-family:system-ui;padding:24px;color:#444">
+<p>Đang mở ứng dụng để xác nhận đăng nhập máy tính…</p>
+<noscript><p>Hãy bật JavaScript.</p></noscript>
+<script>
+// Camera máy mở link này: lưu mã (chỉ trong tab, hết hạn sau 2 phút phía server) rồi về app. Chưa đăng nhập thì app tự chuyển sang trang đăng nhập, đăng nhập xong sẽ hỏi xác nhận.
+(function () {
+  var m = /[#&]c=([A-Za-z0-9_-]{22})/.exec(location.hash);
+  try { if (m) sessionStorage.setItem('qr-pending', m[1]); } catch (e) {}
+  location.replace('index.html' + (m ? '#c=' + m[1] : ''));
+})();
+</script></body></html>

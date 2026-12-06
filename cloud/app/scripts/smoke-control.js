@@ -607,6 +607,26 @@ ok(jwtTtlSeconds() === 72 * 3600, 'JWT mặc định 72 giờ (trượt), không
   ok(published.length === before + 2 && published.at(-1).cmd.v === 1, 'lệnh bị chặn không lọt ra MQTT');
 }
 
+/* ---- CONTROL_STEPUP=false: đã đăng nhập là điều khiển được ---- */
+{
+  process.env.CONTROL_STEPUP = 'false';
+  const uFree = mkUser('user_free');
+  db.prepare('UPDATE users SET enroll_deadline = ? WHERE id = ?').run(Date.now() - 1000, uFree);
+  let q = await call('GET', '/api/control/status', uFree);
+  ok(q.body.stepUp === false && q.body.enroll.locked === false, 'tắt xác thực thêm: không khoá vì chưa bật yếu tố');
+  const before = published.length;
+  q = await cmd(uFree, { id: 'free1', a: 7, v: 21 });
+  ok(q.status === 200 && published.length === before + 1, 'tắt xác thực thêm: lệnh thường phát ngay, chỉ cần đăng nhập');
+  q = await cmd(uFree, { id: 'free2', a: 4, v: 3 });
+  ok(q.status === 202 && q.body.pending && !q.body.commandChallenge, 'tắt xác thực thêm: lệnh nguy hiểm không hỏi xác thực (nút vật lý nếu cấu hình vẫn giữ)');
+  noteTelemetry('siteA', 'plc01', 0);
+  await new Promise((x) => setTimeout(x, 20));
+  noteTelemetry('siteA', 'plc01', 1 << 5);
+  const pr = await call('GET', `/api/control/confirm/${q.body.confirmId}`, uFree);
+  ok(pr.status === 200 && pr.body.sent && published.length === before + 2, 'tắt xác thực thêm: bấm nút vật lý xong lệnh được phát');
+  delete process.env.CONTROL_STEPUP;
+}
+
 /* ---- Thu hồi ---- */
 r = await call('POST', '/api/control/lock', uPk, {}, { 'x-control-token': tokPk });
 r = await cmd(uPk, { a: 7, v: 9 }, { 'x-control-token': tokPk });

@@ -34,6 +34,10 @@ void handle(const String& line) {
     String ssid = q["Ssid"] | "", pass = q["Password"] | "", e;
     if (wifiConnect(ssid, pass, e)) { r["Ok"] = true; deserializeJson(r["Wifi"].to<JsonVariant>(), wifiStatusJson()); }
     else { r["Ok"] = false; r["Err"] = e; }
+#ifdef FW_DEV_PUBKEY2
+  } else if (cmd == "modem.at") {          // bản dev: {"cmd":"modem.at","List":"<các lệnh AT, cách nhau bằng xuống dòng>"} → log "Modem: AT> …"
+    r["Ok"] = modemRaw(q["List"] | "");
+#endif
   } else { r["Ok"] = false; r["Err"] = "unknown_cmd"; }
   reply(r);
 }

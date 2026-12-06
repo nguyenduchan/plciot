@@ -30,6 +30,9 @@ Xem [PLAY-STORE.md](PLAY-STORE.md).
 
 Khi đổ chuông, app tự đẩy âm Báo thức lên tối đa rồi trả về mức cũ (tắt được). Bấm Đã nhận / Tắt chuông → nhảy thẳng vào mục tin cảnh báo (`MessagesActivity`), tin vừa báo trên cùng; máy còn khoá thì chỉ hiện tin đó, mở khoá mới xem tất cả. Nút ✕ góc phải đóng mục này (đến từ màn chuông và đã mở khoá → về bảng điều khiển). Mỗi tin có nút "📍 Vào gateway có cảm biến báo lỗi" (webapp `?goto=<mã>`).
 
+## Nút quay lại
+Mọi màn đều có đường về màn cha: Cài đặt cảnh báo có nút ‹ (về bảng điều khiển), Tin cảnh báo có ✕. Màn chuông thì thoát bằng Đã nhận / Tắt chuông.
+
 ## Mở app
 Bấm biểu tượng: đã liên kết và đủ điều kiện đổ chuông (`Readiness.kt`) → vào thẳng webapp; còn thiếu → màn cài đặt chuông. Mở màn đó lúc khác: nhấn giữ biểu tượng → **Cài đặt chuông**, hoặc từ webapp (`plciot://setup`).
 Webapp chạy trong trình duyệt hỗ trợ TWA của máy (Galaxy A36: Samsung Internet), đăng nhập theo trình duyệt đó. Mở `LauncherActivity` phải kèm `FLAG_ACTIVITY_NEW_TASK` (`Web.kt`), thiếu thì app chớp rồi đóng (lỗi của bản trước 05/12/2026).
