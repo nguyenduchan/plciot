@@ -68,7 +68,8 @@
       const j = await api(`/api/v1/radmin/logic?site=${encodeURIComponent(cur.site)}&device=${encodeURIComponent(cur.device)}`);
       current = j.current;
       if (fresh || !$('#lg-text').value.trim() || confirm('Bỏ nội dung đang soạn và nạp bản đang chạy?')) $('#lg-text').value = current?.text || 'tz 7\n';
-      drawNames(current?.names); drawProps(j.proposals || []);
+      drawProps(j.proposals || []);
+      document.dispatchEvent(new CustomEvent('lg-owner', { detail: current?.owner || [] }));
       document.dispatchEvent(new CustomEvent('lg-names', { detail: current?.names || {} })); document.dispatchEvent(new Event('lg-text-set'));
       if (current) drawRows(current.rows, []);
       okText = ''; $('#lg-send').disabled = true; state('Đã nạp bản đang chạy' + (current ? ` (rev ${current.rev}, ${when(current.updatedAt)})` : ' (gateway chưa báo chương trình)') + '.');
@@ -96,44 +97,23 @@
       const n = i.names || {};
       const nm = [['DO', n.do, 'do'], ['DI', n.di, 'di']].map(([t, o, p]) => Object.entries(o || {}).map(([c, v]) => `<span class="lg-chip">${p}${esc(c)} · ${esc(v)}</span>`).join('')).join('')
         + Object.entries(n.out || {}).map(([k, v]) => `<span class="lg-chip">${esc(k)} · ${esc(v)}</span>`).join('');
-      box.innerHTML = `<details open><summary><b>Thông tin gateway</b></summary><div class="lg-kv">${kv.map(([k, v]) => `<div><small>${esc(k)}</small>${esc(v)}</div>`).join('')}</div>
+      box.innerHTML = `<details><summary><b>Thông tin gateway</b> <span class="help">${online ? '🟢 trực tuyến' : '⚪ không có số liệu mới'} · ${esc(i.version || '—')} · ${esc(i.owners.join(', ') || 'chưa có chủ')}</span></summary><div class="lg-kv">${kv.map(([k, v]) => `<div><small>${esc(k)}</small>${esc(v)}</div>`).join('')}</div>
         <div class="lg-vals"><small>Giá trị hiện tại</small>${vals || '<span class="help">Chưa có số liệu.</span>'}</div>
         <div class="lg-vals"><small>Tên đầu vào / đầu ra</small>${nm || '<span class="help">Chưa báo.</span>'}</div></details>`;
     } catch (e) { box.innerHTML = `<p class="help">Không tải được thông tin gateway: ${esc(e.message)}</p>`; }
   }
 
   /* ---------- hiển thị ---------- */
-  const state = (t, cls) => { const s = $('#lg-state'); s.textContent = t; s.className = `help ${cls || ''}`; $('#lg-text').classList.toggle('bad', cls === 'bad'); };
+  const state = (t, cls) => { const s = $('#lg-state'); s.textContent = t; s.className = `help ${cls || ''}`; };
   function drawRows(rows, changed) {
     const ch = new Set((changed || []).map(String));
-    $('#lg-rows').innerHTML = rows?.length ? `<table class="lg-rows">${rows.map((r) => `<tr class="${ch.has(String(r.ch ?? r.id ?? r.name)) || r.changed ? 'chg' : ''}"><td><b>${esc(r.name || r.title || r.ch || '')}</b>${(r.user || []).length ? `<ul>${r.user.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${r.timer?.length ? `<ul>${r.timer.map((x) => `<li>⏰ ${esc(x)}</li>`).join('')}</ul>` : ''}${r.offline ? `<div class="help">Mất mạng: ${esc(r.offline)}</div>` : ''}</td></tr>`).join('')}</table>` : 'Chưa có dòng nào.';
-  }
-  function drawNames(n) {
-    const items = [];
-    for (const [c, v] of Object.entries(n?.do || {})) items.push([`do${c}`, v]);
-    for (const [c, v] of Object.entries(n?.di || {})) items.push([`di${c}`, v]);
-    for (const [k, v] of Object.entries(n?.out || {})) items.push([k, v]);
-    for (const [k, v] of Object.entries(n?.f || {})) items.push([k, v]);
-    $('#lg-names').innerHTML = items.length ? items.map(([k, v]) => `<button type="button" data-ins="${esc(k)}" title="${esc(v)}">${esc(k)}</button>`).join('') : 'Gateway chưa báo danh sách tên (cần online ít nhất một lần).';
+    $('#lg-rows').innerHTML = rows?.length ? `<table class="lg-rows">${rows.map((r) => `<tr class="${ch.has(String(r.ch ?? r.id ?? r.name)) || r.changed ? 'chg' : ''}"><td><b>${esc(r.name || r.title || r.ch || '')}</b>${(r.user || []).length || r.timer?.length ? `<ul>${(r.user || []).map((x) => `<li>${esc(x)}</li>`).join('')}${(r.timer || []).map((x) => `<li>⏰ ${esc(x)}</li>`).join('')}</ul>` : ''}${r.offline ? `<div class="help">Mất mạng: ${esc(String(r.offline))}</div>` : ''}</td></tr>`).join('')}</table>` : 'Chưa có dòng nào.';
   }
   function drawProps(list) {
-    $('#lg-props').innerHTML = list.length ? list.map((p) => `<div class="lg-prop"><span class="tag ${STATUS[p.status]?.[1] || ''}">${esc(STATUS[p.status]?.[0] || p.status)}</span> #${p.id} · ${esc(p.by)} · ${esc(when(p.createdAt))}${p.note ? `<br>${esc(p.note)}` : ''}${p.result ? `<br><small>${esc(p.result)}</small>` : ''}</div>`).join('') : 'Chưa có đề xuất.';
+    const one = (p) => `<div class="lg-prop"><span class="tag ${STATUS[p.status]?.[1] || ''}">${esc(STATUS[p.status]?.[0] || p.status)}</span> #${p.id} · ${esc(p.by)} · ${esc(when(p.createdAt))}${p.note ? `<br>${esc(p.note)}` : ''}${p.result ? `<br><small>${esc(p.result)}</small>` : ''}</div>`;
+    const rest = list.slice(3);
+    $('#lg-props').innerHTML = list.length ? list.slice(0, 3).map(one).join('') + (rest.length ? `<details><summary>Xem thêm ${rest.length} đề xuất cũ</summary>${rest.map(one).join('')}</details>` : '') : 'Chưa có đề xuất.';
   }
-
-  /* ---------- chèn nhanh ---------- */
-  const SNIP = [
-    ['need', ' | need di1=1, hold'], ['block', ' | block do2'], ['maxon', ' | maxon 30m'], ['timer', ' | timer 06:00-06:30 t2-t6'],
-    ['mất mạng: tắt', ' | offline 2m: off'], ['level', ' | offline 2m: level tb.field on<=20 off>=90 age 60s'], ['theo giờ', ' | offline: schedule 18:00-05:30'],
-    ['follow', ' | offline: follow di2'], ['chu kỳ', ' | offline: cycle on 10m off 20m'],
-  ];
-  $('#lg-snip').innerHTML = SNIP.map(([t, v], i) => `<button type="button" data-s="${i}">${esc(t)}</button>`).join('');
-  function insert(text) {
-    const ta = $('#lg-text'); const a = ta.selectionStart; const b = ta.selectionEnd;
-    ta.setRangeText(text, a, b, 'end'); ta.focus(); schedule();
-  }
-  $('#lg-snip').addEventListener('click', (e) => { const b = e.target.closest('[data-s]'); if (b) insert(SNIP[b.dataset.s][1]); });
-  $('#lg-names').addEventListener('click', (e) => { const b = e.target.closest('[data-ins]'); if (b) insert(b.dataset.ins); });
-  $('#lg-text').addEventListener('keydown', (e) => { if (e.key === 'Tab') { e.preventDefault(); insert('  '); } });
 
   /* ---------- kiểm tra + gửi ---------- */
   function schedule() { okText = ''; $('#lg-send').disabled = true; clearTimeout(checkT); checkT = setTimeout(check, 700); }

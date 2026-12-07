@@ -69,6 +69,14 @@ foreach ($f in $todo) {
 
 $cxx = @('-std=gnu++17', '-g', '-fno-exceptions', '-DARDUINO=10800', '-D__USE_MINGW_ANSI_STDIO=1', '-DARDUINOJSON_ENABLE_ARDUINO_STRING=1', '-DARDUINOJSON_ENABLE_ARDUINO_STREAM=1',
   '-DARDUINOJSON_ENABLE_ARDUINO_PRINT=1', '-DARDUINOJSON_ENABLE_PROGMEM=0', "-I$aj", "-I$ps")
+# script logic (Berry) dùng chung với server: packages\script-engine
+$se = Join-Path $root '..\packages\script-engine\src'; $seo = Join-Path $out 'script-engine'
+New-Item -ItemType Directory -Force $seo | Out-Null
+$cxx += "-I$se"
+foreach ($f in Get-ChildItem "$se\*.c") {
+  & $Gcc -std=gnu99 -O1 -w "-I$se" -c $f.FullName -o (Join-Path $seo ($f.BaseName + '.o'))
+  if ($LASTEXITCODE -ne 0) { throw "script-engine lỗi: $($f.Name)" }
+}
 $units = @(Get-ChildItem "$root\src\*.cpp") + @(Get-ChildItem "$root\sim\*.cpp") + @(Get-Item "$ps\PubSubClient.cpp")
 Write-Host "==> bản giả lập (-DGW_SIM): $($units.Count) file C++ + sim\win_compat.c"
 foreach ($f in $units) {
@@ -77,6 +85,6 @@ foreach ($f in $units) {
 }
 & $Gcc -std=gnu99 @common -c "$root\sim\win_compat.c" -o (Join-Path $obj 'win_compat.o')
 if ($LASTEXITCODE -ne 0) { throw 'Biên dịch lỗi: win_compat.c' }
-& $Gxx (Get-ChildItem "$obj\*.o" | ForEach-Object FullName) (Get-ChildItem "$mbo\*.o" | ForEach-Object FullName) -lws2_32 -lcrypt32 -static-libstdc++ -static-libgcc -o (Join-Path $out 'gw-sim.exe')
+& $Gxx (Get-ChildItem "$obj\*.o" | ForEach-Object FullName) (Get-ChildItem "$mbo\*.o" | ForEach-Object FullName) (Get-ChildItem "$seo\*.o" | ForEach-Object FullName) -lws2_32 -lcrypt32 -static-libstdc++ -static-libgcc -o (Join-Path $out 'gw-sim.exe')
 if ($LASTEXITCODE -ne 0) { throw 'Liên kết lỗi' }
 Write-Host "==> $out\gw-sim.exe  (bản GIẢ LẬP — không nạp xuống board)"

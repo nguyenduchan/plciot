@@ -21,6 +21,7 @@ export const VIEWS = {
   licenses: V('Giấy phép gateway', 'gateway_licenses', [c('site'), c('device'), c('kind'), c('devices', 'num'), c('term'), c('expires_at', 'time'), c('granted_by'), c('note'), c('retention_days', 'num'), c('transfers', 'num'), c('transferred_from'), c('last_active_at', 'time'), c('updated_at', 'time')], 'updated_at'),
   userdev: V('Thẻ thiết bị của người dùng', 'user_devices', [c('id', 'num'), c('user_id', 'num'), c('site'), c('gateway_device'), c('child_id'), c('type'), c('title'), c('created_at', 'time')], 'id'),
   logic: V('Logic offline đang chạy', 'gateway_logic', [c('site'), c('device'), c('rev', 'num'), c('sha'), c('updated_at', 'time')], 'updated_at'),
+  scripts: V('Đề xuất script', 'gateway_script_proposals', [c('id', 'num'), c('site'), c('device'), c('name'), c('ver', 'num'), c('status'), c('proposed_by'), c('decided_by'), c('note'), c('result'), c('created_at', 'time'), c('decided_at', 'time')], 'id'),
   proposals: V('Đề xuất logic', 'gateway_logic_proposals', [c('id', 'num'), c('site'), c('device'), c('status'), c('proposed_by'), c('decided_by'), c('note'), c('result'), c('created_at', 'time'), c('decided_at', 'time')], 'id'),
   consent: V('Hỗ trợ từ xa (chủ cho phép)', 'remote_admin_consent', [c('site'), c('device'), c('enabled', 'bool'), c('updated_by', 'num'), c('updated_at', 'time')], 'updated_at'),
   shares: V('Chia sẻ gateway', 'gateway_shares', [c('site'), c('device'), c('user_id', 'num'), c('owner_id', 'num'), c('created_at', 'time')], 'created_at'),

@@ -1,8 +1,8 @@
 'use strict';
 /*
- * Nút VÀNG nhỏ có chữ ("⬆ Logic mới" / "⬆ Firmware mới") nằm TRONG tab của từng gateway (devices.js renderGwTabs): có logic của quản trị viên chờ DUYỆT
- * hoặc firmware mới chờ CHO PHÉP cập nhật. Bấm → bảng nhỏ ngay tại chỗ (Duyệt / Từ chối / Cho phép cập nhật), không phải vào Cài đặt tìm.
- * Dùng lại API cũ (gateway-logic, system-history, ota/approve) và cùng bước xác nhận như điều khiển. Không có gì cần duyệt → không hiện gì.
+ * Việc đang chờ chủ trạm, hiện ở HÀNG ĐẦU trong tab của gateway đang chọn (dưới thanh tab, không chung hàng với tên gateway). Mỗi việc ghi rõ
+ * LOẠI: FIRMWARE (thay phần mềm board) · LOGIC OFFLINE (luật của quản trị viên) · SCRIPT. Gateway khác có việc chờ: chấm vàng trên tab của nó.
+ * Dùng lại API cũ (gateway-logic, gateway-script, system-history, ota/approve) và cùng bước xác nhận như điều khiển. Không có gì → không hiện.
  */
 (function () {
   const S = window.Security; if (!S) return;
@@ -11,18 +11,27 @@
 
   const css = document.createElement('style');
   css.textContent = `
-    .pu-pop{position:fixed;z-index:60;top:100px;left:10px;width:min(360px,calc(100vw - 20px));max-height:70vh;overflow:auto;background:var(--card,#1a222b);color:var(--tx,inherit);border:1px solid var(--line,#333);border-radius:14px;padding:10px 12px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
-    .pu-pop[hidden]{display:none}
-    .pu-it{padding:8px 0;border-top:1px solid var(--line,#333)}.pu-it:first-of-type{border-top:0}
-    .pu-it .pu-r{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
-    .pu-it small{display:block;opacity:.7;margin-top:2px}`;
+    .pu-bar{display:flex;flex-direction:column;gap:8px;min-width:0}.pu-bar[hidden]{display:none}
+    .pu-it{border:2px solid #fbbf24;border-radius:14px;padding:10px 12px;background:var(--card,#1a222b)}
+    .pu-it .pu-k{display:inline-block;margin-right:6px;padding:1px 8px;border-radius:8px;background:#fbbf24;color:#3b2300;font-size:12px;font-weight:800}
+    .pu-it .pu-r{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+    .pu-it small{display:block;opacity:.75;margin-top:4px}`;
   document.head.appendChild(css);
 
-  const pop = document.createElement('div'); pop.className = 'pu-pop'; pop.hidden = true; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Cập nhật cần duyệt');
-  document.body.appendChild(pop);
+  const bar = document.createElement('div'); bar.className = 'pu-bar span'; bar.hidden = true;
+  bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Việc chờ bạn duyệt');
 
-  let items = []; const names = new Map(); let busy = false;
+  let items = []; const names = new Map(); let busy = false; let shownGw = null;
   const nameOf = (gw) => names.get(gw) || gw.split('/')[1] || gw;
+
+  /** Chỉ báo trên tab khi bản trên máy chủ MỚI HƠN bản đang chạy (đổi sang bản khác: Cài đặt → Lịch sử hệ thống). */
+  const newer = (next, now) => {
+    const n = (v) => (/(\d+)\.(\d+)\.(\d+)/.exec(String(v || '')) || []).slice(1).map(Number);
+    const x = n(next), y = n(now);
+    if (!x.length || !y.length) return false;
+    for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
+    return String(now).includes('-') && !String(next).includes('-');   // cùng số: bản chính thức mới hơn bản -dev
+  };
 
   async function withStepUp(method, path, payload, title) {
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -46,76 +55,79 @@
       const next = [];
       await Promise.all((g.body.gateways || []).map(async (x) => {
         const gw = `${x.site}/${x.device}`; names.set(gw, x.name || '');
-        const [L, H] = await Promise.all([api('GET', `/api/v1/gateway-logic?gw=${encodeURIComponent(gw)}`), (window.Security?.getShared || ((p) => api('GET', p)))(`/api/v1/system-history?gw=${encodeURIComponent(gw)}`)]);
+        const q = `?gw=${encodeURIComponent(gw)}`;
+        const [L, C, H] = await Promise.all([api('GET', `/api/v1/gateway-logic${q}`), api('GET', `/api/v1/gateway-script${q}`), (window.Security?.getShared || ((p) => api('GET', p)))(`/api/v1/system-history${q}`)]);
         if (L.ok && L.body.pending) next.push({ type: 'logic', gw, id: L.body.pending.id, by: L.body.pending.by, note: L.body.pending.note, changed: L.body.pending.changed || [] });
-        if (H.ok && H.body.kind === 'mcu' && H.body.updateAvailable && H.body.release) {
-          next.push(H.body.pending ? { type: 'ota-wait', gw, version: H.body.release.version } : { type: 'ota', gw, version: H.body.release.version, notes: H.body.release.notes });
+        if (C.ok && C.body.pending && C.body.canDecide) next.push({ type: 'script', gw, id: C.body.pending.id, by: C.body.pending.by, note: C.body.pending.note, name: C.body.pending.name, ver: C.body.pending.ver, remove: C.body.pending.remove });
+        if (H.ok && H.body.kind === 'mcu' && H.body.updateAvailable && H.body.release && (H.body.pending || newer(H.body.release.version, H.body.version))) {
+          next.push({ type: H.body.pending ? 'ota-wait' : 'ota', gw, version: H.body.release.version, from: H.body.version, notes: H.body.release.notes });
         }
       }));
-      items = next;
-      document.dispatchEvent(new Event('pending-updates-changed'));   // devices.js vẽ lại tab gateway
-      if (!pop.hidden) draw();
+      // việc về điều khiển trước, firmware sau cùng
+      const rank = { script: 0, logic: 1, ota: 2, 'ota-wait': 3 };
+      items = next.sort((a, b) => rank[a.type] - rank[b.type]);
+      document.dispatchEvent(new Event('pending-updates-changed'));   // devices.js vẽ lại tab gateway + hàng này
+      draw();
     } finally { busy = false; }
   }
 
-  let shownGw = null;
-  function draw() {
-    const list = items.filter((i) => !shownGw || i.gw === shownGw);
-    if (!list.length) { pop.hidden = true; return; }
-    pop.innerHTML = list.map((i) => {
-      const n = esc(nameOf(i.gw));
-      if (i.type === 'logic') return `<div class="pu-it"><b>Logic mới — ${n}</b><small>${esc(i.by || 'Quản trị viên')}${i.note ? ` · ${esc(i.note)}` : ''}${i.changed.length ? ` · đổi: ${i.changed.map((c) => `DO${esc(c)}`).join(', ')}` : ''}</small>
-        <div class="pu-r"><button class="primary fit" data-lok="${esc(i.gw)}" data-id="${i.id}">Duyệt</button><button class="fit" data-lno="${esc(i.gw)}" data-id="${i.id}">Từ chối</button></div></div>`;
-      if (i.type === 'ota') return `<div class="pu-it"><b>Firmware mới ${esc(i.version)} — ${n}</b>${i.notes ? `<small>${esc(String(i.notes).slice(0, 140))}</small>` : ''}
-        <div class="pu-r"><button class="primary fit" data-ota="${esc(i.gw)}">Cho phép cập nhật (15 phút)</button></div></div>`;
-      return `<div class="pu-it"><b>Đang cập nhật ${esc(i.version)} — ${n}</b><small>Board đang tự tải và cài, sẽ khởi động lại (~20 giây).</small></div>`;
-    }).join('');
+  function row(i) {
+    const who = `${esc(i.by || 'Quản trị viên')}${i.note ? ` · ${esc(i.note)}` : ''}`;
+    if (i.type === 'script') return `<div class="pu-it"><span class="pu-k">SCRIPT</span><b>${i.remove ? 'Đề nghị gỡ script' : `Chờ duyệt: ${esc(i.name)} v${esc(i.ver)}`}</b><small>${who}</small><small>Xem mã: Cài đặt → Logic điều khiển gateway.</small>
+      <div class="pu-r"><button type="button" class="primary fit" data-sok="${i.id}">Duyệt script</button><button type="button" class="fit" data-sno="${i.id}">Từ chối</button></div></div>`;
+    if (i.type === 'logic') return `<div class="pu-it"><span class="pu-k">LOGIC OFFLINE</span><b>Chờ duyệt luật mới</b><small>${who}${i.changed.length ? ` · đổi: ${i.changed.map((c) => `DO${esc(c)}`).join(', ')}` : ''}</small>
+      <div class="pu-r"><button type="button" class="primary fit" data-lok="${i.id}">Duyệt logic</button><button type="button" class="fit" data-lno="${i.id}">Từ chối</button></div></div>`;
+    const ver = `${esc(i.from || '?')} → ${esc(i.version)}`;
+    if (i.type === 'ota-wait') return `<div class="pu-it"><span class="pu-k">FIRMWARE</span><b>Đang cập nhật ${ver}</b><small>Board đang tự tải và cài, sẽ khởi động lại (~20 giây).</small></div>`;
+    return `<div class="pu-it"><span class="pu-k">FIRMWARE</span><b>Có bản mới: ${ver}</b>
+      <small>Thay phần mềm của board, không phải duyệt logic hay script.${i.notes ? ` ${esc(String(i.notes).slice(0, 140))}` : ''}</small>
+      <div class="pu-r"><button type="button" class="primary fit" data-ota="1">Cho phép cập nhật firmware (15 phút)</button></div></div>`;
   }
 
-  /** Dùng bởi devices.js: số việc cần làm / nhãn nút / mở bảng của một gateway ("site/device"). */
-  const todo = (gw) => items.filter((i) => i.gw === gw && i.type !== 'ota-wait');
-  window.PendingUpdates = {
-    any: () => items.some((i) => i.type !== 'ota-wait'),
-    reload: load,
-    label: (gw) => {
-      const t = todo(gw); if (!t.length) return '';
-      if (t.length > 1) return `⬆ ${t.length} cập nhật`;
-      return t[0].type === 'logic' ? '⬆ Logic mới' : '⬆ Firmware mới';
-    },
-    open: (gw, anchor) => {
-      if (!pop.hidden && shownGw === gw) { pop.hidden = true; return; }
-      shownGw = gw; pop.hidden = false; draw();
-      if (pop.hidden) return;
-      const r = anchor?.getBoundingClientRect?.();
-      if (r) { pop.style.top = `${Math.min(r.bottom + 6, innerHeight - 120)}px`; pop.style.left = `${Math.max(10, Math.min(r.left, innerWidth - pop.offsetWidth - 10))}px`; }
-    },
-  };
-  document.addEventListener('click', (e) => { if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('.gw-upd')) pop.hidden = true; });
+  function draw() {
+    const tabs = document.getElementById('gw-tabs');
+    if (tabs && tabs.nextElementSibling !== bar) tabs.after(bar);   // luôn là hàng đầu ngay dưới thanh tab
+    const list = items.filter((i) => i.gw === shownGw);
+    const html = list.map(row).join('');
+    bar.hidden = !list.length;
+    if (bar.__h !== html) { bar.__h = html; bar.innerHTML = html; }
+  }
 
-  pop.addEventListener('click', async (e) => {
+  /** Dùng bởi devices.js: gateway ("site/device") có việc chờ không / đang xem gateway nào. */
+  window.PendingUpdates = {
+    has: (gw) => items.some((i) => i.gw === gw && i.type !== 'ota-wait'),
+    show: (gw) => { shownGw = gw || null; draw(); },
+    reload: load,
+  };
+
+  bar.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
+    const gw = shownGw; const name = nameOf(gw);
+    const find = (type) => items.find((i) => i.gw === gw && i.type === type);
     const done = async (m) => { await window.IosUI.alert(m); await load(); window.DevicesUi?.render?.(); };
-    if (b.dataset.lok) {
-      const gw = b.dataset.lok;
-      if (!await window.IosUI.confirm(`Áp dụng logic mới cho ${nameOf(gw)}?\n\nXem bảng đầy đủ: Cài đặt → Logic điều khiển gateway.`)) return;
-      b.disabled = true;
-      const r = await withStepUp('POST', '/api/v1/gateway-logic/approve', { gw, id: Number(b.dataset.id) }, 'Xác nhận duyệt logic gateway');
-      b.disabled = false;
-      return r.ok ? done(`Đã áp dụng logic mới (bản ${r.body.rev}).`) : window.IosUI.alert(S.errText(r.body.error));
+    const send = async (path, payload, title) => { b.disabled = true; const r = await withStepUp('POST', path, payload, title); b.disabled = false; return r; };
+    const failed = (r) => window.IosUI.alert(r.body.message ? `${S.errText(r.body.error)} (${r.body.message})` : S.errText(r.body.error));
+    if (b.dataset.sok) {
+      if (!await window.IosUI.confirm(`Áp dụng SCRIPT cho gateway ${name}?\n\nThay đổi cách gateway tự bật/tắt thiết bị (kể cả khi mất mạng).`)) return;
+      const r = await send('/api/v1/gateway-script/approve', { gw, id: Number(b.dataset.sok) }, 'Xác nhận duyệt script gateway');
+      return r.ok ? done(`Gateway đã nhận script (bản ${r.body.rev}).`) : failed(r);
     }
-    if (b.dataset.lno) {
-      const gw = b.dataset.lno;
-      if (!await window.IosUI.confirm(`Từ chối đề xuất logic của ${nameOf(gw)}? Gateway giữ nguyên logic đang chạy.`)) return;
-      const r = await api('POST', '/api/v1/gateway-logic/reject', { gw, id: Number(b.dataset.id) });
-      return r.ok ? done('Đã từ chối đề xuất.') : window.IosUI.alert(S.errText(r.body.error));
+    if (b.dataset.lok) {
+      if (!await window.IosUI.confirm(`Áp dụng LOGIC OFFLINE mới cho ${name}?\n\nXem bảng đầy đủ: Cài đặt → Logic điều khiển gateway.`)) return;
+      const r = await send('/api/v1/gateway-logic/approve', { gw, id: Number(b.dataset.lok) }, 'Xác nhận duyệt logic gateway');
+      return r.ok ? done(`Đã áp dụng logic mới (bản ${r.body.rev}).`) : failed(r);
+    }
+    if (b.dataset.sno || b.dataset.lno) {
+      const script = Boolean(b.dataset.sno);
+      if (!await window.IosUI.confirm(`Từ chối đề xuất ${script ? 'script' : 'logic'} của ${name}? Gateway giữ nguyên.`)) return;
+      const r = await api('POST', `/api/v1/gateway-${script ? 'script' : 'logic'}/reject`, { gw, id: Number(b.dataset.sno || b.dataset.lno) });
+      return r.ok ? done('Đã từ chối đề xuất.') : failed(r);
     }
     if (b.dataset.ota) {
-      const gw = b.dataset.ota;
-      if (!await window.IosUI.confirm(`Cho phép ${nameOf(gw)} cập nhật firmware trong 15 phút tới?\n\nCác đầu ra được TẮT trong lúc khởi động lại (~20 giây); bản mới lỗi thì tự quay về bản cũ.`)) return;
-      b.disabled = true;
-      const r = await withStepUp('POST', '/api/v1/ota/approve', { gw }, 'Xác nhận cho phép cập nhật firmware');
-      b.disabled = false;
-      return r.ok ? done(`Đã cho phép cập nhật lên ${r.body.version} — board sẽ tự cài trong vài phút.`) : window.IosUI.alert(S.errText(r.body.error));
+      const i = find('ota'); if (!i) return;
+      if (!await window.IosUI.confirm(`Cho phép ${name} cài FIRMWARE ${i.version} (đang chạy ${i.from}) trong 15 phút tới?\n\nCác đầu ra được TẮT trong lúc khởi động lại (~20 giây); bản mới lỗi thì tự quay về bản cũ.`)) return;
+      const r = await send('/api/v1/ota/approve', { gw }, 'Xác nhận cho phép cập nhật firmware');
+      return r.ok ? done(`Đã cho phép cài ${r.body.version} — board sẽ tự cài trong vài phút.`) : failed(r);
     }
   });
 

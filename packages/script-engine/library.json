@@ -1,0 +1,6 @@
+{
+  "name": "plciot-script-engine",
+  "version": "1.0.0",
+  "description": "Berry (MIT, github.com/berry-lang/berry @ 9f6fbc97) + lớp sandbox script logic của PLCIOT",
+  "build": { "srcDir": "src", "includeDir": "src", "flags": ["-w"] }
+}

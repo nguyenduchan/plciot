@@ -24,7 +24,7 @@
 ## Board Waveshare
 
 Mỗi gateway có **đúng một chương trình logic**: file `/offline.json` trên board (có `Rev` + `Sha`), mỗi lần sửa thì thay trọn gói.
-Chương trình chạy **ngay trên board**, kể cả khi mất mạng. Không có script: chỉ dùng các kiểu luật mà firmware đã định nghĩa sẵn.
+Chương trình chạy **ngay trên board**, kể cả khi mất mạng. Chương trình này chỉ dùng các kiểu luật mà firmware đã định nghĩa sẵn; logic tự do viết bằng **script** chạy bên dưới các lớp chặn của nó (`GATEWAY-SCRIPT.md`).
 Muốn thêm kiểu luật mới thì phải ra bản firmware mới cho mọi người (bản này cập nhật bằng nút **Cập nhật**, xem `OTA-APPROVAL.md`).
 
 | Thay đổi | Ai làm | Cách làm |

@@ -172,6 +172,25 @@ bool tmrHit(const Pol::Tmr& k, bool on, int m, int wd, int32_t dn) {
   return dn == k.day + (!on && k.on >= 0 && k.off < k.on ? 1 : 0);
 }
 
+/// Hẹn giờ này đang giữ đầu ra (script nhường)? Cặp On–Off: suốt khung [On, Off), qua đêm tính theo ngày của mốc On; một mốc: đúng phút đó.
+bool tmrHolds(const Pol::Tmr& k, int m, int wd, int32_t dn) {
+  const auto onDay = [&k, wd, dn](int back) { return k.day < 0 ? (k.days & (1 << ((wd + 7 - back) % 7))) != 0 : dn - back == k.day; };
+  if (k.on < 0 || k.off < 0 || k.on == k.off) { return (k.on == m || k.off == m) && onDay(0); }
+  if (k.on < k.off) { return m >= k.on && m < k.off && onDay(0); }
+  return (m >= k.on && onDay(0)) || (m < k.off && onDay(1));
+}
+
+/// Đang trong giờ hẹn? Không có giờ tin được thì hẹn giờ không chạy nên cũng không giữ đầu ra.
+bool timerHoldsNow(const std::vector<Pol::Tmr>& v) {
+  if (v.empty() || !timeTrusted()) { return false; }
+  const int64_t loc = static_cast<int64_t>(time(nullptr)) + static_cast<int64_t>(s_tzMin) * 60;
+  const int m = static_cast<int>((loc % 86400 + 86400) % 86400 / 60);
+  const int wd = static_cast<int>(((loc / 86400) % 7 + 7 + 3) % 7);   // 0 = thứ Hai
+  const int32_t dn = static_cast<int32_t>(loc >= 0 ? loc / 86400 : (loc - 86399) / 86400);
+  for (const auto& k : v) { if (tmrHolds(k, m, wd, dn)) { return true; } }
+  return false;
+}
+
 /// "HH:MM" → phút trong ngày; -1 = sai.
 int hhmm(const String& s) {
   int h = 0, m = 0;
@@ -687,7 +706,9 @@ void offlineGet(JsonDocument& out) {
 void offlineCloud(JsonObject out) {
   const OLock l;
   out["rev"] = s_rev; out["sha"] = s_sha; out["tz"] = s_tzMin;
-  out["caps"].to<JsonArray>().add("user1");   // hiểu Allow / User (server mới cho chủ trạm đặt)
+  const JsonArray caps = out["caps"].to<JsonArray>();
+  caps.add("user1");     // hiểu Allow / User (server mới cho chủ trạm đặt)
+  caps.add("script1");   // chạy script logic (PUT /api/script)
   const JsonArray a = out["do"].to<JsonArray>();
   for (int i = 0; i < 8; i++) { if (s_pol[i].set) { toJson(i, s_pol[i], a.add<JsonObject>()); } }
   for (int i = 0; i < 8; i++) { if (!s_pol[i].set && s_legacy[i]) { const JsonObject o = a.add<JsonObject>(); o["Ch"] = i + 1; o["Mode"] = "off"; o["DelaySec"] = s_legacy[i]; } }
@@ -703,8 +724,8 @@ String offlineGuard(uint8_t cur, uint8_t next, String& why) {
   for (int i = 0; i < 8; i++) {
     if (!(up & (1 << i))) { continue; }
     const Pol& p = s_pol[i];
-    if (!p.set) { continue; }
-    if (!diCondsOk(p, di) || !((s_fieldOk >> i) & 1)) {
+    // KHÔNG bỏ qua DO không có mục riêng: liên động hai chiều — DO khác khai "block" DO này thì vẫn phải chặn (s_blk, s_dblkF)
+    if (p.set && (!diCondsOk(p, di) || !((s_fieldOk >> i) & 1))) {
       why = "DO" + String(i + 1) + ": chưa đủ điều kiện để bật — " + failedCond(i, p, di);
       s_guardWhy[i] = why; return "logic_need";
     }
@@ -761,6 +782,7 @@ String offlineGuardField(const String& key, double v, bool byLogic, String& why)
 }
 
 void offlineFieldWritten(const String& key, double v, bool byLogic) {
+  if (!byLogic) { scriptNoteManualField(key); }
   const OLock l;
   const auto it = s_fst.find(key);
   if (it == s_fst.end()) { return; }
@@ -828,7 +850,26 @@ void offlineTest(uint32_t sec) {
   logf("THỬ MẤT MẠNG %u giây: logic offline chạy ngay (bỏ qua thời gian chờ)", static_cast<unsigned>(sec));
 }
 
+int offlineTzMin() { return s_tzMin; }
+
+uint8_t offlineOwnedDo() {
+  const OLock l;
+  uint8_t m = 0;
+  for (int i = 0; i < 8; i++) {
+    const Pol& p = s_pol[i];
+    if ((p.set && (timerHoldsNow(p.timer) || p.user.mode != Pol::User::Manual)) ||(s_rt[i].active && effective(i).mode != OMode::Hold)) { m = static_cast<uint8_t>(m | bit8(i)); }
+  }
+  return m;
+}
+
+bool offlineOwnsField(const String& key) {
+  const OLock l;
+  const FOut* f = fout(key);
+  return f && (timerHoldsNow(f->p.timer) || f->p.user.mode != Pol::User::Manual || (f->rt.active && f->p.mode != OMode::Hold));
+}
+
 void offlineNoteManual(uint8_t changed) {
+  scriptNoteManual(changed);
   const OLock l;
   for (int i = 0; i < 8; i++) {
     if (changed & (1 << i)) { pauseUser(s_pol[i], s_urt[i], ("DO" + String(i + 1)).c_str(), "đã thao tác tay"); }
@@ -926,7 +967,7 @@ void offlineTick() {
       if (lease) { o->rt.note = "PC đang giữ quyền điều khiển (chế độ gateway) — logic thiết bị ngoài tạm dừng"; continue; }
       // luôn chạy: mất điều kiện / chạy quá lâu → tự TẮT
       if (st > 0 && f.p.needHold && (!diCondsOk(f.p, ioDi()) || !f.fieldOk)) { fwant(*o, 0, "mất điều kiện → tự tắt", now);
-      } else if (st > 0 && f.p.maxOn() && o->onSince && static_cast<int32_t>(now - o->onSince) >= static_cast<int32_t>(f.p.maxOn() * 1000UL)) { pauseUser(o->p, o->urt, o->key.c_str(), "chạy quá lâu"); fwant(*o, 0, "chạy quá " + String(f.p.maxOn()) + " s → tự tắt", now); }
+      } else if (st > 0 && f.p.maxOn() && o->onSince && static_cast<int32_t>(now - o->onSince) >= static_cast<int32_t>(f.p.maxOn() * 1000UL)) { pauseUser(o->p, o->urt, o->key.c_str(), "chạy quá lâu"); scriptNoteManualField(o->key); fwant(*o, 0, "chạy quá " + String(f.p.maxOn()) + " s → tự tắt", now); }
     }
     }
   }
@@ -1009,6 +1050,9 @@ void offlineTick() {
       }
     }
     if (off) {
+      uint8_t tooLong = 0;
+      for (int i = 0; i < 8; i++) { if ((off & bit8(i)) && !idx(pol, i).needHold && idx(pol, i).maxOn()) { tooLong = static_cast<uint8_t>(tooLong | bit8(i)); } }
+      if (tooLong) { scriptNoteManual(tooLong); }
       bool done = false; uint8_t from = 0, to = 0;
       {
         const IoLock io;

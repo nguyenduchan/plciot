@@ -1,0 +1,92 @@
+# Script logic trên board Waveshare (Berry)
+
+Từ 2026-12-07 cho phép logic bằng **script**. Firmware vẫn **giống nhau trên mọi gateway**: script là dữ liệu (`/script.json` trên board),
+không phải firmware. Chương trình logic cũ (`docs/GATEWAY-LOGIC.md`, `/offline.json`) giữ nguyên và **đứng trên** script.
+
+## Trạng thái
+- Có: soạn, kiểm, testcase, kho phiên bản, **chủ trạm duyệt**, gửi qua internet, gỡ, quay về bản cũ, nhật ký trên board.
+- Chỉ board Waveshare (khai năng lực `script1` trong bản tin `config`). Gateway PC chưa có.
+
+## Admin gửi, chủ trạm duyệt
+**Admin** (`/admin-logic.html` → 📜 Berry script): viết script + testcase → **Kiểm tra** → **Lưu phiên bản** → viết **mô tả cho chủ trạm** → **Gửi chủ trạm duyệt**.
+Testcase chạy theo bảng thiết bị đang có trên board; không đạt thì không gửi được. Điều kiện: admin đăng nhập web (ghi cần xác nhận lại), chủ trạm bật **Hỗ trợ từ xa**.
+Quay về bản cũ và gỡ script cũng là đề xuất. Admin **không có đường nào ghi thẳng** xuống board.
+
+**Chủ trạm** (webapp → Cài đặt → *Logic điều khiển gateway*): đọc mô tả, tên testcase đã đạt, mã → **Duyệt và áp dụng** hoặc **Từ chối**.
+Duyệt cần xác thực như lệnh điều khiển; người được chia sẻ gateway chỉ xem. Khi duyệt, server chạy lại testcase theo board lúc đó
+(thiết bị đổi mà không còn đạt → đề xuất lỗi), rồi gửi `PUT /api/script` kèm mã duyệt `appr`. Board mất mạng → đề xuất vẫn chờ.
+Đề xuất mới thay đề xuất đang chờ. Script lưu thành danh sách dùng chung, mỗi lần lưu là một phiên bản.
+
+## Soạn bằng hàng NẾU – THÌ (2026-12-08)
+Tab **🧩 Giao diện** → **＋ Thêm logic** → loại "Điều khiển (chạy bằng script)" (`webapp/admin-logic-rows.js`); nút **📜 Tạo script từ giao diện**
+sinh mã Berry + testcase rồi đưa sang tab 📜 Berry script (tab này chỉ có mã); firmware không đổi.
+- Liên động, điều kiện cho bật, tự tắt, mất mạng, hẹn giờ trong form và hẹn giờ / tự động / tự tắt chủ trạm đã đặt **do firmware thực hiện**;
+  script chỉ ghi chú lại. Đầu ra đang chạy tự động hoặc đang trong giờ hẹn: board cho script nhường, hàng NẾU – THÌ của đầu ra đó được cảnh báo.
+- Đầu tab Giao diện liệt kê hẹn giờ / cài đặt chủ trạm đang chạy (`GET /api/v1/radmin/logic` → `current.owner`).
+- Tạo script không tự cập nhật: đổi giao diện thì phải bấm tạo lại (tab script có nhắc).
+- Mỗi đầu ra (DO1..8, hoặc thiết bị ghi được): `THÌ BẬT` và `THÌ TẮT` (ưu tiên hơn), mỗi bên nhiều điều kiện nối VÀ / HOẶC (VÀ xét trước).
+- Điều kiện: DI đóng / hở; giá trị thiết bị `> ≥ < ≤ = ≠`, trong / ngoài khoảng, mất số liệu; DO đang bật / tắt; khung giờ; thứ trong tuần;
+  mất / có kết nối; mỗi điều kiện có thể yêu cầu đúng **liên tục N giây**.
+- Không điều kiện nào đúng: tắt hoặc giữ nguyên. Mất số liệu / mất giờ: tắt (mặc định) hoặc coi điều kiện đó là sai.
+- Các hàng được cất ở dòng chú thích `# rows:` đầu script (tính vào 6000 byte, cả phần ghi chú) nên mở lại bản đã lưu là sửa tiếp được.
+  Mã đang có không phải do lần tạo trước viết ra thì bấm tạo sẽ hỏi trước khi thay.
+- Testcase tự sinh dùng cùng quy tắc với mã sinh ra: chỉ kiểm mã đúng với các hàng, **không** kiểm các hàng đúng ý muốn. Muốn kiểm ý định thì
+  sửa thêm testcase bằng tay.
+
+## Viết script
+Bắt buộc `def loop()`, board gọi mỗi 0,5 giây; biến khai bên ngoài giữ giá trị. Tối đa 6000 byte (giới hạn của một gói rpc).
+
+| Hàm | Ý nghĩa |
+|---|---|
+| `di(n)`, `get_do(n)` | đọc DI / DO 1..8 |
+| `set_do(n, on)` | đề nghị bật / tắt DO |
+| `val("tb.field")` | số đọc được; `nil` khi mất số liệu |
+| `set("tb.field", v)` | ghi thiết bị RS485 / TCP; `false` nếu ngoài giới hạn. Chân DO trên board phải dùng `set_do` |
+| `now()`, `hour()`, `minute()`, `weekday()` | giây từ lúc chạy; giờ địa phương (`nil` khi board chưa có giờ) |
+| `online()` | còn nối cloud / PC |
+| `log(…)`, `print(…)` | ghi nhật ký board |
+
+Có `math`, `string`. Không có file, hệ điều hành, mạng.
+
+## Testcase
+```
+test tên
+  di1 = 1
+  tb.field = 20        # hoặc lost
+  online = 0
+  time = 06:30 1       # giờ, thứ (1 = thứ Hai); hoặc lost
+  wait 5
+  expect do1 on
+  expect tb.field 30
+  expect_reject tb.field
+```
+Phải có ít nhất một `expect`. Ngoài các testcase, server tự quét ngẫu nhiên 400 lượt (đầu vào bất kỳ, mất số liệu, mất mạng).
+
+## Script không vượt được gì
+Script chỉ **đề nghị**. Các lớp chặn nằm trong firmware:
+- giới hạn đặt lúc thêm thiết bị: min / max, chỉ đọc, tạm dừng, thời gian tối thiểu giữa hai lần bật/tắt;
+- điều kiện (`need`), liên động (`block`), thời gian chạy tối đa của chương trình logic;
+- chế độ an toàn, khoá thiết bị, PC đang giữ quyền (lease).
+
+Script **nhường** đầu ra đang chạy tự động của chủ trạm / logic mất mạng đang chạy, và đầu ra vừa thao tác tay (tới khi nạp lại script).
+Hẹn giờ chỉ giữ đầu ra **trong giờ hẹn** (từ mcu-0.6.1): cặp bật–tắt giữ suốt khung giờ, mốc đơn (chỉ bật hoặc chỉ tắt) giữ đúng phút đó;
+ngoài giờ hẹn script điều khiển bình thường.
+
+## Khi script hỏng
+- Sai cú pháp / lỗi lúc nạp: board từ chối, **giữ script cũ**.
+- Chạy quá lâu (kể cả lặp trong `try/except`), quá 192 KB bộ nhớ (PSRAM), lỗi lúc chạy: script dừng, đầu ra nó đang bật được **tắt**, ghi cảnh báo.
+- Board khởi động lại 3 lần liền khi đang chạy script: script bị tắt (`disabled`) cho tới khi nạp lại.
+
+## Kỹ thuật
+- `packages/script-engine/`: Berry (github.com/berry-lang/berry, commit `9f6fbc97`, MIT, `LICENSE.berry`), cấu hình thu gọn `src/berry_conf.h`.
+  Dùng chung cho firmware, gw-sim và trình chạy testcase `plc-script-test` (build trong Dockerfile của app) nên kết quả kiểm giống board.
+- Board: `gateway-mcu/src/script.cpp`, `GET/PUT /api/script` (PUT từ xa cần `appr`). Thông số: `consts.h` (`kScript*`).
+- Server: `cloud/app/src/logicScripts.js`; admin `/api/v1/radmin/scripts*`, chủ trạm `/api/v1/gateway-script{,/approve,/reject}`; bảng `logic_scripts`, `logic_script_versions`, `gateway_script_applies`, `gateway_script_proposals` (schema 29).
+- Webapp chủ trạm: `webapp/gateway-logic.js`.
+- Nhật ký USB: dòng bắt đầu bằng `Script: `.
+
+## Test
+- `node cloud/app/scripts/smoke-logic-scripts.js` (cần `plc-script-test`).
+- `py tools/script_logic_test.py`: firmware thật trong gw-sim + thiết bị Modbus giả (cần `.\gateway-mcu\build.ps1 -Sim`).
+- Đã thử 2026-12-07 trên board thật (u15/gw03, `mcu-0.6.0-dev`): đẩy qua internet, DO3/DO4 đổi đúng chu kỳ 5 s theo log USB, đổi phiên bản, quay về bản cũ, gỡ.
+  (Lần thử này đẩy trước khi có bước duyệt.) Trên board thật chưa thử: ghi thiết bị RS485 và giới hạn của nó, các tình huống lỗi script (mới thử trong gw-sim).

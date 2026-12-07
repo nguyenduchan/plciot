@@ -20,6 +20,9 @@ WORKDIR /src/cloud/app
 # npm ci theo package-lock.json — đúng bản thư viện Trivy đã quét (không tự nâng khi build)
 COPY cloud/app/package.json cloud/app/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund   && ln -sfn /packages/security node_modules/@plciot/security
+# Trình chạy testcase script logic: cùng máy ảo Berry + lớp giới hạn với firmware board (packages/script-engine)
+COPY packages/script-engine /src/packages/script-engine
+RUN cd /src/packages/script-engine && gcc -std=gnu99 -O2 -w -Isrc src/*.c runner/main.c -lm -o /out/plc-script-test
 
 FROM ${NODE_IMAGE}
 # mosquitto: lệnh mosquitto_passwd; git: deploySync. Vá bảo mật Debian mới nhất lúc build.
@@ -29,6 +32,7 @@ RUN apt-get update && apt-get upgrade -y \
   && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
             /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn-* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 COPY --from=build /out/docker /usr/local/bin/docker
+COPY --from=build /out/plc-script-test /usr/local/bin/plc-script-test
 COPY --from=build /src/packages/security /packages/security
 WORKDIR /app
 COPY --from=build /src/cloud/app/node_modules ./node_modules

@@ -38,7 +38,7 @@ $mb = Join-Path $root 'sim\third_party\mbedtls\include'
 $defs = @('-DGW_SIM', '-D_WIN32_WINNT=0x0601', '-DARDUINO=10800', '-D__USE_MINGW_ANSI_STDIO=1', '-DARDUINOJSON_ENABLE_ARDUINO_STRING=1',
           '-DARDUINOJSON_ENABLE_ARDUINO_STREAM=1', '-DARDUINOJSON_ENABLE_ARDUINO_PRINT=1', '-DARDUINOJSON_ENABLE_PROGMEM=0',
           '-DMBEDTLS_USER_CONFIG_FILE=<sim_mbedtls_config.h>')
-$inc = @("-isystem$root\sim\include", "-isystem$mb", "-isystem$aj", "-isystem$ps")
+$inc = @("-isystem$root\sim\include", "-isystem$mb", "-isystem$aj", "-isystem$ps", "-isystem$root\..\packages\script-engine\src")
 $warn = @('-Wall', '-Wextra', '-Wshadow', '-Wconversion', '-Wsign-conversion', '-Wold-style-cast', '-Wnull-dereference', '-Wformat=2',
           '-Wdouble-promotion', '-Wcast-qual', '-Wduplicated-cond', '-Wlogical-op', '-Wnon-virtual-dtor', '-Woverloaded-virtual',
           '-Wmissing-declarations')

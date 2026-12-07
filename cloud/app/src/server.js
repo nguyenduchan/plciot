@@ -47,6 +47,7 @@ import { mountPartnerRoutes } from './partnerRoutes.js';
 import { mountAdminOps } from './adminOps.js';
 import { mountRemoteAdmin } from './remoteAdmin.js';
 import { mountGatewayLogic } from './gatewayLogic.js';
+import { mountLogicScripts } from './logicScripts.js';
 import { mountDeviceLibrary } from './deviceLibrary.js';
 import { mountGatewayNames } from './gatewayNames.js';
 import { mountNocode, startNocodeSweep } from './nocode.js';
@@ -333,6 +334,7 @@ setSolutionChangedHook((d, site, device, sol) => {
 /* ---------- Trang kích hoạt gateway trên điện thoại: Internet + đăng nhập admin + BẮT BUỘC Face ID ---------- */
 /* ---------- Console vận hành: gói / thiết bị / DB ---------- */
 const radmin = mountRemoteAdmin(app, { db, requireAuth, requireAdmin, reauth });   // GatewayAdmin cài đặt gateway từ xa (ký bằng khoá máy, chủ gateway phải cho phép)
+mountLogicScripts(app, { db, admin: radmin, requireAuth, security: controlApi });   // script logic Berry: admin soạn + testcase → chủ trạm duyệt → board (docs/GATEWAY-SCRIPT.md)
 mountGatewayLogic(app, { db, requireAuth, security: controlApi, admin: radmin });   // chương trình logic: admin đề xuất (text) → chủ trạm duyệt; chủ trạm tự cài hẹn giờ
 mountDeviceLibrary(app, { db, admin: radmin });   // thư viện thiết bị mẫu RS485: GatewayAdmin soạn, board Waveshare tải cho trang cài đặt điện thoại (docs/MOBILE-SETUP.md)
 mountOtaAdmin(app, { db, admin: radmin, releasesDir: path.resolve(process.env.RELEASES_DIR || path.join(DATA_DIR, '..', '..', '..', 'releases')) });   // admin xem OTA (chỉ đọc)

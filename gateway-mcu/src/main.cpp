@@ -110,6 +110,7 @@ void setup() {
   storeBegin();          // sau ETH.begin: tên thiết bị mặc định lấy từ MAC
   wifiBegin();           // Wi-Fi station song song Ethernet (mạng đã lưu tự nối)
   offlineBegin();        // logic khi mất mạng (/offline.json) — sau storeBegin (kiểm field theo cấu hình)
+  scriptBegin();         // script logic (/script.json) — sau offlineBegin (các lớp chặn đã nạp)
   otaBegin();            // vừa cập nhật / vừa quay về bản cũ? + sự kiện khởi động (cần LittleFS từ storeBegin)
   errBootCheck();        // khởi động lại bất thường + tóm tắt core dump sau crash → nhật ký lỗi nghiêm trọng (/api/errors)
   netApply();            // IP tĩnh mặc định 192.168.1.200 (hoặc DHCP / IP đã đặt) — cần NVS nên sau storeBegin

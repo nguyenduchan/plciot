@@ -329,6 +329,19 @@ void offlineFieldWritten(const String& key, double v, bool byLogic);   // ghi xo
 void offlineDrainWrites();                       // task đọc (engine.cpp): thực hiện lệnh ghi field chương trình đã xếp hàng
 void offlineNoteManual(uint8_t changed);         // DO đổi bằng tay (API LAN) — chân đang chạy logic offline thì nhường
 
+uint8_t offlineOwnedDo();                        // DO đang trong giờ hẹn / chủ trạm cho chạy tự động / logic mất mạng đang chạy (script nhường)
+bool offlineOwnsField(const String& key);        // như trên, cho đầu ra là field
+int offlineTzMin();
+
+// ---------------------------------------------------------------- script.cpp: script logic Berry (/script.json) — docs/GATEWAY-SCRIPT.md
+void scriptBegin();                              // sau offlineBegin
+String scriptPut(JsonObjectConst in, uint32_t& rev, const String& via);   // {Rev, Src, Name, Id, Ver}; Src "" = gỡ. "" = ok
+void scriptGet(JsonDocument& out);               // script đang chạy, trạng thái, nhật ký, giới hạn từng thiết bị
+void scriptIoTick();                             // main, sau offlineTick: áp lệnh DO qua mọi lớp chặn
+void scriptDrainWrites();                        // task đọc: ghi thiết bị RS485 / Modbus TCP
+void scriptNoteManual(uint8_t changed);          // DO bị đổi tay / tự tắt vì chạy quá lâu
+void scriptNoteManualField(const String& key);
+
 // ---------------------------------------------------------------- ota.cpp: cập nhật firmware có DUYỆT + chữ ký + tự quay lại; nhật ký sự kiện
 // Board có chủ (đã gắn tài khoản cloud): chỉ cài trong 15 phút sau khi chủ trạm bấm "Cho phép cập nhật" trên webapp (sys ota_allow).
 // Mọi bản cài phải có chữ ký nhà phát triển `fw1|<sha256>|<phiên bản>` khớp FW_SIGN_PUBKEY (fwkey.h).

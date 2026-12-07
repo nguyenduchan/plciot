@@ -152,7 +152,7 @@ void task(void*) {
     simHangPoint("poll");
     if (s_reconf) { s_reconf = false; const BusLock b; modbusReconfigure(); }   // baud/parity/host đổi: giữa hai giao dịch, không cắt ngang
     const uint32_t t0 = millis();
-    if (g_running && !g_locked) { offlineDrainWrites(); pollOnce(); }   // lệnh của chương trình logic tới thiết bị ngoài, rồi đọc; bị khoá (báo mất): không làm gì
+    if (g_running && !g_locked) { offlineDrainWrites(); scriptDrainWrites(); pollOnce(); }   // lệnh của chương trình logic tới thiết bị ngoài, rồi đọc; bị khoá (báo mất): không làm gì
     const int wait = max(20, g_cfg.pollMs - static_cast<int>(millis() - t0));
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait));   // lệnh ghi xong → đánh thức đọc ngay
   }

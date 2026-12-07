@@ -2,7 +2,8 @@
 /*
  * Logic điều khiển gateway (server: cloud/app/src/gatewayLogic.js, docs/GATEWAY-LOGIC.md).
  *   - Cài đặt → "Logic điều khiển gateway": BẢNG logic đang chạy trên từng gateway (chỉ xem) + đề xuất của quản trị viên
- *     (hàng thay đổi tô màu) → chủ trạm DUYỆT (Face ID / TOTP như lệnh điều khiển) hoặc TỪ CHỐI.
+ *     (hàng thay đổi tô màu) → chủ trạm DUYỆT (Face ID / TOTP như lệnh điều khiển) hoặc TỪ CHỐI. SCRIPT (board, server logicScripts.js,
+ *     docs/GATEWAY-SCRIPT.md) cũng hiện ở đây: mô tả + testcase + mã → duyệt / từ chối.
  *   - ⏰ cạnh nút bật/tắt (devices.js): chủ trạm tự cài HẸN GIỜ, và "Tự động" (theo ngưỡng / chu kỳ / tự tắt sau) trong giới hạn
  *     quản trị viên cho phép (Allow, maxon) — phần DUY NHẤT webapp sửa được.
  */
@@ -21,6 +22,11 @@
     timer_invalid: 'Hẹn giờ không hợp lệ: cần giờ bật hoặc giờ tắt (HH:MM), tối đa 4 mốc.',
     gateway_timeout: 'Gateway không phản hồi — kiểm tra gateway đang có mạng rồi thử lại.',
     not_mcu: 'Chỉ board Waveshare có logic chạy trên gateway.',
+    script_not_pending: 'Đề xuất script này đã được xử lý hoặc đã có đề xuất mới hơn.',
+    script_busy: 'Đang gửi xuống gateway, chờ một chút.',
+    script_test_failed: 'Script không còn đạt kiểm tra với thiết bị hiện tại — báo quản trị viên.',
+    script_rejected: 'Gateway từ chối script — báo quản trị viên.',
+    script_rev_conflict: 'Script trên gateway vừa thay đổi. Tải lại rồi thử lại.',
   });
   const esc = (t) => S.escHtml(String(t ?? ''));
   const when = (ts) => (ts ? new Date(ts).toLocaleString('vi-VN') : '—');
@@ -85,9 +91,36 @@
 
   const STATUS = { applied: '✅ Đã áp dụng', rejected: '✖ Đã từ chối', failed: '⚠ Lỗi', superseded: '↷ Bị thay bằng đề xuất mới' };
 
-  function card(L) {
+  // ------------------------------------------------------------------ script (board Waveshare)
+  const SSTATUS = { applied: '✅ Đã áp dụng', rejected: '✖ Đã từ chối', failed: '⚠ Lỗi', superseded: '↷ Bị thay bằng đề xuất mới' };
+  const what = (x) => (x.scriptId ? `"${x.name}" v${x.ver}` : 'gỡ script');
+  const code = (title, text) => `<details style="margin-top:4px"><summary class="muted">${esc(title)}</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin:4px 0">${esc(text)}</pre></details>`;
+  function scriptPart(gw, sc) {
+    if (!sc || (!sc.pending && !sc.running && !sc.history.length)) return '';
+    const p = sc.pending;
+    const tests = p ? [...String(p.tests).matchAll(/^\s*test\s+(.+)$/gim)].map((m) => m[1].trim()) : [];
+    const prop = p ? `<div class="gl-prop">
+        <div><b>${p.remove ? 'Đề xuất GỠ script' : `Đề xuất script ${esc(what(p))}`}</b> <span class="muted">· ${esc(p.by)} · ${esc(when(p.createdAt))}</span></div>
+        ${p.note ? `<div style="margin:4px 0">${esc(p.note)}</div>` : ''}
+        ${p.remove ? '<div class="muted">Gateway ngừng chạy script; đầu ra script đang bật được tắt.</div>' : `
+        <div class="muted" style="margin:4px 0">Script tự điều khiển đầu ra thật. Giới hạn thiết bị, điều kiện bảo vệ và liên động ở bảng logic vẫn áp dụng.</div>
+        <div class="muted">Đã chạy thử đạt: ${tests.map(esc).join(' · ')}</div>
+        ${code('Xem mã script', p.src)}${code('Xem testcase', p.tests)}`}
+        ${sc.canDecide ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+          <button class="primary fit" data-sc-ok="${esc(gw)}" data-id="${p.id}">Duyệt script</button>
+          <button class="fit" data-sc-no="${esc(gw)}" data-id="${p.id}">Từ chối</button>
+        </div>
+        <div class="muted" style="margin-top:4px">Gateway phải đang có mạng; áp dụng ngay, không khởi động lại.</div>` : '<div class="muted">Chỉ chủ gateway duyệt được.</div>'}
+      </div>` : '';
+    const run = sc.running ? `<div class="muted" style="margin-top:6px">Script đang áp dụng: <b>${esc(what(sc.running))}</b> · từ ${esc(when(sc.running.at))}</div>${code('Xem mã đang chạy', sc.running.src)}` : '';
+    const hist = sc.history.map((h) => `<div class="muted" style="font-size:13px">${esc(when(h.decidedAt || h.createdAt))} · ${esc(SSTATUS[h.status] || h.status)} · ${esc(what(h))} · ${esc(h.by)}${h.note ? ` — ${esc(h.note)}` : ''}${h.decidedBy ? ` · ${esc(h.decidedBy)}` : ''}</div>`).join('');
+    return `${prop}${run}${hist ? `<details style="margin-top:4px"><summary class="muted">Lịch sử script</summary>${hist}</details>` : ''}`;
+  }
+
+  function card(L, sc) {
     const gw = `${L.site}/${L.device}`;
-    if (!L.current && !L.pending && L.kind !== 'mcu') return '';   // gateway PC bản cũ (chưa báo logic): bỏ qua
+    const script = scriptPart(gw, sc);
+    if (!L.current && !L.pending && !script && L.kind !== 'mcu') return '';   // gateway PC bản cũ (chưa báo logic): bỏ qua
     const cur = L.current;
     const p = L.pending;
     const prop = p ? `<div class="gl-prop">
@@ -96,7 +129,7 @@
         <div class="muted" style="margin:4px 0">Logic sau khi duyệt (hàng tô màu = thay đổi${p.changed.length ? `: ${p.changed.map((c) => `DO${c}`).join(', ')}` : ' — không có hàng nào khác bản đang chạy'}):</div>
         ${table(p.rows, p.changed)}
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
-          <button class="primary fit" data-gl-ok="${esc(gw)}" data-id="${p.id}">Duyệt và áp dụng</button>
+          <button class="primary fit" data-gl-ok="${esc(gw)}" data-id="${p.id}">Duyệt logic offline</button>
           <button class="fit" data-gl-no="${esc(gw)}" data-id="${p.id}">Từ chối</button>
         </div>
         <div class="muted" style="margin-top:4px">Duyệt cần xác nhận như lệnh điều khiển. Gateway phải đang có mạng; áp dụng ngay, không khởi động lại.</div>
@@ -105,6 +138,7 @@
     return `<div style="border-top:1px solid var(--line,#333);padding:10px 0">
       <div><b>${esc(nameOf(gw))}</b> <span class="muted">· ID ${esc(L.device)} ${cur ? `· bản ${cur.rev} · cập nhật ${esc(when(cur.updatedAt))}` : '· chưa nhận được logic từ gateway'}</span></div>
       ${prop}
+      ${script}
       ${cur ? `<div class="muted" style="margin-top:6px">Đang chạy:</div>${table(cur.rows)}` : ''}
       ${hist ? `<details style="margin-top:4px"><summary class="muted">Lịch sử đề xuất</summary>${hist}</details>` : ''}
     </div>`;
@@ -120,8 +154,12 @@
     if (!g.ok) { body.textContent = ''; return msg(S.errText(g.body.error), true); }
     keepNames(g.body.gateways);
     const rs = await Promise.all((g.body.gateways || []).map((x) => fetchLogic(`${x.site}/${x.device}`)));
-    const html = rs.filter((r) => r.ok).map((r) => card(r.body)).join('');
+    const html = (await Promise.all(rs.filter((r) => r.ok).map(async (r) => {
+      const sc = await api('GET', `/api/v1/gateway-script?gw=${encodeURIComponent(`${r.body.site}/${r.body.device}`)}`);
+      return card(r.body, sc.ok ? sc.body : null);
+    }))).join('');
     body.innerHTML = html || '<span class="muted">Chưa có gateway nào báo logic (cần firmware board 0.3.9+ hoặc phần mềm gateway PC mới).</span>';
+    wireScript();
     body.querySelectorAll('[data-gl-ok]').forEach((b) => b.addEventListener('click', async () => {
       const gw = b.dataset.glOk;
       if (!await window.IosUI.confirm(`Áp dụng logic mới cho gateway ${nameOf(gw)}?\n\nCác hàng tô màu sẽ thay đổi cách gateway tự bật/tắt thiết bị (kể cả khi mất mạng).`)) return;
@@ -136,6 +174,26 @@
       const gw = b.dataset.glNo;
       if (!await window.IosUI.confirm(`Từ chối đề xuất đổi logic của gateway ${gw}? Gateway giữ nguyên logic đang chạy.`)) return;
       const r = await api('POST', '/api/v1/gateway-logic/reject', { gw, id: Number(b.dataset.id) });
+      if (!r.ok) return msg(S.errText(r.body.error), true);
+      msg('Đã từ chối đề xuất.');
+      loadSection();
+    }));
+  }
+  function wireScript() {
+    body.querySelectorAll('[data-sc-ok]').forEach((b) => b.addEventListener('click', async () => {
+      const gw = b.dataset.scOk;
+      if (!await window.IosUI.confirm(`Áp dụng đề xuất script cho gateway ${nameOf(gw)}?\n\nThay đổi cách gateway tự bật/tắt thiết bị (kể cả khi mất mạng).`)) return;
+      b.disabled = true; msg('Đang kiểm tra và gửi xuống gateway…');
+      const r = await withStepUp('POST', '/api/v1/gateway-script/approve', { gw, id: Number(b.dataset.id) }, 'Xác nhận duyệt script gateway');
+      b.disabled = false;
+      if (!r.ok) return msg(r.body.message ? `${S.errText(r.body.error)} (${r.body.message})` : S.errText(r.body.error), true);
+      msg(`Gateway ${nameOf(gw)} đã nhận (bản ${r.body.rev}).`);
+      loadSection();
+    }));
+    body.querySelectorAll('[data-sc-no]').forEach((b) => b.addEventListener('click', async () => {
+      const gw = b.dataset.scNo;
+      if (!await window.IosUI.confirm(`Từ chối đề xuất script của gateway ${nameOf(gw)}? Gateway giữ nguyên.`)) return;
+      const r = await api('POST', '/api/v1/gateway-script/reject', { gw, id: Number(b.dataset.id) });
       if (!r.ok) return msg(S.errText(r.body.error), true);
       msg('Đã từ chối đề xuất.');
       loadSection();

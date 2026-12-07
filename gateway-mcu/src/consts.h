@@ -174,6 +174,18 @@ const size_t kSeenIdMax = 512;
 const unsigned kRpcPartChars = 3000;         // trả lời cài đặt từ xa chia phần (server chặn gói > 4 KB)
 const uint32_t kRpcMaxAgeMs = 60000;         // rpc lệch giờ quá ngần này → stale_rpc
 const unsigned kRpcMaxBytes = 16000, kCmdMaxBytes = 1024;
+// script logic (script.cpp)
+const uint32_t kStackScript = 12 * 1024;
+const uint32_t kScriptTickMs = 500;                  // chu kỳ gọi loop()
+const uint32_t kScriptLoadMs = 8000;                 // chờ task biên dịch script
+const uint32_t kScriptHealthyMs = 60000;             // chạy đủ ngần này → xoá bộ đếm khởi động hỏng
+const uint8_t kScriptMaxBootTries = 3;
+const size_t kScriptMemCap = static_cast<size_t>(192) * 1024;   // bộ nhớ máy ảo (PSRAM)
+const uint32_t kScriptMaxBeats = 200;                // mỗi lượt: số nhịp 1024 lệnh máy ảo
+const size_t kScriptMaxOuts = 24;
+const size_t kScriptLogLines = 30;
+const unsigned kScriptLogPerSec = 6;
+const uint32_t kScriptWriteGapMs = 1000, kScriptRetryMs = 5000;
 const uint32_t kTimeResyncMs = 6UL * 3600 * 1000;   // chỉnh giờ theo server mỗi 6 giờ
 const uint32_t kTimeAskMs = 15000;           // chưa có giờ: hỏi mỗi 15 s
 const uint32_t kTimeAskMinMs = 60000;        // đã có giờ: không hỏi dày hơn

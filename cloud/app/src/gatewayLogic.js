@@ -302,7 +302,9 @@ export function mountGatewayLogic(app, { db, requireAuth, security, admin }) {
     const props = db.prepare('SELECT * FROM gateway_logic_proposals WHERE site = ? AND device = ? ORDER BY id DESC LIMIT 10').all(dev.site, dev.device);
     res.json({
       kind: kindOf(db, dev.site, dev.device),
-      current: cur ? { rev: cur.rev, sha: cur.sha, text: formatLogic(cur.program), rows: describeLogic(cur.program, cur.names), names: cur.names, updatedAt: cur.updatedAt } : null,
+      current: cur ? { rev: cur.rev, sha: cur.sha, text: formatLogic(cur.program), rows: describeLogic(cur.program, cur.names), names: cur.names, updatedAt: cur.updatedAt,
+        // hẹn giờ + cài đặt của chủ trạm đang chạy (chỉ xem trên trang soạn; text không chứa "User")
+        owner: (cur.program.Do || []).filter((o) => o.Timer?.length || o.User).map((o) => ({ id: o.Out ? String(o.Out) : `do${o.Ch}`, timer: o.Timer || [], user: o.User || null })) } : null,
       proposals: props.map((p) => propRow(p, cur)),
     });
   });

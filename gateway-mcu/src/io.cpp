@@ -150,6 +150,7 @@ void ioTick() {
   safetyTick();
   offlineTick();
   const uint32_t allocs = heapWatchStop(); const uint32_t us = micros() - t0;
+  scriptIoTick();   // ngoài phép đo heap: có script mới chạy
   s_ctlTicks++; s_ctlLastAllocs = allocs;
   if (allocs > s_ctlMaxAllocs) { s_ctlMaxAllocs = allocs; }
   if (us > s_ctlMaxUs) { s_ctlMaxUs = us; }

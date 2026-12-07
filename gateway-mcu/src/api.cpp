@@ -433,6 +433,16 @@ void hOfflinePut() {
   if (e.length()) { err(e); return; }
   JsonDocument o; o["Ok"] = true; o["Rev"] = rev; o["Running"] = g_running; String s; serializeJson(o, s); send(200, s);
 }
+/// Script logic (script.cpp): GET = script + trạng thái + nhật ký + giới hạn thiết bị; PUT {Rev, Src, Name, Id, Ver} (Src "" = gỡ).
+void hScriptGet() { JsonDocument d; scriptGet(d); d["Ok"] = true; String s; serializeJson(d, s); send(200, s); }
+void hScriptPut() {
+  JsonDocument d; if (!body(d)) { return; }
+  uint32_t rev = 0;
+  const String e = scriptPut(d.as<JsonObjectConst>(), rev, s_rpcAdm.length() ? "từ xa: " + s_rpcAdm : String("LAN"));
+  if (e == "rev_conflict") { err(e, 409); return; }
+  if (e.length()) { err(e); return; }
+  JsonDocument o; o["Ok"] = true; o["Rev"] = rev; String s; serializeJson(o, s); send(200, s);
+}
 void hOfflineTest() {
   JsonDocument d; if (!body(d)) { return; }
   const int32_t sec = d["Sec"] | static_cast<int32_t>(0);
@@ -486,6 +496,7 @@ const Route kRoutes[] = {
   {"POST", "/api/cloud", hCloud, true}, {"GET", "/api/admins", hAdmins, true}, {"POST", "/api/admins", hAdminAction, true}, {"GET", "/api/network", hGetNetwork, true}, {"PUT", "/api/network", hPutNetwork, true}, {"POST", "/api/ota", hOta, true},
   {"GET", "/api/events", hEvents, true}, {"GET", "/api/errors", hErrors, true}, {"GET", "/api/ota", hOtaState, true}, {"GET", "/api/ota/nonce", hOtaNonce, true}, {"POST", "/api/ota/allow", hOtaAllow, true},
   {"GET", "/api/offline", hOfflineGet, true}, {"PUT", "/api/offline", hOfflinePut, true}, {"POST", "/api/offline/test", hOfflineTest, true},
+  {"GET", "/api/script", hScriptGet, true}, {"PUT", "/api/script", hScriptPut, true},
   {"GET", "/api/wifi/scan", hWifiScan, true}, {"GET", "/api/wifi", hWifiGet, true}, {"PUT", "/api/wifi", hWifiPut, true},
   {"GET", "/api/time", hTimeGet, true}, {"PUT", "/api/time", hTimePut, true},
   {"GET", "/api/mobile", hMobileGet, true}, {"PUT", "/api/mobile", hMobilePut, true},
@@ -602,7 +613,7 @@ int apiRpc(const String& method, const String& path, const String& body, const S
   static const char* const kRemote[][2] = {
     {"GET", "/api/state"}, {"GET", "/api/config"}, {"GET", "/api/config-message"},
     {"PUT", "/api/config"},   // cửa sổ cài đặt đầy đủ của GatewayAdmin: hPutConfig giữ nguyên thông số cloud + danh tính khi đi từ xa
-    {"GET", "/api/offline"}, {"PUT", "/api/offline"}, {"GET", "/api/events"}, {"GET", "/api/errors"}, {"GET", "/api/ota"},
+    {"GET", "/api/offline"}, {"PUT", "/api/offline"}, {"GET", "/api/script"}, {"PUT", "/api/script"}, {"GET", "/api/events"}, {"GET", "/api/errors"}, {"GET", "/api/ota"},
     {"GET", "/api/mobile"}, {"PUT", "/api/mobile"},   // bật lại trang cài đặt điện thoại cho kỹ thuật viên (GatewayAdmin hỗ trợ từ xa)
     // cài đặt hiện trường cùng lúc với KTV (mobile.cpp tự chặn sửa khi trang đã tắt; ghi thử / DO / hoàn tất chỉ tại chỗ)
     {"GET", "/api/m/state"}, {"POST", "/api/m/catalog"}, {"PUT", "/api/m/port"}, {"POST", "/api/m/device"}, {"POST", "/api/m/remove"},
@@ -612,7 +623,7 @@ int apiRpc(const String& method, const String& path, const String& body, const S
   for (auto& r : kRemote) { if (method == r[0] && path == r[1]) { allowed = true; break; } }
   if (!allowed) { resp = "{\"Ok\":false,\"Err\":\"remote_route_blocked\"}"; return 403; }
   // Đổi chương trình logic từ xa: chỉ khi CHỦ TRẠM đã duyệt trên webapp (server gắn mã duyệt "appr" vào phần được ký).
-  if (method == "PUT" && path == "/api/offline" && !appr.length()) { resp = "{\"Ok\":false,\"Err\":\"owner_approval_required\"}"; return 403; }
+  if (method == "PUT" && (path == "/api/offline" || path == "/api/script") && !appr.length()) { resp = "{\"Ok\":false,\"Err\":\"owner_approval_required\"}"; return 403; }
   HttpRequest q; q.method = method; q.path = path; q.body = body; q.tls = true;
   HttpResponse r;
   if (!apiTake()) { resp = "{\"Ok\":false,\"Err\":\"busy\"}"; return 503; }   // đang có yêu cầu LAN dài (OTA, quét Wi-Fi…)
