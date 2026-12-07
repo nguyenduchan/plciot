@@ -3,7 +3,8 @@
  * Logic điều khiển gateway (server: cloud/app/src/gatewayLogic.js, docs/GATEWAY-LOGIC.md).
  *   - Cài đặt → "Logic điều khiển gateway": BẢNG logic đang chạy trên từng gateway (chỉ xem) + đề xuất của quản trị viên
  *     (hàng thay đổi tô màu) → chủ trạm DUYỆT (Face ID / TOTP như lệnh điều khiển) hoặc TỪ CHỐI.
- *   - ⏰ cạnh nút bật/tắt (devices.js): chủ trạm tự cài HẸN GIỜ cho DO của board — phần DUY NHẤT webapp sửa được.
+ *   - ⏰ cạnh nút bật/tắt (devices.js): chủ trạm tự cài HẸN GIỜ, và "Tự động" (theo ngưỡng / chu kỳ / tự tắt sau) trong giới hạn
+ *     quản trị viên cho phép (Allow, maxon) — phần DUY NHẤT webapp sửa được.
  */
 (function () {
   const S = window.Security; if (!S) return;
@@ -13,6 +14,10 @@
     logic_rev_conflict: 'Logic trên gateway vừa thay đổi. Tải lại rồi thử lại.',
     logic_rejected: 'Gateway từ chối chương trình (sai cấu hình) — báo quản trị viên.',
     logic_unknown: 'Gateway chưa báo logic đang chạy (firmware cũ hoặc chưa kết nối).',
+    user_invalid: 'Giá trị chưa hợp lệ. Kiểm tra lại các ô số.',
+    user_not_allowed: 'Kiểu tự động này chưa được quản trị viên cho phép.',
+    user_over_limit: 'Vượt giới hạn quản trị viên đã đặt.',
+    user_unsupported: 'Gateway cần cập nhật phần mềm mới dùng được cài đặt tự động.',
     timer_invalid: 'Hẹn giờ không hợp lệ: cần giờ bật hoặc giờ tắt (HH:MM), tối đa 4 mốc.',
     gateway_timeout: 'Gateway không phản hồi — kiểm tra gateway đang có mạng rồi thử lại.',
     not_mcu: 'Chỉ board Waveshare có logic chạy trên gateway.',
@@ -43,7 +48,7 @@
     const L = cache.get(gw);
     if (!L?.current?.keys) return null;
     for (const [ch, k] of Object.entries(L.current.keys)) {
-      if (k === `${child}.${key}`) return { ch, text: timerText(L.current.timers?.[ch]) };   // ch = số DO (board) hoặc "thiết bị.field" (gateway PC)
+      if (k === `${child}.${key}`) return { ch, text: L.current.outputs?.[ch]?.user?.Mode ? 'tự động' : timerText(L.current.timers?.[ch]) };   // ch = số DO (board) hoặc "thiết bị.field" (gateway PC)
     }
     return null;
   }
@@ -218,7 +223,76 @@
             <label class="al-sw" title="${t.En === false ? 'Đang tắt — gạt để bật' : 'Đang bật — gạt để tắt'}"><input type="checkbox" data-i="${i}" ${t.En === false ? '' : 'checked'}><span></span></label>
           </div>`).join('') : '<p class="muted al-empty">Chưa có hẹn giờ.</p>'}</div>
         <div class="al-err">${esc(msg)}</div>
+        ${outOf()?.user?.Mode ? '<p class="muted al-hint">Đang chạy tự động — các mốc hẹn giờ tạm không chạy.</p>' : ''}
+        ${cache.get(gw)?.current?.userSupported ? '<button type="button" class="al-auto">⚙ Tự động / tự tắt</button>' : ''}
         <button type="button" class="primary al-add"${items.length >= 4 ? ' disabled title="Tối đa 4 hẹn giờ"' : ''}>+ Thêm hẹn giờ</button>`;
+    }
+
+    const outOf = () => cache.get(gw)?.current?.outputs?.[ch];
+    const num = (el) => (el && el.value.trim() !== '' ? Number(el.value.trim().replace(',', '.')) : NaN);
+
+    /** Màn "Tự động": chế độ + "tự tắt sau". Chỉ hiện lựa chọn quản trị viên cho phép; server + gateway kiểm lại. */
+    function auto() {
+      dlg.onclick = dlg.oninput = null;
+      const o = outOf() || {}, u = o.user || {}, levels = o.allow?.Level || [], names = cache.get(gw)?.current?.names?.f || {};
+      const limit = o.maxOnSec ? Math.floor(o.maxOnSec / 60) : 0;
+      const modes = [['', 'Tay / hẹn giờ'], ...(levels.length ? [['level', 'Theo ngưỡng']] : []), ...(o.allow?.Cycle ? [['cycle', 'Chạy / nghỉ theo chu kỳ']] : [])];
+      const opt = (v, t, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`;
+      const row = (label, cls, value, extra = '') => `<label class="al-row"><span>${label}</span><input class="${cls}" inputmode="decimal" value="${esc(value ?? '')}" ${extra}></label>`;
+      dlg.innerHTML = `
+        <div class="al-top"><button type="button" class="fit al-back">Huỷ</button><h3>⚙ ${esc(label)}</h3><button type="button" class="primary fit al-ok">Lưu</button></div>
+        <div class="al-form">
+          <label class="al-row"><span>Chế độ</span><select class="au-mode">${modes.map(([v, t]) => opt(v, t, u.Mode || '')).join('')}</select></label>
+          <div class="au-level" hidden>
+            <label class="al-row"><span>Theo</span><select class="au-field">${levels.map((a) => opt(a.Field, names[a.Field] || a.Field, u.Field)).join('')}</select></label>
+            <label class="al-row"><span>Kiểu</span><select class="au-dir">${opt('low', 'Bật khi thấp', u.On > u.Off ? 'high' : 'low')}${opt('high', 'Bật khi cao', u.On > u.Off ? 'high' : 'low')}</select></label>
+            ${row('Bật ở mức', 'au-on', u.Mode === 'level' ? u.On : '')}
+            ${row('Tắt ở mức', 'au-off', u.Mode === 'level' ? u.Off : '')}
+            <p class="muted al-hint au-range"></p>
+          </div>
+          <div class="au-cycle" hidden>
+            ${row('Chạy (phút)', 'au-run', u.OnSec ? u.OnSec / 60 : '')}
+            ${row('Nghỉ (phút)', 'au-rest', u.OffSec ? u.OffSec / 60 : '')}
+          </div>
+          ${row('Tự tắt sau (phút)', 'au-max', u.MaxOnSec ? u.MaxOnSec / 60 : '', 'placeholder="không đặt"')}
+          ${limit ? `<p class="muted al-hint">Giới hạn của trạm: tối đa ${limit} phút.</p>` : ''}
+          <p class="muted al-hint">Đang tự động mà bạn bật/tắt tay, hoặc bị tự tắt vì chạy quá lâu, thì tự động TẠM NGHỈ. Bấm Lưu để chạy lại. Gateway khởi động lại thì tự động chạy lại.</p>
+          <p class="muted al-hint">Điều kiện bảo vệ và liên động của trạm vẫn được áp dụng.</p>
+          <div class="al-err"></div>
+        </div>`;
+      const q = (s) => dlg.querySelector(s);
+      const show = () => {
+        const m = q('.au-mode').value;
+        q('.au-level').hidden = m !== 'level'; q('.au-cycle').hidden = m !== 'cycle';
+        const a = levels.find((x) => x.Field === q('.au-field')?.value);
+        q('.au-range').textContent = a ? `Nhập trong khoảng ${a.Min} … ${a.Max}.` : '';
+      };
+      show();
+      dlg.oninput = show;
+      dlg.onclick = async (e) => {
+        if (e.target.closest('.al-back')) return list();
+        if (busy || !e.target.closest('.al-ok')) return;
+        const fail = (t) => { q('.al-err').textContent = t; };
+        const body = { gw, id: String(ch), mode: q('.au-mode').value, maxOnSec: q('.au-max').value.trim() === '' ? 0 : Math.round(num(q('.au-max')) * 60) };
+        if (!Number.isFinite(body.maxOnSec)) return fail('"Tự tắt sau" phải là số phút.');
+        if (body.mode === 'level') {
+          const on = num(q('.au-on')), off = num(q('.au-off'));
+          if (!Number.isFinite(on) || !Number.isFinite(off)) return fail('Nhập đủ mức bật và mức tắt.');
+          if (q('.au-dir').value === 'low' ? on >= off : on <= off) return fail(q('.au-dir').value === 'low' ? 'Mức bật phải THẤP hơn mức tắt.' : 'Mức bật phải CAO hơn mức tắt.');
+          Object.assign(body, { field: q('.au-field').value, on, off });
+        }
+        if (body.mode === 'cycle') {
+          Object.assign(body, { onSec: Math.round(num(q('.au-run')) * 60), offSec: Math.round(num(q('.au-rest')) * 60) });
+          if (!(body.onSec >= 60) || !(body.offSec >= 60)) return fail('Thời gian chạy và nghỉ tối thiểu 1 phút.');
+        }
+        const okBtn = q('.al-ok'); okBtn.disabled = true; busy = true;
+        const r = await withStepUp('PUT', '/api/v1/gateway-logic/user', body, 'Xác nhận đổi cài đặt tự động');
+        busy = false; okBtn.disabled = false;
+        if (!r.ok) return fail(r.body.error === 'cancelled' ? 'Đã huỷ.' : S.errText(r.body.error));
+        await fetchLogic(gw);
+        window.DevicesUi?.render?.();
+        list();
+      };
     }
 
     function edit(i) {
@@ -281,6 +355,7 @@
       if (!dlg.querySelector('.al-list')) return;   // đang ở màn sửa: edit() tự xử lý
       if (e.target.closest('.al-x')) return close();
       if (e.target.closest('.al-add')) return edit(-1);
+      if (e.target.closest('.al-auto')) return auto();
       const o = e.target.closest('.al-open'); if (o) return edit(Number(o.dataset.i));
     });
     dlg.addEventListener('change', async (e) => {

@@ -17,6 +17,7 @@ import { pushToGatewayUsers } from './webPush.js';
 import { parseLogic, formatLogic, describeLogic, LogicError, idOf, sortOuts } from './logicDsl.js';
 import { verifyProof, requestMessage, ensureKeyColumns, parsePubkey } from './gatewayKey.js';
 import { isHwBlocked } from './hwBlock.js';
+import { USER_CAP, cleanUser, carryUser } from './logicUser.js';
 import { queryLastEvent } from './historyStore.js';
 import { gatewayName } from './gatewayNames.js';
 
@@ -79,6 +80,8 @@ export function initGatewayLogicTables(db) {
       PRIMARY KEY (site, device, out)
     );
   `);
+  // schema v27: tính năng gateway hỗ trợ (logic.caps, vd "user1" = cài đặt tự động của chủ trạm) — bản cũ không báo = rỗng
+  if (!db.prepare('PRAGMA table_info(gateway_logic)').all().some((c) => c.name === 'caps')) db.exec('ALTER TABLE gateway_logic ADD COLUMN caps TEXT');
   inited = true;
 }
 
@@ -91,29 +94,36 @@ export function recordReportedLogic(db, { site, device, logic }) {
   const program = JSON.stringify({ TzMin: Number(logic.tz ?? 420), Do: logic.do.slice(0, 32) });
   if (program.length > 16000) return;
   const names = JSON.stringify(logic.names || {}), keys = JSON.stringify(logic.keys || {});
-  const prev = db.prepare('SELECT rev, sha, program, names, keys FROM gateway_logic WHERE site = ? AND device = ?').get(site, device);
-  if (prev && prev.rev === Number(logic.rev) && prev.sha === String(logic.sha || '') && prev.program === program && prev.names === names && prev.keys === keys) return;
-  db.prepare(`INSERT INTO gateway_logic (site, device, rev, sha, program, names, keys, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  const caps = JSON.stringify(Array.isArray(logic.caps) ? logic.caps.slice(0, 8).map((c) => String(c).slice(0, 16)) : []);
+  const prev = db.prepare('SELECT rev, sha, program, names, keys, caps FROM gateway_logic WHERE site = ? AND device = ?').get(site, device);
+  if (prev && prev.rev === Number(logic.rev) && prev.sha === String(logic.sha || '') && prev.program === program && prev.names === names && prev.keys === keys && prev.caps === caps) return;
+  db.prepare(`INSERT INTO gateway_logic (site, device, rev, sha, program, names, keys, caps, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(site, device) DO UPDATE SET rev = excluded.rev, sha = excluded.sha, program = excluded.program, names = excluded.names,
-      keys = excluded.keys, updated_at = excluded.updated_at`)
-    .run(site, device, Number(logic.rev) || 0, String(logic.sha || '').slice(0, 64), program, names, keys, Date.now());
+      keys = excluded.keys, caps = excluded.caps, updated_at = excluded.updated_at`)
+    .run(site, device, Number(logic.rev) || 0, String(logic.sha || '').slice(0, 64), program, names, keys, caps, Date.now());
 }
 
 export function currentLogic(db, site, device) {
   initGatewayLogicTables(db);
   const r = db.prepare('SELECT * FROM gateway_logic WHERE site = ? AND device = ?').get(site, device);
   if (!r) return null;
-  return { rev: r.rev, sha: r.sha, program: j(r.program, { TzMin: 420, Do: [] }), names: j(r.names, {}), keys: j(r.keys, {}), updatedAt: r.updated_at };
+  return { rev: r.rev, sha: r.sha, program: j(r.program, { TzMin: 420, Do: [] }), names: j(r.names, {}), keys: j(r.keys, {}), caps: j(r.caps, []), updatedAt: r.updated_at };
 }
 
-/** Chương trình thật sự sẽ gửi khi duyệt: đề xuất KHÔNG có hẹn giờ cho DO nào thì giữ hẹn giờ hiện tại của chủ trạm ở DO đó. */
+/**
+ * Chương trình thật sự sẽ gửi khi duyệt: đề xuất KHÔNG có hẹn giờ cho DO nào thì giữ hẹn giờ hiện tại của chủ trạm ở DO đó.
+ * Cài đặt tự động của chủ trạm (User) cũng giữ — phần nào đề xuất không còn cho phép thì bỏ (carryUser).
+ */
 export function mergeOwnerTimers(proposal, current) {
   const out = { TzMin: proposal.TzMin, Do: proposal.Do.map((o) => ({ ...o })) };
   for (const c of current?.Do || []) {
-    if (!c.Timer?.length) continue;
-    const o = out.Do.find((x) => idOf(x) === idOf(c));
-    if (!o) out.Do.push({ ...(c.Out ? { Out: c.Out } : { Ch: c.Ch }), Mode: 'hold', DelaySec: 60, Timer: c.Timer });
-    else if (!o.Timer) o.Timer = c.Timer;
+    let o = out.Do.find((x) => idOf(x) === idOf(c));
+    const fresh = { ...(c.Out ? { Out: c.Out } : { Ch: c.Ch }), Mode: 'hold', DelaySec: 60 };
+    const user = carryUser(c.User, o || fresh);
+    if (!c.Timer?.length && !user) continue;
+    if (!o) { o = fresh; out.Do.push(o); }
+    if (!o.Timer && c.Timer?.length) o.Timer = c.Timer;
+    if (user) o.User = user;
   }
   out.Do = sortOuts(out.Do);
   return out;
@@ -252,7 +262,8 @@ export function mountGatewayLogic(app, { db, requireAuth, security, admin }) {
     try {
       const program = parseLogic(String(req.body?.text || ''), { kind: kindOf(db, dev.site, dev.device) });
       const eff = mergeOwnerTimers(program, cur?.program);
-      res.json({ ok: true, program, text: formatLogic(program), rows: describeLogic(eff, cur?.names), changed: changedChannels(cur?.program, eff) });
+      const warnings = program.Do.some((o) => o.Allow) && !cur?.caps?.includes(USER_CAP) ? ['Gateway này chưa báo hỗ trợ "allow" — cần cập nhật firmware / phần mềm gateway, nếu không chủ trạm không đặt được tự động.'] : [];
+      res.json({ ok: true, program, text: formatLogic(program), rows: describeLogic(eff, cur?.names), changed: changedChannels(cur?.program, eff), warnings });
     } catch (e) {
       if (e instanceof LogicError) return out(res, 400, { error: 'logic_syntax', message: e.message });
       throw e;
@@ -368,9 +379,11 @@ export function mountGatewayLogic(app, { db, requireAuth, security, admin }) {
     const pending = props.find((p) => p.status === 'pending');
     const timers = {};
     for (const o of cur?.program?.Do || []) if (o.Timer?.length) timers[idOf(o)] = o.Timer;
+    const outputs = {};   // giới hạn + cài đặt hiện tại của từng đầu ra (hộp "Tự động" trên webapp)
+    for (const o of cur?.program?.Do || []) outputs[idOf(o)] = { maxOnSec: o.MaxOnSec || 0, allow: o.Allow || null, user: o.User || null };
     res.json({
       site: g.site, device: g.device, kind,
-      current: cur ? { rev: cur.rev, updatedAt: cur.updatedAt, tz: cur.program.TzMin ?? 420, rows: describeLogic(cur.program, cur.names), keys: cur.keys, names: cur.names, timers,
+      current: cur ? { rev: cur.rev, updatedAt: cur.updatedAt, tz: cur.program.TzMin ?? 420, rows: describeLogic(cur.program, cur.names), keys: cur.keys, names: cur.names, timers, outputs, userSupported: cur.caps.includes(USER_CAP),
         timersOff: timersOffOf(db, g.site, g.device) } : null,   // mốc đang tắt (chỉ ở server) — webapp hiện cùng danh sách, công tắc tắt
       pending: pending ? propRow(pending, cur) : null,
       history: props.filter((p) => p.status !== 'pending').slice(0, 8).map((p) => ({ id: p.id, status: p.status, note: p.note || '', by: p.proposed_by, createdAt: p.created_at, decidedBy: p.decided_by, decidedAt: p.decided_at, result: p.result || '' })),
@@ -413,6 +426,34 @@ export function mountGatewayLogic(app, { db, requireAuth, security, admin }) {
     decide(p.id, 'rejected', by);
     audit(db, 'logic_reject', { userId: req.user.id, ip: clientIp(req), detail: `${g.site}/${g.device} #${p.id} (${p.proposed_by})` });
     res.json({ ok: true });
+  });
+
+  /**
+   * CÀI ĐẶT TỰ ĐỘNG của chủ trạm cho một đầu ra: {gw, id, maxOnSec, mode:""|"level"|"cycle", field, on, off, onSec, offSec} (logicUser.js).
+   * Chỉ thay phần User của đầu ra đó. Lưu lại y nguyên cũng gửi xuống (đó là nút "Chạy lại tự động": Seq đổi).
+   */
+  app.put('/api/v1/gateway-logic/user', requireAuth, limit, async (req, res) => {
+    const g = mine(req, String(req.body?.gw || ''));
+    if (!g || g.shared) return out(res, 403, { error: g ? 'view_only_share' : 'forbidden_gateway' });
+    if (!gatewayEntitlement(db, g.site, g.device).control) return out(res, 403, { error: 'license_view_only' });
+    const cur = currentLogic(db, g.site, g.device);
+    if (!cur) return out(res, 409, { error: 'logic_unknown' });
+    if (!cur.caps.includes(USER_CAP)) return out(res, 409, { error: 'user_unsupported' });
+    const id = String(req.body?.id ?? '');
+    if (!Object.prototype.hasOwnProperty.call(cur.keys || {}, id)) return out(res, 400, { error: 'bad_request' });   // phải là đầu ra gateway báo
+    const program = { TzMin: cur.program.TzMin, Do: cur.program.Do.map((o) => ({ ...o })) };
+    let o = program.Do.find((x) => idOf(x) === id);
+    if (!o) { o = { ...(/^[1-8]$/.test(id) ? { Ch: Number(id) } : { Out: id }), Mode: 'hold', DelaySec: 60 }; program.Do.push(o); program.Do = sortOuts(program.Do); }
+    const c = cleanUser(req.body, o);
+    if (c.error) return out(res, 400, { error: c.error });
+    const a = authorize(req);
+    if (a.error) { audit(db, 'control_denied', { userId: req.user.id, ip: clientIp(req), detail: `logic_user ${a.reason || a.error}` }); return out(res, a.status || 401, a); }
+    if (c.user) o.User = { ...c.user, Seq: ((o.User?.Seq || 0) % 1000000) + 1 }; else delete o.User;
+    const by = String(req.user.username || `user${req.user.id}`).slice(0, 40);
+    const r = await sendProgram(db, { site: g.site, device: g.device, program, rev: cur.rev, label: 'webapp', appr: `${by}#user` });
+    audit(db, 'logic_user', { userId: req.user.id, ip: clientIp(req), detail: `${g.site}/${g.device} ${id}: ${JSON.stringify(c.user)} → ${r.ok ? `rev ${r.rev}` : `lỗi ${r.error}`}`.slice(0, 500) });
+    if (!r.ok) return out(res, r.status, { error: r.error, message: r.detail });
+    res.json({ ok: true, rev: r.rev });
   });
 
   /**

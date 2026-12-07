@@ -147,7 +147,8 @@
       drawRows(j.rows, j.changed);
       okText = text;
       const n = (j.changed || []).length;
-      state(n ? `✔ Hợp lệ. ${n} đầu ra thay đổi (tô màu bên phải).` : '✔ Hợp lệ, không khác bản đang chạy.', 'good');
+      const warn = (j.warnings || []).map((w) => ` ⚠ ${w}`).join('');
+      state((n ? `✔ Hợp lệ. ${n} đầu ra thay đổi (tô màu bên phải).` : '✔ Hợp lệ, không khác bản đang chạy.') + warn, 'good');
       $('#lg-send').disabled = false;
     } catch (e) { if (my === seq) { state(`✖ ${e.message}`, 'bad'); $('#lg-send').disabled = true; } }
   }

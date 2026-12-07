@@ -32,8 +32,9 @@ Muốn thêm kiểu luật mới thì phải ra bản firmware mới cho mọi n
 | Firmware (kiểu luật, giới hạn cứng, an toàn) | Nhà phát triển | Ký bản build → chủ trạm bấm **Cho phép cập nhật** (áp dụng cho mọi người dùng) |
 | Logic của một gateway (điều kiện, liên động, khi mất mạng…) | Admin soạn trong **GatewayAdmin → 📝 Logic** bằng lệnh dạng text | Gửi **đề xuất** → chủ trạm xem **bảng** rồi **Duyệt**, trên webapp (Face ID / TOTP; server gửi xuống gateway) **hoặc** ngay trên GatewayApp (trang Logic, mở khoá tại chỗ; gateway tự áp dụng) |
 | Hẹn giờ bật/tắt | Chủ trạm tự cài | Bấm **⏰** cạnh nút bật/tắt trên webapp (Face ID / TOTP) |
+| Tự động theo ngưỡng / chu kỳ, "tự tắt sau" | Chủ trạm tự cài, trong giới hạn của chương trình | **⏰** → **⚙ Tự động / tự tắt** |
 
-Webapp **chỉ cho xem** phần logic (Cài đặt → **Logic điều khiển gateway**). Ngoại lệ duy nhất chủ trạm tự sửa được là hẹn giờ.
+Webapp **chỉ cho xem** phần logic (Cài đặt → **Logic điều khiển gateway**). Ngoại lệ chủ trạm tự sửa được: hẹn giờ và cài đặt tự động (mục dưới).
 
 ## Cú pháp text (GatewayAdmin, `cloud/app/src/logicDsl.js`)
 
@@ -107,6 +108,27 @@ Những gì firmware giữ cố định, chương trình không vượt qua đư
 - Thời gian tối thiểu giữa hai lần bật/tắt relay.
 - Chế độ an toàn (chỉ cho TẮT).
 - TẮT mọi DO trước khi khởi động lại có chủ đích.
+
+## Cài đặt tự động của chủ trạm (`Allow` / `User`)
+
+Quản trị viên khai được phép gì, mỗi đầu ra:
+
+```
+do1: need di3=1, hold | maxon 30m | allow level bon.muc 10..95, cycle
+```
+
+- `allow level <field> <min>..<max>` (tối đa 4): chủ trạm chọn được "theo ngưỡng" của giá trị đó, ngưỡng trong khoảng.
+- `allow cycle`: chủ trạm đặt được chạy / nghỉ theo chu kỳ (mỗi pha 1 phút – 24 giờ).
+- "Tự tắt sau" và hẹn giờ không cần `allow`. "Tự tắt sau" không dài hơn `maxon`; pha chạy của chu kỳ phải ngắn hơn thời gian tự tắt.
+
+Hành vi trên gateway:
+- `need`, `block`, `maxon`, an toàn và thời gian tối thiểu bật/tắt vẫn chặn như mọi lệnh khác.
+- Đầu ra đang tự động: hẹn giờ của đầu ra đó không chạy. Logic khi mất mạng (khác `hold`) đang chạy thì được ưu tiên.
+- Theo ngưỡng: số liệu cũ quá 60 s → tắt.
+- **Tạm nghỉ** khi có người bật/tắt tay hoặc bị tự tắt vì chạy quá lâu; chủ trạm bấm Lưu để chạy lại. Trạng thái tạm nghỉ **không lưu qua khởi động lại** (board khởi động lại là tự động chạy lại). Webapp chưa hiện trạng thái tạm nghỉ.
+- Đề xuất mới của quản trị viên giữ cài đặt của chủ trạm; phần không còn được phép thì bỏ.
+
+Server: `PUT /api/v1/gateway-logic/user` (`logicUser.js`), chỉ cho gateway báo `caps: ["user1"]` (DB v27 `gateway_logic.caps`). Board cần firmware có tính năng này.
 
 ## Luồng duyệt
 

@@ -20,6 +20,10 @@
  *                                ngày: t2-t6 | t2,t4,cn | t7-cn (mặc định mọi ngày) — chủ trạm cũng tự sửa được trên webapp
  *   offline [chờ]: <kiểu>        khi mất mạng (sau thời gian chờ, mặc định 60s): hold | off | on | schedule 18:00-05:30
  *                                | follow di2 [invert] | level <field> on<=20 off>=90 [age 30s] | cycle on 10m off 20m
+ *   allow level <field> <min>..<max> [, level …][, cycle]
+ *                                CHO PHÉP chủ trạm tự đặt trên webapp: "theo ngưỡng" của field đó (ngưỡng trong min..max), "chu kỳ".
+ *                                Không có allow: chủ trạm chỉ đặt hẹn giờ và "tự tắt sau" (userSettings.js).
+ * Cài đặt của chủ trạm (JSON "User" của đầu ra) KHÔNG có trong text — server giữ lại khi áp đề xuất mới.
  * Thời gian: 30s, 5m, 2h, 1d hoặc số giây.
  * Board vẫn kiểm lại toàn bộ (field có thật không…) khi áp dụng — server chỉ kiểm cú pháp và giới hạn.
  *
@@ -229,6 +233,19 @@ export function parseLogic(text, { kind } = {}) {
         o.Timer = o.Timer || [];
         o.Timer.push(parseTimer(rest, line));
         if (o.Timer.length > 4) fail(line, `${tag}: tối đa 4 mốc hẹn giờ.`);
+      } else if (kw === 'allow') {
+        o.Allow = o.Allow || {};
+        for (const part of rest.split(',').map((x) => x.trim()).filter(Boolean)) {
+          if (/^cycle$/i.test(part)) { o.Allow.Cycle = true; continue; }
+          const am = /^level\s+(\S+)\s+(-?\d{1,9}(?:\.\d{1,6})?)\.\.(-?\d{1,9}(?:\.\d{1,6})?)$/i.exec(part);
+          if (!am || !FIELD.test(am[1])) fail(line, `allow cần dạng allow level bon.muc 0..100 hoặc allow cycle (không hiểu "${part}").`);
+          const Min = Number(am[2]), Max = Number(am[3]);
+          if (!(Min < Max)) fail(line, 'allow level: số đầu phải nhỏ hơn số sau (vd 0..100).');
+          o.Allow.Level = o.Allow.Level || [];
+          if (o.Allow.Level.some((x) => x.Field === am[1])) fail(line, `${tag}: allow level "${am[1]}" khai hai lần.`);
+          o.Allow.Level.push({ Field: am[1], Min, Max });
+          if (o.Allow.Level.length > 4) fail(line, `${tag}: tối đa 4 giá trị cho chủ trạm chọn.`);
+        }
       } else if (kw === 'offline') {
         const om = /^([^:]*):\s*(.+)$/.exec(rest);
         if (!om) fail(line, 'offline cần dạng offline 2m: off (thời gian chờ tuỳ chọn).');
@@ -237,7 +254,7 @@ export function parseLogic(text, { kind } = {}) {
         if (o.DelaySec > 86400) fail(line, 'thời gian chờ tối đa 24 giờ.');
         parseOffline(om[2], line, o);
         if (kind === 'pc' && o.Mode === 'follow' && o.Di) fail(line, 'gateway PC: follow theo field (vd follow pump1.run), không có DI.');
-      } else fail(line, `không hiểu "${kw}" (need, block, maxon, timer, offline).`);
+      } else fail(line, `không hiểu "${kw}" (need, block, maxon, timer, offline, allow).`);
     }
     if (o.NeedHold && !(o.Need || []).length) fail(line, `${tag}: hold cần ít nhất một điều kiện.`);
   });
@@ -287,6 +304,8 @@ export function formatLogic(prog) {
     if (o.Block?.length) cl.push(`block ${o.Block.map((b) => (typeof b === 'number' ? `do${b}` : b)).join(', ')}`);
     if (o.MaxOnSec) cl.push(`maxon ${dur(o.MaxOnSec)}`);
     for (const t of o.Timer || []) cl.push(`timer ${timerText(t)}`);
+    const al = [...(o.Allow?.Level || []).map((a) => `level ${a.Field} ${a.Min}..${a.Max}`), ...(o.Allow?.Cycle ? ['cycle'] : [])];
+    if (al.length) cl.push(`allow ${al.join(', ')}`);
     const delay = o.DelaySec === undefined || o.DelaySec === 60 ? '' : ` ${dur(o.DelaySec)}`;
     switch (o.Mode) {
       case 'schedule': cl.push(`offline${delay}: schedule ${o.From}-${o.To}`); break;
@@ -363,6 +382,13 @@ export function describeLogic(prog, names = {}) {
       case 'cycle': off = `${wait}chạy ${human(o.OnSec)}, nghỉ ${human(o.OffSec)}, lặp lại.`; break;
       default: off = 'Giữ nguyên trạng thái.';
     }
-    return { ch, id: String(ch), name: nDo(ch), user, timer, offline: off };
+    const allow = [...(o.Allow?.Level || []).map((a) => `theo ${nF(a.Field)} (${num(a.Min)}…${num(a.Max)})`), ...(o.Allow?.Cycle ? ['theo chu kỳ'] : [])];
+    if (allow.length) user.push(`Bạn được tự đặt chạy tự động ${allow.join(', ')}.`);
+    const u = o.User;
+    let auto = '';
+    if (u?.Mode === 'level') auto = `Tự động: ${nF(u.Field)} ${u.On > u.Off ? '≥' : '≤'} ${num(u.On)} thì bật, ${u.On > u.Off ? '≤' : '≥'} ${num(u.Off)} thì tắt.`;
+    else if (u?.Mode === 'cycle') auto = `Tự động: chạy ${human(u.OnSec)}, nghỉ ${human(u.OffSec)}.`;
+    if (u?.MaxOnSec) user.push(`Bạn đặt: tự tắt sau ${human(u.MaxOnSec)}.`);
+    return { ch, id: String(ch), name: nDo(ch), user, timer: auto ? [auto] : timer, offline: off };
   }
 }

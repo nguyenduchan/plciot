@@ -303,6 +303,42 @@ r = await rpcW('GET', '/api/m/state');
 ok(r.status === 403 && r.j.error === 'radmin_not_allowed', 'chủ trạm tắt Hỗ trợ từ xa → web admin cũng bị chặn');
 db.prepare(`UPDATE remote_admin_consent SET enabled = 1 WHERE site = 'siteA' AND device = 'gw01'`).run();
 
+// ---------------------------------------------------------------- cài đặt tự động của chủ trạm (User trong giới hạn Allow / maxon)
+{
+  const T = D.parseLogic('do1: maxon 30m | allow level bon.muc 10..95, cycle', { kind: 'mcu' });
+  ok(T.Do[0].Allow.Cycle && T.Do[0].Allow.Level[0].Min === 10 && JSON.stringify(D.parseLogic(D.formatLogic(T))) === JSON.stringify(T), 'allow: text → JSON → text khớp');
+  let m = ''; try { D.parseLogic('do1: allow level bon.muc 90..10'); } catch (e) { m = e.message; }
+  ok(m.includes('nhỏ hơn'), `allow: khoảng ngược → ${m}`);
+  const put = (body, step = true) => user('owner1', 'PUT', '/api/v1/gateway-logic/user', { gw: 'siteA/gw01', id: '1', ...body }, step);
+  const report = (caps) => L.recordReportedLogic(db, { site: 'siteA', device: 'gw01', logic: { rev: board.rev, sha: 'cd', tz: 420, do: T.Do, caps, names: {}, keys: { 1: 'io.do1' } } });
+  board.program = { TzMin: 420, Do: T.Do };
+  report(undefined);
+  let x = await put({ mode: 'cycle', onSec: 600, offSec: 600 });
+  ok(x.status === 409 && x.j.error === 'user_unsupported', 'gateway cũ (không báo caps) → không cho đặt tự động');
+  report(['user1']);
+  x = await put({ mode: 'level', field: 'bon.muc', on: 5, off: 90 });
+  ok(x.status === 400 && x.j.error === 'user_over_limit', 'ngưỡng ngoài khoảng cho phép → từ chối');
+  x = await put({ mode: 'level', field: 'x.y', on: 20, off: 90 });
+  ok(x.status === 400 && x.j.error === 'user_not_allowed', 'giá trị không được phép → từ chối');
+  x = await put({ maxOnSec: 3600 });
+  ok(x.status === 400 && x.j.error === 'user_over_limit', 'tự tắt sau không được dài hơn maxon');
+  x = await put({ mode: 'cycle', onSec: 1800, offSec: 600 });
+  ok(x.status === 400 && x.j.error === 'user_over_limit', 'pha chạy của chu kỳ phải ngắn hơn thời gian tự tắt');
+  x = await put({ mode: 'level', field: 'bon.muc', on: 20, off: 90 }, false);
+  ok(x.status === 401, 'không step-up → 401');
+  x = await put({ mode: 'level', field: 'bon.muc', on: 20, off: 90, maxOnSec: 900 });
+  const u = board.program.Do.find((o) => o.Ch === 1)?.User;
+  ok(x.status === 200 && u?.Mode === 'level' && u.On === 20 && u.MaxOnSec === 900 && u.Seq === 1, 'lưu được: board nhận User');
+  x = await put({ mode: 'level', field: 'bon.muc', on: 20, off: 90, maxOnSec: 900 });
+  ok(x.status === 200 && board.program.Do.find((o) => o.Ch === 1).User.Seq === 2, 'lưu lại y nguyên (chạy lại) → Seq đổi');
+  const keep = L.mergeOwnerTimers(D.parseLogic('do1: maxon 10m | allow level bon.muc 10..95'), board.program);
+  ok(keep.Do[0].User.Mode === 'level' && keep.Do[0].User.MaxOnSec === 600, 'đề xuất mới: giữ cài đặt chủ trạm, kẹp theo maxon mới');
+  const drop = L.mergeOwnerTimers(D.parseLogic('do1: maxon 30m'), board.program);
+  ok(!drop.Do[0].User.Mode && drop.Do[0].User.MaxOnSec === 900, 'đề xuất bỏ allow: bỏ tự động, giữ "tự tắt sau"');
+  x = await put({});
+  ok(x.status === 200 && !board.program.Do.find((o) => o.Ch === 1).User, 'xoá cài đặt → bỏ User');
+}
+
 srv.close();
 console.log(fails ? `\n${fails} FAIL` : '\nTẤT CẢ OK');
 process.exit(fails ? 1 : 0);

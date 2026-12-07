@@ -225,6 +225,9 @@ const size_t kBackfillFileCap = size_t{1024} * 1024; // mỗi file hàng đợi 
 const uint32_t kMobileIdleMs = 30 * 60 * 1000UL;   // phiên kỹ thuật viên
 const uint32_t kSlaveIdleMs = 30000;         // Modbus TCP slave: khách im lặng → đóng
 const int kMaxFieldOuts = 8;                 // đầu ra field (RS485/TCP) của chương trình logic
+const size_t kUserMaxLevels = 4;             // số giá trị chủ trạm được chọn cho "theo ngưỡng" (Allow.Level)
+const int32_t kUserMinCycleSec = 60;         // chu kỳ chủ trạm đặt: pha ngắn nhất
+const uint32_t kUserMaxAgeMs = 60000;        // "theo ngưỡng" của chủ trạm: số liệu cũ hơn = mất → tắt
 const uint32_t kBootResetHoldMs = 10000;     // giữ BOOT ngần này = xoá cấu hình
 const uint32_t kBootShortMaxMs = 3000;       // nhấn ngắn (< ngần này) = mở cửa sổ cài đặt
 const uint32_t kLedTickMs = 500;

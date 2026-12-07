@@ -55,7 +55,7 @@
         m = /^(do[1-8]|[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\s*:\s*(.*)$/i.exec(s);
         if (!m) throw new Error('dòng không bắt đầu bằng doN: hoặc thiết bị.field:');
         const id = m[1].toLowerCase().startsWith('do') && /^do[1-8]$/i.test(m[1]) ? m[1].toLowerCase() : m[1];
-        let o = by.get(id); if (!o) { o = { id, need: [], hold: false, block: '', maxon: '', timers: [], off: null }; by.set(id, o); mdl.outs.push(o); }
+        let o = by.get(id); if (!o) { o = { id, need: [], hold: false, block: '', maxon: '', timers: [], off: null, allow: '' }; by.set(id, o); mdl.outs.push(o); }
         for (const cr of m[2].split('|')) {
           const c = cr.trim(); if (!c) continue;
           const kw = c.split(/[\s:]/)[0].toLowerCase(); const rest = c.slice(kw.length).trim();
@@ -63,6 +63,7 @@
           else if (kw === 'block') o.block = [o.block, rest].filter(Boolean).join(', ');
           else if (kw === 'maxon') o.maxon = rest;
           else if (kw === 'timer') o.timers.push(parseTimer(rest));
+          else if (kw === 'allow') o.allow = [o.allow, rest].filter(Boolean).join(', ');
           else if (kw === 'offline') o.off = parseOffline(rest);
           else throw new Error(`mệnh đề "${kw}"`);
         }
@@ -94,6 +95,7 @@
       if (o.maxon.trim()) cl.push(`maxon ${o.maxon.trim()}`);
       for (const t of o.timers) if (t.on || t.off) cl.push(`timer ${timerText(t)}`);
       const ot = offText(o.off); if (ot) cl.push(ot);
+      if ((o.allow || '').trim()) cl.push(`allow ${o.allow.trim()}`);
       lines.push(`${o.id}: ${cl.join(' | ')}`.trimEnd());
     }
     return `${lines.join('\n')}\n`;
@@ -139,7 +141,8 @@
       <div class="lg-sec"><b>Liên động</b> <span class="help">không bật khi đầu ra này đang bật:</span> ${inp(`${oi}.block`, o.block, ids.filter((x) => x !== o.id).slice(0, 2).join(', ') || 'do2', 200, 'lg-dl-o')}${pk(`${oi}.block`, 'out')}
         <b style="margin-left:10px">Tự tắt sau</b> ${inp(`${oi}.maxon`, o.maxon, '30m', 60)}</div>
       <div class="lg-sec"><b>Hẹn giờ</b>${o.timers.map((t, ti) => timerRow(t, oi, ti)).join('')}<div class="lg-r"><button type="button" data-addt="${oi}">＋ Mốc giờ</button></div></div>
-      <div class="lg-sec"><b>Khi mất mạng</b>${offForm(o.off, oi)}</div></div>`;
+      <div class="lg-sec"><b>Khi mất mạng</b>${offForm(o.off, oi)}</div>
+      <div class="lg-sec"><b>Chủ trạm được tự đặt</b> ${inp(`${oi}.allow`, o.allow || '', 'level bon.muc 0..100, cycle', 280)} <span class="help">hẹn giờ và “tự tắt sau” luôn được</span></div></div>`;
   }
   function draw() {
     host.innerHTML = `<div class="lg-r"><b>Múi giờ</b> UTC+ ${inp('tz', model.tz, '7', 50)}<span class="lg-sp"></span><button type="button" id="lg-addo" class="fit">＋ Thêm đầu ra</button></div>

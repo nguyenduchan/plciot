@@ -28,6 +28,12 @@
 //             — đúng phút On thì BẬT, đúng phút Off thì TẮT (theo sự kiện: giữa hai mốc người dùng vẫn điều khiển tay). Không có giờ tin được → bỏ qua.
 // Lệnh TẮT luôn được phép. Logic khi mất mạng cũng phải qua các điều kiện này.
 //
+// CÀI ĐẶT CỦA CHỦ TRẠM ("User", đặt trên webapp) — chạy TRONG giới hạn trên (need / block / maxon vẫn chặn):
+//   Allow  {Level:[{Field,Min,Max}], Cycle:true}   quản trị viên khai được phép gì
+//   User   {MaxOnSec?, Mode:"level"|"cycle"?, Field,On,Off | OnSec,OffSec, Seq}
+//   Có Mode: gateway tự bật/tắt (hẹn giờ của đầu ra đó không chạy). TẠM NGHỈ khi có người bật/tắt tay hoặc bị tự tắt vì chạy quá lâu,
+//   tới khi chủ trạm lưu lại (User đổi: Seq) hoặc board khởi động lại. Logic khi mất mạng (Mode ≠ hold) đang chạy thì được ưu tiên.
+//
 // ĐẦU RA LÀ THIẾT BỊ NGOÀI (mcu-0.4.0): ngoài DO1..DO8, chương trình điều khiển được field GHI ĐƯỢC của thiết bị RS485 (Modbus RTU,
 // Unit ≠ 0) và Modbus TCP — mục {"Out":"<thiết bị>.<field>", …} (tối đa kMaxFieldOuts), cùng các mệnh đề như DO.
 //   - Block trộn được: số = DO, chuỗi = field đầu ra (liên động hai chiều DO ↔ thiết bị ngoài).
@@ -70,8 +76,22 @@ struct Pol {
   //   Days RỖNG cố ý: firmware cũ không hiểu Date sẽ từ chối chương trình thay vì chạy mỗi ngày.
   struct Tmr { int on = -1, off = -1; uint8_t days = 0x7F; int32_t day = -1; };
   std::vector<Tmr> timer;
-  bool guarded() const { return !need.empty() || block || !blockF.empty() || maxOnSec; }
+  // quản trị viên cho phép chủ trạm tự đặt
+  struct Lvl { String field; double min = 0, max = 0; };
+  std::vector<Lvl> allowLvl; bool allowCycle = false;
+  // cài đặt của chủ trạm
+  struct User {
+    enum : uint8_t { Manual = 0, Level = 1, Cycle = 2 };
+    uint8_t mode = Manual; String field; double on = 0, off = 0; uint32_t onSec = 0, offSec = 0, maxOnSec = 0, seq = 0;
+    bool same(const User& o) const { return mode == o.mode && field == o.field && on == o.on && off == o.off && onSec == o.onSec && offSec == o.offSec && maxOnSec == o.maxOnSec && seq == o.seq; }
+  };
+  User user;
+  /// Thời gian chạy tối đa thật sự: nhỏ nhất giữa chương trình và chủ trạm (0 = không giới hạn).
+  uint32_t maxOn() const { if (!user.maxOnSec) { return maxOnSec; } return maxOnSec && maxOnSec < user.maxOnSec ? maxOnSec : user.maxOnSec; }
+  bool guarded() const { return !need.empty() || block || !blockF.empty() || maxOn(); }
 };
+/// Trạng thái chạy của cài đặt tự động (giữ qua lần đổi chương trình nếu User không đổi).
+struct URt { bool paused = false, run = false, thr = false; uint32_t since = 0; };
 struct Rt { bool active = false, manual = false, thr = false, want = false; uint32_t since = 0; String note; };
 
 /// Đầu ra là field của thiết bị ngoài (RS485 / Modbus TCP).
@@ -81,6 +101,7 @@ struct FOut {
   bool fieldOk = false;              // điều kiện theo giá trị field của Need đang thoả (tính mỗi nhịp)
   uint32_t lastTry = 0; double lastVal = NAN;   // chống dồn lệnh: cùng giá trị thì chờ 5 s mới thử lại
   uint32_t onSince = 0;
+  URt urt;
 };
 /// Trạng thái một field đầu ra (mọi field nằm trong chương trình hoặc bị liên động tới).
 struct FState { int8_t st = -1; bool writeOnly = false; double lastW = NAN; uint32_t wAt = 0; };
@@ -94,6 +115,7 @@ std::vector<FWrite> s_fq;            // lệnh ghi chờ task đọc thực hi�
 
 Pol s_pol[8];
 Rt s_rt[8];
+URt s_urt[8];
 int s_tzMin = 420;                   // Việt Nam UTC+7
 uint32_t s_rev = 0;
 String s_sha;                        // SHA-256 của file chương trình đang chạy (server/webapp đối chiếu)
@@ -210,7 +232,7 @@ const String& lossWhy(OMode m) {
 void effectiveInto(int ch, Pol& out) {
   if (s_pol[ch].set) { out = s_pol[ch]; return; }   // copy-assign: dùng lại vùng nhớ của out (đủ chỗ thì không cấp phát)
   out.set = false; out.mode = s_legacy[ch] ? OMode::Off : OMode::Hold; out.delaySec = s_legacy[ch] ? s_legacy[ch] : Pol().delaySec;
-  out.need.clear(); out.timer.clear(); out.blockF.clear(); out.block = 0; out.maxOnSec = 0; out.needHold = false;   // clear() giữ dung lượng
+  out.need.clear(); out.timer.clear(); out.blockF.clear(); out.block = 0; out.maxOnSec = 0; out.needHold = false; out.allowLvl.clear(); out.allowCycle = false; out.user = Pol::User();   // clear() giữ dung lượng
 }
 // Bộ đệm của nhịp điều khiển (CHỈ main — offlineTick): cấp phát lần đầu, các nhịp sau dùng lại (quy ước: không heap trong vòng điều khiển).
 std::array<Pol, 8> s_tickPol;
@@ -221,6 +243,45 @@ std::vector<std::pair<String, bool>> s_tickTracked;   // key, writeOnly
 std::vector<RB> s_tickRb;
 /// Co / giãn vector mà KHÔNG huỷ phần tử còn dùng (resize giữ phần tử đầu; dung lượng giữ nguyên khi thu nhỏ).
 template <class V> void fitTo(V& v, size_t n) { if (v.size() != n) { v.resize(n); } }
+
+/// Phần Allow (được phép) + User (chủ trạm đặt) của một đầu ra. "" = hợp lệ.
+String parseUser(JsonObjectConst o, Pol& p, const String& w) {
+  const JsonObjectConst al = o["Allow"].as<JsonObjectConst>();
+  const JsonArrayConst lv = al["Level"].as<JsonArrayConst>();
+  if (lv.size() > kUserMaxLevels) { return w + ": quá nhiều giá trị cho phép chọn."; }
+  for (const JsonObjectConst a : lv) {
+    Pol::Lvl k; k.field = a["Field"] | ""; k.field.trim();
+    if (!a["Min"].is<double>() || !a["Max"].is<double>()) { return w + ": khoảng cho phép thiếu số."; }
+    k.min = a["Min"]; k.max = a["Max"];
+    if (k.min >= k.max) { return w + ": khoảng cho phép không hợp lệ."; }
+    if (!fieldReadable(k.field)) { return w + ": giá trị \"" + k.field + "\" không có trong cấu hình (hoặc là field chỉ ghi)."; }
+    p.allowLvl.push_back(k);
+  }
+  p.allowCycle = al["Cycle"] | false;
+  const JsonObjectConst u = o["User"].as<JsonObjectConst>();
+  if (u.isNull()) { return ""; }
+  const int32_t mo = u["MaxOnSec"] | static_cast<int32_t>(0);
+  if (mo < 0 || mo > 604800) { return w + ": thời gian tự tắt của chủ trạm không hợp lệ."; }
+  p.user.maxOnSec = static_cast<uint32_t>(mo);
+  p.user.seq = u["Seq"] | 0u;
+  const String mode = u["Mode"] | "";
+  if (mode == "level") {
+    p.user.field = u["Field"] | ""; p.user.field.trim();
+    if (!u["On"].is<double>() || !u["Off"].is<double>()) { return w + ": cài đặt tự động thiếu ngưỡng."; }
+    p.user.on = u["On"]; p.user.off = u["Off"];
+    bool ok = false;
+    for (const auto& a : p.allowLvl) { ok |= a.field == p.user.field && p.user.on >= a.min && p.user.on <= a.max && p.user.off >= a.min && p.user.off <= a.max; }
+    if (!ok || p.user.on == p.user.off) { return w + ": cài đặt theo ngưỡng ngoài phạm vi cho phép."; }
+    p.user.mode = Pol::User::Level;
+  } else if (mode == "cycle") {
+    const int32_t a = u["OnSec"] | static_cast<int32_t>(0); const int32_t b = u["OffSec"] | static_cast<int32_t>(0);
+    if (!p.allowCycle || a < kUserMinCycleSec || a > 86400 || b < kUserMinCycleSec || b > 86400) { return w + ": cài đặt chu kỳ không được phép hoặc sai thời gian."; }
+    p.user.onSec = static_cast<uint32_t>(a); p.user.offSec = static_cast<uint32_t>(b);
+    if (p.maxOn() && p.user.onSec >= p.maxOn()) { return w + ": thời gian chạy của chu kỳ phải ngắn hơn thời gian tự tắt."; }
+    p.user.mode = Pol::User::Cycle;
+  } else if (mode.length()) { return w + ": kiểu tự động không hợp lệ."; }
+  return "";
+}
 
 /// Đọc một chính sách từ JSON (API / file). "" = hợp lệ, còn lại câu báo lỗi tiếng Việt (hiện trên GatewayApp).
 String parse(JsonObjectConst o, Pol& p, int& ch, String& out) {
@@ -327,7 +388,7 @@ String parse(JsonObjectConst o, Pol& p, int& ch, String& out) {
     }
     p.timer.push_back(k);
   }
-  return "";
+  return parseUser(o, p, w);
 }
 
 String condText(const Pol::Cond& k) {
@@ -341,7 +402,8 @@ String guardText(const Pol& p) {
   for (const auto& k : p.need) { s += (s.length() ? " và " : "chỉ bật khi ") + condText(k); }
   if (p.needHold) { s += " (mất điều kiện → tắt)"; }
   if (p.block || !p.blockF.empty()) { s += s.length() ? "; " : ""; s += "không cùng"; for (int j = 0; j < 8; j++) { if (p.block & (1 << j)) { s += " DO" + String(j + 1); } } for (const auto& k : p.blockF) { s += " " + k; } }
-  if (p.maxOnSec) { s += s.length() ? "; " : ""; s += "tự tắt sau " + String(p.maxOnSec) + " s"; }
+  if (p.maxOn()) { s += s.length() ? "; " : ""; s += "tự tắt sau " + String(p.maxOn()) + " s"; }
+  if (p.user.mode != Pol::User::Manual) { s += s.length() ? "; " : ""; s += p.user.mode == Pol::User::Level ? "tự động theo " + p.user.field : String("tự động theo chu kỳ"); }
   for (const auto& k : p.timer) {
     s += s.length() ? "; " : ""; s += "hẹn giờ";
     if (k.on >= 0) { s += " bật " + fmtHm(k.on); }
@@ -386,6 +448,18 @@ void toJson(int ch, const Pol& p, JsonObject o, const String& out = String()) {
   }
   if (p.block || !p.blockF.empty()) { const JsonArray a = o["Block"].to<JsonArray>(); for (int j = 0; j < 8; j++) { if (p.block & (1 << j)) { a.add(j + 1); } } for (auto& k : p.blockF) { a.add(k); } }
   if (p.maxOnSec) { o["MaxOnSec"] = p.maxOnSec; }
+  if (!p.allowLvl.empty() || p.allowCycle) {
+    const JsonObject al = o["Allow"].to<JsonObject>();
+    if (!p.allowLvl.empty()) { const JsonArray a = al["Level"].to<JsonArray>(); for (const auto& k : p.allowLvl) { const JsonObject x = a.add<JsonObject>(); x["Field"] = k.field; x["Min"] = k.min; x["Max"] = k.max; } }
+    if (p.allowCycle) { al["Cycle"] = true; }
+  }
+  if (p.user.mode != Pol::User::Manual || p.user.maxOnSec) {
+    const JsonObject u = o["User"].to<JsonObject>();
+    if (p.user.maxOnSec) { u["MaxOnSec"] = p.user.maxOnSec; }
+    if (p.user.mode == Pol::User::Level) { u["Mode"] = "level"; u["Field"] = p.user.field; u["On"] = p.user.on; u["Off"] = p.user.off; }
+    if (p.user.mode == Pol::User::Cycle) { u["Mode"] = "cycle"; u["OnSec"] = p.user.onSec; u["OffSec"] = p.user.offSec; }
+    if (p.user.seq) { u["Seq"] = p.user.seq; }
+  }
   if (!p.timer.empty()) {
     const JsonArray a = o["Timer"].to<JsonArray>();
     for (const auto& k : p.timer) {
@@ -456,6 +530,9 @@ String applyDoc(JsonObjectConst d, bool strict) {
   }
   const OLock l;
   for (auto& kv : fst) { const auto it = s_fst.find(kv.first); if (it != s_fst.end()) { kv.second.lastW = it->second.lastW; kv.second.wAt = it->second.wAt; } }   // giữ giá trị ghi gần nhất (field chỉ ghi)
+  // đổi chương trình không được tự "chạy lại" một đầu ra đang tạm nghỉ: giữ trạng thái nếu cài đặt của chủ trạm y nguyên
+  for (auto& f : nf) { for (const auto& old : s_fo) { if (old.key == f.key && old.p.user.same(f.p.user)) { f.urt = old.urt; } } }
+  for (int i = 0; i < 8; i++) { if (!s_pol[i].user.same(np[i].user)) { s_urt[i] = URt(); } }
   s_fo.swap(nf); s_fblk.swap(fb); s_fst.swap(fst); s_fq.clear();
   for (int i = 0; i < 8; i++) { s_dblkF[i] = dbf[i]; }
   for (int i = 0; i < 8; i++) { s_pol[i] = np[i]; s_rt[i] = Rt(); s_guardWhy[i] = ""; s_blk[i] = 0; }
@@ -475,6 +552,30 @@ bool inWindow(int m, int from, int to) { return from < to ? (m >= from && m < to
 int8_t fstate(const String& k) { const auto it = s_fst.find(k); return it == s_fst.end() ? -1 : it->second.st; }
 FOut* fout(const String& k) { for (auto& f : s_fo) { if (f.key == k) { return &f; } } return nullptr; }
 
+/// Tạm nghỉ chạy tự động của một đầu ra (đang giữ OLock).
+void pauseUser(const Pol& p, URt& u, const char* name, const char* why) {
+  if (p.user.mode == Pol::User::Manual || u.paused) { return; }
+  u = URt(); u.paused = true;
+  logf("%s: chạy tự động tạm nghỉ (%s) — chủ trạm bấm chạy lại trên webapp", name, why);
+}
+
+/// Cài đặt tự động đang muốn bật hay tắt (đang giữ OLock). cur = trạng thái hiện tại; valOk/v = giá trị theo ngưỡng.
+bool userWant(const Pol& p, URt& u, bool cur, bool valOk, double v, uint32_t now) {
+  if (!u.run) { u.run = true; u.since = now; u.thr = cur; }
+  if (p.user.mode == Pol::User::Cycle) { return ((now - u.since) / 1000) % (p.user.onSec + p.user.offSec) < p.user.onSec; }
+  if (!valOk) { u.thr = false; return false; }   // mất số liệu → tắt
+  const bool low = p.user.on < p.user.off;
+  if (low ? v <= p.user.on : v >= p.user.on) { u.thr = true; } else if (low ? v >= p.user.off : v <= p.user.off) { u.thr = false; }
+  return u.thr;
+}
+
+/// Giá trị cho "theo ngưỡng" (lấy Lock: KHÔNG gọi khi đang giữ OLock).
+bool userValue(const Pol& p, double& v) {
+  if (p.user.mode != Pol::User::Level) { return false; }
+  const int32_t age = engineAgeMs(p.user.field);
+  return age >= 0 && static_cast<uint32_t>(age) <= kUserMaxAgeMs && engineValue(p.user.field, v);
+}
+
 /// Xếp lệnh ghi field (đang giữ OLock). retry = false: hẹn giờ — ghi ngay, không chờ 5 s.
 void fwant(FOut& f, double v, const String& why, uint32_t now, bool retry = true) {
   const int8_t cur = fstate(f.key);
@@ -484,6 +585,55 @@ void fwant(FOut& f, double v, const String& why, uint32_t now, bool retry = true
   f.lastTry = now; f.lastVal = v;
   for (auto& q : s_fq) { if (q.child == f.child && q.field == f.field) { q.v = v; q.why = why; return; } }
   if (s_fq.size() < 16) { s_fq.push_back({f.child, f.field, why, v}); }
+}
+/// Chạy cài đặt tự động của chủ trạm (main). Đầu ra đang do logic MẤT MẠNG lo thì bỏ qua.
+void userTick(const std::array<Pol, 8>& pol, uint32_t now) {
+  uint32_t downMs = 0;
+  const bool test = s_testUntil && static_cast<int32_t>(s_testUntil - now) > 0;
+  const bool down = safetyLinkDown(downMs) || test;
+  const auto lossOwns = [&](const Pol& p) { return down && p.mode != OMode::Hold && (test || downMs >= p.delaySec * 1000UL); };
+  double val[8] = {0}; bool valOk[8] = {false};
+  for (int i = 0; i < 8; i++) { valOk[i] = userValue(idx(pol, i), val[i]); }
+  const uint8_t cur = ioDo(); uint8_t want = cur, ctrl = 0;
+  const bool lease = leaseActive();
+  {
+    const OLock l;
+    for (int i = 0; i < 8; i++) {
+      const Pol& p = idx(pol, i); URt& u = s_urt[i];
+      if (p.user.mode == Pol::User::Manual || u.paused) { continue; }
+      if (lossOwns(p)) { u.run = false; continue; }
+      ctrl |= 1 << i;
+      want = userWant(p, u, (cur >> i) & 1, valOk[i], val[i], now) ? static_cast<uint8_t>(want | bit8(i)) : static_cast<uint8_t>(want & inv8(bit8(i)));
+    }
+  }
+  // đầu ra field: đọc giá trị ngoài OLock (s_tickFs đã chụp danh sách ở đầu nhịp)
+  for (const auto& sn : s_tickFs) {
+    double v = 0; const bool ok = userValue(sn.p, v);
+    const OLock l;
+    FOut* f = fout(sn.key);
+    if (!f || lease || f->p.user.mode == Pol::User::Manual || f->urt.paused) { continue; }
+    if (lossOwns(f->p)) { f->urt.run = false; continue; }
+    const int8_t st = fstate(sn.key);
+    fwant(*f, userWant(f->p, f->urt, st > 0, ok, v, now) ? 1 : 0, "tự động", now);
+  }
+  if (!ctrl || want == cur) { return; }
+  bool changed = false;
+  {
+    const IoLock io;
+    const uint8_t before = ioDo();
+    uint8_t next = before;
+    for (int i = 0; i < 8; i++) {
+      const uint8_t b = bit8(i);
+      if (!(ctrl & b) || (want & b) == (before & b)) { continue; }
+      const uint8_t m = static_cast<uint8_t>((next & inv8(b)) | (want & b));
+      if (ioDoWaitMs(m) || (safeMode() && (want & b))) { continue; }
+      String why;
+      if (offlineGuard(next, m, why).length()) { continue; }   // lý do đã ghi ở s_guardWhy
+      next = m;
+    }
+    if (next != before && ioSetDo(next)) { logf("Chạy tự động: DO 0x%02X → 0x%02X", before, next); changed = true; }
+  }
+  if (changed) { cloudExpedite(); }
 }
 }  // namespace
 
@@ -537,6 +687,7 @@ void offlineGet(JsonDocument& out) {
 void offlineCloud(JsonObject out) {
   const OLock l;
   out["rev"] = s_rev; out["sha"] = s_sha; out["tz"] = s_tzMin;
+  out["caps"].to<JsonArray>().add("user1");   // hiểu Allow / User (server mới cho chủ trạm đặt)
   const JsonArray a = out["do"].to<JsonArray>();
   for (int i = 0; i < 8; i++) { if (s_pol[i].set) { toJson(i, s_pol[i], a.add<JsonObject>()); } }
   for (int i = 0; i < 8; i++) { if (!s_pol[i].set && s_legacy[i]) { const JsonObject o = a.add<JsonObject>(); o["Ch"] = i + 1; o["Mode"] = "off"; o["DelaySec"] = s_legacy[i]; } }
@@ -615,6 +766,7 @@ void offlineFieldWritten(const String& key, double v, bool byLogic) {
   if (it == s_fst.end()) { return; }
   it->second.lastW = v; it->second.wAt = millis(); it->second.st = v != 0;
   FOut* f = fout(key);
+  if (f && !byLogic) { pauseUser(f->p, f->urt, key.c_str(), "đã thao tác tay"); }
   if (f && !byLogic && f->rt.active && !f->rt.manual) {
     f->rt.manual = true; f->rt.note = "đã thao tác tay — logic nhường tới khi có mạng lại";
     logf("%s đổi tay lúc đang chạy logic mất mạng → nhường", key.c_str());
@@ -679,6 +831,7 @@ void offlineTest(uint32_t sec) {
 void offlineNoteManual(uint8_t changed) {
   const OLock l;
   for (int i = 0; i < 8; i++) {
+    if (changed & (1 << i)) { pauseUser(s_pol[i], s_urt[i], ("DO" + String(i + 1)).c_str(), "đã thao tác tay"); }
     if ((changed & (1 << i)) && s_rt[i].active && !s_rt[i].manual) {
       s_rt[i].manual = true; s_rt[i].note = "đã thao tác tay — logic nhường tới khi có mạng lại";
       logf("DO%d đổi tay lúc đang chạy logic mất mạng → nhường", i + 1);
@@ -773,7 +926,7 @@ void offlineTick() {
       if (lease) { o->rt.note = "PC đang giữ quyền điều khiển (chế độ gateway) — logic thiết bị ngoài tạm dừng"; continue; }
       // luôn chạy: mất điều kiện / chạy quá lâu → tự TẮT
       if (st > 0 && f.p.needHold && (!diCondsOk(f.p, ioDi()) || !f.fieldOk)) { fwant(*o, 0, "mất điều kiện → tự tắt", now);
-      } else if (st > 0 && f.p.maxOnSec && o->onSince && static_cast<int32_t>(now - o->onSince) >= static_cast<int32_t>(f.p.maxOnSec * 1000UL)) { fwant(*o, 0, "chạy quá " + String(f.p.maxOnSec) + " s → tự tắt", now); }
+      } else if (st > 0 && f.p.maxOn() && o->onSince && static_cast<int32_t>(now - o->onSince) >= static_cast<int32_t>(f.p.maxOn() * 1000UL)) { pauseUser(o->p, o->urt, o->key.c_str(), "chạy quá lâu"); fwant(*o, 0, "chạy quá " + String(f.p.maxOn()) + " s → tự tắt", now); }
     }
     }
   }
@@ -791,13 +944,13 @@ void offlineTick() {
       uint8_t onM = 0, offM = 0;
       if (!first && !lease) {
         const OLock l;
-        for (auto& f : s_fo) { for (const auto& k : f.p.timer) {
+        for (auto& f : s_fo) { if (f.p.user.mode != Pol::User::Manual) { continue; } for (const auto& k : f.p.timer) {
           if (tmrHit(k, true, m, wd, dn)) { f.lastTry = 0; fwant(f, 1, "hẹn giờ bật lúc " + fmtHm(m), now, false); }
           if (tmrHit(k, false, m, wd, dn)) { f.lastTry = 0; fwant(f, 0, "hẹn giờ tắt lúc " + fmtHm(m), now, false); }
         }
         }
       }
-      if (!first) { for (int i = 0; i < 8; i++) { for (const auto& k : idx(pol, i).timer) {
+      if (!first) { for (int i = 0; i < 8; i++) { if (idx(pol, i).user.mode != Pol::User::Manual) { continue; } for (const auto& k : idx(pol, i).timer) {
         if (tmrHit(k, true, m, wd, dn)) { onM |= 1 << i; }
         if (tmrHit(k, false, m, wd, dn)) { offM |= 1 << i; }
       }
@@ -847,11 +1000,11 @@ void offlineTick() {
       for (int i = 0; i < 8; i++) {
         if (!(on & (1 << i)) || !idx(pol, i).set) { continue; }
         if (idx(pol, i).needHold && (!diCondsOk(idx(pol, i), di) || !((fieldOk >> i) & 1))) { off |= 1 << i; why[i] = "mất điều kiện (" + failedCond(i, idx(pol, i), di) + ") → tự tắt"; }
-        else if (idx(pol, i).maxOnSec) {
+        else if (idx(pol, i).maxOn()) {
           const uint32_t last = ioDoLastChange(i);
           // so sánh CÓ DẤU: hẹn giờ vừa bật DO trong CHÍNH nhịp này thì last > now (now lấy đầu nhịp) — trừ không dấu tràn thành số rất lớn
           // → tự tắt ngay (lỗi thật thấy trên board mcu-0.4.4-dev: bật 01:39:00, "chạy quá 30 s" cũng 01:39:00)
-          if (last && static_cast<int32_t>(now - last) >= static_cast<int32_t>(idx(pol, i).maxOnSec * 1000UL)) { off |= 1 << i; why[i] = "chạy quá " + String(idx(pol, i).maxOnSec) + " s → tự tắt"; }
+          if (last && static_cast<int32_t>(now - last) >= static_cast<int32_t>(idx(pol, i).maxOn() * 1000UL)) { off |= 1 << i; why[i] = "chạy quá " + String(idx(pol, i).maxOn()) + " s → tự tắt"; pauseUser(idx(pol, i), s_urt[i], ("DO" + String(i + 1)).c_str(), "chạy quá lâu"); }
         }
       }
     }
@@ -874,6 +1027,8 @@ void offlineTick() {
       }
     }
   }
+
+  userTick(pol, now);
 
   uint8_t cur = ioDo(), want = cur, ctrl = 0, manual = 0;
   {
