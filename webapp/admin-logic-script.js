@@ -40,6 +40,7 @@ test nửa chu kỳ sau
 `;
 
   host.innerHTML = `
+    <div class="sc-row sc-docbar"><button type="button" data-doc="board">📘 Hàm phần cứng Waveshare</button><button type="button" data-doc="basic">📗 Berry cơ bản</button></div>
     <div class="sc-row">
       <label>Script đã lưu<select id="sc-list"></select></label>
       <label>Phiên bản<select id="sc-ver"></select></label>
@@ -71,7 +72,7 @@ get_do(1)             trạng thái DO hiện tại
 set_do(1, true)       đề nghị bật/tắt DO
 val("tb.gia_tri")     số đọc được, nil khi mất số liệu
 set("tb.gia_tri", 30) ghi thiết bị; false nếu vượt giới hạn
-now()                 giây từ lúc chạy        online()  còn nối cloud/PC
+now()                 giây từ lúc board bật   online()  còn nối cloud/PC
 hour() minute() weekday()   giờ địa phương, nil khi board chưa có giờ
 log("…") / print(…)   ghi vào nhật ký board
 import math, string
@@ -215,6 +216,7 @@ expect do1 on       expect tb.gia_tri 30         expect_reject tb.gia_tri</pre>
   for (const id of ['#sc-src', '#sc-tests', '#sc-name']) $(id).addEventListener('input', sizes);
   $('#sc-src').addEventListener('keydown', (e) => { if (e.key === 'Tab') { e.preventDefault(); e.target.setRangeText('  ', e.target.selectionStart, e.target.selectionEnd, 'end'); sizes(); } });
 
+  host.querySelector('.sc-docbar').addEventListener('click', (e) => { const b = e.target.closest('[data-doc]'); if (b) window.LGDocs?.show(b.dataset.doc); });
   window.LGScript = { readBoard };
   let shown = false;
   function activate() {

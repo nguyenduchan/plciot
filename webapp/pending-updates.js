@@ -21,7 +21,7 @@
   const bar = document.createElement('div'); bar.className = 'pu-bar span'; bar.hidden = true;
   bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Việc chờ bạn duyệt');
 
-  let items = []; const names = new Map(); let busy = false; let shownGw = null;
+  let items = []; const names = new Map(); let busy = false; let shownGw = null; let waitT = 0;
   const nameOf = (gw) => names.get(gw) || gw.split('/')[1] || gw;
 
   /** Chỉ báo trên tab khi bản trên máy chủ MỚI HƠN bản đang chạy (đổi sang bản khác: Cài đặt → Lịch sử hệ thống). */
@@ -59,7 +59,8 @@
         const [L, C, H] = await Promise.all([api('GET', `/api/v1/gateway-logic${q}`), api('GET', `/api/v1/gateway-script${q}`), (window.Security?.getShared || ((p) => api('GET', p)))(`/api/v1/system-history${q}`)]);
         if (L.ok && L.body.pending) next.push({ type: 'logic', gw, id: L.body.pending.id, by: L.body.pending.by, note: L.body.pending.note, changed: L.body.pending.changed || [] });
         if (C.ok && C.body.pending && C.body.canDecide) next.push({ type: 'script', gw, id: C.body.pending.id, by: C.body.pending.by, note: C.body.pending.note, name: C.body.pending.name, ver: C.body.pending.ver, remove: C.body.pending.remove });
-        if (H.ok && H.body.kind === 'mcu' && H.body.updateAvailable && H.body.release && (H.body.pending || newer(H.body.release.version, H.body.version))) {
+        // tab giám sát chỉ bản MỚI HƠN, kể cả lúc đang cài; hạ phiên bản chỉ làm và theo dõi trong Cài đặt
+        if (H.ok && H.body.kind === 'mcu' && H.body.updateAvailable && H.body.release && newer(H.body.release.version, H.body.version)) {
           next.push({ type: H.body.pending ? 'ota-wait' : 'ota', gw, version: H.body.release.version, from: H.body.version, notes: H.body.release.notes });
         }
       }));
@@ -68,6 +69,8 @@
       items = next.sort((a, b) => rank[a.type] - rank[b.type]);
       document.dispatchEvent(new Event('pending-updates-changed'));   // devices.js vẽ lại tab gateway + hàng này
       draw();
+      clearTimeout(waitT);   // đang cài: hỏi lại mỗi 15 s để mục biến mất ngay khi board báo bản mới
+      if (items.some((i) => i.type === 'ota-wait')) waitT = setTimeout(load, 15000);
     } finally { busy = false; }
   }
 

@@ -17,6 +17,7 @@
 #include <cmath>
 #include <ctime>
 #include <map>
+#include <esp_timer.h>
 #ifndef GW_SIM
 #include <esp_heap_caps.h>
 #endif
@@ -130,15 +131,8 @@ void ioSetCb(void*, const char* key, double v) {
   s_outs[key].want = v;
 }
 void ioRejectCb(void*, const char* key, double v, const char* why) { note(String(key) + " = " + String(v, 3) + " bị chặn: " + why); }
-/// Giây từ lúc khởi động, không quay vòng sau 49 ngày (chỉ task "script" gọi).
-uint32_t s_nowLast = 0;
-uint64_t s_nowHigh = 0;
-double ioNowCb(void*) {
-  const uint32_t ms = millis();
-  if (ms < s_nowLast) { s_nowHigh += 1ULL << 32U; }
-  s_nowLast = ms;
-  return static_cast<double>(s_nowHigh + ms) / 1000.0;
-}
+/// Giây từ lúc khởi động. Bộ đếm 64 bit: không quay vòng như millis() (49,7 ngày), đúng dù script lâu không gọi now().
+double ioNowCb(void*) { return static_cast<double>(esp_timer_get_time()) / 1000000.0; }
 int ioClockCb(void*, int* h, int* m, int* wd) {
   if (!timeTrusted()) { return 0; }
   const int64_t loc = static_cast<int64_t>(time(nullptr)) + static_cast<int64_t>(offlineTzMin()) * 60;

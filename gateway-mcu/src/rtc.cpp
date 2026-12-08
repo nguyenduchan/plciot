@@ -90,7 +90,7 @@ void onSntp(struct timeval*) { rtcNoteNetTime(); }
 
 void rtcBegin() {
 #ifndef GW_SIM
-  sntp_set_time_sync_notification_cb(onSntp);   // NTP đồng bộ xong (lần đầu + định kỳ) → ghi xuống RTC
+  sntp_set_time_sync_notification_cb(onSntp);   // firmware KHÔNG bật NTP (giờ lấy từ server, cloud.cpp); nếu SNTP có đồng bộ thì cũng ghi xuống RTC
 #endif
   s_found = probe();
   if (!s_found) { logErr("Không thấy RTC (PCF85063 0x%02X) — khởi động lúc mất mạng sẽ chưa có giờ", PCF85063_ADDR); return; }

@@ -71,7 +71,7 @@
           ${older(h.release.version, h.version) ? '<div style="color:var(--bad,#e5484d);font-weight:700;margin:6px 0">Đây là bản CŨ HƠN bản đang chạy, có thể mất tính năng đang dùng (ví dụ script).</div>' : ''}
           <button class="${older(h.release.version, h.version) ? '' : 'primary '}fit" data-ota="${esc(`${h.site}/${h.device}`)}" data-old="${older(h.release.version, h.version) ? 1 : ''}">${older(h.release.version, h.version) ? 'Cài firmware cũ hơn' : 'Cho phép cập nhật firmware'} (15 phút)</button>
         </div>`
-      : (h.kind === 'mcu' && h.release ? '<div class="muted">Đang chạy bản mới nhất.</div>' : '');
+      : '';   // đã chạy đúng bản trên máy chủ: không hiện mục firmware
     const reboot = h.kind === 'mcu'
       ? `<div style="margin:6px 0"><button class="fit" data-reboot="${esc(`${h.site}/${h.device}`)}">Khởi động lại board</button>
           <span class="muted"> — gỡ kẹt từ xa (vd. không tải được bản mới); các đầu ra được TẮT trong ~20 giây.</span></div>`
@@ -97,7 +97,7 @@
     if (!gws.length) { body.innerHTML = '<span class="muted">Chưa có gateway nào.</span>'; return; }
     const hs = await Promise.all(gws.map((x) => S.getShared(`/api/v1/system-history?gw=${encodeURIComponent(`${x.site}/${x.device}`)}`)));
     body.innerHTML = hs.filter((h) => h.ok).map((h) => card(h.body)).join('');
-    // còn gateway đang chờ cài: hỏi lại mỗi 15 s (khi mục đang mở) để đổi sang "Đang chạy bản mới nhất" ngay khi board báo phiên bản mới
+    // còn gateway đang chờ cài: hỏi lại mỗi 15 s (khi mục đang mở) để ẩn mục cập nhật ngay khi board báo phiên bản mới
     clearTimeout(pollT);
     if (hs.some((h) => h.ok && h.body.pending)) pollT = setTimeout(() => { if (sec.open) load(true); }, 15000);
     body.querySelectorAll('[data-ota]').forEach((b) => b.addEventListener('click', async () => {

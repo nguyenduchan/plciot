@@ -42,11 +42,20 @@ Bắt buộc `def loop()`, board gọi mỗi 0,5 giây; biến khai bên ngoài 
 | `set_do(n, on)` | đề nghị bật / tắt DO |
 | `val("tb.field")` | số đọc được; `nil` khi mất số liệu |
 | `set("tb.field", v)` | ghi thiết bị RS485 / TCP; `false` nếu ngoài giới hạn. Chân DO trên board phải dùng `set_do` |
-| `now()`, `hour()`, `minute()`, `weekday()` | giây từ lúc chạy; giờ địa phương (`nil` khi board chưa có giờ) |
+| `now()`, `hour()`, `minute()`, `weekday()` | giây từ lúc **board khởi động**; giờ địa phương (`nil` khi board chưa có giờ) |
 | `online()` | còn nối cloud / PC |
 | `log(…)`, `print(…)` | ghi nhật ký board |
 
 Có `math`, `string`. Không có file, hệ điều hành, mạng.
+
+**Thời gian** (không phải thời gian thực cứng):
+- Chu kỳ `loop()` là 0,5 giây **cộng** thời gian chạy: đừng đếm số lượt để tính giờ, dùng `now()`.
+- `now()` là số nguyên giây (khoảng đo lệch tới ±1 s), không nhảy khi board chỉnh giờ, không quay vòng, về 0 khi khởi động lại.
+- `hour()` / `minute()` / `weekday()`: đang nối cloud thì chỉnh theo server mỗi 6 giờ. Mất mạng thì chạy theo thạch anh ESP32
+  (chip RTC chỉ đọc lúc khởi động), lệch dần; xem `RtcDriftMs` ở `GET /api/time` để so hai đồng hồ.
+
+Tài liệu tra cứu cho người soạn nằm ngay đầu tab 📜 Berry script (`webapp/admin-logic-docs.js`: hàm của board và Berry cơ bản);
+ví dụ được kiểm bằng `node cloud/app/scripts/smoke-script-docs.js`.
 
 ## Testcase
 ```
@@ -61,6 +70,14 @@ test tên
   expect_reject tb.field
 ```
 Phải có ít nhất một `expect`. Ngoài các testcase, server tự quét ngẫu nhiên 400 lượt (đầu vào bất kỳ, mất số liệu, mất mạng).
+
+## Quy tắc kiến trúc: script chỉ làm logic tầng cao
+**Mọi tương tác với phần cứng nằm trong firmware.** Thêm hàm cho script phải giữ đúng:
+- Hàm đọc trả giá trị firmware **đã lấy sẵn** (DI đã lọc rung, giá trị thiết bị của vòng đọc); không đọc chân, I2C, UART, Modbus trong lời gọi.
+- Hàm ghi chỉ **ghi lại đề nghị**; firmware áp sau, qua mọi lớp chặn.
+- Việc cần định thời nhanh hoặc chính xác hơn chu kỳ script (đếm xung, bắt cạnh, phát xung, lọc rung, thử lại truyền thông) làm trong
+  firmware, script chỉ nhận kết quả hoặc đặt thông số.
+- Không đưa thanh ghi, địa chỉ Modbus, khung truyền hay chân GPIO vào API của script.
 
 ## Script không vượt được gì
 Script chỉ **đề nghị**. Các lớp chặn nằm trong firmware:
