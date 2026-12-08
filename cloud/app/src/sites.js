@@ -13,6 +13,7 @@ import { notifyOwner } from './accountSecurity.js';
 import { plcSnapshot } from './plcProof.js';
 import { planMemberLimit } from './entitlements.js';
 import { refreshShares } from './gatewayShares.js';
+import { dropGatewayInfoIfOrphan } from './gatewayNames.js';
 
 const SAFE = /^[a-zA-Z0-9_-]{1,48}$/;
 const DAY = 86_400_000;
@@ -222,6 +223,7 @@ export function revokeDeviceBinding(db, site, device, { ip, adminId } = {}) {
   }
   db.prepare('UPDATE hardware_devices SET claimed_by = NULL, claimed_at = NULL WHERE site = ? AND device = ?').run(site, device);
   refreshShares(db);
+  dropGatewayInfoIfOrphan(db, site, device);
   audit(db, 'device_revoked', { userId: adminId, ip, detail: `${site}/${device} users=${ids.size} removed=${removed}` });
   return { ok: true, users: ids.size, moved, removedDevices: removed };
 }

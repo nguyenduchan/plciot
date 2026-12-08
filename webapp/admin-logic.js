@@ -60,6 +60,7 @@
     $('#lg-title').textContent = keyOf(g);
     $('#lg-tags').innerHTML = `<span class="tag ${g.allowed ? 'ok' : ''}">${g.kind === 'mcu' ? 'Waveshare' : 'Gateway PC'}</span>`;
     $('#lg-main').scrollIntoView({ block: 'start' });
+    $('#lg-main').classList.add('wait'); who = null;
     loadInfo(g);
     await load(true);
   }
@@ -79,28 +80,24 @@
 
   /* ---------- thông tin gateway ---------- */
   const ago = (t) => { if (!t) return '—'; const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 90 ? `${s} giây trước` : s < 5400 ? `${Math.round(s / 60)} phút trước` : s < 129600 ? `${Math.round(s / 3600)} giờ trước` : `${Math.round(s / 86400)} ngày trước`; };
+  let who = null;
+  /* Toàn bộ thông tin gateway hiện sẵn (admin-who.js); tải xong mới hiện phần soạn / gửi. */
   async function loadInfo(g) {
-    const box = $('#lg-info'); box.innerHTML = '<p class="help">Đang tải thông tin gateway…</p>';
+    const box = $('#lg-info'); box.innerHTML = '<div></div><div></div>';
+    const [cardHost, more] = box.children;
+    const d = await window.AdminWho.gateway(cardHost, { site: g.site, device: g.device });
+    if (cur !== g || !d) return;
+    who = d; $('#lg-main').classList.remove('wait');
     try {
       const i = await api(`/api/v1/radmin/logic/info?site=${encodeURIComponent(g.site)}&device=${encodeURIComponent(g.device)}`);
       if (cur !== g) return;
       document.dispatchEvent(new CustomEvent('lg-info', { detail: i }));
-      const online = i.telemetryAt && Date.now() - i.telemetryAt < 300000;
-      const kv = [
-        ['Tên hiển thị', i.name || '(chưa đặt)'], ['ID', `${i.site}/${i.device}`], ['Loại', i.kind === 'mcu' ? 'Board Waveshare' : 'Gateway PC'], ['Phiên bản', `${i.version || '—'}${i.apiLevel != null ? ` · api ${i.apiLevel}` : ''}`],
-        ['Chủ', i.owners.join(', ') || '(chưa có chủ)'], ['Chia sẻ cho', i.sharedWith.join(', ') || '—'],
-        ['Trạng thái', `${online ? '🟢 Trực tuyến' : '⚪ Không có số liệu mới'}${i.status ? ` · ${i.status}` : ''}`], ['Số liệu mới nhất', ago(i.telemetryAt)], ['Kết nối gần nhất', ago(i.lastSeen)],
-        ['Hỗ trợ từ xa', i.remoteSupport ? '✔ Chủ đã cho phép' : '✖ Chủ chưa bật (chỉ soạn + gửi đề xuất)'], ['Logic đang chạy', i.logicRev != null ? `rev ${i.logicRev} · ${ago(i.logicAt)}` : 'chưa báo'],
-        ['Địa chỉ LAN', (() => { try { const l = JSON.parse(i.lan); return [l.wifi && `Wi-Fi ${l.wifi}`, l.eth && `Ethernet ${l.eth}`].filter(Boolean).join(' · ') || '—'; } catch { return i.lan || '—'; } })()], ['Sao lưu', i.lastBackupAt ? ago(i.lastBackupAt * 1000) : '—'], ['Đăng ký lần đầu', when(i.firstSeen)],
-      ];
-      const vals = Object.entries(i.values || {}).map(([dv, f]) => `<div><b>${esc(dv)}</b> ${Object.entries(f || {}).map(([k, v]) => `<span class="lg-chip" title="${esc(dv)}.${esc(k)}">${esc(k)}=${esc(v)}</span>`).join('')}</div>`).join('');
       const n = i.names || {};
       const nm = [['DO', n.do, 'do'], ['DI', n.di, 'di']].map(([t, o, p]) => Object.entries(o || {}).map(([c, v]) => `<span class="lg-chip">${p}${esc(c)} · ${esc(v)}</span>`).join('')).join('')
         + Object.entries(n.out || {}).map(([k, v]) => `<span class="lg-chip">${esc(k)} · ${esc(v)}</span>`).join('');
-      box.innerHTML = `<details><summary><b>Thông tin gateway</b> <span class="help">${online ? '🟢 trực tuyến' : '⚪ không có số liệu mới'} · ${esc(i.version || '—')} · ${esc(i.owners.join(', ') || 'chưa có chủ')}</span></summary><div class="lg-kv">${kv.map(([k, v]) => `<div><small>${esc(k)}</small>${esc(v)}</div>`).join('')}</div>
-        <div class="lg-vals"><small>Giá trị hiện tại</small>${vals || '<span class="help">Chưa có số liệu.</span>'}</div>
-        <div class="lg-vals"><small>Tên đầu vào / đầu ra</small>${nm || '<span class="help">Chưa báo.</span>'}</div></details>`;
-    } catch (e) { box.innerHTML = `<p class="help">Không tải được thông tin gateway: ${esc(e.message)}</p>`; }
+      more.innerHTML = `<p class="help">Logic đang chạy: ${i.logicRev != null ? `rev ${esc(i.logicRev)} · ${esc(ago(i.logicAt))}` : 'chưa báo'}</p>
+        <details><summary>Tên đầu vào / đầu ra</summary><div class="lg-vals">${nm || '<span class="help">Chưa báo.</span>'}</div></details>`;
+    } catch (e) { more.innerHTML = `<p class="help">Không tải được tên đầu vào / đầu ra: ${esc(e.message)}</p>`; }
   }
 
   /* ---------- hiển thị ---------- */
@@ -135,7 +132,7 @@
   $('#lg-check').addEventListener('click', () => { clearTimeout(checkT); check(); });
   $('#lg-send').addEventListener('click', async () => {
     if (!cur || okText !== $('#lg-text').value) return check();
-    if (!confirm(`Gửi đề xuất logic cho chủ trạm của ${keyOf(cur)} duyệt?`)) return;
+    if (!confirm(`Gửi đề xuất logic cho chủ trạm duyệt?\n\n${window.AdminWho.line(who) || keyOf(cur)}`)) return;
     $('#lg-send').disabled = true;
     try {
       const j = await api('/api/v1/radmin/logic/propose', 'POST', { site: cur.site, device: cur.device, text: okText, note: $('#lg-note').value });

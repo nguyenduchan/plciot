@@ -93,6 +93,17 @@
     msg(approve ? 'Đã duyệt. Quay lại ứng dụng Gateway.' : 'Đã từ chối.', approve ? 'ok' : '');
   }
 
+  // Admin tạo mã cho người khác: xem đúng người đó (admin-who.js, chỉ có trên trang quản trị) rồi mới có nút Tạo mã
+  if (/^(adminplc\.|localhost$|127\.)/.test(location.hostname)) { const s = document.createElement('script'); s.src = 'admin-who.js?v=20261208w'; document.head.appendChild(s); }
+  let whoT = null; let whoSeq = 0;
+  $('#mk-user').addEventListener('input', () => {
+    clearTimeout(whoT); const my = ++whoSeq; $('#mk-out').hidden = true;
+    const u = $('#mk-user').value.trim();
+    if (!window.AdminWho) return;
+    window.AdminWho.clear($('#mk-who')); $('#mk-go').hidden = Boolean(u);
+    if (u.length < 3) return;
+    whoT = setTimeout(async () => { const d = await window.AdminWho.user($('#mk-who'), { username: u }); if (my === whoSeq && d) $('#mk-go').hidden = false; }, 500);
+  });
   $('#mk-go').addEventListener('click', async () => {
     $('#mk-go').disabled = true; msg('');
     const u = $('#mk-user').value.trim();

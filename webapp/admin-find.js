@@ -1,5 +1,6 @@
 'use strict';
-/* Admin → tab "Tìm kiếm": một ô tìm cho CẢ người dùng và gateway; mỗi kết quả là biểu mẫu sửa tại chỗ với mọi thông tin admin sửa được.
+/* Admin → trang Khách hàng (?view=users) và Gateway (?view=gateways): tìm, bấm một thẻ → toàn bộ thông tin rồi mới thao tác.
+ * Thẻ gateway có tab: Thông tin & sửa · Gói cước · Cài đặt board · Logic · Firmware · Khoá.
  * KHÔNG hiện / không cho sửa thông tin đăng nhập (tên đăng nhập, mật khẩu, passkey, TOTP, mã khôi phục, phiên đăng nhập).
  * Dùng lại các API sẵn có: PATCH /api/admin/users/:id, POST /api/admin/ops/users/:id/plan, PATCH /api/admin/hardware/:site/:device. */
 (() => {
@@ -9,25 +10,25 @@
   let data = null, seq = 0;
 
   const SCOPE_LABEL = { telemetry: 'Số liệu', status: 'Trạng thái', ack: 'Phản hồi lệnh', history: 'Lịch sử giờ' };
-  const dateOf = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '');
+  const params = new URLSearchParams(location.search);
+  const isGwView = params.get('view') === 'gateways';
+  let wanted = params.get('gw');   // mở thẳng một gateway (bấm từ thẻ khách hàng)
   const opts = (list, sel, valueOf = (x) => x.id ?? x, textOf = (x) => x.title ?? x.label ?? x, blank) => (blank != null ? `<option value="">${E(blank)}</option>` : '')
     + list.map((x) => `<option value="${E(valueOf(x))}"${String(valueOf(x)) === String(sel) ? ' selected' : ''}>${E(textOf(x))}</option>`).join('');
   const solVal = (id) => (id === 'basic' ? '' : id);
   const solOpts = (list, sel) => list.map((x) => `<option value="${E(solVal(x.id))}"${solVal(x.id) === (sel || '') ? ' selected' : ''}>${E(x.title)}</option>`).join('');
 
   function userCard(u, o) {
-    const gws = u.gateways.length ? u.gateways.map((g) => `<span class="fd-chip" title="${E(g.label)}">${E(g.site)}/${E(g.device)}</span>`).join('') : '<span class="muted">chưa gắn gateway</span>';
+    const gws = u.gateways.length ? u.gateways.map((g) => `<a class="fd-chip fd-go" title="Mở ở trang Gateway${g.label ? `: ${E(g.label)}` : ''}" href="admin.html?view=gateways&gw=${encodeURIComponent(`${g.site}/${g.device}`)}" data-go="${E(`${g.site}/${g.device}`)}">${E(g.site)}/${E(g.device)} ▸</a>`).join('') : '<span class="muted">chưa gắn gateway</span>';
     return `<article class="fd-card${u.disabled ? ' dis' : ''}" data-kind="user" data-id="${u.id}">
       <header class="fd-sum" tabindex="0" role="button" aria-expanded="false"><span class="fd-caret">▸</span><b>${E(u.username)}</b> <span class="tag ${E(u.role)}">${E(u.role)}</span>${u.disabled ? ' <span class="tag viewer">đã khoá</span>' : ''}
-        <small>${u.gateways.length} gateway · ${E(u.plan.label || u.plan.id)}${u.plan.active ? '' : ' (hết hạn)'} · ${u.widgets} widget</small></header>
-      <div class="fd-body" hidden>
+        <small>${u.gateways.length} gateway · ${u.widgets} widget</small></header>
+      <div class="fd-body wait" hidden><div class="fd-who"></div>
       <p class="fd-meta">#${u.id} · tạo ${E(core().fmtTs(u.createdAt))} · tenant ${E(u.tenantId)}</p>
       <div class="fd-grid">
         <label>Vai trò<select data-f="role">${opts(o.roles, u.role)}</select></label>
         <label>Site<input data-f="site" value="${E(u.site)}" autocapitalize="off" autocomplete="off"></label>
         <label>Thiết bị (gateway chính)<input data-f="device" value="${E(u.device)}" autocapitalize="off" autocomplete="off"></label>
-        <label>Gói dịch vụ<select data-f="plan">${opts(o.plans, u.plan.id, (x) => x.id, (x) => x.label || x.id)}</select></label>
-        <label>Hạn gói (trống = không hạn)<input data-f="expires" type="date" value="${E(dateOf(u.plan.expiresAt))}"></label>
         <label class="fd-chk"><input data-f="remote" type="checkbox"${u.plan.remoteControl ? ' checked' : ''}> Cho điều khiển từ xa</label>
         <label class="fd-chk"><input data-f="disabled" type="checkbox"${u.disabled ? ' checked' : ''}> Khoá tài khoản</label>
       </div>
@@ -46,7 +47,7 @@
     return `<article class="fd-card" data-kind="gw" data-site="${E(g.site)}" data-device="${E(g.device)}">
       <header class="fd-sum" tabindex="0" role="button" aria-expanded="false"><span class="fd-caret">▸</span><b>${E(g.label || `${g.site}/${g.device}`)}</b> ${g.claimed ? '<span class="tag">đã gắn</span>' : '<span class="tag viewer">chưa gắn</span>'}${g.activated ? ' <span class="tag">đã kích hoạt</span>' : ''}
         <small><code>${E(g.site)}/${E(g.device)}</code>${g.claimedUsername ? ` · ${E(g.claimedUsername)}` : ''} · ${E(g.solutionTitle || 'Cơ bản')}</small></header>
-      <div class="fd-body" hidden>
+      <div class="fd-body wait" hidden><div class="fd-who"></div>
       <p class="fd-meta">tạo ${E(core().fmtTs(g.createdAt))}</p>
       <div class="fd-grid">
         <label>Tên gateway<input data-f="label" value="${E(g.label)}" maxlength="80" autocomplete="off"></label>
@@ -70,7 +71,8 @@
   function render() {
     const d = data; if (!d) return;
     const dl = $('#fd-profiles'); if (dl) dl.innerHTML = d.options.profiles.map((p) => `<option value="${E(p)}">`).join('');
-    $('#fd-sum').textContent = `${d.users.length + d.moreUsers} người dùng · ${d.gateways.length + d.moreGateways} gateway khớp${d.q ? ` “${d.q}”` : ' (mới nhất)'} — tổng ${d.totals.users} người dùng, ${d.totals.gateways} gateway`;
+    const [found, all, what] = isGwView ? [d.gateways.length + d.moreGateways, d.totals.gateways, 'gateway'] : [d.users.length + d.moreUsers, d.totals.users, 'khách hàng'];
+    $('#fd-sum').textContent = `${found} ${what} khớp${d.q ? ` “${d.q}”` : ' (mới nhất)'} — tổng ${all}`;
     $('#fd-users').innerHTML = d.users.map((u) => userCard(u, d.options)).join('') || '<p class="help">Không có người dùng nào khớp.</p>';
     $('#fd-gws').innerHTML = d.gateways.map((g) => gwCard(g, d.options)).join('') || '<p class="help">Không có gateway nào khớp.</p>';
     $('#fd-more-u').textContent = d.moreUsers ? `… còn ${d.moreUsers} người dùng nữa, thu hẹp từ khoá để xem.` : '';
@@ -83,12 +85,17 @@
     if (!q) {   // số lượng rất lớn: chưa gõ từ khoá thì không liệt kê
       data = { ...(data || {}), users: [], gateways: [], moreUsers: 0, moreGateways: 0 };
       $('#fd-users').innerHTML = ''; $('#fd-gws').innerHTML = ''; $('#fd-more-u').textContent = ''; $('#fd-more-g').textContent = '';
-      $('#fd-sum').textContent = 'Gõ từ khoá để tìm người dùng và gateway — danh sách không liệt kê hết.';
+      $('#fd-sum').textContent = `Gõ từ khoá để tìm ${isGwView ? 'gateway' : 'khách hàng'} — danh sách không liệt kê hết.`;
       return;
     }
     const r = await core().api(`/api/admin/search?limit=30&q=${encodeURIComponent(q)}`);
     if (my !== seq) return;   // đã có lần tìm mới hơn
     data = r; render();
+    if (wanted) {
+      const [site, device] = wanted.split('/'); wanted = null;
+      const card = document.querySelector(`.fd-card[data-kind="gw"][data-site="${CSS.escape(site)}"][data-device="${CSS.escape(device || '')}"]`);
+      if (card) toggle(card, true);
+    }
   }
   const debounce = (fn, ms = 300) => { let t; return () => { clearTimeout(t); t = setTimeout(fn, ms); }; };
 
@@ -102,12 +109,10 @@
     if (val(card, 'disabled') !== u.disabled) patch.disabled = val(card, 'disabled');
     const scopes = [...card.querySelectorAll('[data-sc]')].filter((c) => c.checked).map((c) => c.dataset.sc);
     if (scopes.length !== u.scopes.length || scopes.some((x) => !u.scopes.includes(x))) patch.scopes = scopes;
-    const plan = val(card, 'plan'), exp = val(card, 'expires'), remote = val(card, 'remote');
-    const planChanged = plan !== u.plan.id || exp !== dateOf(u.plan.expiresAt);
+    const remote = val(card, 'remote');
     const remoteChanged = remote !== Boolean(u.plan.remoteControl);
-    if (!Object.keys(patch).length && !planChanged && !remoteChanged) return status(card, 'Không có thay đổi.');
+    if (!Object.keys(patch).length && !remoteChanged) return status(card, 'Không có thay đổi.');
     if (Object.keys(patch).length) await core().api(`/api/admin/users/${u.id}`, 'PATCH', patch);
-    if (planChanged) await core().api(`/api/admin/ops/users/${u.id}/plan`, 'POST', { plan, expiresAt: exp || 'never' });
     if (remoteChanged) await core().api(`/api/admin/ops/users/${u.id}/plan`, 'POST', { remoteControl: remote });
   }
 
@@ -123,7 +128,8 @@
   const gwUrl = (card, tail = '') => `/api/admin/hardware/${encodeURIComponent(card.dataset.site)}/${encodeURIComponent(card.dataset.device)}${tail}`;
   const gwOf = (card) => data.gateways.find((x) => x.site === card.dataset.site && x.device === card.dataset.device);
   async function act(card, name) {
-    const ui = window.IosUI;
+    const id0 = window.AdminWho.line(card.who);   // nhắc lại đúng đối tượng trong mọi hộp xác nhận
+    const ui = { ...window.IosUI, confirm: (t) => window.IosUI.confirm(`${t}\n\n${id0}`) };
     if (name === 'save') { await (card.dataset.kind === 'user' ? saveUser(card) : saveGw(card)); return 'saved'; }
     if (name === 'qr') { await core().showQr(await core().api(gwUrl(card, '/qr'))); return 'keep'; }
     if (card.dataset.kind === 'user') {
@@ -148,11 +154,85 @@
     const body = card.querySelector('.fd-body'); const head = card.querySelector('.fd-sum'); if (!body) return;
     if (open) document.querySelectorAll('.fd-card.open').forEach((c) => { if (c !== card) toggle(c, false); });   // chỉ một thẻ mở
     body.hidden = !open; card.classList.toggle('open', open); head.setAttribute('aria-expanded', String(open)); head.querySelector('.fd-caret').textContent = open ? '▾' : '▸';
+    identify(card, open);
   }
+  /* Mở thẻ: hiện toàn bộ thông tin đối tượng trước; chưa tải được thì không có ô sửa / nút xử lý. */
+  async function identify(card, open) {
+    const host = card.querySelector('.fd-who'); const body = card.querySelector('.fd-body');
+    body.classList.add('wait'); body.classList.remove('alt'); card.who = null;
+    body.querySelectorAll(':scope > .fd-tabs, :scope > .fd-pane').forEach((n) => n.remove());
+    if (!open) return window.AdminWho.clear(host);
+    const d = card.dataset;
+    const who = d.kind === 'user' ? await window.AdminWho.user(host, { id: d.id }) : await window.AdminWho.gateway(host, { site: d.site, device: d.device });
+    if (who && card.classList.contains('open')) { card.who = who; body.classList.remove('wait'); if (d.kind === 'gw') gwTabs(card); }
+    return undefined;
+  }
+  /* ---------- tab của một gateway (chỉ dựng sau khi đã hiện thẻ nhận diện) ---------- */
+  const el = (tag, text, cls) => { const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; };
+  const frame = (src, title) => { const f = el('iframe'); f.src = src; f.title = title; f.className = 'fd-frame'; return f; };
+  function gwTabs(card) {
+    const body = card.querySelector('.fd-body'); const host = card.querySelector('.fd-who');
+    const { site, device } = card.dataset; const key = encodeURIComponent(`${site}/${device}`);
+    const mcu = card.who.kind === 'mcu';
+    const tabs = [['info', 'Thông tin & sửa'], ['plan', 'Gói cước'], mcu && ['board', 'Cài đặt board'], ['logic', 'Logic'], mcu && ['fw', 'Firmware'], ['lock', card.who.locked ? 'Mở khoá' : 'Khoá']].filter(Boolean);
+    const bar = el('div', null, 'fd-tabs'); bar.setAttribute('role', 'tablist');
+    const panes = el('div', null, 'fd-pane');
+    const made = {};
+    const refresh = async () => { const d = await window.AdminWho.gateway(host, { site, device }); if (d) card.who = d; return d; };
+    const build = {
+      plan(box) {
+        const note = el('p', null, 'fd-note'); const form = el('div'); box.append(form, note);
+        window.AdminPlan.form(form, { site, device, who: () => card.who, notify: (t, bad) => { note.textContent = t; note.classList.toggle('bad', Boolean(bad)); }, onGranted: refresh });
+      },
+      board(box) { box.appendChild(frame(`admin-board.html?embed=1&gw=${key}`, 'Cài đặt board')); },
+      logic(box) { box.appendChild(frame(`admin-logic.html?embed=1&gw=${key}`, 'Logic offline')); },
+      fw(box) { box.appendChild(frame(`admin-ota.html?embed=1&gw=${key}`, 'Firmware')); },
+      lock(box) { lockPane(box, card, async () => { const d = await refresh(); if (d) { box.textContent = ''; build.lock(box); bar.querySelector('[data-t="lock"]').textContent = d.locked ? 'Mở khoá' : 'Khoá'; } }); },
+    };
+    const show = (t) => {
+      bar.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
+      body.classList.toggle('alt', t !== 'info');
+      if (t !== 'info' && !made[t]) { made[t] = el('div'); panes.appendChild(made[t]); build[t](made[t]); }
+      for (const [k, n] of Object.entries(made)) n.hidden = k !== t;
+    };
+    for (const [t, label] of tabs) { const b = el('button', label); b.type = 'button'; b.dataset.t = t; b.setAttribute('role', 'tab'); b.addEventListener('click', () => { show(t); bar.scrollIntoView({ block: 'nearest' }); }); bar.appendChild(b); }
+    host.after(bar, panes);
+    show('info');
+  }
+
+  /** Khoá / mở khoá đúng máy đang gắn với gateway này (theo mã phần cứng — hwBlock.js). */
+  function lockPane(box, card, done) {
+    const w = card.who;
+    if (!w.hw) { box.appendChild(el('p', 'Gateway này chưa kích hoạt máy nào (chưa có mã phần cứng) nên không có gì để khoá.', 'help')); return; }
+    const note = el('p', null, 'fd-note');
+    box.appendChild(el('p', w.locked ? `Máy ${w.hw} đang bị khoá. Mở khoá khi đã xác minh với chủ gateway.` : `Khoá máy ${w.hw} khi khách báo mất: máy ngừng hoạt động, không đăng ký / cài đặt lại được cho tới khi mở khoá.`, 'help'));
+    const reason = el('input'); reason.placeholder = 'Lý do (vd. khách báo mất, số phiếu)'; reason.autocomplete = 'off'; reason.maxLength = 200;
+    const go = el('button', w.locked ? 'Mở khoá thiết bị này' : 'Khoá thiết bị này', w.locked ? 'fit' : 'danger fit'); go.type = 'button';
+    go.addEventListener('click', async () => {
+      const q = w.locked ? `Mở khoá thiết bị ${w.hw}? Board nhận lệnh mở khoá và hoạt động lại.` : `Khoá thiết bị ${w.hw}?`;
+      if (!await window.IosUI.confirm(`${q}\n\n${window.AdminWho.line(card.who)}`)) return;
+      go.disabled = true;
+      try {
+        if (w.locked) await core().api(`/api/admin/hw-blocks/${encodeURIComponent(w.hw)}`, 'DELETE');
+        else await core().api('/api/admin/hw-blocks', 'POST', { hw: w.hw, reason: reason.value.trim() });
+        core().msg(w.locked ? 'Đã mở khoá thiết bị.' : 'Đã khoá thiết bị.', 'ok');
+        await done();
+      } catch (e) { note.textContent = e.message; note.classList.add('bad'); go.disabled = false; }
+    });
+    if (!w.locked) box.appendChild(reason);
+    box.append(go, note);
+  }
+
   function bind() {
     $('#fd-q')?.addEventListener('input', debounce(() => search().catch((e) => core().msg(e.message, 'err'))));
     const res = $('#fd-res'); if (!res) return;
     res.addEventListener('click', async (e) => {
+      const go = e.target.closest('a[data-go]');
+      if (go) {
+        e.preventDefault();
+        if (window.__admGo) window.__admGo('admin.html?view=gateways', go.getAttribute('href')); else location.href = go.getAttribute('href');
+        return;
+      }
       const head = e.target.closest('.fd-sum');
       if (head && !e.target.closest('button,a,input,select')) { const card = head.closest('.fd-card'); toggle(card, !card.classList.contains('open')); return; }
       const b = e.target.closest('button[data-act]'); const card = e.target.closest('.fd-card'); if (!b || !card) return;
@@ -185,5 +265,5 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind); else bind();
 
-  window.AdminFind = { open() { search().catch((e) => core().msg(e.message, 'err')); $('#fd-q')?.focus(); } };
+  window.AdminFind = { open() { if (wanted) $('#fd-q').value = wanted.replace('/', ' '); search().catch((e) => core().msg(e.message, 'err')); $('#fd-q')?.focus(); } };
 })();

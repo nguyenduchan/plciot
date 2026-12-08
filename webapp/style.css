@@ -634,6 +634,11 @@ button.dev-add-btn svg{width:18px;height:18px;flex:none;stroke:currentColor;fill
 .gw-set-act button { min-height: 38px; padding: 0 14px; }
 .gw-local { justify-self: start; display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; margin-top: 4px; border-radius: 10px; border: 1px solid var(--line); color: inherit; text-decoration: none; font-size: 14px; }
 .gw-lan { opacity: .8; }
+.gw-title .gw-about { opacity: .95; overflow-wrap: anywhere; }
+.gw-missing { color: var(--warn, #e0a100); opacity: 1 !important; }
+.gw-form { flex: 1 1 100%; display: grid; gap: 8px; }
+.gw-form label { display: grid; gap: 4px; font-size: 13px; }
+.gw-form input { margin: 0; width: 100%; box-sizing: border-box; }
 .gw-setup { color: var(--warn, #e0a100); opacity: 1 !important; font-weight: 600; }
 .gw-setup-end { justify-self: start; min-height: 36px; padding: 0 12px; margin-top: 4px; }
 .gw-cards { display: grid; grid-template-columns: 1fr; gap: 12px; }

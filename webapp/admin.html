@@ -7,7 +7,7 @@
 <title>Quản lý người dùng — Giám sát PLC</title>
 <link rel="icon" href="icon.svg?v=3">
 <link rel="stylesheet" href="style.css?v=20261117b">
-<link rel="stylesheet" href="admin-find.css?v=4">
+<link rel="stylesheet" href="admin-find.css?v=6">
 <style>
 body{padding:24px 40px;max-width:1700px;margin:auto}
 .cols{display:grid;grid-template-columns:minmax(420px,5fr) minmax(560px,7fr);gap:20px;align-items:start}
@@ -50,6 +50,9 @@ select{font:inherit;background:var(--bg);color:var(--fg);border:0}
 .adm-tabs button{flex:1;white-space:nowrap;padding:9px 10px;border:0;border-radius:9px;background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
 .adm-tabs button.on{background:var(--accbg);color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
 .adm-pane[hidden]{display:none!important}
+.top h1{font-size:20px}
+body.view-users .fd-col.gws,body.view-gateways .fd-col.users{display:none}
+body.view-users #fd-res,body.view-gateways #fd-res{grid-template-columns:1fr}
 .adm-status{margin:0 0 10px;font-size:13px;color:var(--mut)}.adm-tabs .tag[hidden]{display:none}
 .pager{display:flex;gap:8px;align-items:center;justify-content:center;margin-top:10px;font-size:13px}
 .pager button{width:auto}
@@ -75,24 +78,15 @@ select{font:inherit;background:var(--bg);color:var(--fg);border:0}
 <div class="top"><h1>Quản trị</h1></div>
 <p id="msg"></p>
 
-<div class="adm-tabs" role="tablist">
-  <button type="button" role="tab" data-at="find" class="on">Tra cứu</button>
-  <button type="button" role="tab" data-at="db">DB</button>
-  <button type="button" role="tab" data-at="sys">Hệ thống <span class="tag" id="at-cap-dot"></span></button>
-  <button type="button" role="tab" data-at="sec">An ninh <span class="tag bad" id="at-sec-n" hidden></span></button>
-</div>
-<p class="adm-status" id="adm-status" aria-live="polite"></p>
-
 <div class="adm-pane" data-at="find">
 <div class="panel" style="max-width:none">
-  <h2>Tra cứu người dùng &amp; gateway</h2>
-  <p class="help" style="margin:0 0 8px">Gõ tên, site, thiết bị, gói, ID máy… (nhiều từ = phải khớp tất cả). Bấm một thẻ để mở và sửa; thao tác phụ nằm trong nút ⋯.</p>
-  <input id="fd-q" type="search" placeholder="Tìm: ndhan solar kho_lanh gw01 …" autocomplete="off" autocapitalize="off">
+    <p class="help" id="fd-help" style="margin:0 0 8px">Gõ tên, site, thiết bị, ID máy… (nhiều từ = phải khớp tất cả). Bấm một thẻ để xem toàn bộ thông tin rồi thao tác.</p>
+  <input id="fd-q" type="search" placeholder="Tìm theo tên, site, mã gateway, ID máy…" autocomplete="off" autocapitalize="off">
   <p id="fd-sum" class="help"></p>
   <datalist id="fd-profiles"></datalist>
   <div id="fd-res" class="fd-cols">
-    <div class="fd-col"><h3>Người dùng</h3><div id="fd-users"></div><p id="fd-more-u" class="help"></p></div>
-    <div class="fd-col"><h3>Gateway</h3><div id="fd-gws"></div><p id="fd-more-g" class="help"></p></div>
+    <div class="fd-col users"><h3>Người dùng</h3><div id="fd-users"></div><p id="fd-more-u" class="help"></p></div>
+    <div class="fd-col gws"><h3>Gateway</h3><div id="fd-gws"></div><p id="fd-more-g" class="help"></p></div>
   </div>
 </div>
 </div>
@@ -114,26 +108,21 @@ select{font:inherit;background:var(--bg);color:var(--fg);border:0}
 </div>
 </div>
 <div class="adm-pane" data-at="sys" hidden>
-<div class="panel" data-closed="1" id="cap-panel" style="max-width:none;margin-bottom:14px">
+<p class="adm-status" id="adm-status" aria-live="polite"></p>
+<div class="panel" id="cap-panel" style="max-width:none;margin-bottom:14px">
   <h2>Sức chứa VPS <span id="cap-badge" class="tag"></span></h2>
   <div id="cap-alerts"></div>
   <div id="cap-body" class="help">Đang tải…</div>
 </div>
-<div class="panel" data-closed="1" style="max-width:none">
-  <h2>Giấy phép &amp; gói cước</h2>
-  <p class="help" id="lic-help">Board Waveshare miễn phí 2 thiết bị (chỉ dữ liệu trực tiếp). Gateway PC chưa có giấy phép: chỉ xem. Cấp theo số thiết bị ĐÃ TRẢ (không gồm suất miễn phí) + kỳ hạn; cùng kỳ hạn còn hiệu lực thì cộng nối tiếp. Số thiết bị = 0 → thu hồi. Không thanh toán trong app: xác nhận với khách qua chat rồi mới cấp.</p>
-  <input id="lic-q" placeholder="Tìm theo site, gateway, tên, chủ…" autocomplete="off" style="width:100%;margin-bottom:8px">
+<div class="panel" id="lic-panel" style="max-width:none;margin-bottom:14px">
+  <h2 id="lic-title">Dịch vụ cảnh báo</h2>
+  <p class="help" id="lic-help" hidden>Board Waveshare miễn phí 2 thiết bị (chỉ dữ liệu trực tiếp). Gateway PC chưa có giấy phép: chỉ xem. Cấp theo số thiết bị ĐÃ TRẢ (không gồm suất miễn phí) + kỳ hạn; cùng kỳ hạn còn hiệu lực thì cộng nối tiếp. Số thiết bị = 0 → thu hồi. Không thanh toán trong app: xác nhận với khách qua chat rồi mới cấp.</p>
+  <input id="lic-q" placeholder="Tìm theo site, gateway, tên, chủ…" autocomplete="off" style="width:100%;margin-bottom:8px" hidden>
   <div id="lic-list">Đang tải…</div>
-  <h3 style="margin:14px 0 4px">Chuyển giấy phép (gateway hỏng)</h3>
-  <div class="row" style="gap:8px;flex-wrap:wrap">
-    <input id="lic-from" placeholder="Gateway cũ: site/gateway" autocomplete="off" style="flex:1;min-width:180px">
-    <input id="lic-to" placeholder="Gateway mới: site/gateway" autocomplete="off" style="flex:1;min-width:180px">
-    <button id="lic-move" class="fit">Chuyển</button>
-  </div>
 </div>
 <div class="panel" data-closed="1" style="max-width:none">
   <h2>Giải pháp (loại webapp)</h2>
-  <p class="help" style="margin:0 0 10px">Mỗi mục là một lựa chọn trong ô “giải pháp” của gateway và trỏ tới một thư mục <code>solutions/&lt;tên&gt;/</code> trên server (đồng bộ từ máy lập trình bằng <code>sync-vps.ps1</code>). Giải pháp gắn theo gateway (gateway tự báo lên server hoặc chọn ở tab Gateway), không gắn theo người dùng.</p>
+  <p class="help" style="margin:0 0 10px">Mỗi mục là một lựa chọn trong ô “giải pháp” của gateway và trỏ tới một thư mục <code>solutions/&lt;tên&gt;/</code> trên server (đồng bộ từ máy lập trình bằng <code>sync-vps.ps1</code>). Giải pháp gắn theo gateway (gateway tự báo lên server hoặc chọn ở trang Gateway), không gắn theo người dùng.</p>
   <div id="sol-list">Đang tải…</div>
   <h2 style="margin-top:16px">Thêm mục vào ô chọn</h2>
   <div class="form" style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));align-items:end">
@@ -158,8 +147,10 @@ select{font:inherit;background:var(--bg);color:var(--fg);border:0}
   <div class="row" style="gap:8px;flex-wrap:wrap">
     <input id="hwb-hw" placeholder="Mã phần cứng (vd. ZSB640QC6EAR7V8Z969S)" autocomplete="off" style="flex:2;min-width:220px;font-family:monospace">
     <input id="hwb-reason" placeholder="Lý do (vd. khách báo mất 19/11, phiếu #123)" autocomplete="off" style="flex:3;min-width:220px">
-    <button id="hwb-go" class="danger fit">Khoá thiết bị</button>
+    <button id="hwb-check" class="fit" type="button">Kiểm tra mã</button>
   </div>
+  <div id="hwb-who"></div>
+  <button id="hwb-go" class="danger fit" type="button" hidden>Khoá thiết bị này</button>
   <h3 style="margin:14px 0 4px">📣 Chủ gateway báo mất (chờ duyệt)</h3>
   <p class="help">Chủ báo mất trên webapp (cần TOTP / Face ID): máy bị <b>khoá tạm ngay</b>. <b>Duyệt</b> = giữ khoá (mở lại bằng "Mở khoá" bên dưới khi tìm thấy máy);
     <b>Từ chối</b> = báo nhầm / đã tìm thấy → mở khoá. Chủ tự huỷ được khi báo cáo chưa duyệt.</p>
@@ -189,12 +180,14 @@ select{font:inherit;background:var(--bg);color:var(--fg);border:0}
 <script src="security/device-proof.js?v=20261114c"></script>
 <script src="security/security-client.js?v=20261114c"></script>
 <script src="control.js?v=20261125u"></script>
-<script src="admin-nav.js?v=20261207c"></script>
+<script src="admin-nav.js?v=20261208x"></script>
+<script src="admin-who.js?v=20261208x"></script>
+<script src="admin-plan.js?v=20261208x"></script>
 <script src="metric-icons.js?v=2"></script>
-<script src="admin.js?v=20261207c"></script>
-<script src="admin-find.js?v=20261207c"></script>
+<script src="admin.js?v=20261208x"></script>
+<script src="admin-find.js?v=20261208x"></script>
 <script src="admin-db.js?v=20261207a"></script>
-<script src="admin-license.js?v=20261207b"></script>
+<script src="admin-license.js?v=20261208x"></script>
 <script src="back-nav.js?v=5"></script>
 </body>
 </html>

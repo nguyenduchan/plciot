@@ -46,21 +46,6 @@
   };
 
   let lastQr = null;
-  /** Catalog type từ API — không hard-code trong file admin. */
-  let typeCatalog = [
-    { id: 'iot-hub', title: 'Cổng kết nối (nhiều thiết bị con)' },
-    { id: 'pump', title: 'Bơm' },
-    { id: 'env', title: 'Môi trường' },
-    { id: 'switch', title: 'Công tắc' },
-    { id: 'relay', title: 'Relay' },
-    { id: 'di', title: 'Đầu vào số' },
-    { id: 'do', title: 'Đầu ra số' },
-    { id: 'motor', title: 'Động cơ' },
-    { id: 'energy', title: 'Điện năng' },
-    { id: 'tank', title: 'Bồn / mức' },
-    { id: 'conveyor', title: 'Băng tải' },
-    { id: 'generic', title: 'Tuỳ chọn' },
-  ];
 
   function msg(text, cls) { const m = $('#msg'); m.textContent = text || ''; m.className = cls || ''; }
 
@@ -96,38 +81,28 @@
     return data;
   }
 
-  const SCOPE_LABEL = { telemetry: 'Số liệu', status: 'Trạng thái', ack: 'Phản hồi lệnh', history: 'Lịch sử giờ' };
-  let scopesAll = Object.keys(SCOPE_LABEL);
-  let roles = ['admin', 'operator', 'viewer'];
-
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  let solutions = [{ id: 'basic', title: 'Cơ bản' }], gatewaySolutions = [{ id: 'basic', title: 'Cơ bản' }], defSolution = 'basic';
-  const solOpts = (sel) => gatewaySolutions.map((x) => `<option value="${esc(x.id === 'basic' ? '' : x.id)}"${(sel || '') === (x.id === 'basic' ? '' : x.id) ? ' selected' : ''}>${esc(x.title)}${x.id === defSolution && !sel ? ' (mặc định)' : ''}</option>`).join('');
-  const roleOpts = (sel) => roles.map((r) => `<option value="${r}"${r === sel ? ' selected' : ''}>${r}</option>`).join('');
 
-  const scopeBoxes = (sel, attr) => scopesAll.map((s) =>
-    `<label><input type="checkbox" ${attr}="${s}"${sel.includes(s) ? ' checked' : ''}> ${SCOPE_LABEL[s] || s}</label>`).join('');
-
-  /* Tab: Tra cứu (admin-find.js) · DB (admin-db.js) · Hệ thống (sức chứa, giấy phép, giải pháp) · An ninh (khoá mất trộm, nghi bị chép). */
-  const TABS = ['find', 'db', 'sys', 'sec'];
+  /* Một trang, nhiều chế độ: ?view=users (Khách hàng, mặc định) · gateways · sys / sec / db (trang Hệ thống nhúng vào). */
+  const params = new URLSearchParams(location.search);
+  const VIEWS = ['users', 'gateways', 'sys', 'sec', 'db'];
+  const view = VIEWS.includes(params.get('view')) ? params.get('view') : 'users';
+  const pane = view === 'users' || view === 'gateways' ? 'find' : view;
   let solTimer = null;
-  let curTab = 'find';
-  function showAdminTab(name) {
-    if (!TABS.includes(name)) name = 'find';
-    curTab = name;
-    document.querySelectorAll('.adm-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.at === name));
-    document.querySelectorAll('.adm-pane').forEach((p) => { p.hidden = p.dataset.at !== name; });
-    try { localStorage.setItem('admTab2', name); } catch { /* */ }
-    if (name === 'find') window.AdminFind?.open();
-    if (name === 'db') window.AdminDb?.open();
-    clearInterval(solTimer);
-    if (name === 'sys') {
-      loadCapacity().catch(() => {}); window.AdminLicense?.load();   // giấy phép + gói cước (admin-license.js)
-      loadSolutions().catch((e) => msg(e.message, 'err')); solTimer = setInterval(() => { if (!document.hidden) loadSolutions().catch(() => {}); }, 20000);   // thư mục mới chép lên server tự vào ô chọn
+  function showView() {
+    document.body.classList.add(`view-${view}`);
+    document.querySelectorAll('.adm-pane').forEach((p) => { p.hidden = p.dataset.at !== pane; });
+    const title = { users: 'Khách hàng', gateways: 'Gateway', sys: 'Sức chứa, cảnh báo, giải pháp', sec: 'An ninh', db: 'Cơ sở dữ liệu' }[view];
+    $('.top h1').textContent = title; document.title = `${title} — Quản trị PLC`;
+    if (pane === 'find') window.AdminFind?.open();
+    if (view === 'db') window.AdminDb?.open();
+    if (view === 'sys') {
+      loadCapacity().catch(() => {}); window.AdminLicense?.load();   // công tắc cảnh báo + giấy phép (admin-license.js)
+      loadSolutions().catch((e) => msg(e.message, 'err')); solTimer = setInterval(() => { if (!document.hidden && window.innerHeight) loadSolutions().catch(() => {}); }, 20000);   // thư mục mới chép lên server tự vào ô chọn
+      setInterval(() => { if (!document.hidden && window.innerHeight) loadCapacity().catch(() => {}); }, 60000);
     }
-    if (name === 'sec') { loadDup().catch(() => {}); loadHwBlocks().catch(() => {}); }
+    if (view === 'sec') { loadDup().catch(() => {}); loadHwBlocks().catch(() => {}); }
   }
-  document.querySelector('.adm-tabs')?.addEventListener('click', (e) => { const b = e.target.closest('button[data-at]'); if (b) showAdminTab(b.dataset.at); });
 
   function fmtTs(ts) {
     if (!ts) return '—';
@@ -182,15 +157,21 @@
     const el = $('#hwr-list'); if (!el) return;
     const r = await api('/api/admin/hw-reports');
     el.innerHTML = r.reports.length ? r.reports.slice(0, 30).map((x) => `
-      <div class="row" style="justify-content:space-between;border-top:1px solid var(--line,#333);padding:6px 0;gap:8px">
+      <div class="row" data-pick${x.status === 'pending' ? ` data-who-gw="${esc(`${x.site}/${x.device}`)}"` : ' data-who-none'} style="justify-content:space-between;flex-wrap:wrap;border-top:1px solid var(--line,#333);padding:6px 0;gap:8px">
         <div><b>#${x.id}</b> <span style="font-family:monospace">${esc(x.hw)}</span> — ${esc(x.site)}/${esc(x.device)} · tài khoản #${x.userId}
           <b>${esc(REPORT_STATE[x.status] || x.status)}</b>
           <div class="help">${esc(x.reason || '(không ghi lý do)')} · báo lúc ${new Date(x.createdAt).toLocaleString('vi-VN')}${x.decidedAt ? ` · xử lý lúc ${new Date(x.decidedAt).toLocaleString('vi-VN')}` : ''}${x.note ? ` · ghi chú: ${esc(x.note)}` : ''}</div></div>
-        ${x.status === 'pending' ? `<div class="row" style="gap:6px"><button class="danger fit" data-rep="approve" data-id="${x.id}">Duyệt (giữ khoá)</button><button class="fit" data-rep="reject" data-id="${x.id}">Từ chối (mở khoá)</button></div>` : ''}
+        ${x.status === 'pending' ? `<span class="who-hint">Bấm để xem thông tin và xử lý ▸</span><div class="who-acts" data-user="${x.userId}"><button class="danger fit" data-rep="approve" data-id="${x.id}">Duyệt (giữ khoá)</button><button class="fit" data-rep="reject" data-id="${x.id}">Từ chối (mở khoá)</button></div>` : ''}
       </div>`).join('') : '<p class="help">Chưa có báo cáo mất nào.</p>';
+    window.AdminWho.pickList(el, (row) => {   // thêm thẻ của người báo mất, dưới thẻ gateway
+      const acts = row.querySelector('.who-acts'); if (!acts) return;
+      const box = document.createElement('div'); row.querySelector('.who-host').after(box); box.className = 'who-host'; box.style.flexBasis = '100%';
+      window.AdminWho.user(box, { id: acts.dataset.user });
+    });
     el.querySelectorAll('[data-rep]').forEach((btn) => btn.addEventListener('click', async () => {
       const approve = btn.dataset.rep === 'approve';
-      const note = await window.IosUI.prompt(approve ? 'Ghi chú duyệt (đã xác minh thế nào?):' : 'Lý do từ chối (vd. khách đã tìm thấy máy):', '');
+      const id0 = window.AdminWho.line(btn.closest('[data-pick]')?.who);
+      const note = await window.IosUI.prompt(`${approve ? 'Ghi chú duyệt (đã xác minh thế nào?):' : 'Lý do từ chối (vd. khách đã tìm thấy máy):'}\n\n${id0}`, '');
       if (note === null) return;
       try { await api(`/api/admin/hw-reports/${btn.dataset.id}/${btn.dataset.rep}`, 'POST', { note }); msg(approve ? 'Đã duyệt: máy tiếp tục bị khoá.' : 'Đã từ chối: máy được mở khoá.'); await loadHwBlocks(); } catch (e) { msg(e.message, 'err'); }
     }));
@@ -200,24 +181,38 @@
     loadHwReports().catch(() => {});
     const r = await api('/api/admin/hw-blocks');
     el.innerHTML = r.blocks.length ? r.blocks.map((b) => `
-      <div class="row" style="justify-content:space-between;border-top:1px solid var(--line,#333);padding:6px 0;gap:8px">
+      <div class="row" data-pick data-who-hw="${esc(b.hw)}" style="justify-content:space-between;flex-wrap:wrap;border-top:1px solid var(--line,#333);padding:6px 0;gap:8px">
         <div><b style="font-family:monospace">${esc(b.hw)}</b> — ${esc(b.reason || '(không ghi lý do)')}
           <div class="help">khoá lúc ${new Date(b.blockedAt).toLocaleString('vi-VN')} · ${b.devices.length ? b.devices.map((d) => esc(`${d.site}/${d.device}`)).join(', ') : 'chưa gắn tem nào'}</div></div>
-        <button class="fit" data-unblock="${esc(b.hw)}">Mở khoá</button>
+        <span class="who-hint">Bấm để xem thông tin và mở khoá ▸</span><div class="who-acts"><button class="fit" data-unblock="${esc(b.hw)}">Mở khoá</button></div>
       </div>`).join('') : '<p class="help">Chưa khoá thiết bị nào.</p>';
+    window.AdminWho.pickList(el);
     el.querySelectorAll('[data-unblock]').forEach((btn) => btn.addEventListener('click', async () => {
-      if (!await window.IosUI.confirm(`Mở khoá thiết bị ${btn.dataset.unblock}? Board nhận lệnh mở khoá và hoạt động lại.`)) return;
+      if (!await window.IosUI.confirm(`Mở khoá thiết bị ${btn.dataset.unblock}? Board nhận lệnh mở khoá và hoạt động lại.\n\n${window.AdminWho.line(btn.closest('[data-pick]')?.who)}`)) return;
       try { await api(`/api/admin/hw-blocks/${encodeURIComponent(btn.dataset.unblock)}`, 'DELETE'); msg('Đã mở khoá thiết bị.'); await loadHwBlocks(); } catch (e) { msg(e.message, 'err'); }
     }));
   }
+  /* Khoá mới: kiểm tra mã → xem đúng thiết bị rồi mới có nút Khoá. Sửa mã là phải kiểm tra lại. */
+  let hwWho = null;
+  const hwReset = () => { hwWho = null; $('#hwb-go').hidden = true; window.AdminWho.clear($('#hwb-who')); };
+  $('#hwb-hw')?.addEventListener('input', hwReset);
+  $('#hwb-check')?.addEventListener('click', async () => {
+    hwReset();
+    const hw = $('#hwb-hw').value.trim().toUpperCase().replace(/[\s-]/g, '');
+    if (!/^[0-9A-HJKMNP-TV-Z]{20}$/.test(hw)) return msg(ERR.bad_hw, 'err');
+    msg('');
+    hwWho = await window.AdminWho.gateway($('#hwb-who'), { hw });
+    $('#hwb-go').hidden = !hwWho;
+    return undefined;
+  });
   $('#hwb-go')?.addEventListener('click', async () => {
     const hw = $('#hwb-hw').value.trim(), reason = $('#hwb-reason').value.trim();
-    if (!hw) return msg('Nhập mã phần cứng của thiết bị.', 'err');
-    if (!await window.IosUI.confirm(`Khoá thiết bị ${hw}?\n\nMáy ngừng hoạt động và không đăng ký / cài đặt lại được cho tới khi mở khoá.`)) return;
+    if (!hwWho || !hw) return msg('Bấm Kiểm tra mã trước.', 'err');
+    if (!await window.IosUI.confirm(`Khoá thiết bị ${hwWho.hw}?\n\nMáy ngừng hoạt động và không đăng ký / cài đặt lại được cho tới khi mở khoá.\n\n${window.AdminWho.line(hwWho)}`)) return;
     try {
-      const r = await api('/api/admin/hw-blocks', 'POST', { hw, reason });
+      const r = await api('/api/admin/hw-blocks', 'POST', { hw: hwWho.hw, reason });
       msg(r.devices.length ? `Đã khoá ${r.hw} — gửi lệnh khoá tới ${r.devices.map((d) => `${d.site}/${d.device}`).join(', ')}.` : `Đã khoá ${r.hw} (chưa gắn tem nào — máy bị chặn khi đăng ký).`);
-      $('#hwb-hw').value = ''; $('#hwb-reason').value = '';
+      $('#hwb-hw').value = ''; $('#hwb-reason').value = ''; hwReset();
       await loadHwBlocks();
     } catch (e) { msg(e.message, 'err'); }
   });
@@ -233,50 +228,10 @@
     } catch { panel.hidden = true; }
   }
 
-  async function loadTypes() {
-    try {
-      const r = await fetch(`${base}/api/v1/ui/types`);
-      const data = await r.json();
-      if (r.ok && Array.isArray(data.types) && data.types.length) {
-        typeCatalog = data.types.map((t) => ({ id: t.id, title: t.title || t.id }));
-      }
-    } catch { /* giữ fallback */ }
-  }
-
-  async function load() {
-    try { await loadTypes(); } catch (e) {
-      msg(e.message, 'err');
-      if (/quản trị|đăng nhập lại|khoá/.test(e.message)) setTimeout(() => location.replace('index.html'), 2500);
-    }
-  }
-
-  /* ---------- thanh trạng thái + chấm đỏ An ninh (cập nhật nền, không cần mở tab) ---------- */
-  async function loadSecurityBadge() {
-    const [rp, bl] = await Promise.all([api('/api/admin/hw-reports').catch(() => ({ reports: [] })), api('/api/admin/duplicate-suspects').catch(() => ({ items: [] }))]);
-    const n = (rp.reports || []).filter((x) => x.status === 'pending').length + (bl.items || []).length;
-    const b = $('#at-sec-n'); if (b) { b.hidden = !n; b.textContent = n; }
-  }
-  loadSecurityBadge().catch(() => {});
-  setInterval(() => { if (!document.hidden) loadSecurityBadge().catch(() => {}); }, 60000);
-  loadCapacity().catch(() => {});
-  setInterval(() => { if (!document.hidden) loadCapacity().catch(() => {}); }, 60000);
-  { let st = 'find'; try { st = localStorage.getItem('admTab2') || 'find'; } catch { /* */ } showAdminTab(st); }
-  const PR_ICON = { tank: '🛢', pump: '⛽', env: '🌡', valve: '🚰', motor: '⚙️', energy: '⚡', pressure: '🧭', conveyor: '📦', di: '⬇️', do: '⬆️', custom: '➕' };
-
-  $('#qp-go')?.addEventListener('click', () => run(async () => {
-    const qr = $('#qp-qr').value.trim();
-    if (!qr) throw new Error('Dán QR hoặc link tem.');
-    const r = await api('/api/admin/qr-preview', 'POST', { qr });
-    $('#qp-out').innerHTML = `<p class="help" style="margin-top:0"><b>${esc(r.label || `${r.site}/${r.device}`)}</b> · <code>${esc(r.site)}/${esc(r.device)}</code>${r.profile ? ` · ${esc(r.profile)}` : ''} · ${r.claimed ? 'tem đã có chủ' : 'tem chưa có chủ'} — chỉ xem, không gắn vào tài khoản nào.</p>`
-      + (r.devices.map((d) => `<div style="margin:8px 0"><b>${PR_ICON[d.icon] || ''} ${esc(d.title)}</b> <code>${esc(d.childId)}</code>${d.color ? ` <span class="tag">${esc(d.color)}</span>` : ''}
-        <ul style="margin:4px 0 0 18px;padding:0">${d.widgets.map((w) => `<li>${esc(w.label)} <code>${esc(w.bind || '')}</code> · ${esc(w.kind)}${w.cmd ? ' · điều khiển' : ''}${w.onText || w.offText ? ` · ${esc(w.onText || '')}/${esc(w.offText || '')}` : ''}${w.low != null || w.high != null ? ` · ngưỡng ${w.low ?? '—'}…${w.high ?? '—'}` : ''}</li>`).join('')}</ul></div>`).join('') || '<p class="help">Gateway chưa khai thiết bị con nào.</p>');
-  }, 'Xem thử xong (không lưu gì).'));
-
   async function loadCapacity() {
     const c = await api('/api/admin/vps-capacity');
     const gb0 = (mb) => (mb / 1024).toFixed(1);
     const col = { ok: '#16a34a', warn: '#d97706', crit: '#dc2626' }[c.level] || '#64748b';
-    const dot = $('#at-cap-dot'); if (dot) { dot.dataset.set = '1'; dot.textContent = { ok: 'Ổn', warn: 'Chú ý', crit: 'Nguy cấp' }[c.level] || ''; dot.style.cssText = `background:${col};color:#fff`; }
     const stt = $('#adm-status'); if (stt) stt.innerHTML = `${c.disk ? `Đĩa VPS dùng <b>${c.disk.usedPct}%</b> (${c.disk.freeGb} GB trống)` : ''} · DB <b>${gb0(c.db.mb)} GB</b> · <b>${c.widgets}</b> widget · tình trạng <b style="color:${col}">${{ ok: 'Ổn', warn: 'Chú ý', crit: 'Nguy cấp' }[c.level] || c.level}</b>`;
     const b = $('#cap-badge'); b.textContent = { ok: 'Ổn', warn: 'Chú ý', crit: 'Nguy cấp' }[c.level] || c.level; b.style.cssText = `background:${col};color:#fff`;
     $('#cap-alerts').innerHTML = c.alerts.map((a) => `<p style="margin:6px 0;padding:8px 10px;border-radius:8px;border:1px solid ${col};color:${col}">⚠ ${esc(a)}</p>`).join('');
@@ -298,7 +253,6 @@
   let solView = { items: [], folders: [] };
   async function loadSolutions() {
     solView = await api('/api/admin/solutions');
-    const nb = $('#at-sol-n'); if (nb) nb.textContent = solView.items.length + 1;
     const pt = (p) => `Webapp ${p?.webapp ? '✓' : '—'} · Gateway ${p?.gateway ? '✓' : '—'}`;
     const ptc = (p) => `<span class="sol-parts"><span class="${p?.webapp ? '' : 'no'}">Webapp</span><span class="${p?.gateway ? '' : 'no'}">Gateway</span></span>`;
     const fo = (sel) => solView.folders.map((f) => `<option value="${esc(f.folder)}"${f.folder === sel ? ' selected' : ''}>${esc(f.folder)} — ${esc(f.title)} (${pt(f.parts)})</option>`).join('');
@@ -330,7 +284,7 @@
 
   async function run(fn, okText) {
     msg('');
-    try { await fn(); msg(okText, 'ok'); await load(); } catch (e) { msg(e.message, 'err'); }
+    try { await fn(); msg(okText, 'ok'); } catch (e) { msg(e.message, 'err'); }
   }
   window.AdminCore = { api, msg, esc, run, showQr, fmtTs };   // cho admin-find.js (tab Tìm kiếm)
 
@@ -346,41 +300,6 @@
       msg('Không sao chép được — chọn và copy thủ công.', 'err');
     }
   };
-  $('#qr-copy-enroll')?.addEventListener('click', async () => {
-    const body = lastQr?.gateway?.enrollBody || (lastQr?.qr ? { qr: lastQr.qr } : null);
-    if (!body) return msg('Chưa có QR.', 'err');
-    const text = JSON.stringify({
-      url: lastQr?.gateway?.enroll?.url || '/api/v1/gateway/enroll',
-      body,
-    }, null, 2);
-    try {
-      await navigator.clipboard.writeText(text);
-      msg('Đã sao chép enroll JSON (dán vào firmware/C#).', 'ok');
-    } catch {
-      msg('Không sao chép được — chọn khối JSON phía trên.', 'err');
-    }
-  });
-  $('#qr-mqtt-kit')?.addEventListener('click', () => run(async () => {
-    if (!lastQr?.site || !lastQr?.device) throw new Error('Chưa có tem.');
-    const r = await api(
-      `/api/admin/hardware/${encodeURIComponent(lastQr.site)}/${encodeURIComponent(lastQr.device)}/mqtt-kit`,
-      'POST',
-      {},
-    );
-    await showQr({ ...lastQr, ...r, gateway: r.gateway });
-    const text = JSON.stringify({
-      mqtt: r.gateway?.mqtt,
-      topics: r.gateway?.topics,
-      pack: r.gateway?.pack,
-      payloadExample: r.gateway?.payloadExample,
-    }, null, 2);
-    try {
-      await navigator.clipboard.writeText(text);
-      msg('Đã sao chép MQTT (có password) + pack.', 'ok');
-    } catch {
-      msg('Đã hiện MQTT (có password) bên dưới.', 'ok');
-    }
-  }, ''));
-
-  load();
+  // chờ các tệp sau (admin-find.js, admin-db.js…) nạp xong rồi mới mở đúng chế độ
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', showView); else showView();
 })();

@@ -554,12 +554,42 @@
     lastGwSig = sig;
     document.dispatchEvent(new CustomEvent('plc-gw-active', { detail: { gw: g, all: gwList() } }));
   }
+  /** Form ngay trong dòng gateway: tên đầy đủ, chức năng, địa chỉ nơi lắp (nhập tay, không lấy GPS). */
+  function editGwInfo(host, btn) {
+    const key = { site: btn.dataset.site, device: btn.dataset.device };
+    const g = gwList().find((x) => x.site === key.site && x.device === key.device) || key;
+    host.querySelector('.gw-form')?.remove();
+    const form = document.createElement('form'); form.className = 'gw-form';
+    const field = (label, name, value, max, hint) => `<label>${label}<input name="${name}" maxlength="${max}" value="${esc(value || '')}" placeholder="${esc(hint)}" autocomplete="off"></label>`;
+    form.innerHTML = `${field('Tên đầy đủ', 'name', g.name, 80, 'VD: Trạm bơm số 2 – HTX Tân Phú')}
+      ${field('Chức năng', 'purpose', g.purpose, 200, 'VD: điều khiển 2 bơm tưới, đo mực nước bể')}
+      ${field('Địa chỉ nơi lắp', 'address', g.address, 200, 'VD: ấp 3, xã Tân Phú, huyện …, tỉnh …')}
+      <small class="muted">Để phân biệt trạm và hỗ trợ kỹ thuật; người được chia sẻ gateway và quản trị viên xem được. Không lấy GPS. Không cần ghi họ tên, số điện thoại.</small>
+      <div class="gw-set-act"><button type="submit" class="fit primary">Lưu</button><button type="button" class="fit gw-form-x">Huỷ</button></div>`;
+    btn.closest('.gw-set-row').appendChild(form);
+    const close = () => { form.remove(); host.__h = ''; renderGwSettings(); };
+    form.querySelector('.gw-form-x').onclick = close;
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const submit = form.querySelector('[type=submit]'); submit.disabled = true;
+      const body = Object.fromEntries(new FormData(form));
+      const r = await api('PUT', `/api/gateways/${encodeURIComponent(key.site)}/${encodeURIComponent(key.device)}/info`, body);
+      submit.disabled = false;
+      if (!r.ok) return toast(`Không lưu được. ${window.ErrText(r.data?.error, r.status)}`, true);
+      toast('Đã lưu thông tin gateway.');
+      form.remove(); host.__h = '';
+      lastSig = '';   // tên nằm trong tiêu đề nhóm + tab: buộc dựng lại
+      await load();
+    };
+    form.querySelector('input').focus();
+  }
   /**
-   * Cài đặt → Gateway: MỌI gateway của tài khoản (kể cả chưa có thiết bị — trước đây không có chỗ gỡ) với ✎ Đổi tên / Gỡ gateway.
+   * Cài đặt → Gateway: MỌI gateway của tài khoản (kể cả chưa có thiết bị — trước đây không có chỗ gỡ) với ✎ Sửa thông tin (tên, chức năng, địa chỉ) / Gỡ gateway.
    * Màn hình Thiết bị chỉ giám sát, điều khiển, hẹn giờ.
    */
   function renderGwSettings() {
     const host = $('#gw-set-list'); if (!host) return;
+    if (host.querySelector('.gw-form')) return;   // đang nhập: không vẽ đè (số liệu đến làm vẽ lại liên tục)
     const l = gwList();
     const count = (g) => (dashboard?.devices || []).filter((d) => d.gw && d.gw.site === g.site && d.gw.device === g.device);
     const html = l.length ? l.map((g) => {
@@ -572,8 +602,9 @@
       const lanIp = lan ? (lan.wifi || lan.eth) : '';
       const lanHtml = lan ? `<small class="gw-lan">Trong mạng nội bộ: ${[lan.wifi ? `Wi-Fi ${esc(lan.wifi)}` : '', lan.eth ? `dây ${esc(lan.eth)}` : ''].filter(Boolean).join(' · ')}</small>
         <a class="fit gw-local" href="https://${esc(lanIp)}/m" target="_blank" rel="noopener" title="Điện thoại phải cùng mạng với board; đăng nhập cần nhấn BOOT trên board. Hoặc nhấn BOOT rồi bắt Wi-Fi PLCIOT-… của board.">📱 Mở cài đặt tại chỗ</a>` : '';
-      return `<div class="gw-set-row"><div class="gw-title"><b>${esc(g.name || g.device)}</b><small>ID ${esc(g.device)} · ${esc(g.site)} · ${devs.length ? `${devs.length} thiết bị · ${nw} widget` : 'chưa có thiết bị'}${g.shared ? ' · được chia sẻ, chỉ xem' : ''}</small>${active}${lanHtml}</div>
-        <div class="gw-set-act">${g.shared ? '' : `<button type="button" class="fit gw-ren" data-site="${esc(g.site)}" data-device="${esc(g.device)}" title="Đổi tên hiển thị (ID không đổi)">✎ Đổi tên</button>`}
+      const about = `${g.purpose ? `<small class="gw-about">${esc(g.purpose)}</small>` : ''}${g.address ? `<small class="gw-about">📍 ${esc(g.address)}</small>` : g.shared ? '' : '<small class="gw-missing">Chưa có địa chỉ nơi lắp — bấm Sửa thông tin để tránh nhầm trạm.</small>'}`;
+      return `<div class="gw-set-row"><div class="gw-title"><b>${esc(g.name || g.device)}</b>${about}<small>ID ${esc(g.device)} · ${esc(g.site)} · ${devs.length ? `${devs.length} thiết bị · ${nw} widget` : 'chưa có thiết bị'}${g.shared ? ' · được chia sẻ, chỉ xem' : ''}</small>${active}${lanHtml}</div>
+        <div class="gw-set-act">${g.shared ? '' : `<button type="button" class="fit gw-ren" data-site="${esc(g.site)}" data-device="${esc(g.device)}" title="Tên, chức năng, địa chỉ nơi lắp (ID không đổi)">✎ Sửa thông tin</button>`}
         <button type="button" class="fit danger gw-rm" data-site="${esc(g.site)}" data-device="${esc(g.device)}" data-n="${devs.length}" data-shared="${g.shared ? 1 : 0}" title="Gỡ cả gateway khỏi tài khoản">Gỡ gateway</button></div></div>`;
     }).join('') : '<p class="muted">Chưa có gateway. Bấm <b>+ Thêm</b> ở màn hình Thiết bị để quét QR trên tem.</p>';
     if (host.__h === html) return;   // gọi mỗi lần vẽ (telemetry): không đổi thì không đụng DOM
@@ -589,19 +620,7 @@
       };
     });
     host.querySelectorAll('.gw-ren').forEach((b) => {
-      b.onclick = async () => {
-        const gw = { site: b.dataset.site, device: b.dataset.device };
-        const cur = gwName(gw);
-        const name = await window.IosUI.prompt(`Tên hiển thị của gateway (ID ${gw.device} do hệ thống cấp, không đổi).\nĐể trống = hiện ID.`, cur === gw.device ? '' : cur);
-        if (name == null) return;
-        b.disabled = true;
-        const r = await api('PUT', `/api/gateways/${encodeURIComponent(gw.site)}/${encodeURIComponent(gw.device)}/name`, { name });
-        b.disabled = false;
-        if (!r.ok) return toast(`Không đổi được tên. ${window.ErrText(r.data?.error, r.status)}`, true);
-        toast(r.data?.name ? `Đã đổi tên thành “${r.data.name}”.` : 'Đã xoá tên — hiện ID.');
-        lastSig = '';   // tên nằm trong tiêu đề nhóm + tab: buộc dựng lại
-        await load();
-      };
+      b.onclick = () => editGwInfo(host, b);
     });
     host.querySelectorAll('.gw-rm').forEach((b) => {
       b.onclick = async () => {

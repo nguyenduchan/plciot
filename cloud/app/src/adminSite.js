@@ -38,7 +38,7 @@ const hostOf = (req) => String(req.headers.host || '').toLowerCase().replace(/:\
 /** Trang tĩnh chỉ có trên tên miền admin. */
 const ADMIN_PAGES = new Set([
   '/admin-login.html', '/admin-login.js', '/admin-settings.html', '/admin-settings.js',
-  '/admin.html', '/admin.js', '/console.html', '/console.js', '/admin-nav.js', '/admin-chat.html', '/admin-chat.js',
+  '/admin.html', '/admin.js', '/console.html', '/console.js', '/admin-nav.js', '/admin-who.js', '/admin-plan.js', '/admin-system.html', '/admin-system.js', '/admin-chat.html', '/admin-chat.js',
   '/admin-logic.html', '/admin-logic.js', '/admin-logic-ui.js', '/admin-logic-tools.js', '/admin-logic-script.js', '/admin-logic-docs.js', '/admin-logic-rows.js', '/admin-board.html', '/admin-board.js', '/admin-ota.html', '/admin-ota.js',
   '/admin-find.js', '/admin-db.js', '/admin-find.css', '/admin-license.js',   // tab Tìm kiếm / Giấy phép của admin.html
   // soạn logic offline, cài đặt board, OTA (thay GatewayAdmin)

@@ -13,6 +13,7 @@ import {
 import { specFor, parseUserKeys } from './childControl.js';
 import { clientIp } from '@plciot/security';
 import { mqttIdFor, gatewaysOfUser } from './mqttIds.js';
+import { dropGatewayInfoIfOrphan } from './gatewayNames.js';
 import { gatewayLan } from './gatewayUpdate.js';
 import { rebuildAclFromUsers, reloadMosquitto } from './mqttProvision.js';
 import { planWidgetLimit, effectivePlan, planTitle } from './entitlements.js';
@@ -404,6 +405,7 @@ export function removeGateway(db, user, site, device, { ip } = {}) {
   }
   try { rebuildAclFromUsers(db); reloadMosquitto(); } catch (e) { console.error('remove gateway acl', e.message); }
   refreshShares(db);   // gateway mất chủ: người được chia sẻ cũng mất ngay
+  dropGatewayInfoIfOrphan(db, site, device);
   audit(db, 'user_gateway_removed', { userId: user.id, ip, detail: `${site}/${device} -${rows.length}` });
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
   return { ok: true, removed: rows.length, dashboard: getDashboardFor(db, u, 'simple') };

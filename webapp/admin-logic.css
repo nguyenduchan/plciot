@@ -87,3 +87,6 @@ body[data-lgtab=sim] .lg-wrap,body[data-lgtab=script] .lg-wrap{grid-template-col
 #sc-state.bad{color:var(--bad);font-weight:600}#sc-state.good{color:var(--ok)}
 @media (max-width:1100px){body[data-lgtab] .lg-wrap{grid-template-columns:minmax(0,1fr)}#lg-gws{position:static;max-height:none}}
 @media (max-width:700px){.lg-condh{display:none}.lg-cond{grid-template-columns:56px minmax(0,1fr) minmax(0,1fr) 30px;border-bottom:1px dashed var(--line);padding-bottom:6px}.lg-cond>:first-child{grid-column:1/-1}.lg-f{grid-template-columns:minmax(0,1fr);gap:2px}.lg-sim2{grid-template-columns:minmax(0,1fr)}body{padding:10px}.panel{padding:12px}}
+/* chưa xem được thông tin đối tượng thì không hiện phần xử lý (admin-who.js) */
+#bd-main.wait>:not(:first-child),#bd-main.wait .bd-tabs,#bd-main.wait #bd-banner{display:none!important}
+#lg-main.wait>:not(.lg-head):not(#lg-info),#lg-main.wait #lg-load,#lg-main.wait~#lg-side{display:none!important}

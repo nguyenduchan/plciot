@@ -61,7 +61,7 @@ Dùng Node-RED / gateway (`edge/`, `gateway/`) map Modbus/S7 → đúng topic + 
 
 ## Chặn gói tin trái phép / vi phạm chính sách
 
-Quản lý: **Console → tab Chặn / Policy**.
+Quản lý: **Quản trị → Hệ thống → Chặn MQTT**.
 
 ### Tự động
 

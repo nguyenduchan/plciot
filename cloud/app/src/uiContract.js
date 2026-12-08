@@ -330,7 +330,7 @@ export function resolveDashboard({ user, devices, mode = 'simple', mqttId = null
     },
     devices: nodes,
     plan: { id: planId, label: planLabel, widgetLimit, deviceLimit: typeof deviceLimit === 'function' ? null : deviceLimit, perGateway: typeof deviceLimit === 'function', widgetCount: lim.total, locked: lim.locked },
-    gateways: (gateways || []).map((g) => ({ site: g.site, device: g.device, name: g.name || '', solution: g.solution || '', mqttId: g.mqttId || null, base: g.mqttId ? `gw/${g.mqttId}` : null, ...(g.shared ? { shared: true } : {}), ...(g.lan ? { lan: g.lan } : {}) })),
+    gateways: (gateways || []).map((g) => ({ site: g.site, device: g.device, name: g.name || '', ...(g.purpose ? { purpose: g.purpose } : {}), ...(g.address ? { address: g.address } : {}), solution: g.solution || '', mqttId: g.mqttId || null, base: g.mqttId ? `gw/${g.mqttId}` : null, ...(g.shared ? { shared: true } : {}), ...(g.lan ? { lan: g.lan } : {}) })),
     layout: {
       simple: { columns: 2, order },
       pro: {

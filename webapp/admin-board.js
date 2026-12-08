@@ -72,14 +72,19 @@
     $('#bd-main').hidden = false; $('#bd-title').textContent = keyOf(g);
     $('#bd-tags').innerHTML = `<span class="tag">${esc(g.version || 'Waveshare')}</span>`;
     $('#bd-body').innerHTML = '<p class="help">Đang kết nối tới board…</p>';
+    // xem đúng board (toàn bộ thông tin) rồi mới hiện phần cài đặt
+    clearInterval(timer); $('#bd-main').classList.add('wait');
+    const who = await window.AdminWho.gateway($('#bd-card'), { site: g.site, device: g.device });
+    if (cur !== g || !who) return;
+    $('#bd-main').classList.remove('wait');
     await refresh(); render(); startTimer();
   }
   function startTimer() {
     clearInterval(timer);
     timer = setInterval(async () => {
-      if (sheetOpen || !cur || !['rs', 'io'].includes(TAB)) return;
+      if (sheetOpen || !cur || !['rs', 'io'].includes(TAB) || !window.innerHeight) return;   // tab nhúng đang ẩn thì không hỏi board
       await refresh();
-      if (S && S.Rev !== REV) { const lc = S.LastChange; if (REV >= 0 && lc && lc.Rev === S.Rev) toast(`${lc.By} vừa sửa: ${lc.What}`, 'ok'); REV = S.Rev; render(); } else live();
+      if (S && S.Rev !== REV) { const lc = S.LastChange; if (REV >= 0 && lc && lc.Rev === S.Rev) toast(`${lc.By} vừa sửa: ${lc.What}`, 'ok'); REV = S.Rev; render(); } else if (S) live();
     }, 4000);
   }
 

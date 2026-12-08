@@ -10,6 +10,16 @@ Trang admin tách khỏi web app: tên miền riêng, đăng nhập riêng, khô
 - **Cài đặt** (`/admin-settings.html`): đổi mật khẩu, đổi Authenticator, xem/ngắt phiên, nhật ký đăng nhập admin, trạng thái cờ bảo mật.
 - Mất điện thoại Authenticator: vào bằng đường hầm SSH (`ADMIN_SSH_LOGIN=true`) rồi đổi trong Cài đặt, hoặc xoá `totp_*` của user trong DB.
 
+## Menu
+
+| Mục | Nội dung |
+|---|---|
+| Khách hàng | Tìm, xem, sửa, khoá tài khoản; bấm một gateway của khách để sang trang Gateway |
+| Gateway | Tìm một gateway → thẻ đầy đủ + tab Thông tin & sửa, Gói cước, Cài đặt board, Logic, Firmware, Khoá |
+| Hỗ trợ | Chat; cấp gói cho đúng gateway của người đang chat |
+| Hệ thống | Giám sát server, chặn MQTT, sức chứa & giải pháp, an ninh, cơ sở dữ liệu, firmware |
+| Tài khoản của tôi | Mật khẩu, Face ID, Authenticator, phiên đăng nhập của admin |
+
 ## Cloudflare
 Zero Trust → Networks → Tunnels → tunnel của dự án → **Published application routes** → thêm hostname `adminplc.dieukhientudong.net` → HTTP `app:3080`.
 Lưu ý: Universal SSL miễn phí chỉ phủ tên một cấp (`*.dieukhientudong.net`), nên dùng `adminplc.dieukhientudong.net` (không phải `admin.plc.…`, cần Advanced Certificate Manager trả phí).

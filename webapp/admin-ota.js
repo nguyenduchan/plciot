@@ -23,17 +23,20 @@
       return SRC[s.TimeSource] || (s.TimeSource ? esc(s.TimeSource) : '—');
     } catch (e) { return `<span class="help">${esc(e.message === 'radmin_not_allowed' ? 'chủ chưa bật hỗ trợ từ xa' : e.message)}</span>`; }
   }
+  const one = new URLSearchParams(location.search).get('gw');   // nhúng trong thẻ một gateway
   let findT = null;
   async function load() {
     try {
-      const q = (document.getElementById('ota-q')?.value || '').trim();
+      const q = one ? one.split('/')[1] : (document.getElementById('ota-q')?.value || '').trim();
       const j = await web(`/api/v1/radmin/ota?limit=30&q=${encodeURIComponent(q)}`);
       $('#rel').innerHTML = `<h2>Bản phát hành trên server</h2>${relBox('Chính thức', j.releases.stable)}${relBox('Dev', j.releases.dev)}`;
       const sum = `<p class="help">Có <b>${j.total ?? j.boards.length}</b> board${j.updatable != null ? ` · <b>${j.updatable}</b> board có bản mới` : ''}.${q ? '' : ' Gõ ID, site hoặc phiên bản để tìm — danh sách không liệt kê hết.'}${q && j.matched > j.boards.length ? ` Hiện ${j.boards.length}/${j.matched}.` : ''}</p>`;
-      $('#list').innerHTML = sum + j.boards.map((b, i) => `<div class="lg-gw" data-i="${i}"><b>${esc(b.site)}/${esc(b.device)}</b>
+      if (one) { j.boards = j.boards.filter((b) => `${b.site}/${b.device}` === one); document.getElementById('ota-q').hidden = true; }
+      $('#list').innerHTML = (one ? '' : sum) + j.boards.map((b, i) => `<div class="lg-gw" data-i="${i}" data-pick data-who-gw="${esc(`${b.site}/${b.device}`)}"><b>${esc(b.site)}/${esc(b.device)}</b>
         <span class="tag">${esc(b.version)}</span> ${b.updateAvailable ? `<span class="tag bad">có bản mới ${esc(b.latest)}</span>` : '<span class="tag ok">mới nhất</span>'}
         ${b.approval ? `<span class="tag ok">chủ (${esc(b.approval.by)}) đã duyệt đến ${esc(when(b.approval.until))}</span>` : b.updateAvailable ? '<span class="tag">chờ chủ duyệt</span>' : ''}
-        <small>thấy lần cuối ${esc(when(b.lastSeen))} · Nguồn giờ: <span class="ts">…</span></small></div>`).join('') + (q && !j.boards.length ? '<p class="help">Không có board khớp.</p>' : '');
+        <small>thấy lần cuối ${esc(when(b.lastSeen))} · Nguồn giờ: <span class="ts">…</span></small></div>`).join('') + (q && !j.boards.length ? `<p class="help">${one ? 'Server chưa ghi nhận board này (chưa báo phiên bản).' : 'Không có board khớp.'}</p>` : '');
+      window.AdminWho.pickList($('#list'));
       j.boards.forEach(async (b, i) => { const el = document.querySelector(`[data-i="${i}"] .ts`); if (el) el.innerHTML = await timeOf(b); });
     } catch (e) { $('#msg').textContent = e.message; $('#msg').className = 'err'; }
   }

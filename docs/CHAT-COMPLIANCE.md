@@ -20,7 +20,7 @@ Triển khai tương ứng trong code: `cloud/app/src/supportChat.js` (chỉ có
 2. Admin mở **adminplc.dieukhientudong.net → Hỗ trợ**, tư vấn gói phù hợp và **thỏa thuận giá bằng tin nhắn**.
 3. Admin chọn mẫu **"Hướng dẫn chuyển khoản thủ công"**, tự điền ngân hàng/số tài khoản/số tiền rồi gửi. **Nội dung chuyển khoản chỉ gồm `tên đăng nhập + gói`** (hệ thống không giữ họ tên/SĐT của người dùng nên không yêu cầu); admin dựa vào đó để đối soát. Người dùng **tự mở app ngân hàng của họ** và tự nhập thông tin (không có QR/link do hệ thống sinh, không có mã đơn hàng).
 4. Người dùng nhắn lại xác nhận (ngày giờ, số tiền). Admin **tự kiểm tra tài khoản ngân hàng** thấy tiền về.
-5. Admin gán gói thủ công: **Console → Gói / Subscribe** (hoặc `node scripts/plan.js grant …`), rồi nhắn mẫu **"Đã nhận tiền, đã nâng gói"**.
+5. Admin cấp gói theo tag cho **đúng gateway**: tab **Gói cước** trong chat (chọn gateway → xem thẻ → Cấp / gia hạn; server nhắn xác nhận vào chat) hoặc trang **Gateway**. Nút **Gửi hướng dẫn thanh toán** soạn nội dung chuyển khoản thủ công (tài khoản lấy từ `PAYMENT_*`).
 6. Nếu người mua yêu cầu hóa đơn: dùng mẫu **"Hóa đơn (chỉ khi người mua yêu cầu)"** để xin thông tin ghi trên hóa đơn, xuất hóa đơn ngoài hệ thống. Hệ thống không thu thập thông tin cá nhân của người dùng ngoài tên đăng nhập; chỉ xin khi họ tự muốn lấy hóa đơn. Cách lập hóa đơn khi người mua không cung cấp thông tin: hỏi kế toán.
 
 Không đưa vào chat: mật khẩu, mã Authenticator, số thẻ, mã OTP. Không yêu cầu người dùng gửi những thứ này.

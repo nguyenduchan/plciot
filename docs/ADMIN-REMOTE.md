@@ -37,7 +37,9 @@ Cách làm:
 
 Gỡ: nút **Gỡ**. Đã đánh dấu cũ (chưa có khoá) → đánh dấu lại. `ADMIN_HOME_PC_MAX=3`.
 
-## Đồng bộ GitHub / cập nhật server (Console → Monitor)
+## Đồng bộ GitHub / cập nhật server (chỉ còn API)
+
+> Từ 2026-12-08 trang quản trị không còn nút này (và khung "PC nhà"); API `/api/admin/ops/deploy`, `/api/admin/ops/home-pc` vẫn còn. Deploy bằng `sync-vps.ps1`.
 
 Nút **Đồng bộ webapp** / **Cập nhật server** kéo code mới từ GitHub rồi đẩy bundle cho mọi user.
 
@@ -58,7 +60,7 @@ DEPLOY_COMPOSE_FILE=/opt/plciot/cloud/docker-compose.yml
 
 Sau đó user **refresh** / mở lại app: `boot.js` thấy `version` mới → tải lại source (không cần đăng nhập lại nếu session còn). Trang login/console cũng `Cache-Control: no-cache`.
 
-## Monitor & kill switch (Console → tab Monitor)
+## Monitor & kill switch (Quản trị → Hệ thống → Giám sát server)
 
 Theo dõi nhanh như SaaS: uptime/RAM, deny MQTT, fail đăng nhập/control, top IP, nhật ký.
 

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#0f766e">
-<title>Bảng điều khiển IoT — Quản lý dịch vụ</title>
+<title>Server &amp; chặn MQTT — Quản trị PLC</title>
 <link rel="icon" href="icon.svg?v=3">
 <link rel="stylesheet" href="style.css?v=20261117b">
 <style>
@@ -36,6 +36,8 @@ body{padding:16px;max-width:960px;margin:auto}
 #msg.err{color:var(--bad)}#msg.ok{color:var(--ok)}
 .help{font-size:13px;color:var(--mut);line-height:1.5}
 .panel{max-width:none;margin-bottom:12px}
+.tabs button[hidden]{display:none}
+body.embed #tabs{display:none}
 code{font-size:12px;background:var(--bg);padding:1px 6px;border-radius:6px}
 .cred{font-size:12px;background:var(--bg);padding:10px;border-radius:10px;word-break:break-all;white-space:pre-wrap;display:none}
 .cred.show{display:block}
@@ -50,38 +52,16 @@ th{color:var(--mut);font-weight:600;font-size:11px;text-transform:uppercase}
 </head>
 <body data-parent="index.html">
 <div class="top">
-  <h1>Console dịch vụ IoT</h1>
+  <h1>Server &amp; chặn MQTT</h1>
 </div>
 <p id="msg"></p>
 <div class="tabs" id="tabs">
-  <button type="button" data-tab="overview" class="on">Tổng quan</button>
-  <button type="button" data-tab="monitor">Giám sát</button>
-  <button type="button" data-tab="subs">Gói / Subscribe</button>
-  <button type="button" data-tab="devices">Thiết bị</button>
-  <button type="button" data-tab="tenants">Đơn vị</button>
+  <button type="button" data-tab="monitor" class="on">Giám sát</button>
+  <button type="button" data-tab="tenants" hidden>Đơn vị</button>
   <button type="button" data-tab="policy">Chặn / Policy</button>
-  <button type="button" data-tab="db">Database</button>
 </div>
 
-<section id="tab-overview">
-  <div class="stats" id="stats">Đang tải…</div>
-  <div class="panel">
-    <h2>PC nhà (máy tin cậy)</h2>
-    <p class="help" id="home-pc-status">Đang kiểm tra…</p>
-    <div class="row" style="margin-top:10px">
-      <button type="button" id="home-pc-trust" class="primary">Đánh dấu PC này là máy nhà</button>
-    </div>
-    <div id="home-pc-list" class="help" style="margin-top:10px"></div>
-    <p class="help">Phân biệt bằng mã thiết bị trình duyệt (không phải tên máy Windows). Chỉ đánh dấu trên PC thật sự của bạn; cần Passkey. Sau đó Console nhận «mở từ PC nhà».</p>
-  </div>
-  <div class="panel">
-    <h2>Nhận diện gói tin MQTT</h2>
-    <p class="help" id="ingest-help">Broker ACL + ingest chỉ nhận topic của thiết bị/user đã đăng ký và gói còn hạn.</p>
-    <p class="help">Chi tiết setup thiết bị: xem tài liệu <code>docs/DEVICE-BINDING.md</code> trên server.</p>
-  </div>
-</section>
-
-<section id="tab-monitor" class="hidden">
+<section id="tab-monitor">
   <div class="stats" id="mon-stats">Đang tải…</div>
   <div class="panel">
     <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px">
@@ -90,17 +70,6 @@ th{color:var(--mut);font-weight:600;font-size:11px;text-transform:uppercase}
     </div>
     <p class="help" id="mon-server">…</p>
     <p class="help" id="mon-cfg">…</p>
-  </div>
-  <div class="panel">
-    <h2>Đồng bộ GitHub / cập nhật server</h2>
-    <p class="help" id="deploy-status">Đang kiểm tra…</p>
-    <div class="row acts" style="margin-top:10px;flex-wrap:wrap;gap:8px">
-      <button type="button" id="deploy-webapp" class="primary">Đồng bộ webapp (git pull)</button>
-      <button type="button" id="deploy-full" class="danger">Cập nhật server (pull + rebuild)</button>
-      <button type="button" id="deploy-refresh" class="fit">Kiểm tra</button>
-    </div>
-    <pre class="cred" id="deploy-log" style="margin-top:10px;max-height:180px;overflow:auto"></pre>
-    <p class="help">Sau đồng bộ: user <b>tải lại</b> trang / mở lại app → tự tải bundle mới (version đổi). Cần <code>DEPLOY_ENABLED=true</code> trên VPS. Rebuild cần docker.sock + vài phút.</p>
   </div>
   <div class="panel">
     <h2>Kill switch (bật / tắt thủ công)</h2>
@@ -120,46 +89,6 @@ th{color:var(--mut);font-weight:600;font-size:11px;text-transform:uppercase}
   <div class="panel">
     <h2>MQTT deny gần đây</h2>
     <div style="overflow:auto" id="mon-denies"></div>
-  </div>
-</section>
-
-<section id="tab-subs" class="hidden">
-  <div class="panel form">
-    <h2>Gói sẵn có</h2>
-    <div id="plan-catalog" class="help">…</div>
-  </div>
-  <div class="panel">
-    <h2>Người dùng &amp; gói (<span id="sub-count">0</span>)</h2>
-    <div id="sub-list">Đang tải…</div>
-  </div>
-</section>
-
-<section id="tab-devices" class="hidden">
-  <div class="panel form">
-    <h2>Cấp thiết bị MQTTS (tương thích IoT chuẩn)</h2>
-    <label>Mã đơn vị<input id="d-tenant" placeholder="acme hoặc default" value="default"></label>
-    <label>Nhà máy<input id="d-site" placeholder="plant1"></label>
-    <label>Mã thiết bị<input id="d-dev" placeholder="gw01"></label>
-    <label>Profile
-      <select id="d-profile" style="display:block;width:100%;margin-top:6px;padding:12px;border-radius:12px">
-        <option value="conveyor-v1">conveyor-v1</option>
-        <option value="monitor-only">monitor-only</option>
-        <option value="generic-holding-v1">generic-holding-v1</option>
-      </select>
-    </label>
-    <label>Namespace
-      <select id="d-ns" style="display:block;width:100%;margin-top:6px;padding:12px;border-radius:12px">
-        <option value="iot">iot (chuẩn partner)</option>
-        <option value="plc">plc (gateway cũ)</option>
-      </select>
-    </label>
-    <div class="row"><button type="button" id="d-add" class="primary">Provision + lấy credential</button></div>
-    <div class="cred" id="d-cred"></div>
-    <p class="help">Thiết bị chỉ cần: MQTTS host, user/pass, topic base. Phù hợp ESP32, module LTE, gateway công nghiệp hỗ trợ MQTT.</p>
-  </div>
-  <div class="panel">
-    <h2>Danh sách thiết bị</h2>
-    <div id="dev-list">Đang tải…</div>
   </div>
 </section>
 
@@ -198,7 +127,9 @@ th{color:var(--mut);font-weight:600;font-size:11px;text-transform:uppercase}
     <label>Tiền tố chủ đề<input id="p-topic" placeholder="iot/acme/bad/"></label>
     <label>Lý do<input id="p-reason" placeholder="spam / nghi ngờ giả mạo"></label>
     <label class="check"><input type="checkbox" id="p-hard"> Hard block thiết bị (thu hồi MQTT + status blocked)</label>
-    <div class="row"><button type="button" id="p-add" class="danger">Thêm chặn</button></div>
+    <div class="row"><button type="button" id="p-check" class="fit">Kiểm tra thiết bị</button></div>
+    <div id="p-who"></div>
+    <div class="row"><button type="button" id="p-add" class="danger" hidden>Thêm chặn</button></div>
     <p class="help">Tự động: thiết bị lạ, hết hạn gói, JSON/payload sai, flood, schema lạ; quá nhiều vi phạm → auto-block tạm.</p>
   </div>
   <div class="panel">
@@ -211,29 +142,14 @@ th{color:var(--mut);font-weight:600;font-size:11px;text-transform:uppercase}
   </div>
 </section>
 
-<section id="tab-db" class="hidden">
-  <div class="panel">
-    <h2>Bảng SQLite</h2>
-    <div id="db-tables"></div>
-  </div>
-  <div class="panel">
-    <h2>Sự kiện MQTT theo loại</h2>
-    <div id="db-kinds"></div>
-  </div>
-  <div class="panel">
-    <h2>Site/device gần đây</h2>
-    <div id="db-top" style="overflow:auto"></div>
-  </div>
-</section>
-
 <script src="errors.js?v=20261125s"></script>
 <script src="security/session.js?v=20261114c"></script>
 <script src="security/device-proof.js?v=20261114c"></script>
 <script src="security/security-client.js?v=20261114c"></script>
 <script src="control.js?v=20261125u"></script>
-<script src="admin-nav.js?v=20261207c"></script>
-<script src="console.js?v=20261203ui"></script>
-<!-- device-proof tạo mã thiết bị (IndexedDB) để phân biệt PC nhà -->
+<script src="admin-nav.js?v=20261208x"></script>
+<script src="admin-who.js?v=20261208x"></script>
+<script src="console.js?v=20261208x"></script>
 <script src="back-nav.js?v=5"></script>
 </body>
 </html>

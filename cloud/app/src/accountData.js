@@ -7,6 +7,8 @@ import { audit, recoveryCodesRemaining, factorSummary } from '@plciot/security';
 import { refreshShares } from './gatewayShares.js';
 import { findUserById } from './db.js';
 import { wipeDeviceHistory } from './retention.js';
+import { gatewaysOfUser } from './mqttIds.js';
+import { dropGatewayInfoIfOrphan } from './gatewayNames.js';
 import {
   rebuildAclFromUsers, reloadMosquitto, setMosquittoPassword, randomMqttPassword,
 } from './mqttProvision.js';
@@ -95,6 +97,7 @@ export function exportAccountData(db, user, { auditLimit = 500 } = {}) {
       stations,
     },
     hardware: hw,
+    gateways: gatewaysOfUser(db, u).filter((g) => !g.shared).map((g) => ({ site: g.site, device: g.device, name: g.name, purpose: g.purpose || '', address: g.address || '' })),
     alerts: {
       phone: alertPhone ? { stored: true, verifiedAt: alertPhone.verified_at, consentAt: alertPhone.consent_at, consentVersion: alertPhone.consent_version } : null,
       gateways: alertGateways,
@@ -132,6 +135,8 @@ export function purgeUserAccount(db, userOrId, opts = {}) {
     }
   }
 
+  const mine = gatewaysOfUser(db, u).filter((g) => !g.shared);   // lấy trước khi xoá: để xoá địa chỉ gateway không còn ai giữ
+
   db.transaction(() => {
     for (const table of USER_TABLES) {
       try {
@@ -159,6 +164,7 @@ export function purgeUserAccount(db, userOrId, opts = {}) {
     `).run(u.id);
     db.prepare('DELETE FROM users WHERE id = ?').run(u.id);
   })();
+  for (const g of mine) dropGatewayInfoIfOrphan(db, g.site, g.device);
 
   if (u.mqtt_user) {
     try { setMosquittoPassword(u.mqtt_user, randomMqttPassword()); } catch { /* ignore */ }

@@ -79,7 +79,9 @@ export function gatewaysOfUser(db, user) {
     try { name = db.prepare('SELECT name FROM gateway_names WHERE site = ? AND device = ?').get(site, device)?.name || ''; } catch { /* chưa có bảng */ }
     let shared = false;   // có nhờ chủ chia sẻ (gatewayShares.js): chỉ xem
     try { shared = Boolean(db.prepare('SELECT 1 FROM gateway_shares WHERE user_id = ? AND site = ? AND device = ?').get(user.id, site, device)); } catch { /* chưa có bảng */ }
-    seen.set(k, { site, device, name, mqttId: mqttIdFor(db, tenant, site, device), ...(shared ? { shared } : {}) });
+    let info = null;   // chức năng, địa chỉ nơi lắp (nhập tay)
+    try { info = db.prepare('SELECT purpose, address FROM gateway_info WHERE site = ? AND device = ?').get(site, device) || null; } catch { /* chưa có bảng */ }
+    seen.set(k, { site, device, name, ...(info?.purpose ? { purpose: info.purpose } : {}), ...(info?.address ? { address: info.address } : {}), mqttId: mqttIdFor(db, tenant, site, device), ...(shared ? { shared } : {}) });
   };
   // Vùng riêng mặc định d_u<id>/plc01 (moveUser khi chưa/không còn gateway — sites.js) KHÔNG phải gateway: rỗng thì không liệt kê
   // (trước đây hiện thành tab "plc01 · d_u<id>" trống, không gỡ được). Có thiết bị / phần cứng thật ở đó thì vẫn liệt kê.

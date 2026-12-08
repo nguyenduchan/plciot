@@ -17,9 +17,13 @@ import express from 'express';
 import { rateLimit, clientIp, audit } from '@plciot/security';
 import { quotesForWidgets, pricingAssumptions, pricesByDays, priceByDays, ALLOWED_DAYS } from './pricing.js';
 import { listUserDevices } from './userDevices.js';
+import { gatewaysOfUser } from './mqttIds.js';
+import { setGatewayDetails } from './gatewayNames.js';
 import { deviceToUiNode, applyWidgetLimit } from './uiContract.js';
 import { subscriptionInfo, grantPlan, listPlans, publicPlans, planRank, PLAN_CATALOG, setRemoteControl } from './entitlements.js';
 import { retentionInfo } from './retention.js';
+import { mountAdminIdentity } from './adminIdentity.js';
+import { tagPlanConfig, planPrice } from './tagPlans.js';
 
 const MAX_LEN = 1000;
 const DAILY_CAP = Number(process.env.SUPPORT_DAILY_CAP || 100);
@@ -341,6 +345,7 @@ export function mountSupport(app, { db, requireAuth, requireAdmin }) {
     const asked = db.prepare('SELECT plan AS plan_hint, days FROM support_requests WHERE user_id = ?').get(uid);
     res.json({
       profile: profileOf(u),
+      ...(after ? {} : { gateways: gatewaysView(u) }),   // chỉ lần mở đầu, không tính lại mỗi nhịp hỏi tin
       userId: uid, username: u.username, plan, planId: subscriptionInfo(u)?.plan || null,
       requestedPlan: asked?.plan_hint || null, requestedDays: asked?.days ?? null,
       quotes: (() => { try { return quotesForWidgets(applyWidgetLimit(listUserDevices(db, u).map(deviceToUiNode), null).total); } catch { return null; } })(),
@@ -379,6 +384,34 @@ export function mountSupport(app, { db, requireAuth, requireAdmin }) {
       note: u.admin_note || '',
     };
   }
+
+  /** Mọi gateway của người dùng cho admin tra cứu khi chat: tên, chức năng, địa chỉ, thiết bị con, lần có dữ liệu gần nhất. */
+  function gatewaysView(u) {
+    try {
+      return gatewaysOfUser(db, u).map((g) => {
+        let devices = [];
+        try { devices = db.prepare('SELECT title, child_id FROM user_devices WHERE user_id = ? AND site = ? AND gateway_device = ? ORDER BY created_at').all(u.id, g.site, g.device).map((d) => d.title || d.child_id); } catch { /* */ }
+        return {
+          site: g.site, device: g.device, name: g.name || '', purpose: g.purpose || '', address: g.address || '', shared: Boolean(g.shared), devices,
+          lastTelemetryAt: one("SELECT MAX(ts) AS t FROM mqtt_events WHERE site = ? AND device = ? AND kind = 'telemetry'", g.site, g.device)?.t || null,
+        };
+      });
+    } catch (e) { console.error('support gateways', e.message); return []; }
+  }
+
+  mountAdminIdentity(app, { db, adminOnly, profileOf });   // thẻ nhận diện user / gateway cho mọi trang quản trị
+
+  // Admin ghi hộ tên / chức năng / địa chỉ theo lời người dùng trong chat (chỉ gateway người đó là chủ).
+  app.post('/api/admin/support/threads/:uid/gateway', ...adminOnly, adminSendLimit, (req, res) => {
+    const u = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(req.params.uid));
+    if (!u) return res.status(404).json({ error: 'user_not_found' });
+    const b = req.body || {};
+    const g = gatewaysOfUser(db, u).find((x) => x.site === String(b.site) && x.device === String(b.device) && !x.shared);
+    if (!g) return res.status(404).json({ error: 'gateway_not_found' });
+    const { changed } = setGatewayDetails(db, { site: g.site, device: g.device, name: b.name, purpose: b.purpose, address: b.address, userId: req.user.id });
+    audit(db, 'support_gateway_info', { userId: req.user.id, ip: clientIp(req), detail: `${u.username} ${g.site}/${g.device}: ${changed.join(', ') || 'không đổi'}` });
+    return res.json({ ok: true, gateways: gatewaysView(u) });
+  });
 
   // Bảng giá theo số ngày lưu cho CHÍNH người dùng đang đăng nhập (theo số widget của họ). Chỉ để xem; không tạo đơn, không thanh toán.
   app.get('/api/support/prices', requireAuth, rateLimit({ windowMs: 60_000, max: 60, keyFn: (req) => `${ipOf(req)}:prices:${req.user?.id || 'na'}` }), (req, res) => {
@@ -504,6 +537,45 @@ export function mountSupport(app, { db, requireAuth, requireAdmin }) {
      Thông tin ngân hàng lấy từ biến môi trường PAYMENT_BANK_NAME / PAYMENT_ACCOUNT_NO / PAYMENT_ACCOUNT_NAME (không lưu trong mã).
      Không có thanh toán trong ứng dụng: khách tự chuyển khoản ngoài hệ thống rồi nhắn lại để admin kích hoạt gói.
      Chưa cấu hình tài khoản, hoặc không tính được số tiền → KHÔNG gửi (tránh gửi chỗ trống cho khách). */
+  function paymentAccount() {
+    const bank = String(process.env.PAYMENT_BANK_NAME || '').trim();
+    const acc = String(process.env.PAYMENT_ACCOUNT_NO || '').trim();
+    const holder = String(process.env.PAYMENT_ACCOUNT_NAME || '').trim();
+    // Giá trị ví dụ (chứa "VÍ DỤ"/"EXAMPLE" hoặc số tài khoản toàn số 0) chỉ để xem trước, KHÔNG gửi cho khách thật
+    const isExample = /v[ií]\s*d[uụ]|example/i.test(`${bank} ${holder}`) || /^0+$/.test(acc);
+    return { bank, acc, holder, isExample, configured: Boolean(bank && acc && holder) && !isExample };
+  }
+
+  /** Hướng dẫn chuyển khoản cho gói theo tag của MỘT gateway người đó là chủ. */
+  function buildGatewayGuide(uid, b) {
+    const u = db.prepare('SELECT * FROM users WHERE id = ?').get(uid);
+    if (!u) return { status: 404, error: 'user_not_found' };
+    const g = gatewaysOfUser(db, u).find((x) => x.site === String(b.site) && x.device === String(b.device) && !x.shared);
+    if (!g) return { status: 404, error: 'gateway_not_found' };
+    const planId = String(b.plan || '');
+    const plan = planId === 'trial' ? null : tagPlanConfig().plans[planId];
+    if (!plan) return { status: 400, error: 'unknown_plan' };
+    const months = Number(b.months || 1);
+    const extra = Number(b.extraTags || 0);
+    if (!Number.isInteger(months) || months < 1 || months > 36) return { status: 400, error: 'bad_months' };
+    if (!Number.isInteger(extra) || extra < 0 || extra > 100_000 || (extra && planId !== 'factory')) return { status: 400, error: 'bad_extra_tags' };
+    const price = planPrice(planId, extra);
+    const amount = Math.floor(months / 12) * price.year + (months % 12) * price.month;
+    const { bank, acc, holder, isExample, configured } = paymentAccount();
+    const name = g.name ? `“${g.name}” (${g.device})` : g.device;
+    const text = [
+      `Hướng dẫn thanh toán gói "${plan.label}" cho gateway ${name}, tài khoản ${u.username}:`,
+      `- Gói: ${plan.label} (${plan.tags + extra} tag), ${months} tháng`,
+      `- Số tiền: ${Math.round(amount).toLocaleString('vi-VN')}đ`,
+      `- Chuyển khoản tới: ${bank || '[Ngân hàng]'} — Số tài khoản: ${acc || '[số tài khoản]'} — Chủ tài khoản: ${holder || '[tên chủ tài khoản]'}`,
+      `- Nội dung chuyển khoản: ${u.username} ${g.device} ${plan.label}`,
+      '',
+      'Sau khi chuyển khoản, bạn nhắn lại “Đã chuyển khoản” tại đây (có thể gửi kèm ảnh biên lai). Quản trị viên kiểm tra và kích hoạt gói cho bạn; gói chỉ đổi khi quản trị viên xác nhận trong chat.',
+      'Việc chuyển khoản thực hiện ngoài ứng dụng. Cần hỗ trợ thêm, bạn cứ nhắn tại đây.',
+    ].join('\n');
+    return { ok: true, configured, isExample, amount, text };
+  }
+
   function buildPaymentGuide(uid, planId, daysRaw) {
     const u = db.prepare('SELECT * FROM users WHERE id = ?').get(uid);
     if (!u) return { status: 404, error: 'user_not_found' };
@@ -516,12 +588,7 @@ export function mountSupport(app, { db, requireAuth, requireAdmin }) {
     try { widgets = applyWidgetLimit(listUserDevices(db, u).map(deviceToUiNode), null).total; } catch { /* */ }
     const q = priceByDays(planId, widgets, days || 30);
     const vnd = (n) => `${Math.round(n).toLocaleString('vi-VN')}đ`;
-    const bank = String(process.env.PAYMENT_BANK_NAME || '').trim();
-    const acc = String(process.env.PAYMENT_ACCOUNT_NO || '').trim();
-    const holder = String(process.env.PAYMENT_ACCOUNT_NAME || '').trim();
-    // Giá trị ví dụ (chứa "VÍ DỤ"/"EXAMPLE" hoặc số tài khoản toàn số 0) chỉ để xem trước, KHÔNG gửi cho khách thật
-    const isExample = /v[ií]\s*d[uụ]|example/i.test(`${bank} ${holder}`) || /^0+$/.test(acc);
-    const configured = Boolean(bank && acc && holder) && !isExample;
+    const { bank, acc, holder, isExample, configured } = paymentAccount();
     if (PLAN_CATALOG[planId]?.priceVndMonth === 0) return { ok: true, configured, amount: 0, text: `Gói "${label}" miễn phí, bạn không cần thanh toán gì. Nếu cần thêm thông tin, cứ nhắn tại đây.` };
     let amountTxt = null;
     if (q?.eligible && q.kind === 'monthly') amountTxt = `${vnd(q.total)}/tháng (${widgets} widget${days ? `, lưu lịch sử ${days} ngày` : ''})`;
@@ -553,7 +620,7 @@ export function mountSupport(app, { db, requireAuth, requireAdmin }) {
 
   // Xem trước (không gửi)
   app.get('/api/admin/support/threads/:uid/payment-guide', ...adminOnly, (req, res) => {
-    const g = buildPaymentGuide(Number(req.params.uid), String(req.query.plan || ''), req.query.days);
+    const g = req.query.device ? buildGatewayGuide(Number(req.params.uid), req.query) : buildPaymentGuide(Number(req.params.uid), String(req.query.plan || ''), req.query.days);
     if (g.error) return res.status(g.status).json({ error: g.error });
     res.json(g);
   });
@@ -561,7 +628,7 @@ export function mountSupport(app, { db, requireAuth, requireAdmin }) {
   // Gửi vào chat khách
   app.post('/api/admin/support/threads/:uid/payment-guide', ...adminOnly, adminSendLimit, (req, res) => {
     const uid = Number(req.params.uid);
-    const g = buildPaymentGuide(uid, String(req.body?.plan || ''), req.body?.days);
+    const g = req.body?.device ? buildGatewayGuide(uid, req.body) : buildPaymentGuide(uid, String(req.body?.plan || ''), req.body?.days);
     if (g.error) return res.status(g.status).json({ error: g.error });
     if (g.isExample) return res.status(409).json({ error: 'payment_example', hint: 'Đang dùng thông tin ngân hàng VÍ DỤ trong cloud/.env: hãy thay bằng tài khoản thật rồi triển khai lại.' });
     if (!g.configured && g.amount !== 0) return res.status(409).json({ error: 'payment_not_configured', hint: 'Chưa đặt PAYMENT_BANK_NAME, PAYMENT_ACCOUNT_NO, PAYMENT_ACCOUNT_NAME trong cloud/.env của máy chủ.' });
@@ -590,6 +657,7 @@ export function mountSupport(app, { db, requireAuth, requireAdmin }) {
     const channel = cleanChannel(req.body?.channel, lastUser?.channel || 'support');
     const r = db.prepare('INSERT INTO support_messages (user_id, from_admin, body, ts, channel) VALUES (?, 1, ?, ?, ?)').run(uid, body, Date.now(), channel);
     trim(uid);
+    if (req.body?.resolveRequest === true) clearPending(uid);   // vừa xử lý xong yêu cầu tư vấn gói (đã cấp gói cho gateway)
     audit(db, 'support_reply', { userId: req.user.id, ip: ipOf(req), detail: `to:${uid}` });
     res.json({ ok: true, id: Number(r.lastInsertRowid) });
   });

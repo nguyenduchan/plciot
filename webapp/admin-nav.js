@@ -1,11 +1,14 @@
 'use strict';
-/* Thanh điều hướng chung cho trang quản trị riêng: Người dùng / Console / Cài đặt / Đăng xuất + giữ phiên khi ĐANG thao tác + tự đăng xuất khi bỏ máy. */
+/* Thanh điều hướng chung cho trang quản trị riêng: Khách hàng / Gateway / Hỗ trợ / Hệ thống / Tài khoản của tôi / Đăng xuất + giữ phiên khi ĐANG thao tác + tự đăng xuất khi bỏ máy. */
 (function () {
   let s = null;
   try { s = JSON.parse(localStorage.getItem('session')); } catch {}
-  const here = location.pathname.split('/').pop() || 'admin.html';
+  const params = new URLSearchParams(location.search);
+  const here = (location.pathname.split('/').pop() || 'admin.html') + (params.get('view') === 'gateways' ? '?view=gateways' : '');
   const framed = window.top !== window;   // trang nằm trong khung của thanh tab cha: không dựng thanh riêng
-  const items = [['admin.html', 'Người dùng & gateway'], ['console.html', 'Console IoT'], ['gateway-login.html', 'Mã ghép gateway (OTP)'], ['admin-board.html', 'Cài đặt board'], ['admin-logic.html', 'Logic offline'], ['admin-ota.html', 'Firmware & giờ board'], ['admin-chat.html', 'Hỗ trợ'], ['admin-settings.html', 'Cài đặt']];
+  const items = [['admin.html', 'Khách hàng'], ['admin.html?view=gateways', 'Gateway'], ['admin-chat.html', 'Hỗ trợ'], ['admin-system.html', 'Hệ thống'], ['admin-settings.html', 'Tài khoản của tôi']];
+  // trang nhúng trong một tab (thẻ gateway, trang Hệ thống): bỏ tiêu đề, danh sách chọn và thẻ nhận diện trùng
+  if (params.get('embed')) document.body.classList.add('embed');
 
   // Kiểu riêng của trang quản trị. Thanh dùng <div role="navigation"> chứ KHÔNG dùng <nav>: style.css của app có luật `nav{…}`
   // (thanh đáy trên điện thoại / cột bên cao 100vh trên máy tính) từng biến thanh này thành một khối cao hết màn hình, đẩy nội dung xuống dưới.
@@ -31,7 +34,11 @@
     .panel.adm-closed>h2:first-child.adm-cl::before{transform:rotate(-90deg)}
     .panel.adm-closed>:not(h2:first-child){display:none!important}
     .panel.adm-closed>h2:first-child{margin-bottom:0}
-    @media(max-width:640px){.admin-bar .ab-brand{display:none}.admin-bar a{padding:7px 9px;font-size:13px}}`;
+    @media(max-width:640px){.admin-bar .ab-brand{display:none}.admin-bar a{padding:7px 9px;font-size:13px}}
+    body.embed{padding:8px!important;margin:0;max-width:none!important}
+    body.embed>h1,body.embed>.top,body.embed #lg-gws{display:none!important}
+    body.embed .lg-wrap{grid-template-columns:minmax(0,1fr)!important}
+    body.embed #bd-card .who,body.embed #lg-info .who{display:none}`;
   document.head.appendChild(css);
 
   const bar = framed ? null : document.createElement('div');
@@ -101,15 +108,22 @@
         if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
       }
       const fb = document.getElementById('admin-fold'); if (fb) fb.textContent = '⊟ Thu gọn';
-      try { history.replaceState(null, '', other ? `#${h.replace(/\.html$/, '')}` : location.pathname); } catch {}
+      try { history.replaceState(null, '', other ? `#${h.replace('.html', '')}` : location.pathname + location.search); } catch {}
     };
     bar.addEventListener('click', (e) => {
       const a = e.target.closest('a[href]'); if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
       e.preventDefault(); show(a.getAttribute('href'));
     });
-    const want = items.find(([h]) => h.replace(/\.html$/, '') === location.hash.slice(1));
+    // chuyển sang một mục và mở đúng địa chỉ trong đó (vd. từ thẻ khách hàng sang đúng gateway)
+    window.__admGo = (item, url) => {
+      if (item === here) { location.href = url; return; }
+      if (!frames[item]) { const f = document.createElement('iframe'); f.title = item; holder.appendChild(f); frames[item] = f; }
+      frames[item].src = url; show(item);
+    };
+    const want = items.find(([h]) => h.replace('.html', '') === location.hash.slice(1));
     if (want && want[0] !== here) show(want[0]);
   }
+  if (framed) window.__admGo = (item, url) => window.parent.__admGo?.(item, url);
   window.__admTouch = () => { lastActive = Date.now(); };
   let lastActive = Date.now();
 

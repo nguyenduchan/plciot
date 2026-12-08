@@ -137,13 +137,29 @@ ok(pumps.length === 2 && pumps[0].g === 'GW01' && pumps[0].title === 'Bơm A2' &
   ok(gatewayName(db, 'u9', id1) === 'Trạm bơm b1/b', 'tên được làm sạch');
   defaultGatewayName(db, 'u9', id1, 3);
   ok(gatewayName(db, 'u9', id1) === 'Trạm bơm b1/b', 'tên đã đặt không bị ghi đè');
-  ok(cleanName('x'.repeat(80)).length === 40, 'tên tối đa 40 ký tự');
+  ok(cleanName('x'.repeat(120)).length === 80, 'tên tối đa 80 ký tự');
   setGatewayName(db, { site: 'u9', device: id1, name: '' });
   ok(gatewayName(db, 'u9', id1) === '', 'xoá tên → hiện ID');
   const { gatewaysOfUser } = await import('../src/mqttIds.js');
   setGatewayName(db, { site: 'tram1', device: 'GW01', name: 'Nhà máy' });
   ok(gatewaysOfUser(db, { id: 1, notify_site: 'tram1', notify_device: 'GW01' }).find((g) => g.device === 'GW01')?.name === 'Nhà máy', 'danh sách gateway mang tên hiển thị');
   ok(getDashboardFor(db, { id: 1, notify_site: 'tram1', notify_device: 'GW01' }, 'simple').gateways.find((g) => g.device === 'GW01')?.name === 'Nhà máy', 'dashboard webapp mang tên hiển thị');
+  // chức năng + địa chỉ nơi lắp (nhập tay): đi theo gateway, gỡ gateway thì xoá
+  {
+    const { setGatewayDetails, gatewayInfo } = await import('../src/gatewayNames.js');
+    const { removeGateway: rmGw } = await import('../src/userDevices.js');
+    db.prepare(`INSERT INTO users (id, username, password_hash, folder_path, role, notify_site, notify_device) VALUES (5, 'u5', 'x', 'f', 'operator', 'tramA', 'GWA')`).run();
+    const u5 = db.prepare('SELECT * FROM users WHERE id = 5').get();
+    const r = setGatewayDetails(db, { site: 'tramA', device: 'GWA', name: 'Trạm bơm 2', purpose: 'Bơm tưới', address: '  ấp 3,\n xã <Tân Phú> ', userId: 5 });
+    ok(r.address === 'ấp 3, xã Tân Phú' && r.purpose === 'Bơm tưới', 'địa chỉ được làm sạch');
+    setGatewayDetails(db, { site: 'tramA', device: 'GWA', purpose: 'Đo mực nước' });
+    ok(gatewayInfo(db, 'tramA', 'GWA').address === 'ấp 3, xã Tân Phú', 'trường không gửi thì giữ nguyên');
+    const g = gatewaysOfUser(db, u5).find((x) => x.device === 'GWA');
+    ok(g?.address === 'ấp 3, xã Tân Phú' && g.purpose === 'Đo mực nước', 'danh sách gateway mang chức năng + địa chỉ');
+    ok(getDashboardFor(db, u5, 'simple').gateways.find((x) => x.device === 'GWA')?.address === 'ấp 3, xã Tân Phú', 'dashboard webapp mang địa chỉ');
+    ok(rmGw(db, u5, 'tramA', 'GWA', { ip: 'test' }).ok === true, 'gỡ gateway');
+    ok(gatewayInfo(db, 'tramA', 'GWA').address === '' && gatewayInfo(db, 'tramA', 'GWA').purpose === '', 'gỡ gateway thì xoá địa chỉ, chức năng');
+  }
   // vùng riêng mặc định d_u<id>/plc01 rỗng KHÔNG phải gateway (trước: tab "plc01 · d_u<id>" trống, không gỡ được)
   ok(!gatewaysOfUser(db, { id: 3, notify_site: 'd_u3', notify_device: 'plc01' }).length, 'vùng riêng d_u<id> rỗng không liệt kê');
   // gateway RỖNG (là gateway thông báo, chưa có thiết bị) gỡ được — trước trả 404 not_found
