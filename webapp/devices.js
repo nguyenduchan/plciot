@@ -357,6 +357,7 @@
   // Trước đây mỗi gói telemetry gọi render() → gán lại innerHTML cả lưới: thanh trượt đang kéo bị huỷ/nhảy về giá trị cũ,
   // thanh bồn/gauge mất hiệu ứng chuyển động. Giờ: cấu trúc không đổi thì chỉ "vá" (morph) phần số liệu; phần tử giữ nguyên.
   let lastSig = '';
+  var ctlSig = '';   // var: render() có thể chạy trước dòng này lúc khởi động
   // Server có đòi xác nhận khi điều khiển không (CONTROL_STEPUP). Hỏi một lần; chưa biết thì coi như không (mặc định của server).
   let stepUp = false; let stepUpAsked = false;
   function confirmOn() {
@@ -549,7 +550,7 @@
   let lastGwSig = '';
   function announceGw() {
     const g = currentGw();
-    const sig = g ? `${g.key}|` + gwList().map((x) => `${x.key}:${x.solution || ''}:${x.base || ''}`).join(',') : '';
+    const sig = g ? `${g.key}|` + gwList().map((x) => `${x.key}:${x.solution || ''}:${x.base || ''}:${JSON.stringify(x.binds || {})}`).join(',') : '';
     if (sig === lastGwSig) return;
     lastGwSig = sig;
     document.dispatchEvent(new CustomEvent('plc-gw-active', { detail: { gw: g, all: gwList() } }));
@@ -658,7 +659,11 @@
   function renderGrid() {
     const host = $('#dev-grid');
     if (!host) return;
+    const ctlHost = window.__indCtl;   // mục "Điều khiển" của giao diện mẫu đang mở (industry-engine.js)
+    const noCtl = () => { if (ctlHost) { ctlHost.innerHTML = ''; ctlHost.hidden = true; ctlSig = ''; } };
+    if (!lastSig) ctlSig = '';
     if (loadErr && !dashboard?.devices?.length) {
+      noCtl();
       const why = ({ unauthorized: 'phiên đăng nhập hết hạn — hãy đăng nhập lại', session_revoked: 'phiên đã bị thu hồi — hãy đăng nhập lại', app_locked: 'ứng dụng đang khoá — mở khoá rồi thử lại', login_step_up_required: 'cần xác thực thêm — đăng nhập lại', network: 'không có kết nối mạng' })[loadErr.code] || (window.ErrInfo && window.ErrInfo(loadErr.code, loadErr.status).reason.replace(/\.$/, '').toLowerCase()) || `lỗi ${loadErr.code}`;
       // chỉ vẽ khi nội dung đổi: vẽ lại liên tục theo dữ liệu đến sẽ thay mất nút ngay giữa lúc ngón tay đang chạm → "bấm không ăn"
       if (host.dataset.err === why && $('#dev-relogin')) return;
@@ -670,16 +675,20 @@
       return;
     }
     if (!dashboard?.devices?.length) {
+      noCtl();
       host.innerHTML = `<div class="dev-empty muted">Chưa có thiết bị.<br>Bấm <b>+ Thêm</b>, dán hoặc quét QR trên tem để thêm thiết bị.</div>`;
       lastSig = '';
       return;
     }
     const allOrder = dashboard.layout?.simple?.order || dashboard.devices.map((d) => d.id);
-    // Gateway đang xem có giao diện giải pháp: field đã nằm trong sơ đồ không lặp thành widget; thiết bị mà mọi field đều trong sơ đồ thì không có thẻ
+    // Gateway đang xem có giao diện giải pháp: số liệu đã nằm trong sơ đồ không lặp thành widget, đầu ra (bật/tắt, đặt giá trị) chuyển lên
+    // mục "Điều khiển" của giao diện đó; thiết bị không còn widget nào thì không có thẻ ở lưới
     const ind = window.__indKeys;
-    const byId = Object.fromEntries(dashboard.devices
-      .map((d) => [d.id, viewOnly(ind ? { ...d, widgets: d.widgets.filter((w) => !ind.has(String(w.bind || '').toLowerCase())) } : d)])
+    const isCtl = (w) => w.kind === 'toggle' || w.kind === 'slider';
+    const pick = (keep) => Object.fromEntries(dashboard.devices.map(viewOnly)
+      .map((d) => [d.id, ind ? { ...d, widgets: d.widgets.filter(keep) } : d])
       .filter(([, d]) => !ind || d.widgets.length));
+    const byId = pick((w) => !(ctlHost && isCtl(w)) && !ind?.has(String(w.bind || '').toLowerCase()));
     const multiGw = gwList().length > 1, curKey = currentGw()?.key;
     const order = multiGw ? allOrder.filter((id) => byId[id] && gwKey(byId[id]) === curKey) : allOrder;   // chỉ thiết bị của gateway đang chọn
     const pl = dashboard.plan;
@@ -689,9 +698,22 @@
       : pl && pl.locked > 0 && !pl.perGateway
         ? `<div class="plan-banner" id="plan-banner">🔒 <span>Gói ${esc(pl.label || 'Miễn phí')} chỉ dùng ${pl.widgetLimit} widget — ${pl.locked} widget đang bị khoá (làm mờ, không cập nhật dữ liệu).</span><button type="button" class="primary" id="plan-up">Chat để nâng cấp</button></div>`
         : '';
+    if (ctlHost && ind) {
+      const ctlById = pick(isCtl);
+      const ctlOrder = allOrder.filter((id) => ctlById[id] && !isUnreg(ctlById[id]) && (!multiGw || gwKey(ctlById[id]) === curKey));
+      ctlHost.hidden = !ctlOrder.length;
+      const cs = structSig(ctlOrder, ctlById, '');
+      if (cs === ctlSig && ctlHost.querySelector('.dev-card')) patchLive(ctlHost, ctlOrder, ctlById);
+      else { ctlSig = cs; paint(ctlHost, ctlOrder, ctlById, ctlOrder.length ? '<h3 class="ib-sub">Điều khiển</h3>' : ''); }
+    }
     const sig = structSig(order, byId, banner);
     if (sig === lastSig && host.querySelector('.dev-card')) { patchLive(host, order, byId); return; }   // chỉ số liệu đổi: vá tại chỗ
     lastSig = sig;
+    paint(host, order, byId, banner);
+  }
+
+  /** Dựng thẻ thiết bị vào một khung và gắn sự kiện (lưới thiết bị và mục "Điều khiển" của giao diện mẫu dùng chung). */
+  function paint(host, order, byId, banner) {
     // Nhóm theo gateway: mỗi nhóm có tiêu đề (chỉ thông tin). Đổi tên / gỡ gateway nằm ở Cài đặt → Gateway (renderGwSettings)
     const groups = [];
     for (const id of order) {
@@ -1279,8 +1301,9 @@
     const dev = dashboard.devices.find((d) => gwKey(d) === key && d.childId === child);
     const w = dev?.widgets.find((x) => x.bind === field) || dev?.widgets.find((x) => x.fb === field);
     const host = $('#dev-grid');
-    const card = dev && host?.querySelector(`.dev-card[data-id="${dev.id}"]`);
-    return (w && card?.querySelector(`.dw[data-wid="${w.id}"]`)) || card || host;
+    const cards = dev ? [window.__indCtl, host].map((h) => h?.querySelector(`.dev-card[data-id="${dev.id}"]`)).filter(Boolean) : [];
+    const hit = w && cards.map((c) => c.querySelector(`.dw[data-wid="${w.id}"]`)).find(Boolean);
+    return hit || cards[0] || host;
   }
 
   window.DevicesUi = { load, onConfig, onTelemetry, onAck, openModal, openPoint, getDashboard: () => dashboard, catchUp, render: () => render(),

@@ -45,6 +45,7 @@ svg.qi{flex:none}.ib-sub svg.qi{width:16px;height:16px;vertical-align:-3px;margi
 .itk .n{fill:var(--fg);font:700 17px var(--num);paint-order:stroke;stroke:var(--card);stroke-width:3}.itk .u{fill:var(--mut);font:10px system-ui}
 /* chip trạng thái */
 .ist{display:flex;flex-wrap:wrap;gap:6px}
+#ind-ctl{margin:12px 0}#ind-ctl[hidden]{display:none}#ind-ctl .gw-head{display:none}
 .ichip{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:var(--bw) solid var(--line);border-radius:999px;padding:4px 10px;font-size:13px}
 .ichip i{width:9px;height:9px;border-radius:50%;background:var(--mut)}
 .ichip.ok i{background:var(--ok);box-shadow:0 0 6px var(--ok)}.ichip.warn i{background:var(--warn)}.ichip.bad i{background:var(--bad)}

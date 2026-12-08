@@ -28,8 +28,8 @@ window.PLCIOT_MULTI = true;   // báo cho engine: không tự chạy bản một
   const unmountOne = (base) => { const i = inst.get(base); if (i) { try { i.h?.unmount(); } catch (e) { console.warn('sol unmount', e); } inst.delete(base); } };
   let engineP = null;   // engine + CSS chung của mọi giải pháp: một bản ở shell, nạp lười khi có gateway dùng giải pháp
   const ensureEngine = () => engineP || (engineP = (async () => {
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'industry.css?v=20261206ios'; document.head.appendChild(l);
-    return window.IndustryEngine ? true : loadJs('industry-engine.js');
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'industry.css?v=20261208pos'; document.head.appendChild(l);
+    return window.IndustryEngine ? true : loadJs('industry-engine.js?v=20261208pos');
   })());
   async function ensureSpec(id, m, my) {
     if (specs[id]) return true;
@@ -48,7 +48,8 @@ window.PLCIOT_MULTI = true;   // báo cho engine: không tự chạy bản một
     if (my !== token) return;
     const want = new Map();   // base → id
     for (const g of all) if (g.base && g.solution && man[g.solution]) want.set(g.base, g.solution);
-    for (const base of [...inst.keys()]) if (want.get(base) !== inst.get(base).id) unmountOne(base);   // gateway mất / đổi giải pháp
+    const bindsOf = (base) => all.find((g) => g.base === base)?.binds || {};   // thiết bị gắn vào vị trí của giao diện mẫu
+    for (const base of [...inst.keys()]) if (want.get(base) !== inst.get(base).id || JSON.stringify(bindsOf(base)) !== inst.get(base).binds) unmountOne(base);   // gateway mất / đổi giải pháp / đổi bảng gắn
     const am = active?.solution && man[active.solution] ? man[active.solution] : null;
     setCss(am?.css || []);
     const t = themeMeta(); if (t && baseTheme) t.content = (am && am.themeColor) || baseTheme;
@@ -59,7 +60,7 @@ window.PLCIOT_MULTI = true;   // báo cho engine: không tự chạy bản một
       if (!(await ensureSpec(id, man[id], my))) { if (my !== token) return; continue; }
       if (my !== token || !window.IndustryEngine) return;
       const full = base === active?.base;
-      inst.set(base, { id, full, h: window.IndustryEngine.mount(specs[id], { base, headless: !full }) });
+      inst.set(base, { id, full, binds: JSON.stringify(bindsOf(base)), h: window.IndustryEngine.mount(specs[id], { base, headless: !full, binds: bindsOf(base) }) });
     }
   }
 

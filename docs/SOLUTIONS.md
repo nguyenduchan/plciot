@@ -21,6 +21,14 @@ Có thể phát triển ở repo khác rồi chép thư mục vào `solutions/` 
 - Triển khai: `.\cloud\scripts\sync-vps.ps1 -Build` (đã gồm `solutions/`; compose mount `../solutions:/app/solutions`).
 - Code: `cloud/app/src/solutions.js`. Test: `cloud/app/scripts/smoke-gateway-solutions.js`.
 
+## Điều khiển trong giao diện mẫu
+
+Mọi đầu ra ghi được của gateway (field `writable`: bật/tắt, đặt giá trị) nằm ở mục **Điều khiển** trong giao diện mẫu (sơ đồ ở trên cùng, mục này ngay dưới khối trạng thái), không phụ thuộc tên field hay bảng gắn. Đó là chính thẻ điều khiển của bản cơ bản (`devices.js` vẽ vào `window.__indCtl`): cùng xác nhận, hẹn giờ ⏰, thời gian chờ, giới hạn gói. Người được chia sẻ chỉ xem không có mục này. Giải pháp mới không cần khai gì thêm.
+
+## Gắn thiết bị vào giao diện mẫu
+
+Mặc định giao diện mẫu nhận số liệu theo **tên field** trong `spec.js`. Gateway đặt tên khác (vd. board Waveshare: DO là field `on`) thì quản trị viên gắn tay: Gateway → thẻ gateway → **Gắn thiết bị vào giao diện mẫu** → chọn thiết bị cho từng vị trí (xác nhận bằng tên chủ, chủ được báo). Chỉ đổi cách hiển thị, không đổi cấu hình gateway. Đổi kiểu giao diện thì bảng gắn bị xoá. Lưu ở `gateway_solutions.binds`; API `GET|PUT /api/admin/hardware/:site/:device/binds`; test `cloud/app/scripts/smoke-gateway-binds.js`. App C# không đọc bảng này.
+
 ## Gateway (C# GatewayApp)
 
 ```powershell

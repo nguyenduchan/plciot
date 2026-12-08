@@ -14,6 +14,32 @@ export const cleanSolution = (v) => {
 
 export function migrateGatewaySolutions(db) {
   db.exec('CREATE TABLE IF NOT EXISTS gateway_solutions (site TEXT NOT NULL, device TEXT NOT NULL, solution TEXT NOT NULL DEFAULT \'\', PRIMARY KEY (site, device))');
+  if (!db.prepare("PRAGMA table_info('gateway_solutions')").all().some((c) => c.name === 'binds')) db.exec('ALTER TABLE gateway_solutions ADD COLUMN binds TEXT');
+}
+
+/* ---------- Gắn thiết bị của gateway vào vị trí của giao diện mẫu: { <mã chỉ số>: "<thiết bị>.<field>" }. Chỉ đổi cách hiển thị. ---------- */
+export function gatewayBinds(db, site, device) {
+  try { migrateGatewaySolutions(db); return JSON.parse(db.prepare('SELECT binds FROM gateway_solutions WHERE site = ? AND device = ?').get(site, device)?.binds || '{}'); } catch { return {}; }
+}
+
+/** Vị trí gắn được của một giao diện: mọi chỉ số đọc trực tiếp (chỉ số tính bằng công thức thì không). */
+export const solutionSlots = (solution) => (solutionUi(solution)?.spec?.metrics || []).filter((m) => !m.expr)
+  .map((m) => ({ id: m.id, label: m.label || m.id, unit: m.unit || '', keys: (m.keys || [m.id]).map((k) => String(Array.isArray(k) ? k[0] : k)) }));
+
+/** `fields` = các "thiết_bị.field" gateway đang khai. Vị trí hoặc field lạ → lỗi; giá trị rỗng = bỏ gắn (nhận theo tên field như cũ). */
+export function setGatewayBinds(db, site, device, binds, fields) {
+  const solution = gatewaySolution(db, site, device);
+  if (!solution) return { error: 'no_solution', status: 409 };
+  if (!binds || typeof binds !== 'object' || Array.isArray(binds)) return { error: 'invalid_binds', status: 400 };
+  const slots = new Set(solutionSlots(solution).map((s) => s.id)), known = new Set(fields), clean = {};
+  for (const [slot, ref] of Object.entries(binds)) {
+    if (ref === '' || ref == null) continue;
+    if (!slots.has(slot) || !known.has(ref)) return { error: 'invalid_binds', status: 400 };
+    clean[slot] = ref;
+  }
+  const json = JSON.stringify(clean), changed = json !== JSON.stringify(gatewayBinds(db, site, device));
+  if (changed) db.prepare('UPDATE gateway_solutions SET binds = ? WHERE site = ? AND device = ?').run(json, site, device);
+  return { ok: true, binds: clean, changed };
 }
 
 export function gatewaySolution(db, site, device) {
@@ -30,7 +56,7 @@ export function setGatewaySolution(db, site, device, solution) {
   if (s === null) return { error: 'invalid_solution', status: 400 };
   const before = gatewaySolution(db, site, device);
   if (!s) db.prepare('DELETE FROM gateway_solutions WHERE site = ? AND device = ?').run(site, device);
-  else db.prepare('INSERT INTO gateway_solutions (site, device, solution) VALUES (?, ?, ?) ON CONFLICT(site, device) DO UPDATE SET solution = excluded.solution').run(site, device, s);
+  else db.prepare('INSERT INTO gateway_solutions (site, device, solution) VALUES (?, ?, ?) ON CONFLICT(site, device) DO UPDATE SET binds = CASE WHEN solution = excluded.solution THEN binds ELSE NULL END, solution = excluded.solution').run(site, device, s);
   if (before !== s) { try { onSolutionChanged?.(db, site, device, s); } catch (e) { console.error('solution changed hook', e.message); } }
   return { ok: true, solution: s, changed: before !== s };
 }

@@ -55,6 +55,7 @@
         <label>Profile<input data-f="profile" value="${E(g.profile)}" list="fd-profiles" autocapitalize="off" autocomplete="off"></label>
         <label title="Chỉ chọn cách hiển thị; lệnh điều khiển do chủ gateway gửi">Kiểu giao diện<select data-sol><option value="">Cơ bản</option>${sols.filter((x) => x.id !== 'basic').map((x) => `<option value="${E(x.id)}"${x.id === g.solution ? ' selected' : ''}>${E(x.title)}</option>`).join('')}</select></label>
       </div>
+      ${g.solution ? '<details class="fd-binds"><summary>Gắn thiết bị vào giao diện mẫu</summary><div class="fd-bind-body"><span class="muted">Đang tải…</span></div></details>' : ''}
       <div class="fd-ro"><span class="muted">ID máy</span> ${g.activatedHw ? `<code>${E(g.activatedHw)}</code>` : '—'} · <span class="muted">ID MQTT</span> ${g.mqttId ? `<code>${E(g.mqttId)}</code>${g.mqttStatus && g.mqttStatus !== 'active' ? ` (${E(g.mqttStatus)})` : ''}` : '—'}
         · <span class="muted">Setting</span> ${g.config ? `rev ${g.config.rev}: ${g.config.devices} thiết bị, ${g.config.fields} field` : 'chưa có'}</div>
       <div class="fd-gws"><span class="muted">Thiết bị con:</span> ${kids}</div>
@@ -132,6 +133,15 @@
     const ui = { ...window.IosUI, confirm: (t) => window.IosUI.confirm(`${t}\n\n${id0}`) };
     if (name === 'save') { await (card.dataset.kind === 'user' ? saveUser(card) : saveGw(card)); return 'saved'; }
     if (name === 'qr') { await core().showQr(await core().api(gwUrl(card, '/qr'))); return 'keep'; }
+    if (name === 'binds') {
+      const g = gwOf(card); const who = g.claimedUsername || g.label || `${g.site}/${g.device}`;
+      const picks = [...card.querySelectorAll('select[data-bind]')].filter((x) => x.value);
+      const list = picks.map((x) => `  ${x.closest('label').firstChild.textContent} ← ${x.value}`).join('\n') || '  (bỏ hết, nhận theo tên field)';
+      const typed = await window.IosUI.prompt(`GẮN THIẾT BỊ vào giao diện của:\n\n  Tài khoản: ${who}\n  Gateway: ${g.site}/${g.device}\n\n${list}\n\nChỉ đổi cách hiển thị. Chủ gateway sẽ được báo.\n\nGõ lại "${who}" để xác nhận:`);
+      if (typed === null) return 'keep';
+      await core().api(gwUrl(card, '/binds'), 'PUT', { binds: Object.fromEntries(picks.map((x) => [x.dataset.bind, x.value])), confirm: typed });
+      return 'Đã lưu gắn thiết bị.';
+    }
     if (card.dataset.kind === 'user') {
       const u = data.users.find((x) => String(x.id) === card.dataset.id);
       if (name === 'logout') { if (!await ui.confirm(`Đăng xuất ${u.username} khỏi mọi thiết bị?`)) return 'keep'; await core().api(`/api/admin/users/${u.id}`, 'PATCH', { revokeSessions: true }); return 'Đã đăng xuất mọi máy.'; }
@@ -247,6 +257,19 @@
       } catch (er) { status(card, er.message, true); } finally { b.disabled = false; }
     });
     res.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList?.contains('fd-sum')) { e.preventDefault(); const card = e.target.closest('.fd-card'); toggle(card, !card.classList.contains('open')); } });
+    // gắn thiết bị vào giao diện mẫu: tải khi mở mục ('toggle' của details không nổi bọt nên bắt ở pha capture)
+    res.addEventListener('toggle', async (e) => {
+      const box = e.target.closest?.('details.fd-binds'); if (!box || !box.open) return;
+      const card = box.closest('.fd-card'); const body = $('.fd-bind-body', box);
+      try {
+        const r = await core().api(gwUrl(card, '/binds'));
+        if (!r.fields.length) { body.innerHTML = '<span class="muted">Gateway chưa gửi danh sách thiết bị.</span>'; return; }
+        const opt = (s) => r.fields.map((f) => `<option value="${E(f.ref)}"${r.binds[s.id] === f.ref ? ' selected' : ''}>${E(f.device)} — ${E(f.label)}${f.control ? ' (bật/tắt)' : ''} · ${E(f.ref)}</option>`).join('');
+        body.innerHTML = `<p class="muted">Chọn thiết bị cho từng vị trí. “Tự nhận” = lấy field trùng tên mẫu. Nút điều khiển luôn nằm ở mục “Điều khiển” của giao diện, không cần gắn.</p>
+          <div class="fd-grid">${r.slots.map((s) => `<label title="Tên field mẫu: ${E(s.keys.join(', '))}">${E(s.label)}${s.unit ? ` (${E(s.unit)})` : ''}<select data-bind="${E(s.id)}"><option value="">Tự nhận</option>${opt(s)}</select></label>`).join('')}</div>
+          <button type="button" data-act="binds" class="fit">Lưu gắn thiết bị</button>`;
+      } catch (er) { body.textContent = er.message; }
+    }, true);
     // đổi kiểu giao diện: phải gõ lại tên tài khoản chủ gateway để xác nhận (chống chọn nhầm)
     res.addEventListener('change', async (e) => {
       const sel = e.target.closest('select[data-sol]'); if (!sel) return;

@@ -150,6 +150,11 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   /* ------------------------------------------------------------------ chỉ số (metric) */
   const M = {};
   for (const m of S.metrics || []) M[m.id] = { agg: 'last', ...m };
+  // Quản trị viên gắn thiết bị vào vị trí của giao diện mẫu (opts.binds): chỉ số đã gắn chỉ đọc đúng thiết_bị.field đó, không dò theo tên
+  for (const [id, ref] of Object.entries((opts && opts.binds) || {})) {
+    const dot = String(ref).indexOf('.');
+    if (M[id] && !M[id].expr && dot > 0) M[id].bind = { child: ref.slice(0, dot), field: ref.slice(dot + 1), key: ref.slice(dot + 1).toLowerCase() };
+  }
   const keyList = (m) => (m.keys || [m.id]).map((k) => (Array.isArray(k) ? [k[0].toLowerCase(), k[1]] : [String(k).toLowerCase(), 1]));
   const devs = new Map();            // childId → { v: {field: giá trị}, ts }
   let lastTs = 0;
@@ -170,11 +175,12 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   };
   const own = (rec, m) => {
     if (m.expr) return calc(m, (x) => own(rec, x), (k) => num(rec.v[k]));
+    if (m.bind) return devs.get(m.bind.child) === rec ? num(rec.v[m.bind.key]) : null;
     for (const [k, mul] of keyList(m)) { const n = num(rec.v[k]); if (n != null) return n * mul; } return null;
   };
   // Khối liệt kê THEO THIẾT BỊ chỉ gồm thiết bị có field GẮN vào khối đó (tên field trùng khoá chỉ số) — thiết bị khác của gateway
   // (vd. động cơ phụ trong giải pháp thủy sản) không chen vào danh sách ao, nó hiện thành widget riêng ở khung thiết bị
-  const hasAny = (id, ms) => { const r = devs.get(id); return !!r && ms.some((m) => m && (m.expr ? own(r, m) != null : keyList(m).some(([k]) => k in r.v))); };
+  const hasAny = (id, ms) => { const r = devs.get(id); return !!r && ms.some((m) => m && (m.expr || m.bind ? own(r, m) != null : keyList(m).some(([k]) => k in r.v))); };
   const idsFor = (b, ms) => [...devs.keys()].filter((id) => (!b.only || b.only.includes(id)) && (!ms.filter(Boolean).length || hasAny(id, ms)));
   function value(m, recs) {
     if (m.expr) return calc(m, (x) => value(x, recs), (k) => { let v = null; for (const r of recs) { const n = num(r.v[k]); if (n != null) v = n; } return v; });
@@ -556,7 +562,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
 
   const card = document.createElement('div');
   card.id = 'ind-card';
-  card.innerHTML = `<h2><span class="ind-ic">${svgI(S.icon)}</span>${esc(S.heading || S.title)}<span class="st" id="ind-st">Chờ dữ liệu…</span></h2><div id="ind-body"></div>`;
+  card.innerHTML = `<h2><span class="ind-ic">${svgI(S.icon)}</span>${esc(S.heading || S.title)}<span class="st" id="ind-st">Chờ dữ liệu…</span></h2><div id="ind-body"></div><div id="ind-ctl" class="dev-grid" hidden></div><div id="ind-more"></div>`;
   dash.insertBefore(card, (!HL && document.getElementById('gw-tabs')?.nextSibling) || dash.firstChild);   // dưới thanh tab gateway (nếu có)
 
   function drawOverview() {
@@ -564,7 +570,10 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     // khối trùng khi gộp (cảnh báo ở cả tổng quan lẫn tab An toàn, hai trend cùng một chỉ số…) chỉ vẽ một lần — giống GatewayApp
     const seen = new Set();
     const uniq = (bl) => (bl || []).filter((b) => { const k = b.type === 'alarms' ? 'alarms' : b.type === 'trend' ? 'trend:' + b.metric : JSON.stringify(b); return !seen.has(k) && seen.add(k); });
-    $('#ind-body').innerHTML = reqBox() + renderBlocks(uniq(S.overview))
+    // Sơ đồ ở trên cùng; mục Điều khiển nằm trong sơ đồ, ngay dưới khối trạng thái cuối cùng (không có khối trạng thái: dưới phần tổng quan)
+    const ov = uniq(S.overview), cut = ov.map((b) => b.type).lastIndexOf('state') + 1 || ov.length;
+    $('#ind-body').innerHTML = renderBlocks(ov.slice(0, cut));
+    $('#ind-more').innerHTML = renderBlocks(ov.slice(cut)) + reqBox()
       + (S.tabs || []).map((t) => { const bl = uniq(t.blocks); return bl.length ? `<h3 class="ib-sub" style="margin-top:18px">${svgI(t.icon)}${esc(t.title || t.label)}</h3>${renderBlocks(bl)}` : ''; }).join('');
     const st = $('#ind-st'), fresh = lastTs && Date.now() - lastTs < STALE_MS * 2, n = active().length;
     st.textContent = !lastTs ? 'Chờ dữ liệu…' : !fresh ? '▲ Mất liên lạc' : n ? `▲ ${n} cảnh báo` : '● Trực tuyến';
@@ -648,7 +657,8 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   const solLabel = S.short || S.heading || S.title || '';
   // Field đã có ô trong sơ đồ (tên trùng khoá của chỉ số đọc trực tiếp) → khung thiết bị không lặp lại thành widget (giống GatewayApp)
   if (!HL) {
-    window.__indKeys = new Set((S.metrics || []).filter((m) => !m.expr).flatMap((m) => keyList(m).map(([k]) => k)));
+    window.__indKeys = new Set(Object.values(M).filter((m) => !m.expr && !m.bind).flatMap((m) => keyList(m).map(([k]) => k)));
+    window.__indCtl = card.querySelector('#ind-ctl');   // devices.js vẽ các thẻ điều khiển của gateway vào đây
     document.dispatchEvent(new Event('plc-ind-keys'));
   }
   if (dashSpan && solLabel) {
@@ -713,7 +723,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     Object.values(btns).forEach((e) => e.remove());
     hidden.forEach((e) => { e.style.display = ''; });
     if (dashSpan) { window.__indDashLabel = null; dashSpan.textContent = dashOrig; }
-    if (!HL) { window.__indKeys = null; document.dispatchEvent(new Event('plc-ind-keys')); }
+    if (!HL) { window.__indKeys = null; window.__indCtl = null; document.dispatchEvent(new Event('plc-ind-keys')); }
     if (!HL) delete document.documentElement.dataset.ind;
     document.dispatchEvent(new CustomEvent('plc-ind-unseen', { detail: { base: GW, n: ST.unseen } }));
   }
