@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>MQTT: giao thức của IoT — Điều khiển tự động</title>
+<meta name="description" content="Mô hình xuất bản và đăng ký, topic, QoS, vì sao hợp với mạng yếu.">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top"><div class="in">
+  <a class="brand" href="./"><img src="icon.svg" alt="">Điều khiển tự động</a>
+  <nav><a href="giai-phap.html">Giải pháp</a><a href="du-an.html">Dự án</a><a href="kien-thuc.html">Kiến thức</a><a href="huong-dan.html">Hướng dẫn</a><a href="bang-gia.html">Bảng giá</a><a href="#lien-he">Liên hệ</a></nav>
+  <a class="btn sm" href="https://plc.dieukhientudong.net">Vào Dashboard<span class="long"> điều khiển</span> →</a>
+</div></div>
+
+<article><div class="in narrow">
+<p class="crumb"><a href="kien-thuc.html">← Tất cả bài kiến thức</a></p>
+<h1 class="art">MQTT: giao thức của IoT</h1>
+<p class="note">Mô hình xuất bản và đăng ký, topic, QoS, vì sao hợp với mạng yếu.</p>
+<p>MQTT là giao thức nhắn tin gọn nhẹ chạy trên TCP. Thiết bị giữ một kết nối đi ra tới máy chủ trung gian (broker), nên không cần mở cổng vào hay có địa chỉ IP tĩnh tại nơi lắp.</p>
+<h2>Xuất bản và đăng ký</h2>
+<p>Bên gửi xuất bản (publish) tin vào một <b>topic</b>. Bên nhận đăng ký (subscribe) topic đó và nhận tin ngay khi có. Hai bên không cần biết nhau, chỉ cần biết broker.</p>
+<p>Topic có dạng phân cấp, ví dụ <code>trangtrai/chuong1/nhietdo</code>.</p>
+<h2>Mức bảo đảm gửi (QoS)</h2>
+<div class="wrap-table"><table><thead><tr><th>QoS</th><th>Ý nghĩa</th><th>Dùng khi</th></tr></thead><tbody><tr><td>0</td><td>Gửi một lần, có thể mất</td><td>Số liệu gửi liên tục</td></tr><tr><td>1</td><td>Đến ít nhất một lần, có thể trùng</td><td>Sự kiện, lệnh có chống lặp</td></tr><tr><td>2</td><td>Đến đúng một lần, tốn trao đổi hơn</td><td>Ít dùng trong thực tế</td></tr></tbody></table></div>
+<h2>Hai tính năng hữu ích</h2>
+<ul>
+<li><b>Tin lưu giữ (retained):</b> người đăng ký sau vẫn nhận được giá trị mới nhất.</li>
+<li><b>Di chúc (last will):</b> broker tự phát tin khi thiết bị mất kết nối bất thường, nhờ đó biết trạm đang offline.</li>
+</ul>
+<h2>An toàn</h2>
+<p>Luôn dùng MQTT qua TLS, mỗi thiết bị một tài khoản riêng, và phân quyền để thiết bị này không đọc hay ghi được topic của thiết bị khác.</p>
+<p class="next">Đọc tiếp: <a href="kt-dieu-khien-tai-cho.html">Xử lý tại chỗ và khi mất mạng →</a></p>
+</div></article>
+<section id="lien-he" class="soft"><div class="in center">
+  <h2>Liên hệ</h2>
+  <p class="lead">Cần tư vấn lắp đặt, gói nhà máy hoặc máy chủ (VPS) riêng? Liên hệ với chúng tôi.</p>
+  <div class="row" id="contact-list"><a class="btn" href="https://plc.dieukhientudong.net">Đăng nhập và nhắn qua khung chat</a></div>
+</div></section>
+<footer><div class="in">© Điều khiển tự động · <a href="du-an.html">Giới thiệu dự án</a> · <a href="huong-dan.html">Hướng dẫn</a> · <a href="https://plc.dieukhientudong.net">Dashboard giám sát điều khiển</a> · <a href="https://plc.dieukhientudong.net/privacy.html">Bảo vệ dữ liệu cá nhân</a></div></footer>
+<script src="site.js"></script>
+</body>
+</html>

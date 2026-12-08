@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>Giới thiệu dự án — Điều khiển tự động</title>
+<meta name="description" content="Hệ thống giám sát và điều khiển từ xa cho trang trại, nhà xưởng, trạm bơm: cách hoạt động, phần cứng, an toàn dữ liệu.">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top"><div class="in">
+  <a class="brand" href="./"><img src="icon.svg" alt="">Điều khiển tự động</a>
+  <nav><a href="giai-phap.html">Giải pháp</a><a href="du-an.html">Dự án</a><a href="kien-thuc.html">Kiến thức</a><a href="huong-dan.html">Hướng dẫn</a><a href="bang-gia.html">Bảng giá</a><a href="#lien-he">Liên hệ</a></nav>
+  <a class="btn sm" href="https://plc.dieukhientudong.net">Vào Dashboard<span class="long"> điều khiển</span> →</a>
+</div></div>
+
+<section class="hero"><div class="in"><h1>Về dự án</h1><p class="lead">Hệ thống giám sát và điều khiển từ xa cho trang trại, nhà xưởng, trạm bơm, dùng được ngay trên điện thoại.</p></div></section>
+<section><div class="in narrow">
+  <h2>Bài toán</h2>
+  <p>Trạm bơm, chuồng trại, nhà xưởng thường ở xa người quản lý. Mất điện, cạn nước hay quá nhiệt nhiều khi chỉ được phát hiện khi đã thiệt hại. Hệ thống SCADA truyền thống làm được việc này nhưng cần máy tính, phần mềm và người cấu hình, khó phù hợp với quy mô nhỏ.</p>
+  <p>Dự án hướng tới một cách làm gọn hơn: một gateway đặt tại chỗ đọc cảm biến và thiết bị, còn người dùng theo dõi, điều khiển và nhận cảnh báo ngay trên điện thoại.</p>
+</div></section>
+<section class="soft"><div class="in">
+  <h2>Cách hoạt động</h2>
+  <svg class="diagram" viewBox="0 0 360 410" role="img" aria-label="Sơ đồ: cảm biến và thiết bị nối vào gateway, gateway nối máy chủ qua internet, điện thoại và máy tính xem qua máy chủ">
+<rect x="30" y="8" width="300" height="64" rx="14" fill="#fff" stroke="#d2d2d7"/><text x="180" y="36" text-anchor="middle" font-size="16" font-weight="600" fill="#1d1d1f">Cảm biến · bơm · quạt · van</text><text x="180" y="57" text-anchor="middle" font-size="12" fill="#6e6e73">tại trạm</text><path d="M180 72V118" stroke="#0071e3" stroke-width="2"/><text x="194" y="99" font-size="12" fill="#6e6e73">RS485, DI / DO</text><rect x="30" y="118" width="300" height="64" rx="14" fill="#fff" stroke="#d2d2d7"/><text x="180" y="146" text-anchor="middle" font-size="16" font-weight="600" fill="#1d1d1f">Gateway</text><text x="180" y="167" text-anchor="middle" font-size="12" fill="#6e6e73">đọc số liệu, chạy logic tại chỗ</text><path d="M180 182V228" stroke="#0071e3" stroke-width="2"/><text x="194" y="209" font-size="12" fill="#6e6e73">Internet, mã hoá TLS</text><rect x="30" y="228" width="300" height="64" rx="14" fill="#fff" stroke="#d2d2d7"/><text x="180" y="256" text-anchor="middle" font-size="16" font-weight="600" fill="#1d1d1f">Máy chủ</text><text x="180" y="277" text-anchor="middle" font-size="12" fill="#6e6e73">lưu lịch sử, phát cảnh báo</text><path d="M180 292V338" stroke="#0071e3" stroke-width="2"/><text x="194" y="319" font-size="12" fill="#6e6e73">HTTPS</text><rect x="30" y="338" width="300" height="64" rx="14" fill="#fff" stroke="#d2d2d7"/><text x="180" y="366" text-anchor="middle" font-size="16" font-weight="600" fill="#1d1d1f">Điện thoại · máy tính</text><text x="180" y="387" text-anchor="middle" font-size="12" fill="#6e6e73">xem, điều khiển, nhận cảnh báo</text>
+</svg>
+</div></section>
+<section><div class="in">
+  <h2>Tính năng chính</h2>
+  <div class="grid">
+    <div class="card"><h3>Giám sát</h3><p>Giá trị cảm biến, trạng thái thiết bị, trạng thái kết nối của gateway.</p></div>
+    <div class="card"><h3>Điều khiển</h3><p>Bật tắt bơm, quạt, đèn, van; hẹn giờ theo ngày trong tuần.</p></div>
+    <div class="card"><h3>Cảnh báo</h3><p>Ba mức. Cảnh báo khẩn có thể đổ chuông và nhắc đến khi có người bấm Đã nhận.</p></div>
+    <div class="card"><h3>Lịch sử</h3><p>Biểu đồ theo thời gian, xuất số liệu ra CSV hoặc JSON.</p></div>
+    <div class="card"><h3>Chia sẻ</h3><p>Mời người khác cùng nhận cảnh báo, chỉ được xem, gỡ bất cứ lúc nào.</p></div>
+    <div class="card"><h3>Tự động tại chỗ</h3><p>Khoá liên động, tự tắt, hành vi khi mất mạng chạy trên gateway.</p></div>
+  </div>
+</div></section>
+<section class="soft"><div class="in">
+  <h2>Chọn gateway</h2>
+  <div class="grid">
+    <div class="card"><h3>Board Waveshare ESP32-S3</h3><p>Gọn, lắp trong tủ điện, cài bằng điện thoại. Có DI / DO và RS485.</p></div>
+    <div class="card"><h3>Máy tính tại trạm</h3><p>Chạy phần mềm gateway trên Windows, đọc PLC và thiết bị Modbus.</p></div>
+    <div class="card"><h3>Gateway công nghiệp mua sẵn</h3><p>Hiện hỗ trợ USR-M100, không cần lập trình.</p></div>
+  </div>
+</div></section>
+<section class="soft"><div class="in">
+  <h2>Ứng dụng</h2>
+  <div class="grid">
+    <div class="card"><h3>Trạm bơm, bồn nước</h3><p>Theo dõi mức nước, áp suất; bơm chạy theo mức hoặc theo giờ.</p></div>
+    <div class="card"><h3>Trang trại, nhà màng</h3><p>Nhiệt độ, độ ẩm; quạt, đèn, van tưới.</p></div>
+    <div class="card"><h3>Nhà xưởng</h3><p>Theo dõi máy, đếm sản lượng, cảnh báo sự cố.</p></div>
+  </div>
+</div></section>
+<section><div class="in">
+  <h2>An toàn và dữ liệu</h2>
+  <div class="grid">
+    <div class="card"><h3>Chạy tại chỗ</h3><p>Hẹn giờ và khoá liên động nằm trên gateway, mất internet vẫn làm việc.</p></div>
+    <div class="card"><h3>Chủ trạm quyết định</h3><p>Đổi logic hoặc cập nhật firmware board phải được chủ trạm duyệt. Hỗ trợ từ xa mặc định tắt.</p></div>
+    <div class="card"><h3>Đăng nhập an toàn</h3><p>Vân tay / Face ID, mật khẩu, mã khôi phục. Đường truyền mã hoá.</p></div>
+    <div class="card"><h3>Dữ liệu của bạn</h3><p>Xuất lịch sử và dữ liệu tài khoản, hoặc xoá tài khoản ngay trong ứng dụng. <a href="https://plc.dieukhientudong.net/privacy.html">Chi tiết</a>.</p></div>
+  </div>
+  <p class="note">Cảnh báo và điều khiển từ xa phụ thuộc điện, mạng và nhà cung cấp, có thể trễ hoặc mất. Không dùng thay cho thiết bị bảo vệ, chuông còi và khoá liên động tại chỗ.</p>
+</div></section>
+<section class="soft"><div class="in">
+  <h2>Tìm hiểu thêm</h2>
+  <div class="grid">
+    <a class="card link" href="kt-iot-la-gi.html"><h3>IoT là gì?</h3><p>Khái niệm, các thành phần chính và khi nào nên dùng trong sản xuất, nông nghiệp.</p></a>
+    <a class="card link" href="kt-cam-bien-tin-hieu.html"><h3>Cảm biến và các loại tín hiệu</h3><p>Tín hiệu số, 4–20 mA, 0–10 V, cảm biến Modbus: chọn loại nào.</p></a>
+    <a class="card link" href="kt-rs485-modbus.html"><h3>RS485 và Modbus</h3><p>Chuẩn dây và giao thức phổ biến nhất để đọc thiết bị công nghiệp.</p></a>
+    <a class="card link" href="kt-mqtt.html"><h3>MQTT: giao thức của IoT</h3><p>Mô hình xuất bản và đăng ký, topic, QoS, vì sao hợp với mạng yếu.</p></a>
+    <a class="card link" href="kt-dieu-khien-tai-cho.html"><h3>Xử lý tại chỗ và khi mất mạng</h3><p>Phần nào nên chạy trên gateway, phần nào để trên máy chủ.</p></a>
+    <a class="card link" href="kt-bao-mat.html"><h3>Bảo mật cho hệ thống IoT</h3><p>Rủi ro thường gặp và những việc người dùng nên làm.</p></a>
+  </div>
+</div></section>
+<section id="lien-he" class="soft"><div class="in center">
+  <h2>Liên hệ</h2>
+  <p class="lead">Cần tư vấn lắp đặt, gói nhà máy hoặc máy chủ (VPS) riêng? Liên hệ với chúng tôi.</p>
+  <div class="row" id="contact-list"><a class="btn" href="https://plc.dieukhientudong.net">Đăng nhập và nhắn qua khung chat</a></div>
+</div></section>
+<footer><div class="in">© Điều khiển tự động · <a href="du-an.html">Giới thiệu dự án</a> · <a href="huong-dan.html">Hướng dẫn</a> · <a href="https://plc.dieukhientudong.net">Dashboard giám sát điều khiển</a> · <a href="https://plc.dieukhientudong.net/privacy.html">Bảo vệ dữ liệu cá nhân</a></div></footer>
+<script src="site.js"></script>
+</body>
+</html>

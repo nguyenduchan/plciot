@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>Cảm biến và các loại tín hiệu — Điều khiển tự động</title>
+<meta name="description" content="Tín hiệu số, 4–20 mA, 0–10 V, cảm biến Modbus: chọn loại nào.">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top"><div class="in">
+  <a class="brand" href="./"><img src="icon.svg" alt="">Điều khiển tự động</a>
+  <nav><a href="giai-phap.html">Giải pháp</a><a href="du-an.html">Dự án</a><a href="kien-thuc.html">Kiến thức</a><a href="huong-dan.html">Hướng dẫn</a><a href="bang-gia.html">Bảng giá</a><a href="#lien-he">Liên hệ</a></nav>
+  <a class="btn sm" href="https://plc.dieukhientudong.net">Vào Dashboard<span class="long"> điều khiển</span> →</a>
+</div></div>
+
+<article><div class="in narrow">
+<p class="crumb"><a href="kien-thuc.html">← Tất cả bài kiến thức</a></p>
+<h1 class="art">Cảm biến và các loại tín hiệu</h1>
+<p class="note">Tín hiệu số, 4–20 mA, 0–10 V, cảm biến Modbus: chọn loại nào.</p>
+<p>Cảm biến biến một đại lượng vật lý thành tín hiệu điện. Loại tín hiệu quyết định cách đấu dây và gateway cần cổng gì.</p>
+<h2>Các loại thường gặp</h2>
+<div class="wrap-table"><table><thead><tr><th>Loại</th><th>Mang thông tin gì</th><th>Ví dụ</th></tr></thead><tbody><tr><td>Đầu vào số (DI)</td><td>Có / không</td><td>Phao mức, công tắc cửa, tiếp điểm báo lỗi</td></tr><tr><td>Đầu ra số (DO)</td><td>Đóng / ngắt</td><td>Cuộn hút khởi động từ, van điện, đèn báo</td></tr><tr><td>4–20 mA</td><td>Giá trị liên tục</td><td>Cảm biến áp suất, mức, lưu lượng</td></tr><tr><td>0–10 V</td><td>Giá trị liên tục</td><td>Cảm biến trong nhà, tín hiệu đặt tốc độ</td></tr><tr><td>RS485 / Modbus</td><td>Nhiều giá trị dạng số</td><td>Cảm biến nhiệt ẩm, đồng hồ điện, biến tần</td></tr></tbody></table></div>
+<h2>Vì sao 4–20 mA hay dùng?</h2>
+<p>Dòng điện ít bị sụt trên dây dài và chịu nhiễu tốt hơn điện áp. Mức thấp nhất là 4 mA chứ không phải 0, nên khi đọc được gần 0 mA là biết đứt dây hoặc cảm biến hỏng.</p>
+<h2>Chọn cảm biến</h2>
+<ul>
+<li>Dải đo bao trùm giá trị thực tế nhưng không quá rộng, vì dải quá rộng làm kém chính xác.</li>
+<li>Cấp bảo vệ (IP) phù hợp: ngoài trời, chỗ ẩm nên từ IP65.</li>
+<li>Vật liệu chịu được môi chất: nước mặn, hơi amoniac trong chuồng trại ăn mòn nhanh.</li>
+<li>Có tài liệu thanh ghi rõ ràng nếu dùng Modbus.</li>
+</ul>
+<p class="next">Đọc tiếp: <a href="kt-rs485-modbus.html">RS485 và Modbus →</a></p>
+</div></article>
+<section id="lien-he" class="soft"><div class="in center">
+  <h2>Liên hệ</h2>
+  <p class="lead">Cần tư vấn lắp đặt, gói nhà máy hoặc máy chủ (VPS) riêng? Liên hệ với chúng tôi.</p>
+  <div class="row" id="contact-list"><a class="btn" href="https://plc.dieukhientudong.net">Đăng nhập và nhắn qua khung chat</a></div>
+</div></section>
+<footer><div class="in">© Điều khiển tự động · <a href="du-an.html">Giới thiệu dự án</a> · <a href="huong-dan.html">Hướng dẫn</a> · <a href="https://plc.dieukhientudong.net">Dashboard giám sát điều khiển</a> · <a href="https://plc.dieukhientudong.net/privacy.html">Bảo vệ dữ liệu cá nhân</a></div></footer>
+<script src="site.js"></script>
+</body>
+</html>
