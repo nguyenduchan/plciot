@@ -24,8 +24,8 @@ export const SERVER_PROFILES = Object.freeze({
       HISTORY_HEARTBEAT_MS: '60000',    // …cộng một mẫu nhịp tim mỗi phút để đồ thị không đứt
       MQTT_INGEST_MIN_MS: '10000',      // và không dày hơn 1 mẫu/10 giây mỗi gateway (xem trực tiếp trên webapp không bị ảnh hưởng)
       // --- sao lưu + ảnh chat: bớt bản sao trên cùng ổ đĩa
-      DB_BACKUP_DAILY: '3',
-      DB_BACKUP_WEEKLY: '1',
+      DB_BACKUP_DAILY: '1',
+      DB_BACKUP_WEEKLY: '0',
       SUPPORT_USER_IMAGE_BYTES: String(5 * 1024 * 1024),
       SUPPORT_GLOBAL_IMAGE_BYTES: String(200 * 1024 * 1024),
       // --- việc nền chạy thưa hơn

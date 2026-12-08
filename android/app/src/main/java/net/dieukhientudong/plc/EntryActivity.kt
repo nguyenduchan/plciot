@@ -13,6 +13,7 @@ class EntryActivity : Activity() {
         super.onCreate(savedInstanceState)
         if (Readiness.ok(this)) startActivity(Web.intent(this)) else startActivity(Intent(this, HomeActivity::class.java))
         checkLink()
+        Watchdog.start(this)
         finish()
     }
 

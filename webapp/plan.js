@@ -25,20 +25,50 @@
     try { const r = await fetch(`${session.apiBase || location.origin}${path}`, { headers: { Authorization: `Bearer ${session.token}` } }); return r.ok ? await r.json() : null; } catch { return null; }
   }
 
-  /* ---------- Gói theo số tag mỗi gateway ---------- */
+  /* ---------- Gói mua vĩnh viễn theo mỗi gateway ---------- */
+  const keptOf = (p) => ({ storeSec: p.storeMs / 1000, ...Object.fromEntries((p.tierSecs || []).map((v, i) => [`t${i + 1}Sec`, v])) });
+  let ranges = []; let picker = null; let chosenSecs = {};
   function planRow(g) {
     const p = g.plan;
-    const over = p.tags != null && g.usedTags > p.tags;
-    const until = p.launch ? `đang dùng thử chuyển tiếp đến ${fmtDate(p.expiresAt)}` : p.active ? `hết hạn ${fmtDate(p.expiresAt)}` : p.keepingHistory ? 'gói trả phí đã hết hạn; lịch sử còn được giữ tạm' : '';
+    const over = !p.controlOnly && p.tags != null && g.usedTags > p.tags;
+    const until = p.launch ? `đang dùng chuyển tiếp đến ${fmtDate(p.expiresAt)}` : p.lifetime ? 'vĩnh viễn theo gateway' : p.active ? `hết hạn ${fmtDate(p.expiresAt)}` : p.keepingHistory ? 'lịch sử cũ còn được giữ tạm' : '';
+    const use = p.controlOnly ? `Chỉ điều khiển, tối đa ${p.tags} điểm`
+      : `Đang dùng ${g.usedTags}${p.launch ? '' : ` / ${p.tags}`} điểm cảm biến${over ? ` — ${g.usedTags - p.tags} điểm bị khoá` : ''}`;
     return `<div class="plan-row${p.active ? ' cur' : ''}"><b>${esc(g.name || g.device)}</b> <span class="tag">${esc(p.label)}</span>
-      <small style="display:block">Đang dùng ${g.usedTags}${p.launch ? '' : ` / ${p.tags}`} tag${over ? ` — ${g.usedTags - p.tags} tag bị khoá` : ''} · ${p.historyDays ? `lưu ${p.historyDays} ngày` : 'lưu lịch sử vĩnh viễn'}${until ? ` · ${until}` : ''}</small></div>`;
+      <small style="display:block">${use} · ${p.history ? `lưu lịch sử vĩnh viễn (${window.PlanRanges.describe(ranges, keptOf(p))})` : 'không lưu lịch sử'}${until ? ` · ${until}` : ''}</small></div>`;
+  }
+  const features = (p) => [p.controlOnly ? `chỉ điều khiển, ${p.tags} điểm` : `giám sát + điều khiển, ${p.tags} điểm cảm biến`,
+    p.history ? 'lưu lịch sử vĩnh viễn, cũ dần thì thưa dần' : 'không lưu lịch sử', p.members ? `${p.members} người dùng` : 'không giới hạn người dùng'].join(' · ');
+  function storeBox(gp) {
+    const stored = gp.plans.filter((p) => p.history);
+    return `<details class="plan-row" id="plan-store"><summary><b>Chỉnh nhịp lưu và xem giá</b> (gói có lưu lịch sử)</summary>
+      <label>Gói <select id="ps-plan">${stored.map((p) => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join('')}</select></label>
+      <div id="ps-ranges"></div>
+      <small id="ps-price" style="display:block">…</small>
+      <small style="display:block">Kéo sang phải để lưu dày hơn. Chỉnh thưa đi không phải trả thêm, giá không thấp hơn giá gói. Giá đã gồm sao lưu dữ liệu.</small></details>`;
+  }
+  let quoteSeq = 0;
+  async function quoteStore() {
+    const out = document.getElementById('ps-price');
+    let session = null; try { session = JSON.parse(localStorage.getItem('session')); } catch { /* */ }
+    if (!out || !session?.token) return;
+    const q = new URLSearchParams({ plan: document.getElementById('ps-plan').value, ...(chosenSecs = picker?.values() || {}) });
+    const seq = ++quoteSeq;
+    const r = await get(`/api/gateway-plans/quote?${q}`, session);
+    if (seq !== quoteSeq) return;
+    out.innerHTML = r ? `Giá một lần: <b>${vnd(r.price)}</b>${r.extra ? ` (gồm ${vnd(r.extra)} trả thêm cho nhịp lưu)` : ''}` : 'Chưa tính được giá.';
   }
   function renderPlans(host) {
     const gp = data.plans || { gateways: [], plans: [] };
+    ranges = gp.ranges || [];
     const gateways = gp.gateways.map(planRow).join('') || '<p class="help">Chưa có gateway nào.</p>';
-    const prices = `<details class="plan-row"><summary><b>Bảng giá gói</b> (mỗi gateway, chưa VAT)</summary>${gp.plans.map((p) => `<small style="display:block">${esc(p.label)}: ${p.vndMonth ? `${p.id === 'factory' ? 'từ ' : ''}${vnd(p.vndMonth)}/tháng · ${vnd(p.price.year)}/năm` : '0đ'} · ${p.tags} tag${p.extraTagVnd ? `, thêm ${vnd(p.extraTagVnd)}/tag` : ''} · ${p.historyDays ? `lịch sử ${p.historyDays} ngày` : 'lịch sử vĩnh viễn'} · ${p.members ? `${p.members} người dùng` : 'nhiều người dùng'}</small>`).join('')}<small style="display:block">1 tag = 1 giá trị đo hoặc 1 điểm điều khiển. Mua hoặc gia hạn: bấm "Chat để mua".</small></details>`;
-    host.innerHTML = gateways + (window.IN_ANDROID_APP ? '' : prices);
+    const prices = `<details class="plan-row"><summary><b>Bảng giá gói</b> (mỗi gateway, mua một lần, chưa VAT)</summary>${gp.plans.map((p) => `<small style="display:block"><b>${esc(p.label)}: ${vnd(p.price)}</b> · ${features(p)}</small>`).join('')}<small style="display:block">1 điểm cảm biến = 1 giá trị đo hoặc 1 điểm điều khiển. Gói có lưu: ${window.PlanRanges.describe(ranges, {})}; đã gồm sao lưu. Vĩnh viễn theo gateway. Mua hoặc đổi gói: bấm "Chat để mua".</small></details>`;
+    host.innerHTML = gateways + (window.IN_ANDROID_APP ? '' : prices + (gp.ranges ? storeBox(gp) : ''));
+    const box = document.getElementById('ps-ranges');
+    let timer = null;
+    picker = box ? window.PlanRanges.sliders(box, ranges, chosenSecs, () => { clearTimeout(timer); timer = setTimeout(quoteStore, 200); }) : null;
     document.getElementById('plan-days-box')?.remove();
+    quoteStore();
     window.dispatchEvent(new Event('plan-table-rendered'));
   }
 
@@ -111,7 +141,7 @@
     const o = chosen();
     if (o) keepDays = o.days;
     const keepSel = options().length ? `<div class="plan-keep" style="margin:0 0 10px"><label><b>Thời gian lưu lịch sử</b> <select id="plan-keep">${options().map((x) => `<option value="${x.days}"${x.days === keepDays ? ' selected' : ''}>${x.days >= 365 ? Math.round(x.days / 365) + ' năm' : x.days + ' ngày'}</option>`).join('')}</select></label>
-      <small class="help" style="display:block">Áp cho giá mọi gói bên dưới. Lưu ${fmtMs(p?.storeEveryMs || 60000)} một mẫu (trung bình/nhỏ nhất/lớn nhất); xem trực tiếp 1 giây/lần khi mở app — không cần chọn tần suất.</small></div>` : '';
+      <small class="help" style="display:block">Áp cho giá mọi gói bên dưới. Lưu ${fmtMs(p?.storeEveryMs || 60000)} một mẫu (giá trị trung bình); xem trực tiếp 1 giây/lần khi mở app — không cần chọn tần suất.</small></div>` : '';
     const price = p && o ? `<div class="plan-row"><b>Bảng giá — lưu ${o.days} ngày (mỗi thiết bị, chưa VAT)</b>
       <small>Theo tháng: <b>${vnd(o.month)}</b> · theo năm: <b>${vnd(o.year)}</b> · trọn đời gateway: <b>${vnd(o.lifetime)}</b></small>
       <small>Có giấy phép: lưu lịch sử ${o.days} ngày (mỗi ${fmtMs(p.storeEveryMs || 60000)} một mẫu), điều khiển, xuất báo cáo. Board Waveshare được miễn phí ${p.freeDevices?.mcu ?? 2} thiết bị (chỉ dữ liệu trực tiếp); gateway PC (C#) luôn cần giấy phép.</small>
@@ -124,7 +154,7 @@
   }
 
   function reasonText(code) {
-    if (code === 'widget_locked' && data?.prices && !data.prices.enabled) return 'Điểm này vượt số tag của gói trên gateway. Nâng gói để dùng.';
+    if (code === 'widget_locked' && data?.prices && !data.prices.enabled) return 'Điểm này không nằm trong gói của gateway (vượt số điểm cảm biến, hoặc gói Miễn phí chỉ điều khiển). Đổi gói để dùng.';
     if (code === 'widget_locked') return 'Thiết bị này vượt số thiết bị được dùng trên gateway (board Waveshare miễn phí 2 thiết bị; thêm nữa cần giấy phép). Thiết bị bị khoá thì làm mờ, không cập nhật dữ liệu và không điều khiển được.';
     if (code === 'license_view_only') return 'Gateway này chưa có giấy phép nên chỉ xem dữ liệu trực tiếp, chưa điều khiển được.';
     return esc(window.ErrText ? window.ErrText(code) : code);
@@ -161,7 +191,7 @@
       <p class="note">Cách xử lý:</p>
       <ol>
         <li>Bấm <b>Xem gói</b> để xem giấy phép từng gateway và bảng giá.</li>
-        <li>Bấm <b>Chat để mua</b> để nhắn quản trị viên (theo tháng, năm hoặc trọn đời gateway).</li>
+        <li>Bấm <b>Chat để mua</b> để nhắn quản trị viên.</li>
         <li>Khi đã được cấp, tải lại trang là dùng được ngay.</li>
         ${locked ? '<li>Hoặc gỡ bớt thiết bị trên gateway đó.</li>' : ''}
       </ol>
@@ -174,6 +204,7 @@
     el.querySelector('#ps-copy').onclick = copyRequest;
   }
 
+  document.addEventListener('input', (e) => { if (e.target?.id === 'ps-plan') quoteStore(); });
   document.addEventListener('change', (e) => {
     if (e.target?.id !== 'plan-keep') return;
     keepDays = Number(e.target.value) || 30;

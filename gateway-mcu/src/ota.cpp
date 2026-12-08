@@ -123,9 +123,10 @@ String evRecent(int n) {
 void enterSafeState(const char* why) {
   logf("Vào trạng thái an toàn trước khi khởi động lại: %s", why);
   errLogFlush();                                        // lỗi nghiêm trọng còn trong RAM → flash trước khi mất
-  { const IoLock l; ioSetDo(0); }                       // TẮT mọi đầu ra (không chờ thời gian tối thiểu bật/tắt — an toàn trước)
+  ioDoForce(0);                                          // TẮT mọi đầu ra (không chờ thời gian tối thiểu bật/tắt — an toàn trước)
   Preferences p; p.begin("gw", false);
   String c; for (int i = 0; i < 8; i++) { if (i) { c += ','; } c += String(ioDiCount(i)); }
+  for (int i = 0; i < 8; i++) { c += ','; c += String(ioDiStats(i).falls); }
   p.putString("dicnt", c);                        // khởi động lại có chủ đích: giữ bộ đếm xung DI (ioBegin đọc lại)
   p.end();
 }

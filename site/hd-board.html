@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>Cài đặt gateway Waveshare bằng điện thoại — Điều khiển tự động</title>
+<meta name="description" content="Từ đấu dây đến lúc thiết bị hiện trên ứng dụng của chủ trạm, không cần laptop.">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top"><div class="in">
+  <a class="brand" href="./"><img src="icon.svg" alt="">Điều khiển tự động</a>
+  <nav><a href="giai-phap.html">Giải pháp</a><a href="du-an.html">Dự án</a><a href="kien-thuc.html">Bài viết</a><a href="huong-dan.html">Hướng dẫn</a><a href="bang-gia.html">Bảng giá</a><a href="#lien-he">Liên hệ</a></nav>
+  <a class="btn sm" href="https://plc.dieukhientudong.net">Vào Dashboard<span class="long"> điều khiển</span> →</a>
+</div></div>
+
+<article><div class="in guide">
+<p class="crumb"><a href="huong-dan.html">← Hướng dẫn</a></p>
+<h1 class="art">Cài đặt gateway Waveshare bằng điện thoại</h1>
+<p class="note">Từ đấu dây đến lúc thiết bị hiện trên ứng dụng của chủ trạm, không cần laptop. Ảnh chụp trang cài đặt của firmware với số liệu mẫu; bản firmware trên board của bạn có thể khác đôi chút.</p>
+<nav class="muc" aria-label="Trong bài này"><a href="#chuanbi">1. Chuẩn bị</a><a href="#mo">2. Mở trang cài đặt</a><a href="#dangnhap">3. Đăng nhập kỹ thuật viên</a><a href="#cong">4. Cổng RS485</a><a href="#thietbi">5. Thêm thiết bị RS485</a><a href="#thu">6. Kiểm tra đấu dây</a><a href="#dido">7. Đầu ra DO và đầu vào DI</a><a href="#modem">8. Modem 4G (nếu dùng)</a><a href="#taikhoan">9. Gắn board vào tài khoản chủ trạm</a><a href="#xong">10. Chạy bình thường</a></nav>
+<section class="buoc" id="chuanbi">
+<h2>1. Chuẩn bị</h2>
+<ul>
+<li>Ngắt điện trước khi đấu dây. Lắp board trong tủ điện.</li>
+<li>RS485: nối A với A, B với B. Mỗi thiết bị trên dây một địa chỉ (Slave ID) khác nhau, cùng tốc độ và khung truyền.</li>
+<li>Tín hiệu bật / tắt vào DI; đèn, van, contactor qua DO.</li>
+<li>Board phải có đường ra internet (cắm dây mạng) thì mới gắn được tài khoản.</li>
+</ul><p class="callout"><b>An toàn điện:</b> phần đấu nối do người có chuyên môn thực hiện. Không đóng cắt tải lớn trực tiếp bằng đầu ra của board; dùng contactor hoặc rơ-le trung gian.</p>
+</section>
+<section class="buoc" id="mo">
+<h2>2. Mở trang cài đặt</h2>
+<ol>
+<li>Cấp nguồn cho board và đợi khởi động xong.</li>
+<li>Nhấn nút <b>BOOT</b> (còi kêu “bíp”). Đừng giữ BOOT lúc cắm điện.</li>
+<li>Trên điện thoại, nối Wi-Fi <b>PLCIOT-xxxx</b> do board phát. Trang cài đặt tự bật lên.</li>
+<li>Nếu điện thoại cùng mạng nội bộ với board, có thể mở <code>https://IP-của-board/m</code>; trình duyệt cảnh báo chứng chỉ một lần, chọn Nâng cao → Tiếp tục.</li>
+</ol>
+</section>
+<section class="buoc" id="dangnhap">
+<h2>3. Đăng nhập kỹ thuật viên</h2>
+<p>Nhập tên của bạn rồi bấm <b>Đăng nhập</b> trong vòng 10 phút kể từ lúc nhấn BOOT. Chủ trạm nhận thông báo ai đang cài đặt. Tối đa 3 người cùng cài; để yên 30 phút thì hết phiên.</p>
+<div class="mans"><figure class="phone"><img src="img/hd/bd-dangnhap.jpg" alt="Đăng nhập kỹ thuật viên" width="480" height="1039" loading="lazy"><figcaption>Đăng nhập kỹ thuật viên</figcaption></figure></div>
+</section>
+<section class="buoc" id="cong">
+<h2>4. Cổng RS485</h2>
+<p>Ở thẻ <b>RS485</b>, chọn tốc độ baud, khung truyền và chu kỳ đọc theo tài liệu của thiết bị, rồi bấm <b>Lưu cổng RS485</b>. Mặc định 9600, 8-N-1, 2 giây.</p>
+<div class="mans"><figure class="phone"><img src="img/hd/bd-rs485.jpg" alt="Cổng RS485" width="480" height="1039" loading="lazy"><figcaption>Cổng RS485</figcaption></figure></div>
+</section>
+<section class="buoc" id="thietbi">
+<h2>5. Thêm thiết bị RS485</h2>
+<ol>
+<li>Bấm <b>＋ Thêm thiết bị RS485</b>.</li>
+<li>Chọn loại trong danh sách thiết bị mẫu (có ghi chú thông số cần đặt trên thiết bị). Không cần biết địa chỉ thanh ghi.</li>
+<li>Đặt <b>Slave ID</b> đúng với thiết bị; trùng địa chỉ sẽ bị báo ngay.</li>
+<li>Đặt tên hiển thị và chọn thông số muốn hiện trên ứng dụng.</li>
+<li>Bấm <b>Đọc thử</b>, thấy số đúng thì bấm <b>Lưu</b>.</li>
+</ol><p>Không có mẫu phù hợp thì nhờ kỹ sư thêm mẫu, rồi mở lại danh sách.</p>
+<div class="mans"><figure class="phone"><img src="img/hd/bd-rs485-ds.jpg" alt="Danh sách thiết bị" width="480" height="1039" loading="lazy"><figcaption>Danh sách thiết bị</figcaption></figure><figure class="phone"><img src="img/hd/bd-them-loai.jpg" alt="Chọn loại" width="480" height="1039" loading="lazy"><figcaption>Chọn loại</figcaption></figure><figure class="phone"><img src="img/hd/bd-them-thongtin.jpg" alt="Địa chỉ và tên" width="480" height="1039" loading="lazy"><figcaption>Địa chỉ và tên</figcaption></figure><figure class="phone"><img src="img/hd/bd-them-docthu.jpg" alt="Đọc thử" width="480" height="1039" loading="lazy"><figcaption>Đọc thử</figcaption></figure></div>
+</section>
+<section class="buoc" id="thu">
+<h2>6. Kiểm tra đấu dây</h2>
+<p><b>Đọc thử</b> trên mỗi thẻ: chấm xanh và có số là đấu đúng. Không đọc được thì kiểm tra dây A / B, Slave ID, baud, khung truyền theo câu chẩn đoán hiện ra.</p><p><b>Ghi thử</b> gửi lệnh thật xuống thiết bị: kiểm tra an toàn trước khi bấm.</p>
+<div class="mans"><figure class="phone"><img src="img/hd/bd-docthu.jpg" alt="Đọc thử thành công" width="480" height="1039" loading="lazy"><figcaption>Đọc thử thành công</figcaption></figure><figure class="phone"><img src="img/hd/bd-ghithu.jpg" alt="Ghi thử" width="480" height="1039" loading="lazy"><figcaption>Ghi thử</figcaption></figure></div>
+</section>
+<section class="buoc" id="dido">
+<h2>7. Đầu ra DO và đầu vào DI</h2>
+<ol>
+<li>Ở thẻ <b>DI / DO</b>, bấm Bật / Tắt từng đầu ra để xác định đúng dây.</li>
+<li>Bấm <b>Đặt tên</b>, chọn loại (đèn, bơm, van…), đặt tên hiển thị.</li>
+<li>Nếu có tiếp điểm phụ hoặc cảm biến báo máy chạy, chọn DI đó ở mục <b>Tín hiệu phản hồi</b>.</li>
+<li>Kiểm tra đầu vào: chấm xanh là đang có tín hiệu. Đặt tên cho các đầu vào đang dùng.</li>
+</ol>
+<div class="mans"><figure class="phone"><img src="img/hd/bd-dido.jpg" alt="Đầu ra DO" width="480" height="1039" loading="lazy"><figcaption>Đầu ra DO</figcaption></figure><figure class="phone"><img src="img/hd/bd-do-datten.jpg" alt="Đặt tên DO" width="480" height="1039" loading="lazy"><figcaption>Đặt tên DO</figcaption></figure><figure class="phone"><img src="img/hd/bd-di.jpg" alt="Đầu vào DI" width="480" height="1039" loading="lazy"><figcaption>Đầu vào DI</figcaption></figure></div>
+</section>
+<section class="buoc" id="modem">
+<h2>8. Modem 4G (nếu dùng)</h2>
+<p>Chỉ cần khi trạm không có mạng dây hay Wi-Fi và dùng modem USR-DR502. Modem dùng riêng cổng RS485, nên không chung với thiết bị Modbus. Điền APN (Viettel: <code>v-internet</code>) rồi bấm <b>Lưu và cấu hình modem</b>.</p>
+<div class="mans"><figure class="phone"><img src="img/hd/bd-4g.jpg" alt="Thẻ 4G" width="480" height="1039" loading="lazy"><figcaption>Thẻ 4G</figcaption></figure></div>
+</section>
+<section class="buoc" id="taikhoan">
+<h2>9. Gắn board vào tài khoản chủ trạm</h2>
+<ol>
+<li>Chủ trạm <a href="hd-tai-khoan.html">đăng ký tài khoản</a> trước.</li>
+<li>Ở thẻ <b>Tài khoản</b>, bấm <b>Lấy mã gắn tài khoản</b>.</li>
+<li>Chủ trạm mở đường dẫn (bấm <b>Mở webapp để duyệt</b> hoặc <b>Gửi cho chủ trạm</b>), đăng nhập và bấm <b>Duyệt</b>. Không ai phải nhập mật khẩu vào trang của board.</li>
+<li>Chờ board báo đã gắn tài khoản; các thiết bị đã cài hiện trên ứng dụng của chủ trạm.</li>
+</ol><p>Board đang thuộc tài khoản khác thì chủ cũ phải đồng ý chuyển.</p>
+<div class="mans"><figure class="phone"><img src="img/hd/bd-taikhoan.jpg" alt="Chưa gắn tài khoản" width="480" height="1039" loading="lazy"><figcaption>Chưa gắn tài khoản</figcaption></figure><figure class="phone"><img src="img/hd/bd-ma.jpg" alt="Mã gắn tài khoản" width="480" height="1039" loading="lazy"><figcaption>Mã gắn tài khoản</figcaption></figure></div>
+</section>
+<section class="buoc" id="xong">
+<h2>10. Chạy bình thường</h2>
+<p>Bấm <b>▶ Chạy bình thường</b> và xác nhận. Cấu hình được giữ, Wi-Fi cài đặt tắt. Muốn cài lại, nhấn BOOT. Mất điện rồi có lại, board tự chạy bình thường.</p>
+<div class="mans"><figure class="phone"><img src="img/hd/bd-ketthuc.jpg" alt="Kết thúc cài đặt" width="480" height="1039" loading="lazy"><figcaption>Kết thúc cài đặt</figcaption></figure></div>
+</section>
+<p class="next">Tiếp theo: <a href="hd-giam-sat.html">Giám sát và điều khiển trên ứng dụng →</a></p>
+</div></article>
+<section id="lien-he" class="soft"><div class="in center">
+  <h2>Liên hệ</h2>
+  <p class="lead">Cần tư vấn lắp đặt hoặc gói cho nhà máy? Liên hệ với chúng tôi.</p>
+  <div class="row" id="contact-list"><a class="btn" href="https://plc.dieukhientudong.net">Đăng nhập và nhắn qua khung chat</a></div>
+</div></section>
+<footer><div class="in">© Điều khiển tự động · <a href="du-an.html">Giới thiệu dự án</a> · <a href="huong-dan.html">Hướng dẫn</a> · <a href="https://plc.dieukhientudong.net">Dashboard giám sát điều khiển</a> · <a href="https://plc.dieukhientudong.net/privacy.html">Bảo vệ dữ liệu cá nhân</a></div></footer>
+<script src="site.js"></script>
+</body>
+</html>

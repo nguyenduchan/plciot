@@ -37,3 +37,6 @@ cloud/app/data/*.pem
 
 # Bản GatewayApp build sẵn (sinh bởi cloud/scripts/publish-gateway.ps1, đẩy lên VPS bằng sync-vps)
 releases/
+
+# dữ liệu mô phỏng firmware (có khoá thiết bị giả lập)
+simdata/

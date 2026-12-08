@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>Thêm thiết bị, giám sát và điều khiển — Điều khiển tự động</title>
+<meta name="description" content="Quét tem, xem số liệu trực tiếp, bật tắt thiết bị từ xa.">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top"><div class="in">
+  <a class="brand" href="./"><img src="icon.svg" alt="">Điều khiển tự động</a>
+  <nav><a href="giai-phap.html">Giải pháp</a><a href="du-an.html">Dự án</a><a href="kien-thuc.html">Bài viết</a><a href="huong-dan.html">Hướng dẫn</a><a href="bang-gia.html">Bảng giá</a><a href="#lien-he">Liên hệ</a></nav>
+  <a class="btn sm" href="https://plc.dieukhientudong.net">Vào Dashboard<span class="long"> điều khiển</span> →</a>
+</div></div>
+
+<article><div class="in guide">
+<p class="crumb"><a href="huong-dan.html">← Hướng dẫn</a></p>
+<h1 class="art">Thêm thiết bị, giám sát và điều khiển</h1>
+<p class="note">Quét tem, xem số liệu trực tiếp, bật tắt thiết bị từ xa. Ảnh chụp từ ứng dụng thật với tài khoản và số liệu mẫu; máy của bạn có thể khác đôi chút.</p>
+<nav class="muc" aria-label="Trong bài này"><a href="#them">1. Thêm thiết bị bằng tem</a><a href="#xem">2. Giám sát</a><a href="#dieukhien">3. Điều khiển</a><a href="#hengio">4. Hẹn giờ bật tắt</a></nav>
+<section class="buoc" id="them">
+<h2>1. Thêm thiết bị bằng tem</h2>
+<ol>
+<li>Ở mục <b>Thiết bị</b>, bấm <b>Thêm</b>.</li>
+<li>Chọn <b>Quét bằng camera</b>, <b>Chụp ảnh QR</b> hoặc <b>Chọn ảnh QR</b>; cũng có thể dán chuỗi mã vào ô rồi bấm <b>Thêm</b>.</li>
+<li>Chờ thông báo thêm thành công. Giao diện của thiết bị tự dựng theo tem.</li>
+</ol><p>Nếu máy chặn camera, ứng dụng hiện sẵn các bước mở quyền. Mã QR trên tem là chìa khoá của thiết bị: không đăng ảnh tem lên mạng.</p><p>Gateway lắp bằng điện thoại không cần tem: gắn vào tài khoản bằng <a href="hd-board.html#taikhoan">mã 8 số</a>.</p>
+<div class="mans"><figure class="phone"><img src="img/hd/app-trong.jpg" alt="Chưa có thiết bị" width="480" height="1039" loading="lazy"><figcaption>Chưa có thiết bị</figcaption></figure><figure class="phone"><img src="img/hd/them-1.jpg" alt="Nhập mã thiết bị" width="480" height="1039" loading="lazy"><figcaption>Nhập mã thiết bị</figcaption></figure><figure class="phone"><img src="img/hd/them-3.jpg" alt="Thêm thành công" width="480" height="1039" loading="lazy"><figcaption>Thêm thành công</figcaption></figure></div>
+</section>
+<section class="buoc" id="xem">
+<h2>2. Giám sát</h2>
+<p>Mỗi thiết bị là một thẻ: đồng hồ, mức bồn, trạng thái, nút điều khiển. Vuốt lên xuống để xem hết.</p><ul>
+<li><b>Trực tuyến</b> (chấm xanh): số liệu đang về.</li>
+<li><b>Dữ liệu cũ</b> hoặc <b>Mất kết nối</b>: số trên màn hình không còn đáng tin. Kiểm tra nguồn và mạng tại trạm.</li>
+<li>Biểu tượng chuông để xem thông báo, bong bóng chat để nhắn hỗ trợ.</li>
+</ul>
+<div class="mans"><figure class="phone"><img src="img/hd/gs-1.jpg" alt="Bồn chứa và bơm" width="480" height="1039" loading="lazy"><figcaption>Bồn chứa và bơm</figcaption></figure><figure class="phone"><img src="img/hd/gs-3.jpg" alt="Môi trường và quạt" width="480" height="1039" loading="lazy"><figcaption>Môi trường và quạt</figcaption></figure></div>
+</section>
+<section class="buoc" id="dieukhien">
+<h2>3. Điều khiển</h2>
+<p>Gạt công tắc để bật hoặc tắt. Đường tiến trình cho biết lệnh đang ở đâu: <b>Bạn → Cloud → Gateway → Thiết bị</b>.</p><ul>
+<li>Lệnh không đi được thì ứng dụng báo rõ và thiết bị giữ nguyên.</li>
+<li>Giá trị đặt (tốc độ, tần số…): bấm − / +, nhập số hoặc kéo thanh trượt rồi bấm <b>Gửi lệnh</b>.</li>
+<li><b>Có xác nhận</b> trên nút điều khiển: có tín hiệu phản hồi từ thiết bị thật. <b>Không xác nhận</b>: chỉ biết gateway đã ghi lệnh.</li>
+</ul><p class="callout"><b>An toàn:</b> trước khi bật máy từ xa, chắc chắn không có người đang làm việc gần máy. Điều khiển từ xa không thay cho nút dừng khẩn và liên động tại chỗ.</p>
+<div class="mans"><figure class="phone"><img src="img/hd/dk-nut.jpg" alt="Nút điều khiển bơm" width="480" height="1039" loading="lazy"><figcaption>Nút điều khiển bơm</figcaption></figure><figure class="phone"><img src="img/hd/dk-gui.jpg" alt="Đang gửi lệnh" width="480" height="1039" loading="lazy"><figcaption>Đang gửi lệnh</figcaption></figure></div>
+</section>
+<section class="buoc" id="hengio">
+<h2>4. Hẹn giờ bật tắt</h2>
+<p>Với đầu ra DO của gateway Waveshare, cạnh nút bật tắt có nút <b>⏰</b> (chỉ hiện khi gateway hỗ trợ). Chủ trạm tự đặt giờ bật, giờ tắt; lịch chạy trên gateway nên vẫn đúng giờ khi mất mạng. Các luật phức tạp hơn do kỹ sư soạn và chủ trạm duyệt.</p>
+</section>
+<p class="next">Tiếp theo: <a href="hd-cai-dat.html">Cài đặt và cảnh báo trên webapp →</a></p>
+</div></article>
+<section id="lien-he" class="soft"><div class="in center">
+  <h2>Liên hệ</h2>
+  <p class="lead">Cần tư vấn lắp đặt hoặc gói cho nhà máy? Liên hệ với chúng tôi.</p>
+  <div class="row" id="contact-list"><a class="btn" href="https://plc.dieukhientudong.net">Đăng nhập và nhắn qua khung chat</a></div>
+</div></section>
+<footer><div class="in">© Điều khiển tự động · <a href="du-an.html">Giới thiệu dự án</a> · <a href="huong-dan.html">Hướng dẫn</a> · <a href="https://plc.dieukhientudong.net">Dashboard giám sát điều khiển</a> · <a href="https://plc.dieukhientudong.net/privacy.html">Bảo vệ dữ liệu cá nhân</a></div></footer>
+<script src="site.js"></script>
+</body>
+</html>

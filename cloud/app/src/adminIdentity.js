@@ -4,6 +4,7 @@
  * Không trả thông tin đăng nhập (mật khẩu, khoá, mã bí mật, phiên).
  */
 import { gatewayName, gatewayInfo } from './gatewayNames.js';
+import { userContact } from './userContact.js';
 import { gatewaysOfUser } from './mqttIds.js';
 import { queryLastEvent } from './historyStore.js';
 import { devicesOfHw, normHw, isHwBlocked } from './hwBlock.js';
@@ -27,7 +28,7 @@ export function gatewayIdentity(db, site, device) {
     ORDER BY u.id`, site, device, site, device, site, device);
   if (!tem && !reg && !people.length) return null;
 
-  const person = (u) => ({ id: u.id, username: u.username, disabled: Boolean(u.disabled) });
+  const person = (u) => ({ id: u.id, username: u.username, fullName: userContact(db, u.id).fullName, disabled: Boolean(u.disabled) });
   const tele = safe(() => queryLastEvent(db, { site, device, kind: 'telemetry' }), null);
   const status = safe(() => queryLastEvent(db, { site, device, kind: 'status' }), null);
   const cfg = one('SELECT rev, devices, updated_at FROM gateway_configs WHERE site = ? AND device = ? ORDER BY updated_at DESC LIMIT 1', site, device);

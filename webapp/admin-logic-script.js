@@ -70,6 +70,9 @@ test nửa chu kỳ sau
 di(1)                 đầu vào DI 1..8 (true/false)
 get_do(1)             trạng thái DO hiện tại
 set_do(1, true)       đề nghị bật/tắt DO
+di_rose(1) di_fell(1) có sườn từ lượt trước
+do_pulse(1, 2000)     bật rồi tự tắt sau 2000 ms
+quality("tb.gia_tri") good / stale / range / never
 val("tb.gia_tri")     số đọc được, nil khi mất số liệu
 set("tb.gia_tri", 30) ghi thiết bị; false nếu vượt giới hạn
 now()                 giây từ lúc board bật   online()  còn nối cloud/PC
@@ -78,7 +81,7 @@ log("…") / print(…)   ghi vào nhật ký board
 import math, string
 
 Testcase:
-test tên            di1 = 1        tb.gia_tri = 20 | lost
+test tên            di1 = 1        tb.gia_tri = 20 | lost | bad
 online = 0          time = 06:30 1 | lost        wait 5
 expect do1 on       expect tb.gia_tri 30         expect_reject tb.gia_tri</pre>
       <p class="help">Giới hạn đã đặt lúc thêm thiết bị (min/max, chỉ đọc, tạm dừng, thời gian giữa hai lần bật/tắt) và điều kiện/liên động của chương trình logic luôn đứng trên script.</p></details>`;

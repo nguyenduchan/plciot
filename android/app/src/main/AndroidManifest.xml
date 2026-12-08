@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:allowBackup="false"
@@ -64,6 +65,14 @@
             android:turnScreenOn="true" />
 
         <service android:name=".AlarmService" android:exported="false" android:foregroundServiceType="shortService" />
+
+        <!-- tự kiểm tra kết nối; đặt lại lịch sau khi bật máy hoặc cập nhật app -->
+        <receiver android:name=".Watchdog" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <service android:name=".PushService" android:exported="false">
             <intent-filter>

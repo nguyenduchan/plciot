@@ -255,6 +255,8 @@ bool engineValue(const String& key, double& v) {
   return true;
 }
 
+bool engineBad(const String& key) { const Lock l; return s_bad.count(key) != 0; }
+
 void engineSensorFaults(JsonArray out) {
   const Lock l;
   for (const auto& kv : s_bad) {

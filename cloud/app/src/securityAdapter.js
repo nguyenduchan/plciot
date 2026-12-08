@@ -6,6 +6,7 @@ import { copyDir, resolveBundleRoot } from './bundle.js';
 import { userBundleVersion, writeUserBundle } from './solutions.js';
 import { userSolutionIds } from './bundleSync.js';
 import { provisionUserMqtt } from './mqttProvision.js';
+import { saveRegistrationContact } from './userContact.js';
 import { retentionInfo } from './retention.js';
 import { applyDefaultSubscription, subscriptionInfo } from './entitlements.js';
 import { plcSnapshot, edgeSince, pickProofBit } from './plcProof.js';
@@ -26,6 +27,8 @@ export async function notifyOwner(db, user, { subject, html, text }) {
 configure({
   notify: notifyOwner,
   identity: {
+    /** Họ tên, địa chỉ người dùng nhập ở bước đăng ký / dùng mã mời. */
+    saveContact: (db, userId, body) => saveRegistrationContact(db, userId, body),
     /** Tạo user ẩn danh gắn site/device (claim QR hoặc invite). */
     createAccount: async (db, { site, device, webappSrc, role = 'operator', owner = true, username: chosen } = {}) => {
       if (!fs.existsSync(webappSrc)) return { error: 'webapp_src_missing', status: 500 };

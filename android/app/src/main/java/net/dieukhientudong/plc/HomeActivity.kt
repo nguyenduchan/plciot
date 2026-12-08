@@ -51,6 +51,7 @@ class HomeActivity : Activity() {
     override fun onResume() {
         super.onResume()
         contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, volumeWatch)
+        Watchdog.start(this)
         draw()
     }
 
@@ -88,7 +89,10 @@ class HomeActivity : Activity() {
             }
             val body = JSONObject().put("code", code).put("push", task.result).put("device", "${Build.MANUFACTURER} ${Build.MODEL}")
             Api.post(app, "register", body) { status, reply ->
-                if (status == 200) Store.linked(app, reply.getString("key"), reply.optString("account"))
+                if (status == 200) {
+                    Store.linked(app, reply.getString("key"), reply.optString("account"))
+                    Watchdog.start(app)
+                }
                 runOnUiThread {
                     say(if (status == 200) "Đã liên kết tài khoản ${reply.optString("account")}." else "Không liên kết được. Tạo liên kết mới trên webapp rồi thử lại.")
                     draw()
@@ -144,6 +148,7 @@ class HomeActivity : Activity() {
             box.addView(Ui.button(this, "Liên kết với tài khoản") { startActivity(Web.alerts(this)) })
         } else {
             note(box, "✅ Đã liên kết: ${Store.account(this)}")
+            note(box, "Máy tự kiểm tra kết nối mỗi 15 phút; mất mạng lâu hơn thì kêu và nhắc lại mỗi 30 phút.")
             box.addView(Ui.button(this, "Chọn cảnh báo và người nhận") { startActivity(Web.alerts(this)) })
         }
         if (FirebaseApp.getApps(this).isEmpty()) note(box, "Bản thử chưa gắn Firebase: chỉ nghe thử chuông được, chưa nhận cảnh báo từ server.")
@@ -303,6 +308,7 @@ class HomeActivity : Activity() {
             AlertDialog.Builder(this).setTitle("Bỏ liên kết?").setMessage("Máy này sẽ không còn đổ chuông cảnh báo.")
                 .setPositiveButton("Bỏ liên kết") { _, _ ->
                     Api.post(applicationContext, "unlink", JSONObject().put("key", key))
+                    Watchdog.stop(this)
                     Store.unlink(this)
                     draw()
                 }.setNegativeButton("Không", null).show()

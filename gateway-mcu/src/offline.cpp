@@ -638,19 +638,14 @@ void userTick(const std::array<Pol, 8>& pol, uint32_t now) {
   if (!ctrl || want == cur) { return; }
   bool changed = false;
   {
-    const IoLock io;
-    const uint8_t before = ioDo();
-    uint8_t next = before;
+    DoBatch batch;
     for (int i = 0; i < 8; i++) {
       const uint8_t b = bit8(i);
-      if (!(ctrl & b) || (want & b) == (before & b)) { continue; }
-      const uint8_t m = static_cast<uint8_t>((next & inv8(b)) | (want & b));
-      if (ioDoWaitMs(m) || (safeMode() && (want & b))) { continue; }
+      if (!(ctrl & b) || (want & b) == (batch.from() & b)) { continue; }
       String why;
-      if (offlineGuard(next, m, why).length()) { continue; }   // lý do đã ghi ở s_guardWhy
-      next = m;
+      batch.request(i, (want & b) != 0, why);   // bị chặn thì bỏ qua; lý do liên động / điều kiện đã ghi ở s_guardWhy
     }
-    if (next != before && ioSetDo(next)) { logf("Chạy tự động: DO 0x%02X → 0x%02X", before, next); changed = true; }
+    if (batch.commit() && batch.to() != batch.from()) { logf("Chạy tự động: DO 0x%02X → 0x%02X", batch.from(), batch.to()); changed = true; }
   }
   if (changed) { cloudExpedite(); }
 }
@@ -709,6 +704,7 @@ void offlineCloud(JsonObject out) {
   const JsonArray caps = out["caps"].to<JsonArray>();
   caps.add("user1");     // hiểu Allow / User (server mới cho chủ trạm đặt)
   caps.add("script1");   // chạy script logic (PUT /api/script)
+  caps.add("script2");   // script có hàm đợt 1: sườn DI, xung DO, tuổi / chất lượng số liệu…
   const JsonArray a = out["do"].to<JsonArray>();
   for (int i = 0; i < 8; i++) { if (s_pol[i].set) { toJson(i, s_pol[i], a.add<JsonObject>()); } }
   for (int i = 0; i < 8; i++) { if (!s_pol[i].set && s_legacy[i]) { const JsonObject o = a.add<JsonObject>(); o["Ch"] = i + 1; o["Mode"] = "off"; o["DelaySec"] = s_legacy[i]; } }
@@ -1000,18 +996,22 @@ void offlineTick() {
       if (onM | offM) {
         String why[8]; uint8_t from = 0, to = 0;
         {
-          const IoLock io;
-          from = ioDo(); to = static_cast<uint8_t>((from | onM) & inv8(offM));
-          for (int i = 0; i < 8; i++) {
-            const uint8_t b = bit8(i);
-            if ((to & b) == (from & b)) { continue; }
-            const uint8_t cand = (to & b) ? static_cast<uint8_t>(from | b) : static_cast<uint8_t>(from & inv8(b));
-            String w;
-            if ((to & b) && safeMode()) { to = static_cast<uint8_t>((to & inv8(b)) | (from & b)); why[i] = "chế độ an toàn: không bật"; continue; }
-            if ((to & b) && offlineGuard(from, cand, w).length()) { to = static_cast<uint8_t>((to & inv8(b)) | (from & b)); why[i] = strFrom(w, w.indexOf(':') + 2); continue; }
-            if (ioDoWaitMs(cand)) { to = static_cast<uint8_t>((to & inv8(b)) | (from & b)); why[i] = "chưa đủ thời gian tối thiểu bật/tắt"; continue; }
+          DoBatch batch;
+          // BẬT xét trước TẮT: liên động vẫn tính chân đang bật mà cùng phút này mới tắt (không đổi chéo trong một lần ghi).
+          // Chân vừa hẹn bật vừa hẹn tắt: tắt thắng.
+          for (const bool on : {true, false}) {
+            for (int i = 0; i < 8; i++) {
+              const uint8_t b = bit8(i);
+              if (!((on ? static_cast<uint8_t>(onM & inv8(offM)) : offM) & b)) { continue; }
+              String w;
+              const DoWhy r = batch.request(i, on, w);
+              if (r == DoWhy::SafeMode) { why[i] = "chế độ an toàn: không bật"; }
+              else if (r == DoWhy::TooFast) { why[i] = "chưa đủ thời gian tối thiểu bật/tắt"; }
+              else if (r != DoWhy::Ok) { why[i] = strFrom(w, w.indexOf(':') + 2); }
+            }
           }
-          if (to != from && !ioSetDo(to)) { to = from; }
+          batch.commit();
+          from = batch.from(); to = batch.to();
         }
         String act;
         {
@@ -1055,10 +1055,14 @@ void offlineTick() {
       if (tooLong) { scriptNoteManual(tooLong); }
       bool done = false; uint8_t from = 0, to = 0;
       {
-        const IoLock io;
-        from = ioDo(); to = static_cast<uint8_t>(from & inv8(off));
-        if (to != from && !ioDoWaitMs(to)) { done = ioSetDo(to);   // chưa đủ thời gian tối thiểu bật/tắt: thử lại vòng sau
+        DoBatch batch;
+        for (int i = 0; i < 8; i++) {
+          if (!(off & bit8(i))) { continue; }
+          String w;
+          batch.request(i, false, w);   // chưa đủ thời gian tối thiểu bật/tắt: chân đó thử lại vòng sau, chân khác vẫn tắt
         }
+        done = batch.commit() && batch.to() != batch.from();
+        from = batch.from(); to = batch.to();
       }
       if (done) {
         String act;
@@ -1177,21 +1181,20 @@ void offlineTick() {
 
   String extra[8];
   {
-    const IoLock io;
-    cur = ioDo();
-    uint8_t next = cur;
+    DoBatch batch;
+    cur = batch.from();
     for (int i = 0; i < 8; i++) {
       const uint8_t b = bit8(i);
       if (!(ctrl & b) || (manual & b) || (want & b) == (cur & b)) { continue; }
-      const uint8_t m = static_cast<uint8_t>((next & inv8(b)) | (want & b));
-      if (ioDoWaitMs(m)) { extra[i] = " · chờ đủ thời gian tối thiểu bật/tắt"; continue; }
-      if (safeMode() && (want & b)) { extra[i] = " · chế độ an toàn: không bật"; continue; }
       String why;
-      if (offlineGuard(next, m, why).length()) { extra[i] = " · bị chặn: " + strFrom(why, why.indexOf(':') + 2); continue; }
-      next = m;
+      const DoWhy r = batch.request(i, (want & b) != 0, why);
+      if (r == DoWhy::TooFast) { extra[i] = " · chờ đủ thời gian tối thiểu bật/tắt"; }
+      else if (r == DoWhy::SafeMode) { extra[i] = " · chế độ an toàn: không bật"; }
+      else if (r != DoWhy::Ok) { extra[i] = " · bị chặn: " + strFrom(why, why.indexOf(':') + 2); }
     }
+    const uint8_t next = batch.to();
     if (next != cur) {
-      if (ioSetDo(next)) { logf("Logic mất mạng: DO 0x%02X → 0x%02X", cur, next); cloudExpedite(); }
+      if (batch.commit()) { logf("Logic mất mạng: DO 0x%02X → 0x%02X", cur, next); cloudExpedite(); }
       else { logErr("Logic mất mạng: ghi DO 0x%02X lỗi", next); }
     }
   }

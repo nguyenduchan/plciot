@@ -9,11 +9,13 @@ import { findUserById } from './db.js';
 import { wipeDeviceHistory } from './retention.js';
 import { gatewaysOfUser } from './mqttIds.js';
 import { dropGatewayInfoIfOrphan } from './gatewayNames.js';
+import { userContact } from './userContact.js';
 import {
   rebuildAclFromUsers, reloadMosquitto, setMosquittoPassword, randomMqttPassword,
 } from './mqttProvision.js';
 
 const USER_TABLES = [
+  'user_contact',
   'push_subs',
   'alert_phones',
   'gateway_shares',
@@ -69,7 +71,7 @@ export function exportAccountData(db, user, { auditLimit = 500 } = {}) {
   ).all(u.id);
 
   const alertPhone = db.prepare('SELECT verified_at, consent_at, consent_version FROM alert_phones WHERE user_id = ?').get(u.id);
-  const alertGateways = db.prepare('SELECT site, device, state, voice, sms, can_ack, can_snooze, invited_at, responded_at, consent_version FROM alert_members WHERE user_id = ?').all(u.id);
+  const alertGateways = db.prepare('SELECT site, device, state, can_ack, can_snooze, invited_at, responded_at, consent_version FROM alert_members WHERE user_id = ?').all(u.id);
 
   return {
     ok: true,
@@ -77,6 +79,7 @@ export function exportAccountData(db, user, { auditLimit = 500 } = {}) {
     profile: {
       userId: u.id,
       username: u.username,
+      ...userContact(db, u.id),
       role: u.role,
       site: u.notify_site,
       device: u.notify_device,
@@ -189,7 +192,7 @@ export function purgeUserAccount(db, userOrId, opts = {}) {
 
 export function deleteOwnAccount(db, user, { reauthed, ip, dataDir }) {
   if (reauthed !== true) return { error: 'invalid_credentials', status: 401 };
-  if (user.role !== 'admin') db.prepare('DELETE FROM login_identities WHERE user_id = ?').run(user.id);   // đăng nhập SMS / Google / Facebook
+  if (user.role !== 'admin') db.prepare('DELETE FROM login_identities WHERE user_id = ?').run(user.id);   // đăng nhập Telegram / Google / Facebook (và số điện thoại cũ)
   if (user.role === 'admin') {
     const admins = db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND disabled = 0").get().n;
     if (admins <= 1) return { error: 'last_admin', status: 409 };

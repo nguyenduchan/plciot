@@ -1,6 +1,6 @@
 # App Android (bản thử)
 
-Vỏ TWA mở `https://plc.dieukhientudong.net` (giao diện đổi theo server) + chuông báo thức kiểu cuộc gọi. Server: `cloud/app/src/alertAndroid.js`, tài liệu `docs/ALERT-CALL-SMS.md` §App Android.
+Vỏ TWA mở `https://plc.dieukhientudong.net` (giao diện đổi theo server) + chuông báo thức kiểu cuộc gọi. Server: `cloud/app/src/alertAndroid.js`, tài liệu `docs/ALERTS.md` §App Android.
 
 **Trạng thái (05/12/2026): build debug được; đã cài và mở được trên Galaxy A36 5G (Android 15, cài qua gỡ lỗi Wi-Fi, phải tắt tạm Trình chặn tự động); chuông thử hẹn 15 giây khi khoá máy: reo và hiện màn hình đỏ (chưa thử im lặng / Không làm phiền / qua đêm); đã gắn Firebase (dự án `plciot-canhbao`, khoá dịch vụ trên VPS), chuông thử gửi từ server khi máy khoá: reo, hiện màn đỏ; cảnh báo khẩn thử: nút Đã nhận dừng nhắc cả 4 kênh; chưa thử reo lại mỗi phút, im lặng, qua đêm** (không có `google-services.json` vẫn build, chỉ thử chuông tại máy). Bộ build trên PC cơ quan: `C:\Users\Admin\android-tools` (JDK 17, SDK, Gradle 8.11.1); đặt `JAVA_HOME` và `android/local.properties` (`sdk.dir`).
 

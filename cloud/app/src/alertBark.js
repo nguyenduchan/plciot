@@ -1,5 +1,5 @@
 /**
- * BARK (app iPhone miễn phí, mã nguồn mở) — đánh thức ban đêm, docs/ALERT-CALL-SMS.md §Bark.
+ * BARK (app iPhone miễn phí, mã nguồn mở) — đánh thức ban đêm, docs/ALERTS.md §Bark.
  *
  *  - Người dùng tự cài Bark rồi dán khoá (hoặc đường dẫn thử trong app) trên webapp. Server chỉ giữ khoá ở dạng mã hoá.
  *  - Cảnh báo khẩn gửi level=critical (kêu cả khi gạt im lặng / Không làm phiền) + call=1 (chuông lặp 30 giây).

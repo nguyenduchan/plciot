@@ -211,7 +211,7 @@ export function startMqttIngest(db) {
 
       // Giấy phép theo gateway (gatewayLicense.js): gateway còn sống → giữ giấy phép trọn đời; gateway không được lưu lịch sử → bỏ phần lưu
       const lic = (kind === 'telemetry' || kind === 'history') ? (touchGatewayActive(db, site, device, now), gatewayEntitlement(db, site, device, now)) : null;
-      if (kind === 'history' && !lic.history) return;
+      if (kind === 'history' && !lic.record) return;
 
       // Chỉ thiết bị ĐÃ MUA được lưu cloud (thiết bị miễn phí: chỉ dữ liệu trực tiếp) — bỏ phần d của thiết bị khác trước khi lưu
       const onlyPaid = (c) => {
@@ -224,7 +224,7 @@ export function startMqttIngest(db) {
       };
 
       if (kind === 'telemetry' && verdict.resolved?.canonical?.bf) {
-        if (!lic.history) return;
+        if (!lic.record) return;
         const bfc = onlyPaid(verdict.resolved.canonical);
         if (!bfc) return;
         // Gói BÙ dữ liệu offline: đường riêng, không lẫn live (xem backfill.js)
@@ -235,7 +235,7 @@ export function startMqttIngest(db) {
 
       if (kind === 'telemetry') {
         const canonical = verdict.resolved?.canonical || JSON.parse(text);
-        if (canonical.d) alertObserve(site, device, canonical.d, now);   // cảnh báo gọi/SMS: biết sự cố còn hay đã hết
+        if (canonical.d) alertObserve(site, device, canonical.d, now);   // cảnh báo: biết sự cố còn hay đã hết
         const storeText = verdict.resolved?.text || text;
         const r = Array.isArray(canonical.r) ? canonical.r : null;
 
@@ -250,11 +250,11 @@ export function startMqttIngest(db) {
         }
 
         const key = `${tenantId}/${site}/${device}`;
-        if (!lic.history) return;   // gateway chưa có giấy phép: chỉ xem trực tiếp, không lưu
+        if (!lic.record) return;    // gói / giấy phép không lưu lịch sử: chỉ xem trực tiếp
         const paidC = canonical.d ? onlyPaid(canonical) : canonical;
         if (!paidC) return;          // chỉ có thiết bị miễn phí trong gói này: không lưu
         const paidText = paidC === canonical ? storeText : JSON.stringify(paidC);
-        // Chu kỳ lưu theo giấy phép gateway (mặc định 1 phút): gộp trung bình/nhỏ nhất/lớn nhất mỗi cửa sổ, chỉ lưu MỘT dòng; xem aggregate.js
+        // Chu kỳ lưu theo giấy phép gateway (mặc định 1 phút): gộp trung bình mỗi cửa sổ, chỉ lưu MỘT dòng; xem aggregate.js
         const storeEvery = canonical.d ? lic.storeEveryMs : 0;
         if (storeEvery > 0) {
           const row = aggregator.add(key, now, paidC.d, storeEvery, { site, device });
@@ -294,11 +294,11 @@ export function startMqttIngest(db) {
         const alert = parseGatewayAlert(text);
         if (!alert) return;
         forwardGatewayAlert(db, { site, device, alert, grade: alertGrade(site, device, alert.key) });
-        alertOnGatewayAlert(site, device, alert, text, now);   // gọi / nhắn theo cài đặt trên điện thoại
+        alertOnGatewayAlert(site, device, alert, text, now);   // gửi cảnh báo theo cài đặt của chủ gateway
       }
 
       if (kind === 'status') onNocodeStatus(db, parsed, text);   // gateway no-code: theo dõi online/offline để server tự báo offline
-      if (kind === 'status') alertOnStatus(site, device, text, now);   // gọi/SMS khi mất kết nối (chủ gateway bật dự phòng trên máy chủ)
+      if (kind === 'status') alertOnStatus(site, device, text, now);   // báo khi mất kết nối
       if (kind === 'status') watchTransientStatus(db, { site, device, text, now });   // updating / rebooting: chờ board trở lại, quá hạn mới cảnh báo
       if (kind === 'status' && tenantId) {
         const sk = `${tenantId}/${site}/${device}`;

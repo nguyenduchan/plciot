@@ -126,18 +126,18 @@ bool localWrite(int addr, const uint16_t* w, int count, String& err) {
     } else if (a >= 40 && a <= 55) { const int ch = (a - 40) / 2; const uint32_t c = ioDiCount(ch); ioDiCountSet(ch, ((a - 40) & 1) ? ((c & 0xFFFF0000u) | w[i]) : ((c & 0xFFFFu) | (static_cast<uint32_t>(w[i]) << 16))); }
     else { err = "illegal_address"; return false; }   // DI chỉ đọc; ô khác không có
   }
-  if (m != ioDo()) {
-    if (safeMode() && (m & inv8(ioDo()))) { err = "safe_mode"; logf("Từ chối BẬT DO: đang ở chế độ an toàn"); return false; }
-    const uint32_t wait = ioDoWaitMs(m);
-    if (wait) { err = "toggle_too_fast"; logf("Từ chối đổi DO quá nhanh (còn %u ms)", static_cast<unsigned>(wait)); return false; }   // bảo vệ tiếp điểm relay
-    String why;   // chương trình logic: điều kiện cho phép bật + liên động (mọi nguồn ghi: webapp, LAN, slave)
-    err = offlineGuard(ioDo(), m, why);
-    if (err.length()) { logf("Chương trình logic chặn lệnh: %s", why.c_str()); return false; }
-    const uint8_t before = ioDo();
-    if (!ioSetDo(m)) { err = "do_unavailable"; return false; }
-    offlineNoteManual(before ^ m);   // người tại chỗ đổi DO lúc đang chạy logic mất mạng → logic nhường chân đó
+  String why;
+  switch (doRequestMask(m, why)) {
+    case DoWhy::Ok: return true;
+    case DoWhy::SafeMode: err = "safe_mode"; logf("Từ chối BẬT DO: đang ở chế độ an toàn"); break;
+    case DoWhy::TooFast: err = "toggle_too_fast"; logf("Từ chối đổi DO quá nhanh (còn %u ms)", static_cast<unsigned>(ioDoWaitMs(m))); break;   // bảo vệ tiếp điểm relay
+    case DoWhy::Need: err = "logic_need"; logf("Chương trình logic chặn lệnh: %s", why.c_str()); break;
+    case DoWhy::Interlock: err = "logic_interlock"; logf("Chương trình logic chặn lệnh: %s", why.c_str()); break;
+    case DoWhy::Unavailable:
+    case DoWhy::Busy:
+    default: err = "do_unavailable"; break;
   }
-  return true;
+  return false;
 }
 }  // namespace
 

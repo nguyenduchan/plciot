@@ -1,7 +1,7 @@
 /**
  * LỊCH SỬ LƯU VĨNH VIỄN, THƯA DẦN THEO TUỔI (plans.json → history.tiers, docs/HISTORY-TIERS.md).
  *   mới hơn tầng đầu : giữ nguyên (server lưu 1 dòng / phút / gateway)
- *   cũ hơn tầng N    : gộp còn 1 dòng mỗi bucketSec — trung bình theo thời gian, nhỏ nhất, lớn nhất (đỉnh không bị mất)
+ *   cũ hơn tầng N    : gộp còn 1 dòng mỗi bucketSec — trung bình theo thời gian (không giữ nhỏ nhất / lớn nhất)
  * Dữ liệu live và dữ liệu bù (src='bf') không trộn vào nhau. Sự kiện trạng thái / lệnh giữ nguyên; bản tin 'history' (bộ đếm
  * giờ do PLC giữ, mỗi phút một gói chồng lấn) chỉ giữ gói cuối mỗi ngày. Xử lý theo cửa sổ nhỏ, nhớ mốc đã gộp (compact_state).
  */
@@ -33,34 +33,28 @@ export function markHistoryDirty(db, site, device, ts) {
 const round = (x) => Math.round(x * 1e6) / 1e6;
 const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
-/** Gộp các dòng schema:2 của một ô thời gian thành một payload. */
+/** Gộp các dòng schema:2 của một ô thời gian thành một payload (trung bình theo thời gian). Dòng cũ còn `agg` thì bỏ. */
 export function mergeTelemetry(payloads, bucket, bucketMs) {
-  const acc = new Map();   // "child\0field" -> { area, w, mn, mx }
-  let n = 0;
+  const acc = new Map();   // "child\0field" -> { area, w }
   for (const p of payloads) {
     const w = Number(p.w) > 0 ? Number(p.w) : RAW_W;
-    n += Number(p.agg?.n) > 0 ? Number(p.agg.n) : 1;
     for (const [child, fields] of Object.entries(p.d || {})) {
       if (!fields || typeof fields !== 'object') continue;
       for (const [field, v] of Object.entries(fields)) {
         if (typeof v !== 'number' || !Number.isFinite(v)) continue;
-        const mn = Number.isFinite(p.agg?.mn?.[child]?.[field]) ? p.agg.mn[child][field] : v;
-        const mx = Number.isFinite(p.agg?.mx?.[child]?.[field]) ? p.agg.mx[child][field] : v;
         const k = `${child}\0${field}`;
         const a = acc.get(k);
-        if (!a) acc.set(k, { area: v * w, w, mn, mx });
-        else { a.area += v * w; a.w += w; a.mn = Math.min(a.mn, mn); a.mx = Math.max(a.mx, mx); }
+        if (!a) acc.set(k, { area: v * w, w });
+        else { a.area += v * w; a.w += w; }
       }
     }
   }
-  const d = {}; const mn = {}; const mx = {};
+  const d = {};
   for (const [k, a] of acc) {
     const [child, field] = k.split('\0');
     (d[child] ||= {})[field] = round(a.area / a.w);
-    (mn[child] ||= {})[field] = round(a.mn);
-    (mx[child] ||= {})[field] = round(a.mx);
   }
-  return { schema: 2, ...(payloads.some((p) => p.bf) ? { bf: 1 } : {}), ts: bucket, w: bucketMs, d, agg: { n, mn, mx } };
+  return { schema: 2, ...(payloads.some((p) => p.bf) ? { bf: 1 } : {}), ts: bucket, w: bucketMs, d };
 }
 
 function compactWindow(db, site, device, from, end, bucketMs) {
@@ -102,15 +96,17 @@ function compactWindow(db, site, device, from, end, bucketMs) {
 function* compactSteps(db, now) {
   initHistoryTierTables(db);
   const gateways = db.prepare('SELECT site, device FROM hardware_devices').all()
-    .filter((g) => { const e = gatewayEntitlement(db, g.site, g.device, now); return e.history && !(e.retentionDays > 0); });
+    .map((g) => ({ ...g, e: gatewayEntitlement(db, g.site, g.device, now) }))
+    .filter((g) => g.e.history && !(g.e.retentionDays > 0));
   const get = db.prepare('SELECT until_ts FROM compact_state WHERE site = ? AND device = ? AND bucket_ms = ?');
   const set = db.prepare('INSERT INTO compact_state (site, device, bucket_ms, until_ts) VALUES (?, ?, ?, ?) ON CONFLICT(site, device, bucket_ms) DO UPDATE SET until_ts = excluded.until_ts');
   const next = db.prepare("SELECT MIN(ts) AS t FROM mqtt_events WHERE site = ? AND device = ? AND kind IN ('telemetry','history') AND ts >= ?");
-  for (const tier of historyTiers()) {
-    const { bucketMs } = tier;
-    const span = Math.ceil(Math.max(6 * 3_600_000, bucketMs * ROWS_PER_WINDOW) / bucketMs) * bucketMs;
-    const limit = Math.floor((now - tier.olderThanDays * DAY) / bucketMs) * bucketMs;
+  for (const [i, tier] of historyTiers().entries()) {
     for (const g of gateways) {
+      // gói chỉnh nhịp riêng cho tầng này thì gộp theo nhịp đó
+      const bucketMs = g.e.plan?.tierSecs?.[i] > 0 ? g.e.plan.tierSecs[i] * 1000 : tier.bucketMs;
+      const span = Math.ceil(Math.max(6 * 3_600_000, bucketMs * ROWS_PER_WINDOW) / bucketMs) * bucketMs;
+      const limit = Math.floor((now - tier.olderThanDays * DAY) / bucketMs) * bucketMs;
       let from = get.get(g.site, g.device, bucketMs)?.until_ts ?? 0;
       while (from < limit) {
         const t = next.get(g.site, g.device, from)?.t;   // nhảy qua khoảng trống (gateway tắt lâu)

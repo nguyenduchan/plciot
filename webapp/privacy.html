@@ -22,7 +22,7 @@
 <body data-parent="index.html">
 <main>
   <h1>Thông báo bảo vệ dữ liệu cá nhân</h1>
-  <p class="meta">Phiên bản <strong id="ver">2026-11-01</strong> · Áp dụng dịch vụ giám sát/điều khiển IoT plciot · Sửa mục cảnh báo ngày 05/12/2026</p>
+  <p class="meta">Phiên bản <strong id="ver">2026-11-01</strong> · Áp dụng dịch vụ giám sát/điều khiển IoT plciot · Sửa mục cảnh báo ngày 05/12/2026 · Thêm thông tin liên hệ ngày 08/12/2026</p>
 
   <div class="card">
     <h2>1. Mục đích xử lý</h2>
@@ -33,8 +33,8 @@
       <li>Định danh tài khoản: tên người dùng hệ thống (ví dụ <code>u_…</code>), vai trò, site/device.</li>
       <li>Bảo mật: băm mật khẩu, khoá công khai passkey, TOTP đã mã hoá, thiết bị tin cậy, địa chỉ IP trong nhật ký.</li>
       <li>Vận hành IoT: sự kiện MQTT/telemetry gắn site/device theo gói lưu trữ.</li>
+      <li>Thông tin liên hệ (tuỳ chọn, nhập tay): họ tên và địa chỉ của bạn, để quản trị viên tìm đúng tài khoản khi hỗ trợ. Người xem là bạn và quản trị viên. Bạn tự nhập lúc đăng ký hoặc trong Cài đặt, hoặc quản trị viên ghi hộ theo thông tin bạn cung cấp. Sửa hoặc xoá ở Cài đặt → Thông tin tài khoản → Họ tên &amp; địa chỉ; xoá tài khoản thì xoá theo.</li>
       <li>Thông tin trạm (tuỳ chọn, nhập tay): tên, chức năng và địa chỉ nơi lắp của gateway, để phân biệt các trạm và hỗ trợ kỹ thuật. Người xem là bạn, người được bạn chia sẻ gateway và quản trị viên hỗ trợ. Không lấy toạ độ GPS. Sửa hoặc xoá ở Cài đặt → Gateway; gỡ gateway khỏi tài khoản thì chức năng và địa chỉ bị xoá.</li>
-      <li>Đăng nhập bằng mã tin nhắn (tuỳ chọn): máy chủ chỉ lưu mã băm của số điện thoại và 3 số cuối; số được chuyển cho nhà cung cấp tin nhắn trong nước để gửi mã.</li>
       <li>Đăng nhập bằng mã qua Telegram (tuỳ chọn): chỉ lưu mã băm của mã chat Telegram, không lấy số điện thoại hay tên; mã đăng nhập được gửi qua máy chủ Telegram (ngoài Việt Nam).</li>
       <li>Đăng nhập bằng Google / Facebook (tuỳ chọn): chỉ lưu mã định danh do Google / Facebook cấp, không lấy email hay tên.</li>
       <li>Cảnh báo (tuỳ chọn): số điện thoại do chính chủ tài khoản khai để nhận lời mời, máy chủ lưu ở dạng mã hoá đến khi chủ tài khoản xoá. Chi tiết ở mục 2a.</li>
@@ -44,14 +44,13 @@
     <h2 id="canh-bao">2a. Cảnh báo</h2>
     <ul>
       <li>Dữ liệu: số điện thoại bạn tự khai, trạng thái xác nhận, gateway bạn đồng ý nhận hoặc đã chặn, tên nơi lắp, nội dung cảnh báo (thiết bị, sự cố, thời gian), kết quả gửi.</li>
-      <li>Mỗi tài khoản chỉ khai được số của chính mình. Số được xác nhận bằng mã gửi tới số đó; số chưa xác nhận không thấy được lời mời. Hệ thống không gọi điện hay nhắn tin cảnh báo tới số này.</li>
+      <li>Mỗi tài khoản chỉ khai được số của chính mình. Số được xác nhận khi bạn chia sẻ đúng số đó cho bot Telegram; số chưa xác nhận không thấy được lời mời.</li>
       <li>Mời nhận cảnh báo: người quản lý trạm nhập số điện thoại để gửi lời mời. Máy chủ chỉ lưu mã băm và 3 số cuối của số được mời (tối đa 30 ngày), không nhắn tới số đó và không cho người mời biết số đã có tài khoản hay chưa. Chỉ tài khoản đã xác nhận đúng số mới thấy lời mời.</li>
       <li>Bạn đồng ý, từ chối, thôi nhận hoặc chặn theo từng gateway; chưa đồng ý thì không nhận cảnh báo. Máy chủ ghi lại thời điểm và phiên bản lời xác nhận.</li>
       <li>Khi bạn đồng ý, gateway được thêm vào tài khoản của bạn ở chế độ chỉ xem (số liệu, lịch sử, cảnh báo) cho tới khi bạn thôi nhận hoặc người quản lý bỏ bạn. Mọi người có gateway trong tài khoản đều nhận cảnh báo của nó qua thông báo ứng dụng và Telegram (nếu đã liên kết).</li>
-      <li>Bên nhận số điện thoại: chỉ để gửi mã xác nhận / đăng nhập, số được chuyển cho nhà cung cấp tin nhắn trong nước <strong>eSMS (ViHAT)</strong>, <strong>Stringee</strong> hoặc <strong>SpeedSMS</strong> (tuỳ nhà cung cấp hệ thống đang dùng), rồi qua <strong>Zalo</strong> (khi mã gửi qua Zalo) hoặc nhà mạng di động. Không dùng để quảng cáo.</li>
       <li>Telegram (tuỳ chọn, chỉ khi bạn bấm liên kết): bạn chia sẻ số điện thoại với bot để xác nhận số; máy chủ lưu mã cuộc trò chuyện Telegram. Nội dung cảnh báo (tên nơi lắp, sự cố, thời gian) được gửi qua <strong>Telegram</strong>, có máy chủ đặt ngoài Việt Nam. Ngừng: bấm “Bỏ liên kết Telegram” hoặc gõ <code>/stop</code> trong bot.</li>
       <li>Bark (tuỳ chọn, chỉ khi bạn liên kết): máy chủ lưu mã hoá khoá Bark bạn dán vào. Nội dung cảnh báo (tên nơi lắp, sự cố, thời gian) được gửi qua <strong>máy chủ Bark của bên thứ ba</strong> và Apple, đặt ngoài Việt Nam. Ngừng: bấm “Bỏ liên kết Bark”.</li>
-      <li>App Android (tuỳ chọn, chỉ khi bạn liên kết): máy chủ lưu mã hoá token đẩy và tên máy. Nội dung cảnh báo được gửi qua <strong>dịch vụ đẩy Firebase của Google</strong>, đặt ngoài Việt Nam. Ngừng: bấm “Bỏ liên kết”.</li>
+      <li>App Android (tuỳ chọn, chỉ khi bạn liên kết): máy chủ lưu mã hoá token đẩy và tên máy. App liên lạc với máy chủ khoảng 15 phút một lần và máy chủ ghi lại lần cuối, để báo khi máy không còn nhận được cảnh báo. Nội dung cảnh báo được gửi qua <strong>dịch vụ đẩy Firebase của Google</strong>, đặt ngoài Việt Nam. Ngừng: bấm “Bỏ liên kết”.</li>
       <li>Lưu giữ: số được lưu mã hoá đến khi bạn xoá số hoặc xoá tài khoản; lịch sử cảnh báo (không có số điện thoại) giữ theo thời hạn nhật ký.</li>
       <li>Ngừng nhận: Cài đặt → Thông tin tài khoản → Cảnh báo, bấm “Thôi nhận”, “Chặn” hoặc “Xoá số”; hoặc gửi yêu cầu cho đầu mối ở mục Liên hệ.</li>
     </ul>
@@ -62,7 +61,7 @@
     <h2>4. Thời hạn lưu trữ</h2>
     <ul>
       <li>Hồ sơ tài khoản: đến khi bạn xoá tài khoản hoặc quản trị viên xoá theo yêu cầu.</li>
-      <li>Lịch sử thiết bị: lưu đến khi bạn xoá; dữ liệu càng cũ càng được gộp thưa (trung bình, nhỏ nhất, lớn nhất).</li>
+      <li>Lịch sử thiết bị: lưu đến khi bạn xoá; dữ liệu càng cũ càng được gộp thưa (giá trị trung bình).</li>
       <li>Nhật ký bảo mật (<code>audit_log</code>): mặc định 365 ngày (cấu hình <code>AUDIT_RETENTION_DAYS</code>).</li>
     </ul>
 

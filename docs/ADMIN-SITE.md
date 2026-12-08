@@ -20,6 +20,8 @@ Trang admin tách khỏi web app: tên miền riêng, đăng nhập riêng, khô
 | Hệ thống | Giám sát server, chặn MQTT, sức chứa & giải pháp, an ninh, cơ sở dữ liệu, firmware |
 | Tài khoản của tôi | Mật khẩu, Face ID, Authenticator, phiên đăng nhập của admin |
 
+Ô tìm (Khách hàng, Gateway) khớp mọi thứ đã khai, không cần dấu, nhiều từ phải khớp tất cả: họ tên và địa chỉ người dùng (`userContact.js`; người dùng tự nhập ở Cài đặt → Họ tên & địa chỉ, hoặc admin ghi hộ trên thẻ khách hàng), tên / chức năng / địa chỉ nơi lắp gateway, thiết bị con và tên thẻ, ghi chú, mã. Số điện thoại không tìm được (chỉ lưu mã băm).
+
 ## Cloudflare
 Zero Trust → Networks → Tunnels → tunnel của dự án → **Published application routes** → thêm hostname `adminplc.dieukhientudong.net` → HTTP `app:3080`.
 Lưu ý: Universal SSL miễn phí chỉ phủ tên một cấp (`*.dieukhientudong.net`), nên dùng `adminplc.dieukhientudong.net` (không phải `admin.plc.…`, cần Advanced Certificate Manager trả phí).

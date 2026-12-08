@@ -78,7 +78,7 @@
   };
 
   if (!isApp || lockOff) return;
-  // Phiên GIỮ ĐĂNG NHẬP (SMS / Google / Facebook): không khoá khi ở nền hay mở lại; server vẫn thu hồi được (401 → lock ở trên).
+  // Phiên GIỮ ĐĂNG NHẬP (Telegram / Google / Facebook): không khoá khi ở nền hay mở lại; server vẫn thu hồi được (401 → lock ở trên).
   if (readSession()?.keep === true && !readSession()?.locked) {
     window.addEventListener('pagehide', () => { try { localStorage.removeItem('ctl'); } catch {} });   // quyền điều khiển tạm không giữ lại
     return;

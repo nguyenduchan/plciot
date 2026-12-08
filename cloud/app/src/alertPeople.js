@@ -1,23 +1,19 @@
 /**
- * NGƯỜI NHẬN CẢNH BÁO GỌI / SMS — docs/ALERT-CALL-SMS.md.
+ * NGƯỜI NHẬN CẢNH BÁO — docs/ALERTS.md.
  *
- *  - Mỗi tài khoản chỉ khai SỐ CỦA CHÍNH MÌNH (một số), xác nhận bằng mã OTP (ngay hoặc để sau). Số CHƯA xác nhận không bao giờ
- *    được gọi / nhắn cảnh báo.
+ *  - Mỗi tài khoản chỉ khai SỐ CỦA CHÍNH MÌNH (một số). Xác nhận số bằng cách chia sẻ danh thiếp cho bot Telegram
+ *    (alertTelegram.js).
  *  - Chủ gateway (người quản lý) nhập SỐ + đặt quyền rồi GỬI LỜI MỜI. Số nhập vào chỉ là "địa chỉ" của lời mời: server giữ mã băm
- *    + 3 số cuối, không gọi tới số đó. Chỉ tài khoản đã XÁC NHẬN đúng số ấy mới thấy lời mời và tự đồng ý / từ chối / chặn;
- *    khi đó mới thành người nhận. Chủ không biết số nào đã có tài khoản (luôn chỉ "đã gửi"). Chủ tự thêm mình thì không cần mời.
- *  - Quyền chủ đặt: gọi / SMS, bấm "Đã nhận", tạm tắt cảnh báo. Đồng ý thì gateway vào tài khoản người đó ở chế độ CHỈ XEM (gatewayShares.js); không điều khiển.
+ *    + 3 số cuối. Chỉ tài khoản đã XÁC NHẬN đúng số ấy mới thấy lời mời và tự đồng ý / từ chối / chặn; khi đó mới thành người
+ *    nhận. Chủ không biết số nào đã có tài khoản (luôn chỉ "đã gửi"). Chủ tự thêm mình thì không cần mời.
+ *  - Quyền chủ đặt: bấm "Đã nhận", tạm tắt cảnh báo. Đồng ý thì gateway vào tài khoản người đó ở chế độ CHỈ XEM (gatewayShares.js); không điều khiển.
  *  - Chặn theo từng gateway: lời mời sau đó của gateway ấy không hiện nữa cho tới khi chính người đó bỏ chặn.
- *  - Số lấy tại LÚC GỬI: rời / chặn / đổi số là có hiệu lực ngay, kể cả với cảnh báo đang chạy.
+ *  - Quyền nhận xét tại LÚC GỬI: rời / chặn / đổi số là có hiệu lực ngay, kể cả với cảnh báo đang chạy.
  */
-import crypto from 'node:crypto';
-
 export const MAX_RECIPIENTS = 3;
 /** Đổi lời xác nhận ở webapp/alert-settings.js (CONSENT_PHONE / CONSENT_JOIN) thì đổi phiên bản này. */
-export const ALERT_CONSENT_VERSION = '2026-12-05a';
+export const ALERT_CONSENT_VERSION = '2026-12-08';
 
-const CODE_TTL = 5 * 60_000;
-const CODE_TRIES = 5;
 const REINVITE_MS = 86_400_000;       // vừa từ chối: lời mời mới của gateway đó chỉ hiện lại sau chừng này
 const INVITE_TTL = 30 * 86_400_000;
 const num = (v, d) => (Number.isFinite(Number(v)) && String(v ?? '') !== '' ? Number(v) : d);
@@ -51,14 +47,9 @@ const mask = (p) => `${p.slice(0, 3)}xxxx${p.slice(-3)}`;
 
 /**
  * crypt: { seal, unseal, hmac(label, text), normalizePhone, secretOk() } (alertCalls.js)
- * otp: () => { channel: 'sms'|'voice', send(phone, code, requestId) } | null  — null = máy chủ chưa gửi được mã (xác nhận sau)
  */
-export function createAlertPeople(db, { env = process.env, crypt, otp }) {
-  const limits = {
-    perHour: num(env.ALERT_OTP_PER_PHONE_HOUR, 3), perDay: num(env.ALERT_OTP_PER_PHONE_DAY, 6),
-    perUserDay: num(env.ALERT_OTP_PER_USER_DAY, 10), perIpDay: num(env.ALERT_OTP_PER_IP_DAY, 40), total: num(env.ALERT_OTP_PER_DAY, 200),
-    invitesDay: num(env.ALERT_INVITES_PER_DAY, 10),
-  };
+export function createAlertPeople(db, { env = process.env, crypt }) {
+  const invitesPerDay = num(env.ALERT_INVITES_PER_DAY, 10);
   const ownerOf = (site, device) => db.prepare('SELECT h.claimed_by AS id FROM hardware_devices h JOIN users u ON u.id = h.claimed_by AND u.disabled = 0 WHERE h.site = ? AND h.device = ?').get(site, device)?.id ?? null;
   const phoneRow = (userId) => db.prepare('SELECT * FROM alert_phones WHERE user_id = ?').get(userId);
   const phoneOf = (row) => (row ? crypt.unseal(row.phone_enc) : null);
@@ -90,40 +81,6 @@ export function createAlertPeople(db, { env = process.env, crypt, otp }) {
     return { ok: true, phone: myPhone(userId) };
   }
 
-  async function sendCode(userId, ip = '', now = Date.now()) {
-    const row = phoneRow(userId);
-    const phone = phoneOf(row);
-    if (!phone) return { error: 'phone_missing', status: 409 };
-    if (row.verified_at) return { error: 'already_verified', status: 409 };
-    const sender = otp();
-    if (!sender) return { error: 'otp_unavailable', status: 503 };
-    const ipHash = crypt.hmac('ip', ip);
-    const count = (sql, ...a) => db.prepare(`SELECT COUNT(*) AS n FROM alert_otp_sends WHERE ${sql}`).get(...a).n;
-    db.prepare('DELETE FROM alert_otp_sends WHERE ts < ?').run(now - 86_400_000);
-    if (count('phone_hmac = ? AND ts > ?', row.phone_hmac, now - 60_000)) return { error: 'code_wait', status: 429 };
-    if (count('phone_hmac = ? AND ts > ?', row.phone_hmac, now - 3_600_000) >= limits.perHour || count('phone_hmac = ?', row.phone_hmac) >= limits.perDay
-      || count('user_id = ?', userId) >= limits.perUserDay || count('ip = ?', ipHash) >= limits.perIpDay) return { error: 'code_limit', status: 429 };
-    if (count('1 = 1') >= limits.total) return { error: 'otp_busy', status: 503 };
-    const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
-    db.prepare('INSERT INTO alert_otp_sends (phone_hmac, user_id, ip, ts) VALUES (?, ?, ?, ?)').run(row.phone_hmac, userId, ipHash, now);
-    db.prepare('UPDATE alert_phones SET code_hmac = ?, code_expires = ?, code_tries = 0 WHERE user_id = ?').run(crypt.hmac('code', `${userId}|${row.phone_hmac}|${code}`), now + CODE_TTL, userId);
-    const r = await sender.send(phone, code, `av${now}-${row.phone_hmac.slice(0, 16)}`);
-    if (r.state === 'rejected') return { error: 'otp_failed', status: 502 };
-    return { ok: true, channel: sender.channel, ttlSec: CODE_TTL / 1000 };
-  }
-
-  function verify(userId, code, now = Date.now()) {
-    const row = phoneRow(userId);
-    if (!row?.code_hmac || row.code_expires < now || row.code_tries >= CODE_TRIES) return { error: 'code_expired', status: 401 };
-    const given = Buffer.from(crypt.hmac('code', `${userId}|${row.phone_hmac}|${String(code || '').replace(/\D/g, '')}`));
-    if (!crypto.timingSafeEqual(given, Buffer.from(row.code_hmac))) {
-      db.prepare('UPDATE alert_phones SET code_tries = code_tries + 1 WHERE user_id = ?').run(userId);
-      return { error: 'code_wrong', status: 401 };
-    }
-    markVerified(userId, now);
-    return { ok: true, phone: myPhone(userId) };
-  }
-
   /** Người vừa chứng minh đang giữ số là người duy nhất được nhận ở số đó. */
   function markVerified(userId, now = Date.now()) {
     const row = phoneRow(userId);
@@ -146,40 +103,37 @@ export function createAlertPeople(db, { env = process.env, crypt, otp }) {
   function list(site, device) {
     const owner = ownerOf(site, device);
     if (!owner) return [];
-    return db.prepare(`SELECT m.user_id AS userId, u.username, m.state, m.voice, m.sms, m.can_ack AS ack, m.can_snooze AS snooze, m.tail, p.verified_at AS v FROM alert_members m
+    return db.prepare(`SELECT m.user_id AS userId, u.username, m.state, m.can_ack AS ack, m.can_snooze AS snooze, m.tail, p.verified_at AS v FROM alert_members m
       JOIN users u ON u.id = m.user_id AND u.disabled = 0 LEFT JOIN alert_phones p ON p.user_id = m.user_id
       WHERE m.site = ? AND m.device = ? AND m.owner_id = ? ORDER BY m.pos, m.invited_at`).all(site, device, owner)
-      .map((r) => ({ userId: r.userId, username: r.username, tail: r.tail || '', state: r.state, voice: Boolean(r.voice), sms: Boolean(r.sms), ack: Boolean(r.ack), snooze: Boolean(r.snooze), verified: Boolean(r.v), self: r.userId === owner }));
+      .map((r) => ({ userId: r.userId, username: r.username, tail: r.tail || '', state: r.state, ack: Boolean(r.ack), snooze: Boolean(r.snooze), verified: Boolean(r.v), self: r.userId === owner }));
   }
   const accepted = (site, device) => list(site, device).filter((m) => m.state === 'accepted');
   /** Lời mời chủ đã gửi, chưa ai trả lời (không cho biết số đó đã có tài khoản hay chưa). */
   function sent(site, device, now = Date.now()) {
     const owner = ownerOf(site, device);
     if (!owner) return [];
-    return db.prepare("SELECT id, tail, voice, sms, can_ack AS ack, can_snooze AS snooze, created_at AS at FROM alert_invites WHERE site = ? AND device = ? AND owner_id = ? AND state = 'open' AND created_at > ? ORDER BY id")
-      .all(site, device, owner, now - INVITE_TTL).map((r) => ({ ...r, voice: Boolean(r.voice), sms: Boolean(r.sms), ack: Boolean(r.ack), snooze: Boolean(r.snooze) }));
+    return db.prepare("SELECT id, tail, can_ack AS ack, can_snooze AS snooze, created_at AS at FROM alert_invites WHERE site = ? AND device = ? AND owner_id = ? AND state = 'open' AND created_at > ? ORDER BY id")
+      .all(site, device, owner, now - INVITE_TTL).map((r) => ({ ...r, ack: Boolean(r.ack), snooze: Boolean(r.snooze) }));
   }
 
-  /** Người được gọi / nhắn NGAY LÚC NÀY: đã đồng ý và đã xác nhận số. */
-  const recipients = (site, device) => list(site, device).filter((m) => m.state === 'accepted' && m.verified && (m.voice || m.sms))
-    .slice(0, MAX_RECIPIENTS).map((m) => ({ u: m.userId, name: m.username, voice: m.voice, sms: m.voice || m.sms }));
+  /** Người được nhận NGAY LÚC NÀY: đã đồng ý và đã xác nhận số. */
+  const recipients = (site, device) => list(site, device).filter((m) => m.state === 'accepted' && m.verified)
+    .slice(0, MAX_RECIPIENTS).map((m) => ({ u: m.userId, name: m.username }));
 
-  /** Số để gửi, null = người này không còn được nhận (rời, chặn, đổi số, khoá tài khoản, gateway đổi chủ). */
-  function sendPhone(site, device, userId) {
-    if (!recipients(site, device).some((r) => r.u === userId)) return null;
-    return phoneOf(phoneRow(userId));
-  }
+  /** false = người này không còn được nhận (rời, chặn, đổi số, khoá tài khoản, gateway đổi chủ). */
+  const isRecipient = (site, device, userId) => recipients(site, device).some((r) => r.u === userId);
 
-  const perms = ({ voice, sms, ack, snooze }) => ({ voice: voice === true ? 1 : 0, sms: voice === true || sms === true ? 1 : 0, ack: ack === false ? 0 : 1, snooze: snooze === true ? 1 : 0 });
+  const perms = ({ ack, snooze }) => ({ ack: ack === false ? 0 : 1, snooze: snooze === true ? 1 : 0 });
   const nextPos = (site, device) => (db.prepare('SELECT MAX(pos) AS p FROM alert_members WHERE site = ? AND device = ?').get(site, device).p || 0) + 1;
   function putMember(site, device, userId, ownerId, state, p, tail, invitedAt, now) {
-    db.prepare(`INSERT OR REPLACE INTO alert_members (site, device, user_id, owner_id, state, voice, sms, can_ack, can_snooze, tail, pos, invited_at, responded_at, consent_version)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(site, device, userId, ownerId, state, p.voice, p.sms, p.ack, p.snooze, tail, nextPos(site, device), invitedAt, now, state === 'accepted' ? ALERT_CONSENT_VERSION : null);
+    db.prepare(`INSERT OR REPLACE INTO alert_members (site, device, user_id, owner_id, state, can_ack, can_snooze, tail, pos, invited_at, responded_at, consent_version)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(site, device, userId, ownerId, state, p.ack, p.snooze, tail, nextPos(site, device), invitedAt, now, state === 'accepted' ? ALERT_CONSENT_VERSION : null);
   }
   const full = (site, device, now) => accepted(site, device).length + sent(site, device, now).length >= MAX_RECIPIENTS;
 
   /**
-   * input = { phone, voice, sms, ack, snooze }  → gửi lời mời
+   * input = { phone, ack, snooze }              → gửi lời mời
    *       | { self: true, ... }                 → chủ tự thêm mình
    *       | { userId, ... }                     → đổi quyền người đã nhận
    * `notify`: tài khoản cần được báo đẩy (chỉ dùng trong server, KHÔNG trả cho chủ).
@@ -187,12 +141,11 @@ export function createAlertPeople(db, { env = process.env, crypt, otp }) {
   function invite(ownerId, site, device, input, now = Date.now()) {
     if (ownerOf(site, device) !== ownerId) return { error: 'forbidden', status: 403 };
     const p = perms(input);
-    if (!p.voice && !p.sms) return { error: 'no_channel', status: 400 };
     const target = input.self === true ? ownerId : Number.isInteger(input.userId) ? input.userId : null;
     if (target !== null) {
       const old = member(site, device, target);
       if (old?.owner_id === ownerId && old.state === 'accepted') {
-        db.prepare('UPDATE alert_members SET voice = ?, sms = ?, can_ack = ?, can_snooze = ? WHERE site = ? AND device = ? AND user_id = ?').run(p.voice, p.sms, p.ack, p.snooze, site, device, target);
+        db.prepare('UPDATE alert_members SET can_ack = ?, can_snooze = ? WHERE site = ? AND device = ? AND user_id = ?').run(p.ack, p.snooze, site, device, target);
         return { ok: true, state: 'accepted' };
       }
       if (target !== ownerId) return { error: 'not_found', status: 404 };
@@ -205,13 +158,13 @@ export function createAlertPeople(db, { env = process.env, crypt, otp }) {
     if (!crypt.secretOk()) return { error: 'alerting_disabled', status: 503 };
     const h = crypt.hmac('own', phone);
     if (phoneRow(ownerId)?.phone_hmac === h) return invite(ownerId, site, device, { ...input, self: true }, now);
-    if (db.prepare('SELECT COUNT(*) AS n FROM alert_invites WHERE owner_id = ? AND created_at > ?').get(ownerId, now - 86_400_000).n >= limits.invitesDay) return { error: 'invite_limit', status: 429 };
+    if (db.prepare('SELECT COUNT(*) AS n FROM alert_invites WHERE owner_id = ? AND created_at > ?').get(ownerId, now - 86_400_000).n >= invitesPerDay) return { error: 'invite_limit', status: 429 };
     const same = db.prepare("SELECT id FROM alert_invites WHERE site = ? AND device = ? AND owner_id = ? AND phone_hmac = ? AND state = 'open' AND created_at > ?").get(site, device, ownerId, h, now - INVITE_TTL);
     if (!same && full(site, device, now)) return { error: 'too_many', status: 409 };
     // mời lại cùng số: thay lời mời cũ (đặt lại quyền), vẫn tính vào hạn mức ngày
     db.prepare("UPDATE alert_invites SET state = 'closed' WHERE site = ? AND device = ? AND phone_hmac = ? AND state = 'open'").run(site, device, h);
     const id = Number(db.prepare(`INSERT INTO alert_invites (site, device, owner_id, phone_hmac, tail, voice, sms, can_ack, can_snooze, state, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`).run(site, device, ownerId, h, phone.slice(-3), p.voice, p.sms, p.ack, p.snooze, now).lastInsertRowid);
+      VALUES (?, ?, ?, ?, ?, 0, 1, ?, ?, 'open', ?)`).run(site, device, ownerId, h, phone.slice(-3), p.ack, p.snooze, now).lastInsertRowid);
     const who = db.prepare('SELECT a.user_id AS id FROM alert_phones a JOIN users u ON u.id = a.user_id AND u.disabled = 0 WHERE a.phone_hmac = ? AND a.verified_at IS NOT NULL').get(h);
     return { ok: true, state: 'sent', inviteId: id, notify: who && invitations(who.id, now).some((i) => i.inviteId === id) ? who.id : null };
   }
@@ -229,17 +182,6 @@ export function createAlertPeople(db, { env = process.env, crypt, otp }) {
     return n ? { ok: true } : { error: 'not_found', status: 404 };
   }
 
-  /** Đưa một người lên trên một bậc trong thứ tự gọi. */
-  function moveUp(ownerId, site, device, userId) {
-    if (ownerOf(site, device) !== ownerId) return { error: 'forbidden', status: 403 };
-    const order = list(site, device).map((m) => m.userId);
-    const i = order.indexOf(userId);
-    if (i < 0) return { error: 'not_found', status: 404 };
-    if (i > 0) [order[i - 1], order[i]] = [order[i], order[i - 1]];
-    db.transaction(() => order.forEach((u, pos) => db.prepare('UPDATE alert_members SET pos = ? WHERE site = ? AND device = ? AND user_id = ?').run(pos + 1, site, device, u)))();
-    return { ok: true };
-  }
-
   /* ---------- người được mời ---------- */
   /** Lời mời gửi tới số ĐÃ XÁC NHẬN của tài khoản + gateway đang nhận / đã chặn (không gồm gateway của chính mình). */
   function invitations(userId, now = Date.now()) {
@@ -254,10 +196,10 @@ export function createAlertPeople(db, { env = process.env, crypt, otp }) {
         if (m.owner_id !== r.owner_id) return true;
         return m.state === 'declined' && r.created_at - m.responded_at >= REINVITE_MS;
       })
-      .map((r) => ({ inviteId: r.id, site: r.site, device: r.device, state: 'pending', voice: Boolean(r.voice), sms: Boolean(r.sms), ack: Boolean(r.can_ack), snooze: Boolean(r.can_snooze), owner: nameOfUser(r.owner_id) }));
+      .map((r) => ({ inviteId: r.id, site: r.site, device: r.device, state: 'pending', ack: Boolean(r.can_ack), snooze: Boolean(r.can_snooze), owner: nameOfUser(r.owner_id) }));
     const joinedOrBlocked = db.prepare("SELECT * FROM alert_members WHERE user_id = ? AND owner_id != ? AND state IN ('accepted','blocked') ORDER BY invited_at DESC").all(userId, userId)
       .filter((r) => r.state === 'blocked' || ownerOf(r.site, r.device) === r.owner_id)
-      .map((r) => ({ site: r.site, device: r.device, state: r.state, voice: Boolean(r.voice), sms: Boolean(r.sms), ack: Boolean(r.can_ack), snooze: Boolean(r.can_snooze), owner: nameOfUser(r.owner_id) }));
+      .map((r) => ({ site: r.site, device: r.device, state: r.state, ack: Boolean(r.can_ack), snooze: Boolean(r.can_snooze), owner: nameOfUser(r.owner_id) }));
     return [...pending, ...joinedOrBlocked];
   }
 
@@ -272,7 +214,7 @@ export function createAlertPeople(db, { env = process.env, crypt, otp }) {
       if (action === 'accept' && accepted(site, device).length >= MAX_RECIPIENTS) return { error: 'too_many', status: 409 };
       db.transaction(() => {
         db.prepare("UPDATE alert_invites SET state = 'closed' WHERE site = ? AND device = ? AND phone_hmac = ? AND state = 'open'").run(site, device, row.phone_hmac);
-        putMember(site, device, userId, row.owner_id, TO[action], { voice: row.voice, sms: row.sms, ack: row.can_ack, snooze: row.can_snooze }, row.tail, row.created_at, now);
+        putMember(site, device, userId, row.owner_id, TO[action], { ack: row.can_ack, snooze: row.can_snooze }, row.tail, row.created_at, now);
       })();
       return { ok: true, ownerId: row.owner_id };
     }
@@ -296,6 +238,7 @@ export function createAlertPeople(db, { env = process.env, crypt, otp }) {
   /** Gateway đổi chủ / mất chủ: bỏ danh sách cũ, giữ lựa chọn "chặn" của từng người. */
   function purge(now = Date.now()) {
     db.prepare('DELETE FROM alert_invites WHERE created_at < ?').run(now - INVITE_TTL);
+    db.prepare('DELETE FROM alert_otp_sends WHERE ts < ?').run(now - 86_400_000);
     for (const r of db.prepare("SELECT id, site, device, owner_id FROM alert_invites WHERE state = 'open'").all()) {
       if (ownerOf(r.site, r.device) !== r.owner_id) db.prepare('DELETE FROM alert_invites WHERE id = ?').run(r.id);
     }
@@ -304,5 +247,5 @@ export function createAlertPeople(db, { env = process.env, crypt, otp }) {
     }
   }
 
-  return { myPhone, setPhone, sendCode, verify, markVerified, phoneKey, isMyPhone, otpChannel: () => otp()?.channel || null, list, sent, recipients, sendPhone, invite, remove, cancel, moveUp, invitations, respond, rights, joined, purge };
+  return { myPhone, setPhone, markVerified, phoneKey, isMyPhone, list, sent, recipients, isRecipient, invite, remove, cancel, invitations, respond, rights, joined, purge };
 }

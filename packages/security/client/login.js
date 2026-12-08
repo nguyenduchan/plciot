@@ -46,6 +46,11 @@ function privacyPayload() {
   return { consent: true, privacyVersion };
 }
 
+/** Họ tên, địa chỉ nhập kèm (không bắt buộc) — prefix = 'reg' hoặc 'invite'. */
+function contactPayload(prefix) {
+  return { fullName: ($(`#${prefix}-name`)?.value || '').trim(), address: ($(`#${prefix}-address`)?.value || '').trim() };
+}
+
 function requireConsentChecked(boxId = 'privacy-consent', rowId = 'privacy-row') {
   if ($('#' + boxId)?.checked) return true;
   setError('privacy_consent_required');
@@ -310,7 +315,7 @@ async function redeemInvite() {
   if (!requireConsentChecked()) return;
   setBusy(true);
   try {
-    const { ok, data } = await api('/api/invites/redeem', { token: code, ...privacyPayload() });
+    const { ok, data } = await api('/api/invites/redeem', { token: code, ...contactPayload('invite'), ...privacyPayload() });
     if (!ok) { setError(data.error || 'server_error'); return; }
     await afterPending(data);
   } catch (ex) {
@@ -550,7 +555,7 @@ async function registerAccount() {
   window.PlcDebug?.setPhone?.(username);
   setBusy(true);
   try {
-    const { ok, data } = await api('/api/register', { username, ...privacyPayload() });
+    const { ok, data } = await api('/api/register', { username, ...contactPayload('reg'), ...privacyPayload() });
     if (!ok) { setError(data.error || 'server_error'); return; }
     await afterPending({ ...data, username: data.username || username, registering: true },
       '✓ Đăng ký thành công. Đang vào ứng dụng…');

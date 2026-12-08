@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Kênh app Android — docs/ALERT-CALL-SMS.md §App Android. Firebase giả, không gửi gì ra ngoài.
+ * Kênh app Android — docs/ALERTS.md §App Android. Firebase giả, không gửi gì ra ngoài.
  * Chạy: node scripts/smoke-android.js
  */
 import crypto from 'node:crypto';
@@ -53,7 +53,7 @@ const names = Object.keys(row);
 db.prepare(`INSERT INTO hardware_devices (${names.join(',')}) VALUES (${names.map(() => '?').join(',')})`).run(...names.map((k) => row[k]));
 
 const android = D.loadAndroid(env, fakeFetch, account);
-const s = A.createAlertService(db, { env, providers: { voice: null, sms: null, zalo: null }, telegram: null, bark: null, android, log: { error() {} }, notify: () => {} });
+const s = A.createAlertService(db, { env, telegram: null, bark: null, android, log: { error() {} }, notify: () => {} });
 const now = Date.now();
 const PUSH = 'fcm_token:APA91b-gia-lap-0123456789';
 
@@ -119,27 +119,6 @@ const again = s.android.register({ code: codeOf(s.android.code(owner, { consent:
 ok(s.android.unlinkByKey(again.key).ok && s.audience('s', 'g1').length === 0, 'bỏ liên kết từ app');
 const leak = await D.loadAndroid(env, async () => { throw new TypeError(`fetch ${PUSH}`); }, account).send(PUSH, {});
 ok(leak.state === 'unknown' && !JSON.stringify(leak).includes(PUSH), 'lỗi không chứa token');
-
-/* mặc định (production): KHÔNG còn gọi / SMS / Zalo, kể cả khi máy chủ có nhà cung cấp, chủ có VIP và đã mời người nhận */
-{
-  const P = await import('../src/alertProviders.js');
-  const paid = [];
-  const q = A.createAlertService(db, { env, providers: { voice: P.dryRun('voice', paid), sms: P.dryRun('sms', paid), zalo: null }, telegram: null, bark: null, android, log: { error() {} }, notify: () => {} });
-  s.android.register({ code: codeOf(s.android.code(owner, { consent: true })), push: PUSH });
-  q.services.setVip(owner, 1);
-  q.services.setPrefs(owner, 's', 'g1', { voice: true, sms: true, zalo: true });
-  q.people.setPhone(owner, { phone: '0912345678', consent: true });
-  db.prepare('UPDATE alert_phones SET verified_at = ?').run(Date.now());
-  q.people.invite(owner, 's', 'g1', { self: true, voice: true, sms: true });
-  at += 86_400_000; sent.length = 0;
-  const e = q.createEvent({ site: 's', device: 'g1', eventId: 'off1', key: 'a.off', text: 'x', station: 'Bơm' }, at);
-  for (let i = 0; i <= 3; i++) await q.tick(at + i * 60_000);
-  const used = db.prepare('SELECT DISTINCT channel FROM alert_jobs WHERE event_id = ?').all(e.id).map((r) => r.channel);
-  ok(paid.length === 0 && used.join() === 'android' && sent.length >= 3, 'cảnh báo chỉ đi kênh miễn phí, không gọi / nhắn');
-  const view = q.serviceView('s', 'g1').list.map((x) => x.id).join();
-  const info = q.info('s', 'g1');
-  ok(view === 'telegram,bark,android' && !info.voice && !info.sms && !info.zalo, 'danh sách dịch vụ không còn gọi / SMS / Zalo');
-}
 
 console.log(fails ? `\n${fails} FAIL` : '\nTẤT CẢ ĐẠT');
 process.exit(fails ? 1 : 0);

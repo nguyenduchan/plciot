@@ -45,7 +45,7 @@ const ADMIN_PAGES = new Set([
 ]);
 /** Tệp dùng chung mà trang admin cần (có trên cả hai tên miền). */
 const SHARED_FILES = new Set([
-  '/style.css', '/admin-logic.css', '/admin-board.css', '/back-nav.js', '/no-zoom.js', '/icon.svg', '/icon-180.png', '/icon-192.png', '/errors.js', '/ios-ui.css', '/ios-ui.js', '/metric-icons.js', '/control.js', '/plan.js', '/chat-image.js', '/favicon.ico',
+  '/style.css', '/admin-logic.css', '/admin-board.css', '/back-nav.js', '/no-zoom.js', '/icon.svg', '/icon-180.png', '/icon-192.png', '/errors.js', '/ios-ui.css', '/ios-ui.js', '/metric-icons.js', '/control.js', '/plan.js', '/plan-ranges.js', '/chat-image.js', '/favicon.ico',
   '/gateway-login.html', '/gateway-login.js',   // trang tạo mã ghép (OTP) kết nối gateway: dùng được ở cả hai tên miền
 ]);
 const ADMIN_API_PREFIXES = ['/api/v1/gateway/connect-code', '/api/v1/radmin/', '/api/admin-site/', '/api/admin/', '/api/health', '/api/me', '/api/logout', '/api/login/activity', '/api/control/'];

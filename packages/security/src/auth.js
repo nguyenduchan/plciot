@@ -68,7 +68,7 @@ export function consumeLoginChallenge(db, payload, proof) {
 }
 
 /**
- * PHIÊN GIỮ ĐĂNG NHẬP (đăng nhập dễ: SMS / Google / Facebook — tài khoản không có mật khẩu): không khoá khi ở nền / idle,
+ * PHIÊN GIỮ ĐĂNG NHẬP (đăng nhập dễ: Telegram / Google / Facebook — tài khoản không có mật khẩu): không khoá khi ở nền / idle,
  * chỉ hết sau EASY_KEEP_DAYS ngày không dùng (mặc định 30; 0 = tắt). Chỉ giữ quyền XEM: điều khiển vẫn cần bước xác nhận riêng.
  */
 export function keepDays() { const n = Number(process.env.EASY_KEEP_DAYS || 30); return Number.isFinite(n) && n >= 0 ? n : 30; }   // biến để trống (docker-compose) = mặc định

@@ -315,16 +315,28 @@
   /** HTML một thẻ thiết bị. readonly = xem thử: không nút gỡ, không điều khiển được. */
   // Thiết bị mà MỌI widget đều bị khoá theo gói: gộp vào một dòng thu gọn thay vì kéo dài màn hình bằng hàng chục thẻ "Đã khoá".
   const allLocked = (d) => d.widgets.length > 0 && d.widgets.every((w) => w.locked);
-  // Giấy phép theo gateway (server gắn d.lic): mỗi gateway miễn phí tối đa 2 thiết bị; thiết bị vượt → "Chưa đăng ký" + nút mua / kích hoạt
+  // Hai kiểu khoá: giấy phép theo thiết bị (server gắn d.lic, đang tắt) → "Chưa đăng ký"; gói theo tag (tagPlans.js, không có d.lic,
+  // chỉ khoá widget) → "Ngoài gói". Không ghi số điểm / giá ở đây: bảng gói đổi theo cấu hình server.
   const isUnreg = (d) => (d.lic ? d.lic.state === 'unregistered' : allLocked(d));
   function unregCard(d) {
-    const L = d.lic || {};
+    const L = d.lic;
     const icon = window.PlcIcons ? `<span class="dev-ic" aria-hidden="true">${window.PlcIcons.device(iconFor(d), { on: false })}</span>` : '';
+    const why = L
+      ? `Thiết bị thứ ${L.slot || '?'} trên gateway này${L.freeDevices ? ` — miễn phí tối đa ${L.freeDevices} thiết bị` : ''}. Thiết bị chưa đăng ký đang bị tắt: không nhận số liệu, không điều khiển, không lưu lịch sử.`
+      : 'Thiết bị này nằm ngoài gói đang dùng nên bị khoá: không nhận số liệu, không điều khiển, không lưu lịch sử. Xem gói và hạn mức ở Cài đặt → Gói dịch vụ.';
     return `<article class="dev-card unreg" data-id="${esc(d.id)}" data-child="${esc(d.childId)}" data-type="${esc(d.type)}">
-      <header>${icon}<h3>${esc(d.title)}</h3><span class="lic-tag unreg">Chưa đăng ký</span></header>
-      <p class="help">Thiết bị thứ ${L.slot || '?'} trên gateway này${L.freeDevices ? ` — miễn phí tối đa ${L.freeDevices} thiết bị` : ''}. Thiết bị chưa đăng ký đang bị tắt: không nhận số liệu, không điều khiển, không lưu lịch sử.</p>
+      <header>${icon}<h3>${esc(d.title)}</h3><span class="lic-tag unreg">${L ? 'Chưa đăng ký' : 'Ngoài gói'}</span></header>
+      <p class="help">${why}</p>
       <div class="row"><button type="button" class="primary fit lic-buy">Mua gói / Kích hoạt</button></div>
     </article>`;
+  }
+  /** Dòng báo đầu danh sách khi có thiết bị bị khoá cả thẻ. */
+  function unregBanner(list) {
+    const lic = list.find((d) => d.lic)?.lic;
+    const text = lic
+      ? `${list.length} thiết bị chưa đăng ký${lic.freeDevices ? ` — mỗi gateway miễn phí tối đa ${lic.freeDevices} thiết bị` : ''}, thiết bị thêm cần mua gói.`
+      : `${list.length} thiết bị nằm ngoài gói đang dùng nên bị khoá.`;
+    return `<div class="plan-banner" id="plan-banner">🔒 <span>${esc(text)}</span><button type="button" class="primary" id="plan-up">Mua gói / Kích hoạt</button></div>`;
   }
   function licTag(d) {
     const L = d.lic;
@@ -692,9 +704,9 @@
     const multiGw = gwList().length > 1, curKey = currentGw()?.key;
     const order = multiGw ? allOrder.filter((id) => byId[id] && gwKey(byId[id]) === curKey) : allOrder;   // chỉ thiết bị của gateway đang chọn
     const pl = dashboard.plan;
-    const nUnreg = order.filter((id) => byId[id] && isUnreg(byId[id])).length;
-    const banner = nUnreg > 0
-      ? `<div class="plan-banner" id="plan-banner">🔒 <span>${nUnreg} thiết bị chưa đăng ký — mỗi gateway miễn phí tối đa 2 thiết bị, thiết bị thêm cần mua gói.</span><button type="button" class="primary" id="plan-up">Mua gói / Kích hoạt</button></div>`
+    const unreg = order.map((id) => byId[id]).filter((d) => d && isUnreg(d));
+    const banner = unreg.length > 0
+      ? unregBanner(unreg)
       : pl && pl.locked > 0 && !pl.perGateway
         ? `<div class="plan-banner" id="plan-banner">🔒 <span>Gói ${esc(pl.label || 'Miễn phí')} chỉ dùng ${pl.widgetLimit} widget — ${pl.locked} widget đang bị khoá (làm mờ, không cập nhật dữ liệu).</span><button type="button" class="primary" id="plan-up">Chat để nâng cấp</button></div>`
         : '';

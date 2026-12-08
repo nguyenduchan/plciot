@@ -60,6 +60,70 @@ ok(!r.ok && r.error.includes('expect'), 'không có testcase → không cho đ�
 r = await S.runScriptTests({ src: SRC, tests: 'test x\n  khong.co = 1', fields: FIELDS });
 ok(!r.ok && r.error.includes('dòng 2'), 'testcase nhắc tên không có → báo đúng dòng', r);
 
+// ------------------------------------------------------------ hàm đợt 1 (script2)
+const SRC2 = `var n = 0
+def loop()
+  if di_rose(1) n += 1 do_pulse(1, 2000) end
+  if di_fell(2) set_do(2, true) end
+  set_do(3, di(3) && di_ms(3) >= 3000)
+  set_do(4, quality("bon.muc") == "range")
+  set_do(5, quality("bon.muc") == "stale" && age("bon.muc") >= 2)
+  set_do(6, di_rises(1) == 2 && di_falls(1) == 1 && n == 2)
+  set_do(7, do_why(1) == "busy")
+  set_do(8, now_ms() >= 1000 && do_ms(1) >= 1000 && do_wait_ms(1) == 0 && do_ok())
+end`;
+const TESTS2 = `test xung và sườn
+  di1 = 1
+  wait 0.5
+  expect do1 on
+  wait 1
+  expect do1 on
+  wait 1
+  expect do1 off
+  di1 = 0
+  wait 0.5
+  di1 = 1
+  wait 0.5
+  expect do1 on
+  expect do6 on
+  expect do2 off
+  di2 = 1
+  wait 0.5
+  di2 = 0
+  wait 0.5
+  expect do2 on
+test chân đang bật thì không phát xung
+  di1 = 1
+  wait 0.5
+  di1 = 0
+  wait 0.5
+  di1 = 1
+  wait 1
+  expect do7 on
+test giữ mức đủ lâu
+  di3 = 1
+  wait 2
+  expect do3 off
+  wait 2
+  expect do3 on
+  expect do8 on
+test chất lượng số liệu
+  bon.muc = bad
+  wait 1
+  expect do4 on
+  bon.muc = 50
+  wait 1
+  expect do4 off
+  bon.muc = lost
+  wait 3
+  expect do5 on`;
+r = await S.runScriptTests({ src: SRC2, tests: TESTS2, fields: FIELDS });
+ok(r.ok && r.tests.length === 5, 'hàm đợt 1: sườn, xung, giữ mức, chất lượng', r);
+r = await S.runScriptTests({ src: 'def loop() do_pulse(1, 10) end', tests: 'test x\n  wait 1\n  expect do1 off', fields: FIELDS });
+ok(!r.ok && JSON.stringify(r).includes('value_error'), 'xung ngắn hơn 50 ms → lỗi', r);
+ok(S.missingCap(SRC2, ['script1']) && !S.missingCap(SRC2, ['script1', 'script2']), 'hàm mới cần firmware script2');
+ok(!S.missingCap('def loop() set_do(1, di(1)) end  # do_pulse(1, 100)', ['script1']), 'script cũ (kể cả nhắc tên trong chú thích) không cần script2');
+
 // ------------------------------------------------------------ route + board giả
 const db = openDb(tmp);
 const app = express();
@@ -106,6 +170,8 @@ const G1 = 'u1/gw01';
 
 let x = await call('/verify', { ...gw, src: SRC, tests: TESTS });
 ok(x.st === 200 && x.j.ok, 'verify theo giới hạn board', x);
+x = await call('/verify', { ...gw, src: SRC2, tests: TESTS2 });
+ok(x.st === 200 && !x.j.ok && x.j.error.includes('firmware'), 'board chỉ có script1 → script dùng hàm mới không đạt', x);
 x = await call('/save', { ...gw, name: 'Bơm bồn', src: SRC, tests: TESTS });
 ok(x.st === 200 && x.j.ver === 1 && x.j.testedOk, 'lưu phiên bản 1 (đạt)', x);
 const id = x.j.id;

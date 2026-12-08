@@ -1,22 +1,21 @@
 /**
- * ĐĂNG NHẬP DỄ cho người lớn tuổi: mã qua Telegram, mã SMS, tài khoản Google, tài khoản Facebook (docs/EASY-LOGIN.md).
+ * ĐĂNG NHẬP DỄ cho người lớn tuổi: mã qua Telegram, tài khoản Google, tài khoản Facebook (docs/EASY-LOGIN.md).
  *
- *  - Server KHÔNG lưu số điện thoại: chỉ HMAC của số (+ 3 số cuối để hiển thị). Google/Facebook: chỉ mã định danh, không email/tên.
+ *  - Google/Facebook: chỉ mã định danh, không email/tên.
  *    Telegram: chỉ HMAC của mã chat; không xin số điện thoại.
  *  - Telegram: trình duyệt xin đường t.me/<bot>?start=login_<mã một lần>, người dùng bấm START, bot gửi mã 6 số, nhập lại trên
  *    ĐÚNG trình duyệt đã xin (giữ mã bí mật, server giữ băm). Bot nhận tin bằng long polling của alertTelegram.js.
- *  - Không bao giờ tự gộp tài khoản theo email/số: muốn dùng cách đăng nhập mới cho tài khoản cũ thì đăng nhập rồi "Liên kết".
+ *  - Không bao giờ tự gộp tài khoản theo email: muốn dùng cách đăng nhập mới cho tài khoản cũ thì đăng nhập rồi "Liên kết".
  *  - Tài khoản quản trị KHÔNG được đăng nhập bằng các cách này.
  *  - Đăng nhập xong là xem được; điều khiển theo CONTROL_STEPUP (mặc định tắt: không cần xác nhận thêm).
  *  - OAuth chạy phía server (authorization code + PKCE): không nạp script bên thứ ba vào trang. Vé trả về chỉ dùng được bởi
  *    trình duyệt đã bắt đầu (giữ mã bí mật, server giữ băm) → không bị ép đăng nhập vào tài khoản người khác.
  */
+import { saveRegistrationContact } from './userContact.js';
 import crypto from 'node:crypto';
 import {
   audit, clientIp, rateLimit, getConfig, noteLogin, markDeviceTrusted, requirePrivacyConsent, recordPrivacyConsent, keepSession, rawSecret,
 } from '@plciot/security';
-import { loadProviders, zaloOtpSender } from './alertProviders.js';
-import { normalizePhone } from './alertCalls.js';
 import { loadTelegram } from './alertTelegram.js';
 import { isDashboardAdmin } from './roles.js';
 
@@ -33,12 +32,6 @@ const rand = (n = 24) => crypto.randomBytes(n).toString('base64url');
 
 export function easyLoginConfig(env = process.env) {
   return {
-    smsEnabled: String(env.LOGIN_SMS_ENABLED || '').toLowerCase() === 'true',
-    smsTemplate: env.LOGIN_SMS_TEMPLATE || 'Ma xac nhan cua ban la {code}',
-    perPhoneHour: num(env.LOGIN_SMS_PER_PHONE_HOUR, 3),
-    perPhoneDay: num(env.LOGIN_SMS_PER_PHONE_DAY, 6),
-    perIpDay: num(env.LOGIN_SMS_PER_IP_DAY, 40),   // mạng di động VN: nhiều thuê bao chung một IP
-    perDay: num(env.LOGIN_SMS_PER_DAY, 200),           // trần chi phí toàn hệ thống
     google: env.LOGIN_GOOGLE_CLIENT_ID && env.LOGIN_GOOGLE_CLIENT_SECRET ? { id: env.LOGIN_GOOGLE_CLIENT_ID, secret: env.LOGIN_GOOGLE_CLIENT_SECRET } : null,
     facebook: env.LOGIN_FACEBOOK_APP_ID && env.LOGIN_FACEBOOK_APP_SECRET ? { id: env.LOGIN_FACEBOOK_APP_ID, secret: env.LOGIN_FACEBOOK_APP_SECRET, version: env.LOGIN_FACEBOOK_API_VERSION || 'v21.0' } : null,
     // false = ẩn nút trên webapp (vd ứng dụng Meta chưa Publish); khoá và đường dẫn đăng nhập vẫn giữ
@@ -49,15 +42,8 @@ export function easyLoginConfig(env = process.env) {
   };
 }
 
-/** Đường gửi mã đăng nhập: Zalo (hỏng thì SMS) nếu có mẫu ZNS cho mã, không thì SMS nhà mạng. */
-function codeProvider(env, fetchImpl) {
-  const { sms } = loadProviders(env, fetchImpl);
-  return zaloOtpSender(env, sms, fetchImpl) || sms;
-}
-
 export function mountEasyLogin(app, {
   db, security, registrationContext = {}, env = process.env, fetchImpl = fetch,
-  sms = easyLoginConfig(env).smsEnabled ? codeProvider(env, fetchImpl) : null,
   telegram = loadTelegram(env, fetchImpl),
 }) {
   const cfg = easyLoginConfig(env);
@@ -65,7 +51,6 @@ export function mountEasyLogin(app, {
   const reply = (res, r) => res.status(r.error ? r.status || 400 : 200).json(r);
   const asyncRoute = (h) => (req, res, next) => Promise.resolve().then(() => h(req, res)).catch(next);
   const hmac = (label, s) => crypto.createHmac('sha256', Buffer.from(crypto.hkdfSync('sha256', cfg.secret, 'plciot-login', label, 32))).update(String(s)).digest('hex');
-  const smsOn = () => Boolean(cfg.smsEnabled && sms);
   const telegramOn = () => Boolean(cfg.telegram && telegram?.polling && cfg.secret.length >= 16);
   const verifyLimit = rateLimit({ windowMs: 60_000, max: num(env.LOGIN_VERIFY_PER_MIN, 10), keyFn: (req) => `${clientIp(req)}:easy-verify` });
 
@@ -97,6 +82,7 @@ export function mountEasyLogin(app, {
     db.prepare('UPDATE users SET setup_complete = 1 WHERE id = ?').run(user.id);
     db.prepare('INSERT INTO login_identities (provider, subject, user_id, hint, created_at) VALUES (?, ?, ?, ?, ?)').run(provider, subject, user.id, hint, Date.now());
     recordPrivacyConsent(db, user.id, { version: consent.version, ip: clientIp(req) });
+    saveRegistrationContact(db, user.id, req.body);
     audit(db, 'account_registered', { userId: user.id, ip: clientIp(req), detail: provider });
     user = userById(user.id);
     return { user, created: true };
@@ -148,68 +134,8 @@ export function mountEasyLogin(app, {
     return { ok: true, linked: provider, username: user.username, ...(taken ? { replacedEmpty: true } : {}) };
   }
 
-  app.get('/api/login/easy/config', (_req, res) => res.json({ telegram: telegramOn(), sms: smsOn(), zalo: smsOn() && Boolean(sms.name?.startsWith('zalo')), google: Boolean(cfg.google), facebook: Boolean(cfg.facebook) && cfg.facebookButton }));
+  app.get('/api/login/easy/config', (_req, res) => res.json({ telegram: telegramOn(), google: Boolean(cfg.google), facebook: Boolean(cfg.facebook) && cfg.facebookButton }));
 
-  /* ---------- mã SMS ---------- */
-  async function sendCode(rawPhone, purpose, userId, req) {
-    if (!smsOn()) return { error: 'sms_login_disabled', status: 503 };
-    const phone = normalizePhone(rawPhone);
-    if (!phone) return { error: 'phone_invalid', status: 400 };
-    const now = Date.now(); const ph = hmac('phone', phone); const ip = hmac('ip', clientIp(req));
-    const count = (sql, ...a) => db.prepare(`SELECT COUNT(*) AS n FROM login_code_sends WHERE ${sql}`).get(...a).n;
-    db.prepare('DELETE FROM login_code_sends WHERE ts < ?').run(now - 86_400_000);
-    if (count('phone_hmac = ? AND ts > ?', ph, now - 60_000)) return { error: 'code_wait', status: 429 };
-    if (count('phone_hmac = ? AND ts > ?', ph, now - 3_600_000) >= cfg.perPhoneHour || count('phone_hmac = ?', ph) >= cfg.perPhoneDay || count('ip = ?', ip) >= cfg.perIpDay) return { error: 'code_limit', status: 429 };
-    if (count('1 = 1') >= cfg.perDay) return { error: 'sms_busy', status: 503 };
-    const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
-    db.prepare('INSERT INTO login_code_sends (phone_hmac, ip, ts) VALUES (?, ?, ?)').run(ph, ip, now);
-    db.prepare(`INSERT INTO login_codes (phone_hmac, purpose, user_id, code_hmac, expires_at, attempts) VALUES (?, ?, ?, ?, ?, 0)
-      ON CONFLICT(phone_hmac, purpose) DO UPDATE SET user_id = excluded.user_id, code_hmac = excluded.code_hmac, expires_at = excluded.expires_at, attempts = 0`)
-      .run(ph, purpose, userId, hmac('code', `${ph}|${code}`), now + CODE_TTL);
-    const r = await sms.send({ phone, code, text: cfg.smsTemplate.replace('{code}', code), requestId: `otp-${now}-${ph.slice(0, 16)}` });
-    if (r.state === 'rejected') return { error: 'sms_failed', status: 502 };
-    return { ok: true, ttlSec: CODE_TTL / 1000 };
-  }
-
-  /** Đúng mã → { ph, phone, row }; mã CHƯA bị tiêu (gọi consume khi xong việc). */
-  function checkCode(rawPhone, purpose, code) {
-    const phone = normalizePhone(rawPhone);
-    if (!phone) return { error: 'phone_invalid', status: 400 };
-    const ph = hmac('phone', phone);
-    const row = db.prepare('SELECT * FROM login_codes WHERE phone_hmac = ? AND purpose = ?').get(ph, purpose);
-    if (!row || row.expires_at < Date.now() || row.attempts >= CODE_TRIES) return { error: 'code_expired', status: 401 };
-    const given = Buffer.from(hmac('code', `${ph}|${String(code || '').replace(/\D/g, '')}`));
-    if (!crypto.timingSafeEqual(given, Buffer.from(row.code_hmac))) {
-      db.prepare('UPDATE login_codes SET attempts = attempts + 1 WHERE phone_hmac = ? AND purpose = ?').run(ph, purpose);
-      return { error: 'code_wrong', status: 401 };
-    }
-    return { ph, phone, row, consume: () => db.prepare('DELETE FROM login_codes WHERE phone_hmac = ? AND purpose = ?').run(ph, purpose) };
-  }
-
-  app.post('/api/login/otp/send', authStrict, asyncRoute(async (req, res) => reply(res, await sendCode(req.body?.phone, 'login', null, req))));
-  app.post('/api/login/otp/verify', verifyLimit, asyncRoute(async (req, res) => {
-    const c = checkCode(req.body?.phone, 'login', req.body?.code);
-    if (c.error) return reply(res, c);
-    let user = linkedUser('phone', c.ph);
-    let created = false;
-    if (!user) {
-      const r = await createUser('phone', c.ph, c.phone.slice(-3), req);
-      if (r.error) return reply(res, r);          // chưa đồng ý thông báo dữ liệu: mã vẫn dùng được cho lần bấm sau
-      ({ user, created } = r);
-    }
-    c.consume();
-    const s = session(user, req, 'mã SMS');
-    return reply(res, s.error ? s : { ...s, created });
-  }));
-
-  app.post('/api/account/identities/phone/send', requireAuth, sensitiveStrict, reauth, asyncRoute(async (req, res) => reply(res, await sendCode(req.body?.phone, `link:${req.user.id}`, req.user.id, req))));
-  app.post('/api/account/identities/phone/verify', requireAuth, sensitiveStrict, asyncRoute(async (req, res) => {
-    const c = checkCode(req.body?.phone, `link:${req.user.id}`, req.body?.code);
-    if (c.error) return reply(res, c);
-    const r = link('phone', c.ph, c.phone.slice(-3), req.user.id, req);
-    if (!r.error) c.consume();
-    return reply(res, r);
-  }));
   app.get('/api/account/identities', requireAuth, (req, res) => res.json({
     identities: db.prepare('SELECT provider, hint, created_at AS at FROM login_identities WHERE user_id = ? ORDER BY provider').all(req.user.id),
   }));

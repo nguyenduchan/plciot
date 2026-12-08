@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Đăng nhập PC bằng QR + xác nhận trên điện thoại (qrLogin.js): chạy server thật, tài khoản điện thoại tạo qua mã SMS giả lập.
+// Đăng nhập PC bằng QR + xác nhận trên điện thoại (qrLogin.js): chạy server thật, tài khoản trên điện thoại tạo qua mã Telegram (bot giả).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,7 +11,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qr-'));
 Object.assign(process.env, {
   DATA_DIR: path.join(tmp, 'data'), MQTT_CONFIG_DIR: path.join(tmp, 'mqtt'), APP_JWT_SECRET: 'x'.repeat(32), RATE_LIMIT_AUTH: '1000', RATE_LIMIT_SENSITIVE: '1000', LOGIN_VERIFY_PER_MIN: '1000',
-  SHARD_CONTAINER: 'qr-smoke-no-such-container', LOGIN_SMS_ENABLED: 'true', REAUTH_DISABLED: 'true', WEBAPP_PUBLIC_URL: 'https://app.example.test',
+  SHARD_CONTAINER: 'qr-smoke-no-such-container', REAUTH_DISABLED: 'true', WEBAPP_PUBLIC_URL: 'https://app.example.test',
 });
 fs.mkdirSync(process.env.DATA_DIR, { recursive: true });
 fs.mkdirSync(process.env.MQTT_CONFIG_DIR, { recursive: true });
@@ -19,7 +19,8 @@ fs.mkdirSync(process.env.MQTT_CONFIG_DIR, { recursive: true });
 const { openDb } = await import('../src/db.js');
 await import('../src/securityAdapter.js');
 const { configure, mountAuthentication, PRIVACY_NOTICE_VERSION } = await import('@plciot/security');
-const { mountEasyLogin } = await import('../src/easyLogin.js');
+const { mountEasyLogin, TG_START_PREFIX } = await import('../src/easyLogin.js');
+const { createAlertTelegram, initTelegramTables } = await import('../src/alertTelegram.js');
 const { mountQrLogin, describeAgent } = await import('../src/qrLogin.js');
 const { migrateUserDevices } = await import('../src/userDevices.js');
 
@@ -32,8 +33,12 @@ const app = express();
 app.use(express.json());
 const webappSrc = fs.existsSync(path.resolve(here, '../../../webapp')) ? path.resolve(here, '../../../webapp') : '/app/shell';
 const api = mountAuthentication(app, { db, appPayload: (u) => ({ version: u.version }), registrationContext: { dataDir: process.env.DATA_DIR, webappSrc } });
-const sms = [];
-mountEasyLogin(app, { db, security: api, registrationContext: { dataDir: process.env.DATA_DIR, webappSrc }, telegram: null, sms: { send: async (m) => { sms.push(m); return { state: 'accepted' }; } } });
+const tgSent = [];
+const bot = { username: 'test_bot', polling: true, call: async () => ({ state: 'accepted', result: {} }), send: async (chat, text) => { tgSent.push(text); return { state: 'accepted' }; } };
+const easy = mountEasyLogin(app, { db, security: api, registrationContext: { dataDir: process.env.DATA_DIR, webappSrc }, telegram: bot });
+initTelegramTables(db);
+const tg = createAlertTelegram(db, { bot, people: {}, ack: () => ({}), consentVersion: 't' });
+tg.setLoginHandler(TG_START_PREFIX, easy.telegramStart);
 mountQrLogin(app, { db, security: api });
 const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -42,9 +47,12 @@ const call = async (p, body, token, device = 'pc-device-1', ua = 'Mozilla/5.0 (W
   return { status: res.status, body: await res.json().catch(() => ({})) };
 };
 const consent = { consent: true, privacyVersion: PRIVACY_NOTICE_VERSION };
-async function phoneUser(number) {
-  await call('/api/login/otp/send', { phone: number });
-  return (await call('/api/login/otp/verify', { phone: number, code: sms.at(-1).text.match(/\d{6}/)[0], ...consent }, null, 'phone-device-1')).body;
+/** Một tài khoản đã đăng nhập trên điện thoại; mỗi chat là một tài khoản. */
+async function phoneUser(chat) {
+  const secret = crypto.randomBytes(32).toString('base64url');
+  const start = await call('/api/login/telegram/start', { challenge: crypto.createHash('sha256').update(secret).digest('base64url') });
+  await tg.handleUpdate({ message: { chat: { type: 'private', id: chat }, from: { id: chat }, text: `/start ${new URL(start.body.url).searchParams.get('start')}` } });
+  return (await call('/api/login/telegram/verify', { secret, code: tgSent.at(-1).match(/<code>(\d{6})<\/code>/)[1], ...consent }, null, 'phone-device-1')).body;
 }
 const sha = (s) => crypto.createHash('sha256').update(s).digest('base64url');
 async function newCode() {
@@ -56,7 +64,7 @@ async function newCode() {
 ok(describeAgent('Mozilla/5.0 (Windows NT 10.0) Chrome/130 Safari/537') === 'Chrome · Windows' && describeAgent('x Edg/12 Windows') === 'Edge · Windows', 'nhận ra trình duyệt');
 ok((await call('/api/login/qr/config')).body.enabled === true, 'cấu hình bật');
 
-const A = await phoneUser('0912345678');
+const A = await phoneUser(100);
 ok(A.token, 'có điện thoại đã đăng nhập');
 
 // bad request
@@ -108,7 +116,7 @@ ok((await call('/api/login/qr/approve', { id: c.id, approve: false }, A.token)).
 ok((await call('/api/login/qr/poll', { id: c.id, secret: c.secret })).body.status === 'denied', 'PC nhận kết quả từ chối');
 
 // người khác không duyệt thay được
-const B = await phoneUser('0987654321');
+const B = await phoneUser(101);
 c = await newCode();
 await call('/api/login/qr/lookup', { id: c.id }, A.token, 'phone-device-1');
 ok((await call('/api/login/qr/lookup', { id: c.id }, B.token)).body.error === 'qr_taken', 'mã đã gắn tài khoản A: B không quét chen được');

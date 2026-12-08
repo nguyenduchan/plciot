@@ -19,6 +19,25 @@ typedef struct sh_field {
   double min, max;
 } sh_field;
 
+#define SH_PULSE_MIN_MS 50
+#define SH_PULSE_MAX_MS 3600000
+
+/* quality(key) */
+#define SH_Q_GOOD 0    /* đọc được, còn mới */
+#define SH_Q_STALE 1   /* đã từng đọc được nhưng cũ / mất kết nối */
+#define SH_Q_RANGE 2   /* ngoài dải hợp lệ của cảm biến */
+#define SH_Q_NEVER 3   /* chưa đọc được lần nào */
+
+/* rises: bộ đếm xung (có thể bị đặt lại từ ngoài); rise_seq, falls: chỉ tăng, dùng phát hiện sườn */
+typedef struct sh_di {
+  uint32_t rises, rise_seq, falls, state_ms;
+} sh_di;
+
+typedef struct sh_do {
+  uint32_t wait_ms, state_ms;
+  const char *why;   /* mã lý do đề nghị gần nhất bị chặn; NULL / "" = không */
+} sh_do;
+
 typedef struct sh_io {
   void *ud;
   int (*di)(void *ud, int ch);                                  /* ch 1..8 → 0/1 */
@@ -32,6 +51,11 @@ typedef struct sh_io {
   int (*clock)(void *ud, int *hour, int *minute, int *wday);    /* 0 = không có giờ tin được; wday 1 = thứ Hai */
   int (*online)(void *ud);
   void (*log)(void *ud, const char *msg);
+  void (*di_info)(void *ud, int ch, sh_di *out);
+  void (*do_info)(void *ud, int ch, sh_do *out);
+  void (*do_pulse)(void *ud, int ch, uint32_t ms);              /* đề nghị bật rồi tự tắt sau ms */
+  int (*do_ok)(void *ud);                                       /* chip đầu ra còn trả lời */
+  int (*quality)(void *ud, const char *key, double *age_s);     /* SH_Q_*; age_s = -1 khi chưa đọc được lần nào */
 } sh_io;
 
 typedef struct sh_limits {

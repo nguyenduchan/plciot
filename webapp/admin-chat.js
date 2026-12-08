@@ -9,7 +9,7 @@
 
   // Mẫu gõ sẵn: chữ <...> là chỗ admin tự điền. KHÔNG chèn số tài khoản/số tiền tự động.
   const TEMPLATES = [
-    ['Chào và hỏi nhu cầu', 'Xin chào, mình là quản trị viên hệ thống. Bạn cần gói cước cho gateway nào (tên, nơi lắp) và khoảng bao nhiêu tag cần theo dõi? Bạn cho mình biết để mình tư vấn nhé.'],
+    ['Chào và hỏi nhu cầu', 'Xin chào, mình là quản trị viên hệ thống. Bạn cần gói cước cho gateway nào (tên, nơi lắp) và khoảng bao nhiêu điểm cảm biến cần theo dõi? Bạn cho mình biết để mình tư vấn nhé.'],
     ['Hướng dẫn chuyển khoản thủ công', 'Bạn vui lòng tự mở ứng dụng ngân hàng của mình và chuyển khoản theo thông tin sau:\n- Ngân hàng: <tên ngân hàng>\n- Số tài khoản: <số tài khoản>\n- Chủ tài khoản: <tên chủ tài khoản>\n- Số tiền: <số tiền đã thỏa thuận>\n- Nội dung chuyển khoản: <tên đăng nhập của bạn> + <tên gói> (chỉ cần tên đăng nhập và gói, không cần họ tên hay số điện thoại)\nChuyển xong bạn nhắn lại ở đây (ngày giờ, số tiền) để mình đối soát và nâng gói cho tài khoản.'],
     ['Đã nhận tiền, đã nâng gói', 'Mình đã nhận được khoản chuyển khoản và đã nâng gói <tên gói> cho tài khoản của bạn. Bạn tải lại ứng dụng là dùng được ngay, không cần đăng nhập lại. Cảm ơn bạn!'],
     ['Hóa đơn (chỉ khi người mua yêu cầu)', 'Nếu bạn cần hóa đơn, hãy nhắn giúp mình thông tin xuất hóa đơn mà bạn muốn ghi (tên người/đơn vị mua, mã số thuế nếu có). Nếu không cần thì bạn không phải cung cấp thêm gì ngoài tên đăng nhập.'],
@@ -19,7 +19,7 @@
 
   const ERR = { empty_message: 'Hãy nhập nội dung.', user_not_found: 'Không tìm thấy người dùng.', rate_limited: 'Gửi quá nhanh, chờ một chút.', gateway_not_found: 'Không tìm thấy gateway của người dùng này.', quota_exceeded: 'Vượt hạn mức dung lượng.', busy: 'Hệ thống đang quá tải, thử lại sau.',
     payment_example: 'Đang dùng thông tin ngân hàng VÍ DỤ: thay PAYMENT_* trong cloud/.env của máy chủ bằng tài khoản thật rồi triển khai lại thì mới gửi được cho khách.',
-    payment_not_configured: 'Chưa cấu hình tài khoản ngân hàng: đặt PAYMENT_BANK_NAME, PAYMENT_ACCOUNT_NO, PAYMENT_ACCOUNT_NAME trong cloud/.env của máy chủ rồi triển khai lại.', unknown_plan: 'Gói không hợp lệ.', bad_months: 'Số tháng từ 1 đến 36.', bad_extra_tags: 'Tag thêm chỉ dùng cho gói Nhà máy.',
+    payment_not_configured: 'Chưa cấu hình tài khoản ngân hàng: đặt PAYMENT_BANK_NAME, PAYMENT_ACCOUNT_NO, PAYMENT_ACCOUNT_NAME trong cloud/.env của máy chủ rồi triển khai lại.', unknown_plan: 'Gói không hợp lệ.', bad_store: 'Nhịp lưu không hợp lệ cho gói này.',
     admin_session_required: 'Đăng nhập lại.', unauthorized: 'Phiên hết hạn, đăng nhập lại.', session_revoked: 'Phiên đã bị thu hồi, đăng nhập lại.' };
   // Thông báo hiện NGAY trong khung hội thoại khi đang mở một cuộc trò chuyện (ở ngoài danh sách thì dùng dòng trên cùng)
   let noteT = null;
@@ -205,6 +205,7 @@
     if (pr.note) { const d = document.createElement('div'); d.style.gridColumn = '1 / -1'; const a = document.createElement('small'); a.style.cssText = 'display:block;opacity:.7'; a.textContent = 'Ghi chú admin'; const b = document.createElement('span'); b.textContent = pr.note; d.append(a, b); g.appendChild(d); }
     $('#pf-rc').checked = pr.remoteControl === true; $('#pf-note').value = pr.note || '';
     box.dataset.rc = pr.remoteControl === true ? '1' : '0'; box.dataset.note = pr.note || '';
+    box.dataset.uid = pr.id; box.dataset.username = pr.username;
   }
   $('#pf-save')?.addEventListener('click', async () => {
     if (!current) return;
@@ -231,14 +232,34 @@
         el('small', `ID ${g.device} · ${g.site}${g.shared ? ' · được chia sẻ, chỉ xem' : ''} · ${online ? 'đang trực tuyến' : 'ngoại tuyến'} · dữ liệu gần nhất: ${ago(g.lastTelemetryAt)}`),
         el('small', g.devices.length ? `Thiết bị: ${g.devices.join(', ')}` : 'Chưa có thiết bị'),
       );
+      const acts = el('div', null, 'gwc-acts');
+      acts.appendChild(openGateway(g.site, g.device));
       if (!g.shared) {
         const edit = el('button', '✎ Sửa'); edit.type = 'button';
         edit.addEventListener('click', () => { edit.hidden = true; card.appendChild(gatewayForm(g, () => { edit.hidden = false; })); });
-        card.appendChild(edit);
+        acts.appendChild(edit);
       }
+      card.appendChild(acts);
+      opensOnClick(card, () => goGateway(g.site, g.device));
       box.appendChild(card);
     }
   }
+  /** Sang mục khác của trang quản trị và mở đúng thẻ ở đó (admin-find.js đọc ?gw= / ?uid=&q=). */
+  const go = (item, url) => { if (window.__admGo) window.__admGo(item, url); else location.href = url; };
+  const goGateway = (site, device) => go('admin.html?view=gateways', `admin.html?view=gateways&gw=${encodeURIComponent(`${site}/${device}`)}`);
+  /** Bấm vào chỗ bất kỳ của khối là mở; trừ nút / ô nhập / biểu mẫu bên trong và lúc đang bôi đen chữ để chép. */
+  function opensOnClick(node, run) {
+    node.classList.add('go');
+    node.addEventListener('click', (e) => { if (!e.target.closest('button,input,select,textarea,label,form,a,summary') && !String(window.getSelection())) run(); });
+  }
+  function openGateway(site, device) {
+    const b = el('button', 'Mở trang Gateway ▸', 'gw-open'); b.type = 'button'; b.title = `Mở gateway ${site}/${device} ở mục Gateway`;
+    b.addEventListener('click', () => goGateway(site, device));
+    return b;
+  }
+  const goUser = () => { const { uid, username } = $('#prof').dataset; if (uid) go('admin.html', `admin.html?uid=${uid}&q=${encodeURIComponent(username)}`); };
+  opensOnClick($('#prof-grid'), goUser);
+  $('#prof-open').addEventListener('click', goUser);
   function gatewayForm(g, onCancel) {
     const form = document.createElement('form');
     for (const [name, label, max] of [['name', 'Tên đầy đủ', 80], ['purpose', 'Chức năng', 200], ['address', 'Địa chỉ nơi lắp', 200]]) {
@@ -279,13 +300,15 @@
   }
   function planForm(row) {
     const uid = current?.userId; const [site, device] = row.dataset.whoGw.split('/');
-    window.AdminPlan.form(row.querySelector('.who-acts'), {
+    const acts = row.querySelector('.who-acts');
+    const shown = window.AdminPlan.form(acts, {
       site, device, who: () => row.who, notify: msg,
       pay: async (ch) => {
         if (current?.userId !== uid) return;
         msg('');
         try {
-          const q = new URLSearchParams({ site, device, plan: ch.plan, months: ch.months, extraTags: ch.extraTags });
+          const { label: _label, note: _note, ...pick } = ch;
+          const q = new URLSearchParams({ site, device, ...pick });
           const g = await api(`/api/admin/support/threads/${uid}/payment-guide?${q}`);
           if (!g.configured) {
             // Chưa có thông tin ngân hàng thật (hoặc đang là ví dụ): KHÔNG gửi, soạn sẵn vào ô tin nhắn để admin sửa rồi tự bấm Gửi
@@ -294,7 +317,7 @@
             return msg(g.isExample ? 'Đang dùng thông tin ngân hàng VÍ DỤ nên chưa tự gửi. Đã soạn vào ô tin nhắn: sửa lại tài khoản thật rồi bấm Gửi.' : 'Chưa cấu hình tài khoản ngân hàng nên chưa tự gửi. Đã soạn vào ô tin nhắn: điền chỗ [ ] rồi bấm Gửi.', true);
           }
           if (!await window.IosUI.confirm(`Gửi hướng dẫn thanh toán gói "${ch.label}" cho ${current.username} vào chat?\n\n${window.AdminWho.line(row.who)}`)) return;
-          await api(`/api/admin/support/threads/${uid}/payment-guide`, 'POST', { site, device, plan: ch.plan, months: ch.months, extraTags: ch.extraTags });
+          await api(`/api/admin/support/threads/${uid}/payment-guide`, 'POST', { site, device, ...pick });
           await poll(false); loadThreads().catch(() => {});
           msg('Đã gửi hướng dẫn thanh toán cho khách.');
         } catch (e) { msg(e.message, true); }
@@ -302,11 +325,12 @@
       onGranted: async (r) => {
         if (current?.userId !== uid) return;
         const name = row.who?.name ? `“${row.who.name}” (${device})` : device;
-        const body = r.ended ? `Gói cước của gateway ${name} đã được chuyển về Dùng thử.`
-          : `Quản trị viên đã cấp gói "${r.plan.label}" cho gateway ${name}${r.until ? `, dùng đến hết ngày ${r.until}` : ''}. Bạn tải lại ứng dụng là dùng được ngay. Cần hỗ trợ thêm, bạn cứ nhắn tại đây.`;
+        const body = r.ended ? `Gói cước của gateway ${name} đã được chuyển về Miễn phí.`
+          : `Quản trị viên đã cấp gói "${r.plan.label}" cho gateway ${name}, dùng vĩnh viễn theo gateway. Bạn tải lại ứng dụng là dùng được ngay. Cần hỗ trợ thêm, bạn cứ nhắn tại đây.`;
         try { await api(`/api/admin/support/threads/${uid}`, 'POST', { body, channel: 'upgrade', resolveRequest: true }); resetLogs(); await poll(true); setTab('upgrade'); loadThreads().catch(() => {}); } catch (e) { msg(`Đã cấp gói nhưng chưa nhắn được cho khách: ${e.message}`, true); }
       },
     });
+    shown.then(() => { if (acts.isConnected) acts.appendChild(openGateway(site, device)); });
   }
   $('#apr-no').addEventListener('click', () => {
     if (!current) return;
@@ -327,7 +351,7 @@
   /* Nút trả lời nhanh trong tab Nâng cấp: bấm là gửi NGAY tin soạn sẵn cho khách (kênh Nâng cấp). Admin vẫn chat thêm bình thường. */
   const QUICK = [
     ['Đã nhận yêu cầu', 'Mình đã nhận yêu cầu nâng cấp gói của bạn và đang kiểm tra. Mình sẽ phản hồi bạn trong ít phút.'],
-    ['Cần thêm thông tin', 'Để báo đúng gói, bạn cho mình biết thêm: gateway nào (tên, nơi lắp) và khoảng bao nhiêu tag cần theo dõi nhé.'],
+    ['Cần thêm thông tin', 'Để báo đúng gói, bạn cho mình biết thêm: gateway nào (tên, nơi lắp) và khoảng bao nhiêu điểm cảm biến cần theo dõi nhé.'],
     ['Nhắc chuyển khoản', 'Hiện mình chưa thấy khoản chuyển khoản của bạn. Nếu bạn đã chuyển, hãy gửi giúp mình ảnh biên lai tại đây (nút 📷) để mình đối soát nhé.'],
     ['Đã nhận tiền, đang kích hoạt', 'Mình đã nhận được thanh toán của bạn và đang kích hoạt gói. Bạn chờ một chút rồi tải lại ứng dụng nhé. Cảm ơn bạn!'],
   ];

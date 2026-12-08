@@ -17,14 +17,14 @@ const ok = (c, m) => { if (!c) fails++; console.log(`${c ? 'ok  ' : 'FAIL'} ${m}
 const DAY = 86_400_000;
 db.prepare("INSERT INTO hardware_devices (site, device, claim_hash, created_at) VALUES ('s', 'g', 'x', 1)").run();
 const { setGatewayPlan } = await import('../src/tagPlans.js');
-ok(gatewayEntitlement(db, 's', 'g').retentionDays === 7, 'chưa mua gói: Dùng thử, lưu 7 ngày');
-setGatewayPlan(db, 's', 'g', { plan: 'basic', months: 12 });
+ok(gatewayEntitlement(db, 's', 'g').record === false, 'chưa mua gói: không lưu lịch sử');
+setGatewayPlan(db, 's', 'g', { plan: 'factory' });
 const { clearLicenseCache } = await import('../src/gatewayLicense.js'); clearLicenseCache();
 const e = gatewayEntitlement(db, 's', 'g');
 ok(e.history && e.control && e.deviceLimit === null && gatewayRetentionFloor(db, 's', 'g') === 0, 'gói trả phí: đủ tính năng, lưu không giới hạn');
 
 const m = mergeTelemetry([{ d: { a: { v: 10 } } }, { w: 180_000, d: { a: { v: 30 } }, agg: { n: 5, mn: { a: { v: 1 } }, mx: { a: { v: 99 } } } }], 0, 600_000);
-ok(m.d.a.v === 25 && m.agg.mn.a.v === 1 && m.agg.mx.a.v === 99 && m.agg.n === 6, 'trung bình theo thời gian, giữ min/max');
+ok(m.d.a.v === 25 && m.agg === undefined, 'trung bình theo thời gian, không giữ min/max');
 
 const now = Math.floor(Date.now() / DAY) * DAY;
 const row = (ts, v, src = null, kind = 'telemetry') => insertEvent(db, { ts, site: 's', device: 'g', kind, payload: JSON.stringify({ schema: 2, d: { a: { v } } }), o: null, i: null, a: null, c: null, s: null, src });
@@ -47,7 +47,7 @@ ok(count(900) === 1, `900 ngày: 1440 → ${count(900)} (1 ngày)`);
 ok(count(3000) === 1, 'dữ liệu rất cũ không bị xoá');
 ok(count(60, 'history') === 1 && count(900, 'status') === 5, 'bộ đếm giờ giữ 1 gói/ngày; sự kiện trạng thái giữ nguyên');
 const first = JSON.parse(db.prepare("SELECT payload FROM mqtt_events WHERE kind='telemetry' AND ts = ?").get(now - 60 * DAY).payload);
-ok(first.agg.mx.a.v === 500 && first.d.a.v === 59, 'đỉnh 500 còn trong max, trung bình đúng');
+ok(first.agg === undefined && first.d.a.v === 59, 'chỉ còn trung bình');
 ok(compactHistory(db, now) === 0, 'chạy lại không đổi gì');
 row(now - 60 * DAY + 30_000, 10, 'bf'); row(now - 60 * DAY + 90_000, 20, 'bf');
 markHistoryDirty(db, 's', 'g', now - 60 * DAY + 30_000);

@@ -2,7 +2,7 @@
   "_doc": [
     "CẤU HÌNH GÓI DỊCH VỤ — mọi số liệu gói nằm ở đây, mã nguồn không có số liệu gói. Sửa file rồi lưu: server tự nạp lại trong ~30 giây (không cần build/khởi động lại).",
     "Bản chạy thật: /app/data/plans.json (trên VPS: cloud/app/data/plans.json, KHÔNG bị ghi đè khi sync). Chưa có file đó thì dùng bản mặc định này (cloud/app/config/plans.json). Có thể đổi đường dẫn bằng biến PLANS_FILE.",
-    "MÔ HÌNH: gói theo số tag mỗi gateway (mục tagPlans) + điểm SMS/gọi trả trước (mục billing). gatewayLicense.enabled=false tắt giới hạn theo thiết bị (mô hình cũ trong docs/PLANS-PRICING.md, bật lại bằng true). Mục plans chỉ còn MỘT gói tài khoản (tính năng chung mọi người: số nhân viên, lệnh/phút, xuất báo cáo…).",
+    "MÔ HÌNH: gói theo số tag mỗi gateway (mục tagPlans). gatewayLicense.enabled=false tắt giới hạn theo thiết bị (mô hình cũ trong docs/PLANS-PRICING.md, bật lại bằng true). Mục plans chỉ còn MỘT gói tài khoản (tính năng chung mọi người: số nhân viên, lệnh/phút, xuất báo cáo…).",
     "plans.<id>: id lưu DB (users.sub_plan) — đừng đổi id đang dùng. retention/storeEveryMs của gói tài khoản KHÔNG còn quyết định lưu lịch sử (do giấy phép gateway). telemetryMinMs: gateway gửi trực tiếp tối thiểu mỗi chừng này ms. devices/gateways/widgets null = không giới hạn ở mức tài khoản (giới hạn thiết bị tính theo từng gateway).",
     "gatewayLicense.freeDevices: số thiết bị miễn phí trên gateway CHƯA mua (mcu = board Waveshare, pc = gateway C#). freeWithLicense: gateway ĐÃ mua được dùng thêm chừng này thiết bị miễn phí ngoài số đã mua (mua 3 → dùng 5). Thiết bị miễn phí chỉ có dữ liệu trực tiếp, KHÔNG lưu cloud; vượt nữa thì không giám sát, không điều khiển ('Chưa đăng ký').",
     "gatewayLicense.unlicensed.<kind>: gateway CHƯA có giấy phép — history=false: KHÔNG lưu gì trên VPS, chỉ dữ liệu trực tiếp (app mở: gửi mỗi telemetryMinMs = 1 giây; không ai xem: gateway giãn về storeEveryMs = 1 phút). control: được điều khiển. viewDevices: số thiết bị xem được.",
@@ -45,26 +45,20 @@
     ]
   },
   "tagPlans": {
-    "_doc": "Gói theo SỐ TAG mỗi gateway, trả theo tháng (tagPlans.js). 1 tag = 1 giá trị đo hoặc 1 điểm điều khiển. tags: hạn mức; historyDays 0 = lưu vĩnh viễn (thưa dần); members: số người dùng kể cả chủ (null = không giới hạn). Trả năm = yearMonths tháng.",
+    "_doc": "Gói mỗi gateway, MUA MỘT LẦN dùng vĩnh viễn (tagPlans.js). price: VND một lần. tags: số điểm cảm biến cố định của gói (1 giá trị đo hoặc 1 điểm điều khiển). controlOnly: chỉ điểm điều khiển và trạng thái của nó. history: lưu lịch sử vĩnh viễn (thưa dần). members: số người dùng kể cả chủ (null = không giới hạn). store: nhịp lưu chọn được cho gói có lưu; dày hơn includedSec trả thêm (dung lượng thêm sau years năm) × perDbGb (planQuote.js). perDbGb = 2 × chi phí VPS 10 năm cho 1 GB (260000/15 × 120 × 2).",
     "enabled": true,
-    "yearMonths": 10,
     "launchGraceDays": 30,
     "keepHistoryAfterExpiryDays": 90,
     "plans": {
-      "trial": { "label": "Dùng thử", "vndMonth": 0, "tags": 8, "historyDays": 7, "members": 1 },
-      "basic": { "label": "Cơ bản", "vndMonth": 49000, "tags": 50, "historyDays": 0, "members": 5 },
-      "plus": { "label": "Mở rộng", "vndMonth": 99000, "tags": 150, "historyDays": 0, "members": 15 },
-      "factory": { "label": "Nhà máy", "vndMonth": 299000, "tags": 300, "historyDays": 0, "members": null, "extraTagVnd": 800 }
-    }
-  },
-  "billing": {
-    "_doc": "SMS / cuộc gọi: CHỈ TRẢ TRƯỚC bằng điểm (billing.js). 1 tin SMS = 1 cuộc gọi = 1 điểm. packs: gói nạp điểm (giá đề xuất). lowPoints: còn từ mức này trở xuống thì báo chủ.",
-    "packs": [
-      { "points": 100, "vnd": 85000 },
-      { "points": 500, "vnd": 400000 },
-      { "points": 2000, "vnd": 1500000 }
-    ],
-    "lowPoints": 10
+      "trial": { "label": "Miễn phí", "price": 0, "tags": 8, "controlOnly": true, "history": false, "members": 1 },
+      "basic": { "label": "Cơ bản", "price": 120000, "tags": 100, "history": false, "members": 5 },
+      "s10": { "label": "Lưu trữ 10", "price": 600000, "tags": 10, "history": true, "members": 5 },
+      "s20": { "label": "Lưu trữ 20", "price": 900000, "tags": 20, "history": true, "members": 5 },
+      "station": { "label": "Lưu trữ 30", "price": 1100000, "tags": 30, "history": true, "members": 5 },
+      "s50": { "label": "Lưu trữ 50", "price": 1800000, "tags": 50, "history": true, "members": 5 },
+      "factory": { "label": "Lưu trữ 100", "price": 3800000, "tags": 100, "history": true, "members": null }
+    },
+    "store": { "includedSec": 60, "roundTo": 10000, "years": 50, "vpsVndMonth": 260000, "usableDiskGb": 22, "copies": 2, "rowBytes": { "10": 404, "20": 616, "30": 856, "50": 1472, "100": 3170 }, "limits": [[10, 900], [60, 3600], [600, 21600], [3600, 86400]] }
   },
   "gatewayLicense": {
     "enabled": false,

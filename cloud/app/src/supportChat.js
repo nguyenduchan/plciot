@@ -22,8 +22,10 @@ import { setGatewayDetails } from './gatewayNames.js';
 import { deviceToUiNode, applyWidgetLimit } from './uiContract.js';
 import { subscriptionInfo, grantPlan, listPlans, publicPlans, planRank, PLAN_CATALOG, setRemoteControl } from './entitlements.js';
 import { retentionInfo } from './retention.js';
+import { userContact } from './userContact.js';
 import { mountAdminIdentity } from './adminIdentity.js';
-import { tagPlanConfig, planPrice } from './tagPlans.js';
+import { tagPlanConfig, storeRanges } from './tagPlans.js';
+import { quote } from './planQuote.js';
 
 const MAX_LEN = 1000;
 const DAILY_CAP = Number(process.env.SUPPORT_DAILY_CAP || 100);
@@ -370,7 +372,7 @@ export function mountSupport(app, { db, requireAuth, requireAdmin }) {
     const arch = one('SELECT COUNT(*) AS n FROM support_archive WHERE user_id = ?', u.id);
     const ret = (() => { try { return retentionInfo(u); } catch { return {}; } })();
     return {
-      id: u.id, username: u.username, role: u.role, disabled: Boolean(u.disabled), createdAt: u.created_at || null, createdBy: creator?.username || null,
+      id: u.id, username: u.username, ...userContact(db, u.id), role: u.role, disabled: Boolean(u.disabled), createdAt: u.created_at || null, createdBy: creator?.username || null,
       site: u.notify_site, device: u.notify_device, tenantId: u.tenant_id || null,
       planId: sub?.plan || null, plan: sub?.planLabel || null, expiresAt: sub?.expiresAt ?? null, nextPlan: sub?.nextPlan || null,
       retentionDays: ret.retentionDays ?? null, unlimitedHistory: Boolean(ret.unlimited),
@@ -546,6 +548,8 @@ export function mountSupport(app, { db, requireAuth, requireAdmin }) {
     return { bank, acc, holder, isExample, configured: Boolean(bank && acc && holder) && !isExample };
   }
 
+  const everyText = (n) => (n % 86400 === 0 ? `${n / 86400} ngày` : n % 3600 === 0 ? `${n / 3600} giờ` : n % 60 === 0 ? `${n / 60} phút` : `${n} giây`);
+
   /** Hướng dẫn chuyển khoản cho gói theo tag của MỘT gateway người đó là chủ. */
   function buildGatewayGuide(uid, b) {
     const u = db.prepare('SELECT * FROM users WHERE id = ?').get(uid);
@@ -553,19 +557,17 @@ export function mountSupport(app, { db, requireAuth, requireAdmin }) {
     const g = gatewaysOfUser(db, u).find((x) => x.site === String(b.site) && x.device === String(b.device) && !x.shared);
     if (!g) return { status: 404, error: 'gateway_not_found' };
     const planId = String(b.plan || '');
-    const plan = planId === 'trial' ? null : tagPlanConfig().plans[planId];
-    if (!plan) return { status: 400, error: 'unknown_plan' };
-    const months = Number(b.months || 1);
-    const extra = Number(b.extraTags || 0);
-    if (!Number.isInteger(months) || months < 1 || months > 36) return { status: 400, error: 'bad_months' };
-    if (!Number.isInteger(extra) || extra < 0 || extra > 100_000 || (extra && planId !== 'factory')) return { status: 400, error: 'bad_extra_tags' };
-    const price = planPrice(planId, extra);
-    const amount = Math.floor(months / 12) * price.year + (months % 12) * price.month;
+    if (planId === 'trial') return { status: 400, error: 'unknown_plan' };
+    const q = quote({ ...b, plan: planId });
+    if (q.error) return { status: 400, error: q.error === 'bad_plan' ? 'unknown_plan' : q.error };
+    const plan = tagPlanConfig().plans[planId];
+    const detail = `${plan.tags} điểm cảm biến, ${plan.history ? `lưu vĩnh viễn, đã gồm sao lưu (${storeRanges().map((r) => `${r.label.toLowerCase()} mỗi ${everyText(q.value[r.key])}`).join(', ')})` : 'không lưu lịch sử'}`;
+    const amount = q.price;
     const { bank, acc, holder, isExample, configured } = paymentAccount();
     const name = g.name ? `“${g.name}” (${g.device})` : g.device;
     const text = [
       `Hướng dẫn thanh toán gói "${plan.label}" cho gateway ${name}, tài khoản ${u.username}:`,
-      `- Gói: ${plan.label} (${plan.tags + extra} tag), ${months} tháng`,
+      `- Gói: ${plan.label} (${detail}), mua một lần, vĩnh viễn theo gateway`,
       `- Số tiền: ${Math.round(amount).toLocaleString('vi-VN')}đ`,
       `- Chuyển khoản tới: ${bank || '[Ngân hàng]'} — Số tài khoản: ${acc || '[số tài khoản]'} — Chủ tài khoản: ${holder || '[tên chủ tài khoản]'}`,
       `- Nội dung chuyển khoản: ${u.username} ${g.device} ${plan.label}`,

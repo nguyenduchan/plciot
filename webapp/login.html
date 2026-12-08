@@ -11,9 +11,9 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg?v=3">
 <link rel="apple-touch-icon" href="icon-180.png?v=3">
-<link rel="stylesheet" href="style.css?v=742a500b">
+<link rel="stylesheet" href="style.css?v=46a5546e">
 <link rel="stylesheet" href="security/login.css?v=65bea000">
-<link rel="stylesheet" href="ios-app.css?v=703093c8">
+<link rel="stylesheet" href="ios-app.css?v=dc92fc9a">
 <link rel="stylesheet" href="ios-ui.css?v=ed4b76ec">
 <link rel="stylesheet" href="easy-login.css?v=d7d1e28f">
 <link rel="stylesheet" href="pc-login.css?v=beb796cd">
@@ -56,6 +56,8 @@
         <summary>Có mã mời nhà máy?</summary>
         <p class="hint" id="tg-hint">Tem QR gắn sau khi đăng nhập (Cài đặt → Nhà máy).</p>
         <label id="invite-row">Mã mời<input id="invite-code" autocomplete="off" placeholder="Mã mời từ chủ nhà máy"></label>
+        <label>Họ tên<input id="invite-name" maxlength="80" autocomplete="name" placeholder="Không bắt buộc"></label>
+        <label>Địa chỉ<input id="invite-address" maxlength="200" autocomplete="street-address" placeholder="Không bắt buộc"></label>
         <label id="privacy-row" class="privacy-consent">
           <input id="privacy-consent" type="checkbox">
           <span>Tôi đã đọc <a id="privacy-link" href="/privacy.html" target="_blank" rel="noopener">Thông báo bảo vệ dữ liệu cá nhân</a> và đồng ý xử lý dữ liệu để nhận lời mời.</span>
@@ -98,6 +100,9 @@
       </ol>
       <label>Tên đăng nhập<input id="reg-username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" placeholder="vd: nhamay_an"></label>
       <p class="hint reg-sub">4–32 ký tự: chữ thường, số, <code>_ . -</code>; bắt đầu bằng chữ.</p>
+      <label>Họ tên<input id="reg-name" maxlength="80" autocomplete="name" placeholder="vd: Nguyễn Văn An"></label>
+      <label>Địa chỉ<input id="reg-address" maxlength="200" autocomplete="street-address" placeholder="ấp / số nhà, xã, tỉnh"></label>
+      <p class="hint reg-sub">Giúp quản trị viên tìm đúng bạn khi hỗ trợ. Có thể bỏ trống, sửa sau ở Cài đặt.</p>
       <p class="hint reg-sub" id="reg-bio-hint">Bước tiếp theo máy sẽ yêu cầu thêm vân tay / Face ID.</p>
       <label id="reg-privacy-row" class="privacy-consent">
         <input id="reg-privacy-consent" type="checkbox">
@@ -123,13 +128,13 @@
 <script src="ios-ui.js?v=fcd0ce6c"></script>
 <script src="theme.js?v=8b37d5f1"></script>
 <script src="auth-app.js?v=ba9e229d"></script>
-<script src="account-login.js?v=806923d9"></script>
-<script src="easy-login.js?v=46fc57a3"></script>
+<script src="account-login.js?v=bc14eb19"></script>
+<script src="easy-login.js?v=52925ef7"></script>
 <script src="vendor/qrcode-generator.js?v=4c79be16"></script>
 <script src="vendor/qr-canvas.js?v=45072d68"></script>
 <script src="pc-login.js?v=ee4ba039"></script>
 <script src="ios-app.js?v=63552e10"></script>
 <script src="login-update.js?v=d71f1f18"></script>
-<script src="security/login.js?v=77e5a8bd"></script>
+<script src="security/login.js?v=a2702d1d"></script>
 </body>
 </html>

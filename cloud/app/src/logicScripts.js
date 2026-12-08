@@ -17,6 +17,15 @@ import { gatewaysOfUser } from './mqttIds.js';
 import { pushToGatewayUsers } from './webPush.js';
 
 export const SCRIPT_CAP = 'script1';
+export const SCRIPT_CAP2 = 'script2';   // hàm đợt 1 (docs/SCRIPT-FIRMWARE-FUNCTIONS.md)
+const CAP2_CALL = /(?<![\w.])(di_rises|di_falls|di_rose|di_fell|di_ms|do_why|do_wait_ms|do_ms|do_pulse|do_ok|age|quality|now_ms)\s*\(/;
+const CAP2_MESSAGE = 'Script dùng hàm mà firmware trên board chưa có — cần cập nhật firmware.';
+
+/** Script gọi hàm cần script2 trong khi board chưa báo năng lực đó → câu báo lỗi, còn lại ''. */
+export function missingCap(src, caps) {
+  if (caps?.includes(SCRIPT_CAP2)) return '';
+  return CAP2_CALL.test(String(src || '').replace(/#.*$/gm, '')) ? CAP2_MESSAGE : '';
+}
 export const SCRIPT_SRC_MAX = 6000;
 const TESTS_MAX = 8000;
 const FUZZ_TICKS = 400;
@@ -77,7 +86,7 @@ export class TestSyntaxError extends Error {}
 
 /**
  * Testcase dạng chữ → lệnh cho trình chạy. Mỗi dòng:
- *   test <tên> · di1 = 1 · <thiết_bị.giá_trị> = 20 | lost · online = 0 · time = 06:30 [thứ 1..7] | lost
+ *   test <tên> · di1 = 1 · <thiết_bị.giá_trị> = 20 | lost | bad (ngoài dải) · online = 0 · time = 06:30 [thứ 1..7] | lost
  *   wait <giây> · expect do1 on|off · expect <thiết_bị.giá_trị> <số> · expect_reject <thiết_bị.giá_trị>
  */
 export function parseTests(text, keys) {
@@ -102,7 +111,7 @@ export function parseTests(text, keys) {
     } else if ((m = line.match(/^expect\s+do([1-8])\s+(on|off)$/i))) { expects++; out.push(`EXPECT_DO ${m[1]} ${m[2].toLowerCase() === 'on' ? 1 : 0}`); }
     else if ((m = line.match(/^expect_reject\s+(\S+)$/i))) { expects++; out.push(`EXPECT_REJECT ${known(m[1])}`); }
     else if ((m = line.match(/^expect\s+(\S+)\s+(-?\d+(?:\.\d+)?)$/i))) { expects++; out.push(`EXPECT_VAL ${known(m[1])} ${m[2]}`); }
-    else if ((m = line.match(/^(\S+)\s*=\s*(-?\d+(?:\.\d+)?|lost)$/i))) out.push(`VAL ${known(m[1])} ${m[2].toLowerCase()}`);
+    else if ((m = line.match(/^(\S+)\s*=\s*(-?\d+(?:\.\d+)?|lost|bad)$/i))) out.push(`VAL ${known(m[1])} ${m[2].toLowerCase()}`);
     else fail(`không hiểu "${line}"`);
   });
   return { lines: out, tests, expects };
@@ -159,6 +168,13 @@ export function mountLogicScripts(app, { db, admin, requireAuth, security }) {
     return dev;
   }
 
+  const capsOf = (dev) => currentLogic(db, dev.site, dev.device)?.caps;
+  /** Chạy testcase theo board này; firmware thiếu hàm script dùng thì không đạt. */
+  async function testFor(dev, src, tests, fields) {
+    const missing = missingCap(src, capsOf(dev));
+    return missing ? { ok: false, error: missing } : runScriptTests({ src, tests, fields });
+  }
+
   /** Đọc script đang chạy + bảng giới hạn thiết bị từ board. */
   async function readBoard(dev, label) {
     const r = await callGateway(dev.mqtt_id, { method: 'GET', path: '/api/script', label, mcu: true });
@@ -211,7 +227,7 @@ export function mountLogicScripts(app, { db, admin, requireAuth, security }) {
     if (!dev) return undefined;
     const r = await readBoard(dev, req.radmin.label);
     if (r.error) return out(res, r.status, { error: r.error, message: r.message });
-    return res.json(await runScriptTests({ src: req.body?.src, tests: req.body?.tests, fields: r.board.Fields }));
+    return res.json(await testFor(dev, req.body?.src, req.body?.tests, r.board.Fields));
   });
 
   /** Lưu phiên bản mới (kèm kết quả kiểm nếu gateway trả lời): {id?, name, src, tests, note, site?, device?}. */
@@ -224,7 +240,7 @@ export function mountLogicScripts(app, { db, admin, requireAuth, security }) {
     const dev = devOf(req.body?.site, req.body?.device);
     if (dev?.mqtt_id && consentOf(dev.site, dev.device)) {
       const r = await readBoard(dev, req.radmin.label);
-      if (r.board) { report = await runScriptTests({ src, tests, fields: r.board.Fields }); testedOk = report.ok ? 1 : 0; testedGw = `${dev.site}/${dev.device}`; }
+      if (r.board) { report = await testFor(dev, src, tests, r.board.Fields); testedOk = report.ok ? 1 : 0; testedGw = `${dev.site}/${dev.device}`; }
     }
     const now = Date.now();
     const ver = db.transaction(() => {
@@ -255,7 +271,7 @@ export function mountLogicScripts(app, { db, admin, requireAuth, security }) {
       if (!v) return out(res, 404, { error: 'script_not_found' });
       const r = await readBoard(dev, req.radmin.label);
       if (r.error) return out(res, r.status, { error: r.error, message: r.message });
-      report = await runScriptTests({ src: v.src, tests: v.tests, fields: r.board.Fields });
+      report = await testFor(dev, v.src, v.tests, r.board.Fields);
       if (!report.ok) return out(res, 422, { error: 'script_test_failed', message: report.error || report.compile || 'Testcase không đạt.', report });
     }
     const name = v ? nameOfScript(v.script_id) : '';
@@ -325,7 +341,7 @@ export function mountLogicScripts(app, { db, admin, requireAuth, security }) {
       const v = p.script_id ? versionRow(p.script_id, p.ver) : null;
       if (p.script_id) {
         if (!v) return fail(404, 'script_not_found', 'Không còn phiên bản script này.', true);
-        const report = await runScriptTests({ src: v.src, tests: v.tests, fields: r.board.Fields });   // thiết bị có thể đã đổi từ lúc đề xuất
+        const report = await testFor(dev, v.src, v.tests, r.board.Fields);   // thiết bị có thể đã đổi từ lúc đề xuất
         if (!report.ok) return fail(422, 'script_test_failed', report.error || report.compile || 'Testcase không còn đạt với thiết bị hiện tại.', true);
       }
       if (!pendingRow(g.site, g.device, p.id)) return out(res, 409, { error: 'script_not_pending' });   // vừa có đề xuất mới / đã từ chối

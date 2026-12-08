@@ -1,5 +1,5 @@
 /**
- * GATEWAY ĐƯỢC CHIA SẺ — docs/ALERT-CALL-SMS.md §Gateway được chia sẻ.
+ * GATEWAY ĐƯỢC CHIA SẺ — docs/ALERTS.md §Gateway được chia sẻ.
  *
  * Chủ gateway mời theo số điện thoại, người được mời bấm đồng ý → gateway hiện trong tài khoản họ. Chủ bỏ người đó (hoặc họ tự rời,
  * gateway đổi chủ) → gateway biến mất ngay, người kia không phải xác nhận gì.

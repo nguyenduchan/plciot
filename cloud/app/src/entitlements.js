@@ -75,16 +75,15 @@ export function validatePlansConfig(raw) {
   if (!plans[freePlan]) throw new Error(`freePlan "${freePlan}" không có trong danh sách gói`);
   const gl = raw.gatewayLicense;
   if (gl != null && (typeof gl !== 'object' || Array.isArray(gl))) throw new Error('"gatewayLicense" phải là object');
-  for (const k of ['history', 'billing', 'tagPlans']) if (raw[k] != null && (typeof raw[k] !== 'object' || Array.isArray(raw[k]))) throw new Error(`"${k}" phải là object`);
-  return { plans, freePlan, gatewayLicense: gl || null, history: raw.history || null, billing: raw.billing || null, tagPlans: raw.tagPlans || null };
+  for (const k of ['history', 'tagPlans']) if (raw[k] != null && (typeof raw[k] !== 'object' || Array.isArray(raw[k]))) throw new Error(`"${k}" phải là object`);
+  return { plans, freePlan, gatewayLicense: gl || null, history: raw.history || null, tagPlans: raw.tagPlans || null };
 }
 
 let gatewayLicenseRaw = null;
 let historyRaw = null;
-let billingRaw = null;
 let tagPlansRaw = null;
-function applyPlans({ plans, freePlan, gatewayLicense = null, history = null, billing = null, tagPlans = null }) {
-  historyRaw = history; billingRaw = billing; tagPlansRaw = tagPlans;
+function applyPlans({ plans, freePlan, gatewayLicense = null, history = null, tagPlans = null }) {
+  historyRaw = history; tagPlansRaw = tagPlans;
   for (const k of Object.keys(PLAN_CATALOG)) delete PLAN_CATALOG[k];
   Object.assign(PLAN_CATALOG, plans);
   freePlanId = freePlan;
@@ -94,9 +93,9 @@ function applyPlans({ plans, freePlan, gatewayLicense = null, history = null, bi
 /** Mục "gatewayLicense" của plans.json (giấy phép theo gateway — gatewayLicense.js chuẩn hoá và đặt mặc định). */
 export function gatewayLicenseConfig() { refreshPlans(); return gatewayLicenseRaw; }
 
-/** Mục "history" (historyTiers.js), "billing" (điểm SMS/gọi trả trước — billing.js), "tagPlans" (gói theo tag — tagPlans.js) của plans.json. */
+/** Mục "history" (historyTiers.js), "tagPlans" (gói theo tag — tagPlans.js) của plans.json. */
 export function historyConfigRaw() { refreshPlans(); return historyRaw; }
-export function billingConfigRaw() { refreshPlans(); return billingRaw; }
+
 export function tagPlansConfigRaw() { refreshPlans(); return tagPlansRaw; }
 
 /** Nạp file gói. force=false: chỉ nạp khi file đổi. Trả { ok, file, error?, changed }. Lần đầu lỗi → ném lỗi (không có gì để giữ). */

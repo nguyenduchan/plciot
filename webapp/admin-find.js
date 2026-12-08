@@ -12,20 +12,23 @@
   const SCOPE_LABEL = { telemetry: 'Số liệu', status: 'Trạng thái', ack: 'Phản hồi lệnh', history: 'Lịch sử giờ' };
   const params = new URLSearchParams(location.search);
   const isGwView = params.get('view') === 'gateways';
-  let wanted = params.get('gw');   // mở thẳng một gateway (bấm từ thẻ khách hàng)
+  let wanted = params.get('gw');   // mở thẳng một gateway (bấm từ thẻ khách hàng, chat hỗ trợ)
+  let wantedUser = params.get('uid');   // mở thẳng một khách hàng (bấm từ chat hỗ trợ, kèm q = tên đăng nhập để tìm)
   const opts = (list, sel, valueOf = (x) => x.id ?? x, textOf = (x) => x.title ?? x.label ?? x, blank) => (blank != null ? `<option value="">${E(blank)}</option>` : '')
     + list.map((x) => `<option value="${E(valueOf(x))}"${String(valueOf(x)) === String(sel) ? ' selected' : ''}>${E(textOf(x))}</option>`).join('');
   const solVal = (id) => (id === 'basic' ? '' : id);
   const solOpts = (list, sel) => list.map((x) => `<option value="${E(solVal(x.id))}"${solVal(x.id) === (sel || '') ? ' selected' : ''}>${E(x.title)}</option>`).join('');
 
   function userCard(u, o) {
-    const gws = u.gateways.length ? u.gateways.map((g) => `<a class="fd-chip fd-go" title="Mở ở trang Gateway${g.label ? `: ${E(g.label)}` : ''}" href="admin.html?view=gateways&gw=${encodeURIComponent(`${g.site}/${g.device}`)}" data-go="${E(`${g.site}/${g.device}`)}">${E(g.site)}/${E(g.device)} ▸</a>`).join('') : '<span class="muted">chưa gắn gateway</span>';
+    const gws = u.gateways.length ? u.gateways.map((g) => `<a class="fd-chip fd-go" title="Mở ở trang Gateway: ${E(`${g.site}/${g.device}`)}${g.address ? ` · ${E(g.address)}` : ''}" href="admin.html?view=gateways&gw=${encodeURIComponent(`${g.site}/${g.device}`)}" data-go="${E(`${g.site}/${g.device}`)}">${E(g.name || g.label || `${g.site}/${g.device}`)} ▸</a>`).join('') : '<span class="muted">chưa gắn gateway</span>';
     return `<article class="fd-card${u.disabled ? ' dis' : ''}" data-kind="user" data-id="${u.id}">
-      <header class="fd-sum" tabindex="0" role="button" aria-expanded="false"><span class="fd-caret">▸</span><b>${E(u.username)}</b> <span class="tag ${E(u.role)}">${E(u.role)}</span>${u.disabled ? ' <span class="tag viewer">đã khoá</span>' : ''}
-        <small>${u.gateways.length} gateway · ${u.widgets} widget</small></header>
+      <header class="fd-sum" tabindex="0" role="button" aria-expanded="false"><span class="fd-caret">▸</span><b>${E(u.fullName || u.username)}</b> <span class="tag ${E(u.role)}">${E(u.role)}</span>${u.disabled ? ' <span class="tag viewer">đã khoá</span>' : ''}
+        <small>${u.fullName ? `${E(u.username)} · ` : ''}${u.address ? `📍 ${E(u.address)} · ` : ''}${u.gateways.length} gateway · ${u.widgets} widget</small></header>
       <div class="fd-body wait" hidden><div class="fd-who"></div>
       <p class="fd-meta">#${u.id} · tạo ${E(core().fmtTs(u.createdAt))} · tenant ${E(u.tenantId)}</p>
       <div class="fd-grid">
+        <label>Họ tên<input data-f="fullName" value="${E(u.fullName)}" maxlength="80" autocomplete="off" placeholder="vd. Nguyễn Văn An"></label>
+        <label>Địa chỉ<input data-f="address" value="${E(u.address)}" maxlength="200" autocomplete="off" placeholder="ấp / số nhà, xã, tỉnh"></label>
         <label>Vai trò<select data-f="role">${opts(o.roles, u.role)}</select></label>
         <label>Site<input data-f="site" value="${E(u.site)}" autocapitalize="off" autocomplete="off"></label>
         <label>Thiết bị (gateway chính)<input data-f="device" value="${E(u.device)}" autocapitalize="off" autocomplete="off"></label>
@@ -45,12 +48,12 @@
     const kids = g.children.length ? g.children.map((c) => `<span class="fd-chip" title="${c.fields} field">${E(c.name || c.id)}</span>`).join('') : '<span class="muted">chưa có setting</span>';
     const sols = (o.gatewaySolutions || o.solutions || []);
     return `<article class="fd-card" data-kind="gw" data-site="${E(g.site)}" data-device="${E(g.device)}">
-      <header class="fd-sum" tabindex="0" role="button" aria-expanded="false"><span class="fd-caret">▸</span><b>${E(g.label || `${g.site}/${g.device}`)}</b> ${g.claimed ? '<span class="tag">đã gắn</span>' : '<span class="tag viewer">chưa gắn</span>'}${g.activated ? ' <span class="tag">đã kích hoạt</span>' : ''}
-        <small><code>${E(g.site)}/${E(g.device)}</code>${g.claimedUsername ? ` · ${E(g.claimedUsername)}` : ''} · ${E(g.solutionTitle || 'Cơ bản')}</small></header>
+      <header class="fd-sum" tabindex="0" role="button" aria-expanded="false"><span class="fd-caret">▸</span><b>${E(g.name || g.label || `${g.site}/${g.device}`)}</b> ${g.claimed ? '<span class="tag">đã gắn</span>' : '<span class="tag viewer">chưa gắn</span>'}${g.activated ? ' <span class="tag">đã kích hoạt</span>' : ''}
+        <small>${g.address ? `📍 ${E(g.address)} · ` : ''}${g.ownerFullName ? `${E(g.ownerFullName)} · ` : ''}<code>${E(g.site)}/${E(g.device)}</code>${g.claimedUsername ? ` · ${E(g.claimedUsername)}` : ''} · ${E(g.solutionTitle || 'Cơ bản')}</small></header>
       <div class="fd-body wait" hidden><div class="fd-who"></div>
       <p class="fd-meta">tạo ${E(core().fmtTs(g.createdAt))}</p>
       <div class="fd-grid">
-        <label>Tên gateway<input data-f="label" value="${E(g.label)}" maxlength="80" autocomplete="off"></label>
+        <label>Tên trên tem<input data-f="label" value="${E(g.label)}" maxlength="80" autocomplete="off"></label>
         <label>Ghi chú<input data-f="note" value="${E(g.note)}" maxlength="200" autocomplete="off"></label>
         <label>Profile<input data-f="profile" value="${E(g.profile)}" list="fd-profiles" autocapitalize="off" autocomplete="off"></label>
         <label title="Chỉ chọn cách hiển thị; lệnh điều khiển do chủ gateway gửi">Kiểu giao diện<select data-sol><option value="">Cơ bản</option>${sols.filter((x) => x.id !== 'basic').map((x) => `<option value="${E(x.id)}"${x.id === g.solution ? ' selected' : ''}>${E(x.title)}</option>`).join('')}</select></label>
@@ -97,6 +100,10 @@
       const card = document.querySelector(`.fd-card[data-kind="gw"][data-site="${CSS.escape(site)}"][data-device="${CSS.escape(device || '')}"]`);
       if (card) toggle(card, true);
     }
+    if (wantedUser) {
+      const card = document.querySelector(`.fd-card[data-kind="user"][data-id="${CSS.escape(wantedUser)}"]`); wantedUser = null;
+      if (card) toggle(card, true);
+    }
   }
   const debounce = (fn, ms = 300) => { let t; return () => { clearTimeout(t); t = setTimeout(fn, ms); }; };
 
@@ -112,7 +119,11 @@
     if (scopes.length !== u.scopes.length || scopes.some((x) => !u.scopes.includes(x))) patch.scopes = scopes;
     const remote = val(card, 'remote');
     const remoteChanged = remote !== Boolean(u.plan.remoteControl);
-    if (!Object.keys(patch).length && !remoteChanged) return status(card, 'Không có thay đổi.');
+    const contact = {};
+    for (const f of ['fullName', 'address']) { const v = val(card, f); if (v !== (u[f] || '')) contact[f] = v; }
+    const contactChanged = Object.keys(contact).length > 0;
+    if (!Object.keys(patch).length && !remoteChanged && !contactChanged) return status(card, 'Không có thay đổi.');
+    if (contactChanged) await core().api(`/api/admin/users/${u.id}/contact`, 'PUT', contact);
     if (Object.keys(patch).length) await core().api(`/api/admin/users/${u.id}`, 'PATCH', patch);
     if (remoteChanged) await core().api(`/api/admin/ops/users/${u.id}/plan`, 'POST', { remoteControl: remote });
   }
@@ -288,5 +299,5 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind); else bind();
 
-  window.AdminFind = { open() { if (wanted) $('#fd-q').value = wanted.replace('/', ' '); search().catch((e) => core().msg(e.message, 'err')); $('#fd-q')?.focus(); } };
+  window.AdminFind = { open() { if (wanted) $('#fd-q').value = wanted.replace('/', ' '); else if (wantedUser) $('#fd-q').value = params.get('q') || ''; search().catch((e) => core().msg(e.message, 'err')); $('#fd-q')?.focus(); } };
 })();

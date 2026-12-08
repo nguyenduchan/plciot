@@ -65,7 +65,7 @@ export function licenseConfig() {
     viewDevices: n(t?.viewDevices, d.viewDevices),
   });
   return {
-    // false (mặc định) = KHÔNG giới hạn theo thiết bị: mọi gateway đủ tính năng, lưu lịch sử vĩnh viễn; giới hạn theo tag (tagPlans.js), điểm SMS/gọi ở billing.js
+    // false (mặc định) = KHÔNG giới hạn theo thiết bị: mọi gateway đủ tính năng, lưu lịch sử vĩnh viễn; giới hạn theo tag (tagPlans.js)
     enabled: c.enabled === true,
     freeDevices: { mcu: n(c.freeDevices?.mcu, 2), pc: n(c.freeDevices?.pc, 0) },
     // Gateway ĐÃ mua: dùng thêm tối đa chừng này thiết bị miễn phí ngoài số đã mua (chỉ dữ liệu trực tiếp, không lưu cloud). Mua 3 → dùng 5.
@@ -137,9 +137,9 @@ export function gatewayEntitlement(db, site, device, now = Date.now()) {
   const row = (() => { try { return licenseRow(db, site, device); } catch { return null; } })();
   const kind = row?.kind === 'mcu' ? 'mcu' : 'pc';
   if (!cfg.enabled) {
-    // gói theo tag (tagPlans.js): thời gian lưu theo gói; tag vượt hạn mức bị khoá ở annotateDashboard / lockTags
+    // gói theo tag (tagPlans.js): lưu lịch sử và nhịp lưu theo gói (record = ghi thêm, history = còn giữ để đọc); tag ngoài gói bị khoá ở annotateDashboard / lockTags
     const plan = tagPlanConfig().enabled ? gatewayPlan(db, site, device, now) : null;
-    const open = { site, device, kind, licensed: false, unrestricted: true, freeDevices: 0, paidDevices: 0, deviceLimit: null, retentionDays: plan?.historyDays || 0, storeEveryMs: cfg.licensed.storeEveryMs, control: true, history: true, license: null, plan };
+    const open = { site, device, kind, licensed: false, unrestricted: true, freeDevices: 0, paidDevices: 0, deviceLimit: null, retentionDays: 0, storeEveryMs: plan?.storeMs || cfg.licensed.storeEveryMs, control: true, history: plan ? plan.history || plan.keepingHistory : true, record: plan ? plan.history : true, license: null, plan };
     if (cache.size > 20_000) cache.clear();
     cache.set(k, { v: open, at: now });
     return open;
@@ -157,6 +157,7 @@ export function gatewayEntitlement(db, site, device, now = Date.now()) {
     storeEveryMs: tier.storeEveryMs,
     control: tier.control,
     history: tier.history,
+    record: tier.history,
     license: row && Number(row.devices) > 0 ? {
       devices: Number(row.devices), term: row.term, retentionDays: Number(row.retention_days) > 0 ? Number(row.retention_days) : cfg.licensed.retentionDays,
       expiresAt: row.expires_at ?? null, grantedAt: row.granted_at ?? null,

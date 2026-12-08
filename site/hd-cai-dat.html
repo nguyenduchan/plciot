@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>Cài đặt và cảnh báo trên webapp — Điều khiển tự động</title>
+<meta name="description" content="Cảnh báo, gateway, tài khoản, giao diện, gói dịch vụ và xuất dữ liệu.">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="top"><div class="in">
+  <a class="brand" href="./"><img src="icon.svg" alt="">Điều khiển tự động</a>
+  <nav><a href="giai-phap.html">Giải pháp</a><a href="du-an.html">Dự án</a><a href="kien-thuc.html">Bài viết</a><a href="huong-dan.html">Hướng dẫn</a><a href="bang-gia.html">Bảng giá</a><a href="#lien-he">Liên hệ</a></nav>
+  <a class="btn sm" href="https://plc.dieukhientudong.net">Vào Dashboard<span class="long"> điều khiển</span> →</a>
+</div></div>
+
+<article><div class="in guide">
+<p class="crumb"><a href="huong-dan.html">← Hướng dẫn</a></p>
+<h1 class="art">Cài đặt và cảnh báo trên webapp</h1>
+<p class="note">Cảnh báo, gateway, tài khoản, giao diện, gói dịch vụ và xuất dữ liệu. Ảnh chụp từ ứng dụng thật với tài khoản và số liệu mẫu; máy của bạn có thể khác đôi chút.</p>
+<nav class="muc" aria-label="Trong bài này"><a href="#tongquan">1. Mục Cài đặt</a><a href="#thongbao">2. Bật thông báo</a><a href="#canhbao">3. Chọn cảnh báo và người nhận</a><a href="#gateway">4. Gateway của bạn</a><a href="#taikhoan">5. Tài khoản và bảo mật</a><a href="#xuat">6. Xuất dữ liệu lịch sử</a><a href="#giaodien">7. Giao diện</a><a href="#goi">8. Gói dịch vụ</a></nav>
+<section class="buoc" id="tongquan">
+<h2>1. Mục Cài đặt</h2>
+<p>Bấm <b>Cài đặt</b> ở thanh dưới. Có bốn thẻ: <b>Thông tin tài khoản</b>, <b>Gateway</b>, <b>Giao diện</b>, <b>Gói dịch vụ</b>. Chạm một dòng để mở.</p>
+<div class="mans"><figure class="phone"><img src="img/hd/cd-acct.jpg" alt="Thông tin tài khoản" width="480" height="1039" loading="lazy"><figcaption>Thông tin tài khoản</figcaption></figure></div>
+</section>
+<section class="buoc" id="thongbao">
+<h2>2. Bật thông báo</h2>
+<p>Mở <b>Thông báo</b> → <b>Bật cảnh báo</b> và cho phép khi máy hỏi. iPhone phải mở từ biểu tượng ngoài màn hình chính mới nhận được.</p>
+<div class="mans"><figure class="phone"><img src="img/hd/cd-thongbao.jpg" alt="Thông báo" width="480" height="1039" loading="lazy"><figcaption>Thông báo</figcaption></figure></div>
+</section>
+<section class="buoc" id="canhbao">
+<h2>3. Chọn cảnh báo và người nhận</h2>
+<p>Mục <b>Cảnh báo</b> đặt cho từng gateway.</p><ul>
+<li><b>Kênh gửi</b>: thông báo web, Telegram, Bark (iPhone), ứng dụng Android. Kênh nào máy chủ chưa phục vụ sẽ ghi rõ.</li>
+<li>Ba mức: <b>khẩn</b> đổ chuông và nhắc đến khi bấm Đã nhận; <b>thường</b> một tin; <b>nhẹ</b> chỉ thông báo web.</li>
+<li><b>Tạm tắt 1 giờ / 8 giờ</b> khi đang bảo trì.</li>
+<li><b>Mời thêm người</b> theo số điện thoại (tối đa 3). Người được mời phải xác nhận đúng số của mình qua bot Telegram và bấm đồng ý mới nhận.</li>
+<li><b>Số của tôi</b>: chỉ khai khi người khác mời bạn nhận cảnh báo.</li>
+</ul><p class="callout">Cảnh báo qua mạng có thể trễ hoặc mất khi mất điện, mất mạng. Không dùng thay cho còi, đèn và thiết bị bảo vệ tại chỗ.</p>
+<div class="mans"><figure class="phone"><img src="img/hd/cd-canhbao.jpg" alt="Cảnh báo của gateway" width="480" height="1039" loading="lazy"><figcaption>Ảnh chụp trên máy chủ thử nên Telegram, Bark, Android ghi “chưa phục vụ”</figcaption></figure></div>
+</section>
+<section class="buoc" id="gateway">
+<h2>4. Gateway của bạn</h2>
+<p>Thẻ <b>Gateway</b> → <b>Gateway của bạn</b>: bấm <b>✎ Sửa thông tin</b> để đặt tên hiển thị, chức năng và địa chỉ nơi lắp, tránh nhầm giữa các trạm. <b>Gỡ gateway</b> bỏ gateway khỏi tài khoản.</p><p><b>Cài đặt gateway</b> gồm:</p><ul>
+<li><b>Logic điều khiển gateway</b>: xem chương trình đang chạy và duyệt đề xuất của kỹ sư.</li>
+<li><b>Lịch sử hệ thống &amp; cập nhật</b>: nhật ký và cho phép cập nhật firmware.</li>
+<li><b>Hỗ trợ từ xa</b>: mặc định tắt, chỉ bật khi bạn cần kỹ sư vào xem.</li>
+<li><b>Báo mất gateway</b>: dùng khi thiết bị bị lấy mất.</li>
+</ul>
+<div class="mans"><figure class="phone"><img src="img/hd/cd-gw.jpg" alt="Gateway của bạn" width="480" height="1039" loading="lazy"><figcaption>Gateway của bạn</figcaption></figure><figure class="phone"><img src="img/hd/cd-gw-caidat.jpg" alt="Cài đặt gateway" width="480" height="1039" loading="lazy"><figcaption>Cài đặt gateway</figcaption></figure></div>
+</section>
+<section class="buoc" id="taikhoan">
+<h2>5. Tài khoản và bảo mật</h2>
+<p>Mục <b>Tài khoản &amp; bảo mật</b>: sửa họ tên và địa chỉ, xác thực điều khiển, tạo mã khôi phục, quyền dữ liệu cá nhân. Đăng xuất ở cuối thẻ.</p>
+<div class="mans"><figure class="phone"><img src="img/hd/cd-baomat.jpg" alt="Tài khoản và bảo mật" width="480" height="1039" loading="lazy"><figcaption>Tài khoản và bảo mật</figcaption></figure></div>
+</section>
+<section class="buoc" id="xuat">
+<h2>6. Xuất dữ liệu lịch sử</h2>
+<p>Mục <b>Xuất dữ liệu lịch sử</b>: chọn gateway, từ ngày, đến ngày, định dạng CSV, TSV hoặc JSON rồi bấm <b>Tải về</b>. Chỉ gói có lưu lịch sử mới có dữ liệu cũ.</p>
+<div class="mans"><figure class="phone"><img src="img/hd/cd-xuat.jpg" alt="Xuất dữ liệu" width="480" height="1039" loading="lazy"><figcaption>Xuất dữ liệu</figcaption></figure></div>
+</section>
+<section class="buoc" id="giaodien">
+<h2>7. Giao diện</h2>
+<p>Thẻ <b>Giao diện</b>: chế độ màu sáng / tối / tự động, kiểu giao diện, kiểu hiển thị thiết bị (3D, phẳng, theo kiểu thẻ) và phiên bản ứng dụng.</p>
+<div class="mans"><figure class="phone"><img src="img/hd/cd-kieu.jpg" alt="Kiểu hiển thị thiết bị" width="480" height="1039" loading="lazy"><figcaption>Kiểu hiển thị thiết bị</figcaption></figure></div>
+</section>
+<section class="buoc" id="goi">
+<h2>8. Gói dịch vụ</h2>
+<p>Thẻ <b>Gói dịch vụ</b> cho biết gói của từng gateway, số điểm đang dùng và bảng giá. Muốn mua hoặc đổi gói, bấm <b>Chat để mua</b>.</p>
+</section>
+<p class="next">Xem thêm: <a href="hd-android.html">Ứng dụng Android đổ chuông cảnh báo →</a></p>
+</div></article>
+<section id="lien-he" class="soft"><div class="in center">
+  <h2>Liên hệ</h2>
+  <p class="lead">Cần tư vấn lắp đặt hoặc gói cho nhà máy? Liên hệ với chúng tôi.</p>
+  <div class="row" id="contact-list"><a class="btn" href="https://plc.dieukhientudong.net">Đăng nhập và nhắn qua khung chat</a></div>
+</div></section>
+<footer><div class="in">© Điều khiển tự động · <a href="du-an.html">Giới thiệu dự án</a> · <a href="huong-dan.html">Hướng dẫn</a> · <a href="https://plc.dieukhientudong.net">Dashboard giám sát điều khiển</a> · <a href="https://plc.dieukhientudong.net/privacy.html">Bảo vệ dữ liệu cá nhân</a></div></footer>
+<script src="site.js"></script>
+</body>
+</html>

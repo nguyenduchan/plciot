@@ -1,5 +1,5 @@
 /**
- * APP ANDROID riêng (android/) — tin cảnh báo + chuông báo thức kiểu cuộc gọi, docs/ALERT-CALL-SMS.md §App Android.
+ * APP ANDROID riêng (android/) — tin cảnh báo + chuông báo thức kiểu cuộc gọi, docs/ALERTS.md §App Android.
  *
  *  - Đẩy qua Firebase Cloud Messaging (HTTP v1). Khoá tài khoản dịch vụ nằm TRÊN VPS (data/fcm-sa.json), không vào repo. Không có tệp = kênh tắt.
  *  - Liên kết: người dùng đã đăng nhập webapp lấy mã dùng một lần (10 phút) → mở app bằng plciot://link → app đổi mã lấy khoá thiết bị.
@@ -65,6 +65,9 @@ export function initAndroidTables(db) {
       linked_at INTEGER NOT NULL, seen_at INTEGER NOT NULL, consent_version TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS alert_android_codes (user_id INTEGER PRIMARY KEY, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, consent_version TEXT NOT NULL);
   `);
+  const have = new Set(db.prepare('PRAGMA table_info(alert_android)').all().map((c) => c.name));
+  // beat_at: lần cuối app tự báo còn liên lạc (NULL = app bản cũ, không theo dõi); silent_at: đã báo mất liên lạc
+  for (const c of ['beat_at', 'silent_at']) if (!have.has(c)) db.exec(`ALTER TABLE alert_android ADD COLUMN ${c} INTEGER`);
 }
 
 /** crypt: {seal, unseal}; android: loadAndroid() hoặc null. Mỗi tài khoản một điện thoại (liên kết máy mới thay máy cũ). */
@@ -103,12 +106,20 @@ export function createAlertAndroid(db, { android, crypt, consentVersion, secretO
     return { ok: true, key, userId: row.user_id, account: db.prepare('SELECT username FROM users WHERE id = ?').get(row.user_id).username };
   }
   /** Firebase đổi token, hoặc app báo còn sống. */
-  function refresh({ key, push } = {}, now = Date.now()) {
+  function refresh({ key, push, beat } = {}, now = Date.now()) {
     const row = byKey(key);
     if (!row) return { error: 'not_linked', status: 401 };
     if (push !== undefined && (typeof push !== 'string' || !PUSH_RE.test(push))) return { error: 'push_invalid', status: 400 };
     db.prepare('UPDATE alert_android SET push_enc = ?, seen_at = ? WHERE user_id = ?').run(push === undefined ? row.push_enc : crypt.seal(push), now, row.user_id);
+    if (beat === true) db.prepare('UPDATE alert_android SET beat_at = ?, silent_at = NULL WHERE user_id = ?').run(now, row.user_id);
     return { ok: true };
+  }
+  /** Máy vừa im quá lâu; mỗi đợt im chỉ trả một lần. */
+  function takeSilent(now, quietMs) {
+    const rows = db.prepare(`SELECT a.user_id AS userId, a.device AS phone, u.username FROM alert_android a JOIN users u ON u.id = a.user_id AND u.disabled = 0
+      WHERE a.beat_at IS NOT NULL AND a.silent_at IS NULL AND a.beat_at < ?`).all(now - quietMs);
+    for (const r of rows) db.prepare('UPDATE alert_android SET silent_at = ? WHERE user_id = ?').run(now, r.userId);
+    return rows;
   }
   async function test(userId) {
     const push = pushOf(userId);
@@ -132,5 +143,5 @@ export function createAlertAndroid(db, { android, crypt, consentVersion, secretO
     return { ok: true };
   }
   const unlinkByKey = (key) => { const row = byKey(key); return row ? unlink(row.user_id) : { error: 'not_linked', status: 401 }; };
-  return { pushOf, status, code, register, refresh, test, testByKey, unlink, unlinkByKey, byKey };
+  return { pushOf, status, code, register, refresh, test, testByKey, unlink, unlinkByKey, byKey, takeSilent };
 }

@@ -181,7 +181,7 @@ function applySubscription(sub) {
   const exp = sub.expiresAt ? new Date(sub.expiresAt).toLocaleDateString() : 'không hết hạn';
   void exp;
   // Tính tiền THEO GATEWAY: chi tiết từng gateway do PlanUi (plan.js) tải từ /api/gateway-licenses
-  info.textContent = `Gói tính theo số tag của mỗi gateway.${sub.remoteControl ? '' : ' Điều khiển đang bị tắt cho tài khoản này.'}`;
+  info.textContent = `Gói tính theo số điểm cảm biến của mỗi gateway.${sub.remoteControl ? '' : ' Điều khiển đang bị tắt cho tài khoản này.'}`;
   window.PlanUi?.update(sub, null);
 }
 /* Đã đăng nhập: lệnh đi qua app server để kiểm tra Passkey/TOTP (control.js). */

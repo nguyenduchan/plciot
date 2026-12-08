@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Gateway được chia sẻ qua lời mời theo số — docs/ALERT-CALL-SMS.md §Gateway được chia sẻ.
+ * Gateway được chia sẻ qua lời mời theo số — docs/ALERTS.md §Gateway được chia sẻ.
  * Đồng ý → gateway vào tài khoản (chỉ xem); chủ bỏ / người nhận rời / chủ gỡ gateway → biến mất ngay.
  * Chạy: node scripts/smoke-gateway-share.js
  */
@@ -48,7 +48,7 @@ addGateway('g1'); addGateway('g2');
 db.prepare("UPDATE users SET notify_site = 's', notify_device = 'g1' WHERE id = ?").run(chu);
 card(chu, 'g1', 'bon'); card(chu, 'g1', 'bom');
 
-const service = A.createAlertService(db, { env: { APP_JWT_SECRET: 'x'.repeat(32) }, providers: { voice: null, sms: null, zalo: null }, telegram: null, log: { error() {} } });
+const service = A.createAlertService(db, { env: { APP_JWT_SECRET: 'x'.repeat(32) }, telegram: null, log: { error() {} } });
 const app = express();
 app.use(express.json());
 const requireAuth = (req, res, next) => { const u = get(Number(req.headers['x-user'])); if (!u) return res.status(401).end(); req.user = u; return next(); };
@@ -65,7 +65,7 @@ const phone = (id, number) => { service.people.setPhone(id, { phone: number, con
 phone(ban, '0912345678'); phone(quen, '0987654321');
 const gw = (id) => gatewaysOfUser(db, get(id)).map((g) => `${g.device}${g.shared ? '*' : ''}`).join(',');
 const cards = (id) => db.prepare('SELECT child_id AS c FROM user_devices WHERE user_id = ? ORDER BY child_id').all(id).map((r) => r.c).join(',');
-const invite = (device, number) => call(chu, 'POST', `/api/alerts/s/${device}/members`, { phone: number, sms: true, ack: false });
+const invite = (device, number) => call(chu, 'POST', `/api/alerts/s/${device}/members`, { phone: number, ack: false });
 const answer = (id, device, action) => call(id, 'POST', `/api/alerts/me/gateways/s/${device}`, { action });
 
 await invite('g1', '0912345678');
@@ -115,7 +115,7 @@ ok(gw(quen) === '', 'tự rời → biến mất');
 card(quen, 'g1', 'bon');
 await invite('g1', '0987654321');
 db.prepare('DELETE FROM alert_members WHERE user_id = ?').run(quen);
-service.people.invite(chu, 's', 'g1', { phone: '0987654321', sms: true }, Date.now() + 2 * 86_400_000);
+service.people.invite(chu, 's', 'g1', { phone: '0987654321' }, Date.now() + 2 * 86_400_000);
 service.people.respond(quen, 's', 'g1', 'accept', Date.now() + 2 * 86_400_000);
 S.refreshShares(db);
 service.people.remove(chu, 's', 'g1', quen);

@@ -75,7 +75,7 @@ API: `POST /api/devices/request` · `POST /api/devices/requests/:id/{poll,recove
 Máy không có passkey có thể dùng **Authenticator** để đăng nhập và mở khoá điều khiển; phiên điều khiển tối đa 5 phút, gắn mạng. Passkey tạo trên điện thoại có thể dùng trên PC nếu nền tảng đồng bộ (iCloud/Google). Gợi ý `client-device` không bảo đảm trình duyệt chỉ dùng khoá trên chính máy đó.
 
 ## Không có bậc bảo mật thấp để điều khiển
-Điều khiển **chỉ** có hai phương thức: Passkey hoặc mã Authenticator (TOTP). **OTP Telegram/SMS không bao giờ đủ để điều khiển**, và cũng không đủ cấp phiên xem dữ liệu. OTP chỉ mở luồng chờ xác thực/thiết lập yếu tố. Không dùng OTP làm đường vòng bỏ qua yếu tố đã bật.
+Điều khiển **chỉ** có hai phương thức: Passkey hoặc mã Authenticator (TOTP). **OTP Telegram không bao giờ đủ để điều khiển**, và cũng không đủ cấp phiên xem dữ liệu. OTP chỉ mở luồng chờ xác thực/thiết lập yếu tố. Không dùng OTP làm đường vòng bỏ qua yếu tố đã bật.
 Máy không hỗ trợ passkey cần dùng ứng dụng Authenticator (có thể trên thiết bị khác). Vai trò viewer chỉ hạn chế quyền thao tác, không bỏ qua bước xác thực đăng nhập.
 
 ## Bắt buộc bật yếu tố, cảnh báo và các chốt chặn

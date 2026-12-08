@@ -1,7 +1,7 @@
 /**
  * Sao lưu tự động DB SQLite (an toàn khi app đang ghi: dùng API backup của better-sqlite3).
  *  - Mỗi ngày 1 bản: data/backups/app-auto-YYYYMMDD.db (quyền 0600 — chứa băm mật khẩu, bí mật TOTP).
- *  - Giữ DB_BACKUP_DAILY bản ngày gần nhất (mặc định 7) + DB_BACKUP_WEEKLY bản Chủ nhật (mặc định 4).
+ *  - Giữ DB_BACKUP_DAILY bản ngày gần nhất (mặc định 1) + DB_BACKUP_WEEKLY bản Chủ nhật (mặc định 0): giá gói tính trên 2 bản dữ liệu.
  *  - Bản NGOÀI VPS: kéo về máy cá nhân bằng cloud/scripts/pull-backup.ps1 (sao lưu cùng ổ đĩa không cứu được khi hỏng VPS).
  *  Tắt: DB_BACKUP=0.
  */
@@ -43,7 +43,7 @@ export async function backupOnce(db, dataDir, opts = {}) {
   try { const c = new Database(tmp); c.pragma('journal_mode = DELETE'); c.close(); } catch { /* bản sao lưu vẫn dùng được */ }   // không để lại -wal/-shm khi mở bản sao lưu
   try { fs.chmodSync(tmp, 0o600); } catch { /* Windows */ }
   fs.renameSync(tmp, target);
-  const pruned = pruneBackups(dir, { daily: Number(process.env.DB_BACKUP_DAILY || 7), weekly: Number(process.env.DB_BACKUP_WEEKLY || 4) });
+  const pruned = pruneBackups(dir, { daily: Number(process.env.DB_BACKUP_DAILY || 1), weekly: Number(process.env.DB_BACKUP_WEEKLY || 0) });
   return { file: name, size: fs.statSync(target).size, pruned };
 }
 

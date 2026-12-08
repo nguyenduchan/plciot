@@ -34,7 +34,7 @@ Gói quá hạn tự quay về DK10. Gán gói: `node scripts/plan.js grant <use
 | Giới hạn | Nơi áp dụng |
 |---|---|
 | Gửi trực tiếp (`telemetryMinMs`) | gateway tự gửi chậm theo gói (kit enroll) + ingest bỏ phần vượt |
-| Chu kỳ lưu + gộp TB/min/max (`storeEveryMs`) | `cloud/app/src/aggregate.js` + `mqttIngest.js`: mỗi cửa sổ một dòng `{d: trung bình, agg:{n, mn, mx}}` |
+| Chu kỳ lưu + gộp TB/min/max (`storeEveryMs`) | `cloud/app/src/aggregate.js` + `mqttIngest.js`: mỗi cửa sổ một dòng `{d: trung bình}` (từ 08/12/2026 không lưu min/max) |
 | Thời hạn lưu (`retention`) | `retention.js` (xoá theo gói), cũng là mốc cho gói bù dữ liệu offline |
 | Số thiết bị | `uiContract.applyWidgetLimit`: thiết bị vượt hạn mức bị khoá toàn bộ widget |
 | Số gateway | `gatewayPairing.userGatewayLimit` (đăng ký + nhận chuyển gateway) |

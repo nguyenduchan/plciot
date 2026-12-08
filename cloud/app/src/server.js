@@ -50,6 +50,7 @@ import { mountGatewayLogic } from './gatewayLogic.js';
 import { mountLogicScripts } from './logicScripts.js';
 import { mountDeviceLibrary } from './deviceLibrary.js';
 import { mountGatewayNames } from './gatewayNames.js';
+import { mountUserContact } from './userContact.js';
 import { mountNocode, startNocodeSweep } from './nocode.js';
 import { mountCapacity } from './vpsCapacity.js';
 import { mountUserDevices, setGatewayAddedHook } from './userDevices.js';
@@ -303,10 +304,10 @@ mountHwReports(app, { db, requireAuth, security: controlApi });
 mountMcuOta(app, { db, requireAuth, security: controlApi, releasesDir: path.resolve(process.env.RELEASES_DIR || path.join(DATA_DIR, '..', '..', '..', 'releases')) });
 /* ---------- Nhà máy tự phục vụ: nhận thiết bị, mời thành viên, ghép PC ---------- */
 mountSite(app, { db, requireAuth, reauth });
-const easy = mountEasyLogin(app, { db, security: controlApi, registrationContext: { dataDir: DATA_DIR, webappSrc: WEBAPP_SRC } });   // mã Telegram / SMS / Google / Facebook — docs/EASY-LOGIN.md
+const easy = mountEasyLogin(app, { db, security: controlApi, registrationContext: { dataDir: DATA_DIR, webappSrc: WEBAPP_SRC } });   // mã Telegram / Google / Facebook — docs/EASY-LOGIN.md
 mountQrLogin(app, { db, security: controlApi });   // PC ngang: QR + xác nhận trên điện thoại — docs/PC-QR-LOGIN.md
 mountPush(app, { db, requireAuth, dataDir: DATA_DIR });
-const alerts = mountAlertCalls(app, { db, requireAuth });   // gọi tự động / SMS: gateway gửi sự kiện + người nhận (ký khoá máy) — docs/ALERT-CALL-SMS.md
+const alerts = mountAlertCalls(app, { db, requireAuth });   // cảnh báo (kênh miễn phí): gateway gửi sự kiện (ký khoá máy) — docs/ALERTS.md
 alerts.telegram.setLoginHandler(TG_START_PREFIX, easy.telegramStart);   // bấm START trên bot → gửi mã đăng nhập
 /* ---------- Nền tảng đa tenant: admin tenants + partner API (MQTTS provision) ---------- */
 mountPartnerRoutes(app, { db, requireAuth, reauth });
@@ -319,6 +320,7 @@ sweepTems();
 setInterval(sweepTems, 3600_000).unref();
 /* ---------- UI contract + thiết bị con dashboard (QR → widget tự động) ---------- */
 mountUserDevices(app, { db, requireAuth, sensitiveStrict, authorize: controlApi.authorize });
+mountUserContact(app, { db, requireAuth, adminWriteGate: [...adminOnly, adminWrite, reauth] });   // họ tên, địa chỉ người dùng (tìm kiếm admin)
 mountGatewayNames(app, { db, requireAuth });   // tên hiển thị gateway do chủ đặt (ID do hệ thống cấp, không đổi)
 mountNocode(app, { db });   // gateway mua sẵn (no-code): chỉ GatewayApp tạo/ánh xạ (ký khoá máy) — docs/NOCODE-GATEWAY.md
 setSolutionsContext(WEBAPP_SRC);
@@ -350,8 +352,8 @@ mountAdminOps(app, {
 });
 
 app.locals.clearGatewayCache = clearLicenseCache;
-mountBilling(app, { db, requireAuth, requireAdmin, reauth, adminWrite: rateLimit({ windowMs: 60_000, max: 30, keyFn: (req) => `${clientIp(req)}:admin-billing:${req.user?.id || 'na'}` }) });   // gói theo tag + điểm SMS/gọi
-mountAlertAdmin(app, { db, requireAuth, requireAdmin, reauth, adminWrite: rateLimit({ windowMs: 60_000, max: 30, keyFn: (req) => `${clientIp(req)}:admin-alert:${req.user?.id || 'na'}` }) });   // công tắc dịch vụ cảnh báo + gói VIP
+mountBilling(app, { db, requireAuth, requireAdmin, reauth, adminWrite: rateLimit({ windowMs: 60_000, max: 30, keyFn: (req) => `${clientIp(req)}:admin-billing:${req.user?.id || 'na'}` }) });   // gói theo tag
+mountAlertAdmin(app, { db, requireAuth, requireAdmin, reauth, adminWrite: rateLimit({ windowMs: 60_000, max: 30, keyFn: (req) => `${clientIp(req)}:admin-alert:${req.user?.id || 'na'}` }) });   // công tắc kênh cảnh báo toàn hệ thống
 mountLicenseRoutes(app, {
   db, requireAuth, requireAdmin, reauth,
   adminWrite: rateLimit({ windowMs: 60_000, max: Number(process.env.RATE_LIMIT_ADMIN || 30), keyFn: (req) => `${clientIp(req)}:admin-license:${req.user?.id || 'na'}` }),

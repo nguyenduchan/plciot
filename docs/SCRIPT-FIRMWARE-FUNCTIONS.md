@@ -1,7 +1,7 @@
 # Hàm cơ bản trong firmware (C++) — dùng chung cho script Berry và lớp xử lý logic
 
-**Trạng thái: ĐỀ XUẤT (2026-12-08), chưa viết mã.** Quy tắc nền: script chỉ làm logic tầng cao, mọi việc với phần cứng ở firmware
-(`docs/GATEWAY-SCRIPT.md`).
+**Trạng thái (2026-12-08): ĐỢT 1 đã viết mã, chưa phát hành firmware, chưa thử trên board.** Đợt 2, 3 còn là đề xuất. Quy tắc nền: script chỉ làm
+logic tầng cao, mọi việc với phần cứng ở firmware (`docs/GATEWAY-SCRIPT.md`).
 
 ## Một lớp hàm, nhiều nơi gọi
 ```
@@ -11,9 +11,20 @@ MQTT cmd · API LAN · Modbus TCP slave · chương trình logic (offline.cpp) �
                                    │
                    DI · DO (TCA9554) · RS485 / Modbus TCP · RTC · flash
 ```
-Hiện nay chưa phải vậy: `ioSetDo` được gọi thẳng từ `offline.cpp`, `script.cpp`, `modbus.cpp` và đường ghi của engine, mỗi nơi tự xếp
-các bước kiểm. Việc đầu tiên là gom về một hàm **`doRequest(chân, bật, nguồn) → mã lý do`** làm trọng tài duy nhất
-(chế độ an toàn, khoá, lease, liên động, điều kiện, thời gian tối thiểu, ai được ưu tiên).
+Đường ghi DO đã gom về một trọng tài trong `io.cpp`; hàm ghi TCA9554 không còn gọi được từ file khác:
+
+| Hàm | Dùng cho |
+|---|---|
+| `DoBatch::request(chân, bật)` + `commit()` | chương trình logic, hẹn giờ, logic mất mạng, script: xét từng chân, ghi một lần |
+| `doRequestMask(mặt nạ)` | lệnh tay (cloud, API LAN, Modbus slave): được cả hoặc không đổi gì |
+| `doPulse(chân, ms)` | bật rồi tự tắt |
+| `ioDoForce(mặt nạ)` | KHÔNG qua trọng tài: chỉ tắt hết trước khi khởi động lại, và máy giả lập |
+
+Trọng tài xét: chế độ an toàn → thời gian tối thiểu bật/tắt → điều kiện và liên động; trả mã `DoWhy`. Lệnh tắt chỉ bị thời gian tối thiểu.
+Khoá thiết bị, lease và việc ai nhường ai (script nhường tay / hẹn giờ / tự động) vẫn do nguồn gọi quyết trước khi đề nghị, như trước.
+
+Khác hành vi cũ: hai chân liên động cùng được hẹn bật một phút nay chỉ một chân bật (trước đây cả hai bật); tự tắt xét từng chân, chân
+chưa đủ thời gian tối thiểu không giữ chân khác lại.
 
 ## Quy tắc cho mọi hàm
 1. Không chặn: gọi là về ngay; việc có thời gian (phát xung, trễ) do bộ định thời của firmware làm.
@@ -84,3 +95,8 @@ Cột "Có" = firmware đã có phần lõi. Đợt = thứ tự nên làm.
 - **Độ trễ đầu ra.** DO của script được áp theo nhịp 0,5 giây. `do_pulse` ngắn cần bộ định thời riêng.
 - **Ai thắng** khi tay, hẹn giờ, logic mất mạng và script cùng muốn một DO: giữ thứ tự hiện tại (script nhường) khi gom vào `doRequest`.
 - Thêm hàm = phát hành firmware mới; script dùng hàm mới phải kiểm năng lực của board (`script1`, `script2`, …).
+
+## Đã làm ở đợt 1
+Mọi hàm đợt 1 trong bảng trên (cùng `do_ok`, `now_ms`), cờ năng lực `script2`. Giới hạn đã chọn: `di_ms` / `do_ms` dừng ở 20 ngày;
+xung 50 ms .. 1 giờ, chỉ phát từ trạng thái tắt, bắt đầu trễ tới 0,5 giây (nhịp áp đề nghị của script); `di_falls` được giữ qua lần khởi động
+lại có chủ đích như `di_rises`. Lệnh phát xung từ cloud / webapp chưa làm.

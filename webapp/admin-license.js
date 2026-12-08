@@ -41,7 +41,7 @@
   }
 
   const SERVICE = { telegram: 'Telegram', bark: 'Bark iPhone', android: 'App Android' };
-  /** Công tắc dịch vụ cảnh báo toàn hệ thống (cloud/app/src/alertServices.js). */
+  /** Công tắc kênh cảnh báo toàn hệ thống (cloud/app/src/alertServices.js). */
   async function loadSwitches() {
     const host = $('#al-switches');
     if (!host) return;

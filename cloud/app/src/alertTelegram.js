@@ -1,5 +1,5 @@
 /**
- * BOT TELEGRAM của cảnh báo — docs/ALERT-CALL-SMS.md §Telegram.
+ * BOT TELEGRAM của cảnh báo — docs/ALERTS.md §Telegram.
  *
  *  - Liên kết bắt đầu từ webapp (đã đăng nhập) bằng đường t.me/<bot>?start=<mã dùng một lần>. Bot nói rõ đang liên kết với tài khoản nào,
  *    rồi xin chia sẻ SĐT. Chỉ nhận danh thiếp CỦA CHÍNH người gửi, trong chat riêng, và số phải TRÙNG số đã lưu trong cài đặt cảnh báo.

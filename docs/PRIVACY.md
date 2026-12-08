@@ -7,7 +7,7 @@
 
 | Hạng mục | Cách làm trên plciot |
 |---|---|
-| Thu thập tối thiểu | Không email; không lưu số điện thoại dạng đọc được. Đăng nhập SMS: chỉ HMAC của số + 3 số cuối. Google/Facebook: chỉ mã định danh. Cảnh báo gọi/SMS: số lưu trên gateway; máy chủ chỉ giữ bản mã hoá khi đang gửi hoặc khi chủ bật dự phòng |
+| Thu thập tối thiểu | Không email; không lưu số điện thoại dạng đọc được. Google/Facebook: chỉ mã định danh. Cảnh báo: số của tài khoản (tuỳ chọn, để nhận lời mời) lưu mã hoá ([ALERTS.md](ALERTS.md)) |
 | Đồng ý | Bắt buộc `consent: true` khi `/api/register` và `/api/invites/redeem` |
 | Lưu đồng ý | `users.privacy_consent_at`, `users.privacy_version` |
 | Quyền xuất / xoá | `GET /api/account/data/export`, `POST /api/account/delete` (reauth) |

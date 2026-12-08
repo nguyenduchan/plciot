@@ -10,6 +10,7 @@ import { isKnownSolution, solutionMeta } from './solutions.js';
 export const foldVi = (v) => String(v ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
 import { buildLicenseFile } from './gatewayKinds.js';
 import { publicUser, listSolutions } from './adminUsers.js';
+import { allUserContacts } from './userContact.js';
 import { syncBundles } from './bundleSync.js';
 import { ROLES, MONITOR_SCOPES } from './roles.js';
 import { findUserById } from './db.js';
@@ -501,6 +502,22 @@ export function mountAdminOps(app, {
       return [...seen.values()];
     };
     const widgetsOf = db.prepare('SELECT COUNT(*) n FROM user_devices WHERE user_id = ?');
+    // Admin không nhớ được mã / tên gateway: tìm được theo mọi thứ đã khai — họ tên, địa chỉ người dùng; tên, chức năng, địa chỉ nơi lắp; ghi chú, tên thẻ thiết bị
+    const contacts = allUserContacts(db);
+    const rowsOf = (sql) => { try { return db.prepare(sql).all(); } catch { return []; } };
+    const key = (site, device) => `${site}/${device}`;
+    const gwNames = new Map(rowsOf('SELECT site, device, name FROM gateway_names').map((r) => [key(r.site, r.device), r.name]));
+    const gwInfos = new Map(rowsOf('SELECT site, device, purpose, address FROM gateway_info').map((r) => [key(r.site, r.device), r]));
+    const gwAbout = (site, device) => { const i = gwInfos.get(key(site, device)); return { name: gwNames.get(key(site, device)) || '', purpose: i?.purpose || '', address: i?.address || '' }; };
+    const cardTitles = new Map();   // site/device → tên thẻ người dùng đặt cho thiết bị con
+    for (const r of rowsOf('SELECT site, gateway_device AS device, title FROM user_devices WHERE title IS NOT NULL')) {
+      const k = key(r.site, r.device);
+      if (!cardTitles.has(k)) cardTitles.set(k, new Set());
+      cardTitles.get(k).add(r.title);
+    }
+    const adminNotes = new Map(rowsOf('SELECT * FROM users').map((r) => [r.id, r.admin_note || '']));
+    const shared = new Set(rowsOf('SELECT user_id, site, device FROM gateway_shares').map((r) => `${r.user_id}:${key(r.site, r.device)}`));
+    const owners = new Map();   // site/device → người giữ gateway (không tính người chỉ được chia sẻ)
 
     let users = db.prepare('SELECT * FROM users WHERE setup_complete != 0 ORDER BY id DESC').all().map((u) => {
       const e = enrichedUser(u);
@@ -510,9 +527,18 @@ export function mountAdminOps(app, {
         solution: '', solutionTitle: (() => { const t = [...new Set(myGw(u.id).map((g) => solTitle.get(gsol.get(`${g.site}/${g.device}`) || '') || 'Cơ bản'))]; return t.join(' · ') || 'Cơ bản'; })(),   // loại webapp theo GATEWAY của user
         createdAt: e.createdAt, tenantId: e.tenantId,
         plan: { id: e.subscription.plan, label: e.subscription.planLabel, expiresAt: e.subscription.expiresAt, remoteControl: e.subscription.remoteControl, active: e.subscription.active, widgetLimit: e.subscription.widgetLimit },
-        gateways: myGw(u.id), widgets,
+        gateways: myGw(u.id).map((g) => ({ ...g, ...gwAbout(g.site, g.device) })), widgets,
+        ...(contacts.get(u.id) || { fullName: '', address: '' }),
       };
     });
+    for (const u of users) {
+      for (const g of u.gateways) {
+        const k = key(g.site, g.device);
+        if (shared.has(`${u.id}:${k}`)) continue;
+        if (!owners.has(k)) owners.set(k, []);
+        owners.get(k).push(u);
+      }
+    }
     let gateways = hardware.map((d) => {
       let mq = null; let cf = null;
       try { mq = mqttOf.get(d.site, d.device); } catch { /* bảng devices chưa có */ }
@@ -521,8 +547,11 @@ export function mountAdminOps(app, {
       try { children = (cf ? JSON.parse(cf.devices) : []).map((c) => ({ id: c.id, name: c.name || '', fields: (c.fields || []).length })); } catch { /* bỏ qua */ }
       const sol = gsol.get(`${d.site}/${d.device}`) || '';
       const sm = smeta.get(sol || 'basic');
+      const own = owners.get(key(d.site, d.device)) || [];
+      const owner = own.find((u) => u.username === d.claimedUsername) || own[0];
       return {
         site: d.site, device: d.device, label: d.label || '', note: d.note || '', profile: d.profile || '',
+        ...gwAbout(d.site, d.device), ownerFullName: owner?.fullName || '', ownerAddress: owner?.address || '',
         solution: sol, solutionTitle: solTitle.get(sol) || (sol || 'Cơ bản'), solutionIcon: sm?.icon || '', solutionColor: sm?.themeColor || '',
         claimed: d.claimed, claimedUsername: d.claimedUsername || '', activated: d.activated, activatedHw: d.activatedHw || '', createdAt: d.createdAt,
         mqttId: mq?.mqtt_id || '', mqttStatus: mq?.status || '',
@@ -531,10 +560,16 @@ export function mountAdminOps(app, {
     });
     const totals = { users: users.length, gateways: gateways.length };
     if (q) {
-      users = users.filter((u) => matchAll([u.id, u.username, u.role, u.site, u.device, u.solution, u.solutionTitle, u.plan.id, u.plan.label, u.tenantId, u.disabled ? 'khoá đã khoá disabled' : 'hoạt động',
-        ...u.gateways.flatMap((g) => [g.site, g.device, g.label, `${g.site}/${g.device}`])].join(' '), q));
-      gateways = gateways.filter((g) => matchAll([g.label, g.site, g.device, `${g.site}/${g.device}`, g.profile, g.note, g.claimedUsername, g.activatedHw, g.mqttId, g.solution, g.solutionTitle,
-        g.claimed ? 'đã gắn' : 'chưa gắn', ...g.children.flatMap((c) => [c.id, c.name])].join(' '), q));
+      const byId = new Map(gateways.map((g) => [key(g.site, g.device), g]));
+      const gwWords = (g) => {
+        const k = key(g.site, g.device); const full = byId.get(k); const about = gwAbout(g.site, g.device);
+        return [g.site, g.device, k, about.name, about.purpose, about.address, ...(cardTitles.get(k) || []),
+          ...(full ? [full.label, full.note, full.profile, full.activatedHw, full.mqttId, ...full.children.flatMap((c) => [c.id, c.name])] : [g.label])];
+      };
+      users = users.filter((u) => matchAll([u.id, u.username, u.fullName, u.address, adminNotes.get(u.id), u.role, u.site, u.device, u.solution, u.solutionTitle, u.plan.id, u.plan.label, u.tenantId,
+        u.disabled ? 'khoá đã khoá disabled' : 'hoạt động', ...u.gateways.flatMap(gwWords)].join(' '), q));
+      gateways = gateways.filter((g) => matchAll([...gwWords(g), g.claimedUsername, g.solution, g.solutionTitle, g.claimed ? 'đã gắn' : 'chưa gắn',
+        ...(owners.get(key(g.site, g.device)) || []).flatMap((u) => [u.username, u.fullName, u.address, adminNotes.get(u.id)])].join(' '), q));
     }
     const profiles = [...new Set(hardware.map((d) => d.profile).filter(Boolean))].sort();
     res.json({

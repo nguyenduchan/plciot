@@ -15,11 +15,11 @@ Mã: `cloud/app/src/historyTiers.js` (chạy mỗi giờ cùng việc dọn dữ
 
 ## Cách gộp
 
-- Mỗi dòng gộp giữ trung bình theo thời gian (`d`), nhỏ nhất / lớn nhất (`agg.mn`, `agg.mx`) nên đỉnh không mất.
+- Mỗi dòng chỉ giữ trung bình theo thời gian (`d`). Không lưu nhỏ nhất / lớn nhất (từ 08/12/2026, giảm đĩa) nên đỉnh ngắn bị san phẳng; dòng cũ còn `agg` thì bị bỏ khi gộp.
 - Dữ liệu bù (`src='bf'`) gộp riêng, không trộn với live; gói bù rơi vào vùng đã gộp thì vùng đó được gộp lại.
 - Dòng kiểu thanh ghi cũ (không có `d`): giữ dòng cuối của ô, bit cảnh báo gộp OR.
 - Bản tin `history` (bộ đếm giờ PLC): giữ gói cuối mỗi ngày. Sự kiện trạng thái, lệnh, cảnh báo: giữ nguyên.
 - Gộp là **không đảo ngược được**: chi tiết từng phút của dữ liệu cũ bị bỏ. Muốn giữ lâu hơn thì sửa tầng **trước** khi deploy.
 - Dung lượng file SQLite không tự co lại; trang trống được dùng lại.
 
-Lưu vĩnh viễn áp dụng cho gói trả phí; gói Dùng thử xoá dữ liệu cũ hơn 7 ngày ([BILLING.md](BILLING.md)). Dữ liệu của gateway đã bị gỡ khỏi hệ thống (mồ côi) vẫn xoá sau `HISTORY_DEFAULT_DAYS`; người dùng vẫn tự xoá được lịch sử của mình.
+Lưu vĩnh viễn áp dụng cho gói Trạm giám sát, Doanh nghiệp và Tuỳ chỉnh có lưu; Miễn phí và Cơ bản không lưu lịch sử ([BILLING.md](BILLING.md)). Dữ liệu của gateway đã bị gỡ khỏi hệ thống (mồ côi) vẫn xoá sau `HISTORY_DEFAULT_DAYS`; người dùng vẫn tự xoá được lịch sử của mình.

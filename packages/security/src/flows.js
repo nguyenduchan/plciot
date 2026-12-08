@@ -29,6 +29,10 @@ export function mountAuthentication(app, { db, appPayload = () => ({}), registra
   const inviteStrict = rateLimit({ windowMs: 60 * 60_000, max: Number(process.env.RATE_LIMIT_INVITE_REDEEM || 5), keyFn: (req) => `${clientIp(req)}:invite` });
   const send = (res, result) => res.status(result.error ? result.status || 400 : 200).json(result);
   const asyncRoute = (handler) => (req, res, next) => Promise.resolve().then(() => handler(req, res)).catch(next);
+  // Thông tin liên hệ nhập lúc đăng ký: app tự lưu (identity.saveContact); lỗi lưu không làm hỏng việc tạo tài khoản
+  const saveContact = (userId, body) => {
+    try { getConfig().identity.saveContact?.(db, userId, body); } catch (e) { console.error('register.saveContact', e?.message); }
+  };
   const registrationOpen = () => String(process.env.REGISTRATION_OPEN || 'true').toLowerCase() !== 'false';
   // PHASE TEST: ALLOW_NEW_DEVICE_PASSWORD_LOGIN=true -> mật khẩu + deviceProof là đủ trên máy mới (không đòi passkey máy cũ / mã khôi phục). PRODUCTION: để false.
   const newDevicePasswordOk = () => String(process.env.ALLOW_NEW_DEVICE_PASSWORD_LOGIN || "false").toLowerCase() === "true";
@@ -111,6 +115,7 @@ export function mountAuthentication(app, { db, appPayload = () => ({}), registra
     if (result.error) return send(res, result);
     recordPrivacyConsent(db, result.user.id, { version: consent.version, ip: clientIp(req) });
     audit(db, 'privacy_consent', { userId: result.user.id, ip: clientIp(req), detail: consent.version });
+    saveContact(result.user.id, req.body);
     result.user = db.prepare('SELECT * FROM users WHERE id = ?').get(result.user.id);
     const challenge = pendingLogin(result.user, req, 'invite');
     if (!challenge.error) {
@@ -229,6 +234,7 @@ export function mountAuthentication(app, { db, appPayload = () => ({}), registra
     recordPrivacyConsent(db, user.id, { version: consent.version, ip: clientIp(req) });
     audit(db, 'privacy_consent', { userId: user.id, ip: clientIp(req), detail: consent.version });
     audit(db, 'account_registered', { userId: user.id, ip: clientIp(req) });
+    saveContact(user.id, req.body);
     const challenge = pendingLogin(user, req, 'password');
     if (!challenge.error) {
       noteLogin(db, user, { deviceId: req.headers['x-device-id'], ip: clientIp(req), method: 'đăng ký' });

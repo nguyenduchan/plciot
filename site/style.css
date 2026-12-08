@@ -74,3 +74,23 @@ a.card.link:hover{text-decoration:none;border-color:var(--acc)}
 @media (max-width:620px){.top nav{gap:8px;font-size:14px;flex-wrap:wrap}}
 @media (max-width:620px){.top nav a[href="#lien-he"]{display:none}}
 @media (min-width:621px) and (max-width:960px){.top nav{order:3;width:100%;justify-content:center;gap:22px}}
+section[id]{scroll-margin-top:110px}
+/* Bài hướng dẫn từng bước (hd-*.html) */
+.guide{max-width:900px}
+.muc{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 6px}
+.muc a{background:var(--soft);border-radius:999px;padding:6px 14px;font-size:14px}
+section.buoc{padding:6px 0 18px;scroll-margin-top:110px}
+.mans{display:flex;flex-wrap:wrap;gap:18px;margin-top:16px;align-items:flex-start;justify-content:center}
+.mans .phone{width:240px;max-width:100%;margin:0}
+.mans .phone img{border-radius:22px;border-width:6px}
+@media (max-width:560px){.mans{flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:8px}.mans .phone{flex:0 0 78%;scroll-snap-align:center}.mans .phone:only-child{flex-basis:100%;max-width:300px;margin:0 auto}}
+/* Ô tìm bài viết (site.js chèn dưới thanh đầu trang) */
+.tim{padding-top:12px}
+.tim input{width:100%;max-width:520px;display:block;margin:0 auto;border:1px solid var(--line);border-radius:999px;padding:10px 18px;font:inherit;font-size:16px;background:var(--bg);color:var(--fg)}
+.tim-kq{max-width:620px;margin:8px auto 0}
+.tim-kq:empty{display:none}
+.tim-kq a{display:block;border:1px solid var(--line);border-radius:14px;padding:10px 16px;margin-bottom:8px;background:var(--bg);color:var(--fg)}
+.tim-kq a:hover{text-decoration:none;border-color:var(--acc)}
+.tim-kq b{display:block;color:var(--acc)}
+.tim-kq span{display:block;font-size:14px;color:var(--mut)}
+.tom{margin:28px 0 12px}

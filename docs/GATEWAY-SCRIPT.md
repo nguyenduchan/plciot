@@ -6,6 +6,7 @@ không phải firmware. Chương trình logic cũ (`docs/GATEWAY-LOGIC.md`, `/of
 ## Trạng thái
 - Có: soạn, kiểm, testcase, kho phiên bản, **chủ trạm duyệt**, gửi qua internet, gỡ, quay về bản cũ, nhật ký trên board.
 - Chỉ board Waveshare (khai năng lực `script1` trong bản tin `config`). Gateway PC chưa có.
+- Hàm đợt 1 (sườn DI, xung DO, chất lượng số liệu…) cần thêm năng lực `script2`; board chưa có thì server không cho kiểm / gửi / duyệt script dùng chúng.
 
 ## Admin gửi, chủ trạm duyệt
 **Admin** (`/admin-logic.html` → 📜 Berry script): viết script + testcase → **Kiểm tra** → **Lưu phiên bản** → viết **mô tả cho chủ trạm** → **Gửi chủ trạm duyệt**.
@@ -40,6 +41,13 @@ Bắt buộc `def loop()`, board gọi mỗi 0,5 giây; biến khai bên ngoài 
 |---|---|
 | `di(n)`, `get_do(n)` | đọc DI / DO 1..8 |
 | `set_do(n, on)` | đề nghị bật / tắt DO |
+| `di_rose(n)`, `di_fell(n)` | có sườn lên / xuống từ lượt `loop()` trước (`script2`) |
+| `di_rises(n)`, `di_falls(n)`, `di_ms(n)` | số sườn đã đếm; ms đã ở mức hiện tại (`script2`) |
+| `do_pulse(n, ms)` | bật rồi firmware tự tắt, 50 ms .. 1 giờ; chỉ khi chân đang tắt (`script2`) |
+| `do_why(n)` | mã lý do đề nghị bị chặn, `nil` = không (`script2`) |
+| `do_wait_ms(n)`, `do_ms(n)`, `do_ok()` | còn phải chờ; đã ở trạng thái hiện tại; chip đầu ra còn trả lời (`script2`) |
+| `quality("tb.field")`, `age("tb.field")` | `good` / `stale` / `range` / `never`; số giây từ lần đọc được gần nhất (`script2`) |
+| `now_ms()` | mili giây từ lúc board khởi động (`script2`) |
 | `val("tb.field")` | số đọc được; `nil` khi mất số liệu |
 | `set("tb.field", v)` | ghi thiết bị RS485 / TCP; `false` nếu ngoài giới hạn. Chân DO trên board phải dùng `set_do` |
 | `now()`, `hour()`, `minute()`, `weekday()` | giây từ lúc **board khởi động**; giờ địa phương (`nil` khi board chưa có giờ) |
@@ -61,7 +69,7 @@ ví dụ được kiểm bằng `node cloud/app/scripts/smoke-script-docs.js`.
 ```
 test tên
   di1 = 1
-  tb.field = 20        # hoặc lost
+  tb.field = 20        # hoặc lost (mất số liệu), bad (ngoài dải)
   online = 0
   time = 06:30 1       # giờ, thứ (1 = thứ Hai); hoặc lost
   wait 5
@@ -69,6 +77,8 @@ test tên
   expect tb.field 30
   expect_reject tb.field
 ```
+Testcase mô phỏng sườn DI và xung DO theo bước 0,5 giây; các lớp chặn của board (thời gian tối thiểu, liên động…) không mô phỏng.
+
 Phải có ít nhất một `expect`. Ngoài các testcase, server tự quét ngẫu nhiên 400 lượt (đầu vào bất kỳ, mất số liệu, mất mạng).
 
 ## Quy tắc kiến trúc: script chỉ làm logic tầng cao

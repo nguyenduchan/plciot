@@ -1,8 +1,8 @@
 /**
- * CÀI CẢNH BÁO GỌI / SMS TRÊN ĐIỆN THOẠI — cho mọi gateway (board Waveshare, GatewayApp, gateway mua sẵn). Logic ở alertCalls.js.
- * Mỗi tài khoản chỉ khai số của CHÍNH MÌNH (+ OTP). Chỉ CHỦ gateway chọn cảnh báo và mời tài khoản; người được mời tự đồng ý /
+ * CÀI CẢNH BÁO TRÊN ĐIỆN THOẠI — cho mọi gateway (board Waveshare, GatewayApp, gateway mua sẵn). Logic ở alertCalls.js.
+ * Mỗi tài khoản chỉ khai số của CHÍNH MÌNH (xác nhận qua Telegram). Chỉ CHỦ gateway chọn cảnh báo và mời tài khoản; người được mời tự đồng ý /
  * từ chối / chặn (alertPeople.js). Người của gateway và người đã đồng ý nhận xem được lịch sử và bấm "Đã nhận".
- * Sửa cài đặt không đòi bước xác thực lại (tài khoản SMS không có mật khẩu) — thay vào đó ghi audit và báo đẩy cho chủ.
+ * Sửa cài đặt không đòi bước xác thực lại (tài khoản đăng nhập dễ không có mật khẩu) — thay vào đó ghi audit và báo đẩy cho chủ.
  */
 import { audit, clientIp, rateLimit } from '@plciot/security';
 import { gatewaysOfUser } from './mqttIds.js';
@@ -51,13 +51,13 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
       const w = service.webSettings(site, device);
       const settings = owner && w.data ? { ...w.data, recipients: undefined } : null;
       return {
-        site, device, name: nameOf(site, device), owner, member: inside, enabled: info.enabled, voice: info.voice, sms: info.sms, zalo: info.zalo, telegram: info.telegram, bark: info.bark, android: info.android, balance: owner ? info.points : null, services: owner ? service.serviceView(site, device) : null, snoozeUntil: w.snoozeUntil,
+        site, device, name: nameOf(site, device), owner, member: inside, enabled: info.enabled, telegram: info.telegram, bark: info.bark, android: info.android, services: owner ? service.serviceView(site, device) : null, snoozeUntil: w.snoozeUntil,
         settings, points: owner ? points(site, device) : [], people: owner ? people.list(site, device) : [], sent: owner ? people.sent(site, device) : [],
         can: { ack: inside || Boolean(people.rights(req.user.id, site, device)?.ack), snooze: inside || Boolean(people.rights(req.user.id, site, device)?.snooze) },
         events: info.events.map(({ id, key, text, at, state, reason, round }) => ({ id, key, text, at, state, reason, round })),
       };
     });
-    res.json({ gateways, maxRecipients: MAX_RECIPIENTS, me: { username: req.user.username, phone: people.myPhone(req.user.id), otp: people.otpChannel(), telegram: service.telegram.status(req.user.id), bark: service.bark.status(req.user.id), android: service.android.status(req.user.id), invites: people.invitations(req.user.id).map((i) => ({ ...i, name: nameOf(i.site, i.device) || i.device })) } });
+    res.json({ gateways, maxRecipients: MAX_RECIPIENTS, me: { username: req.user.username, phone: people.myPhone(req.user.id), telegram: service.telegram.status(req.user.id), bark: service.bark.status(req.user.id), android: service.android.status(req.user.id), invites: people.invitations(req.user.id).map((i) => ({ ...i, name: nameOf(i.site, i.device) || i.device })) } });
   });
 
   /* ---------- mục Thông báo trên đỉnh app: cảnh báo cũ của mọi gateway mình xem được ---------- */
@@ -86,8 +86,6 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
     const r = people.setPhone(req.user.id, req.body || {});
     return r.error ? r : { ...r, detail: r.phone ? `số đuôi ${r.phone.masked.slice(-3)}, lời xác nhận ${ALERT_CONSENT_VERSION}` : 'xoá số' };
   });
-  mePost('phone/code', 'alert_phone_code', (req) => people.sendCode(req.user.id, clientIp(req)));
-  mePost('phone/verify', 'alert_phone_verified', (req) => people.verify(req.user.id, req.body?.code));
 
   mePost('telegram/link', 'alert_telegram_link', (req) => service.telegram.startLink(req.user.id, { consent: req.body?.consent === true }));
   mePost('telegram/unlink', 'alert_telegram_unlink', (req) => service.telegram.unlink(req.user.id));
@@ -131,7 +129,7 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
   });
   route('members', true, (req, site, device) => {
     const b = req.body || {};
-    const r = people.invite(req.user.id, site, device, { phone: b.phone, self: b.self === true, userId: b.userId, voice: b.voice, sms: b.sms, ack: b.ack, snooze: b.snooze });
+    const r = people.invite(req.user.id, site, device, { phone: b.phone, self: b.self === true, userId: b.userId, ack: b.ack, snooze: b.snooze });
     if (r.error) return r;
     audit(db, 'alert_invite', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device} ${r.state}` });
     if (r.notify) pushToUser(db, r.notify, { t: 'Lời mời nhận cảnh báo', b: `${req.user.username} mời bạn xem và nhận cảnh báo của ${nameOf(site, device) || device}. Mở app để đồng ý hoặc từ chối.`, tag: 'alert-invite', url: '/#set' }).catch(() => {});
@@ -144,7 +142,6 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
     if (!r.error) audit(db, 'alert_member_remove', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device} ${Number(req.body.userId)}` });
     return r;
   });
-  route('members/up', true, (req, site, device) => people.moveUp(req.user.id, site, device, Number(req.body?.userId)));
   // tạm tắt: người của gateway, hoặc người nhận được chủ cho quyền
   const may = (right) => (u, site, device) => member(u, site, device) || Boolean(people.rights(u.id, site, device)?.[right]);
   route('snooze', false, (req, site, device) => {

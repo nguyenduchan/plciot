@@ -1,6 +1,6 @@
 # Đề xuất gói dịch vụ (2026-12-03) — ĐÃ DUYỆT và đã code, xem [BILLING.md](BILLING.md)
 
-> Phần dưới là bản đề xuất gốc, giữ để biết lý do. Thay đổi sau khi duyệt: **bỏ trả sau**, SMS / cuộc gọi chỉ dùng điểm nạp trước.
+> Phần dưới là bản đề xuất gốc, giữ để biết lý do.
 
 Giá đang hiển thị ở `site/bang-gia.html`.
 
@@ -18,16 +18,9 @@ Giá đang hiển thị ở `site/bang-gia.html`.
 
 Vì sao 50 tag cho gói Cơ bản: board 8DI/8DO (16) còn dư khoảng 34 tag cho cảm biến RS485. Con số "phủ 90% ứng dụng phổ thông" là **ước tính**, chưa có số liệu khách. Sau vài tháng đếm tag thật trong `user_devices` rồi chỉnh.
 
-## SMS / cuộc gọi trả sau
-
-- 900đ / lượt (giá nhà cung cấp tham khảo 450–550đ; chưa có báo giá chính thức, chưa gồm phí thuê số / brandname).
-- Chốt theo tháng, thu đầu tháng sau. Trần mặc định 200.000đ / tài khoản / tháng; chạm trần thì ngừng gửi.
-- Rủi ro của trả sau: khách không trả thì mất tiền đã trả cho tổng đài. Đề nghị: tài khoản mới trần 50.000đ, quá hạn 15 ngày thì khoá gửi.
-
 ## Việc phải code sau khi duyệt
 
 1. Đếm tag theo gateway; vượt gói thì tag thừa hiện khoá (dùng lại cơ chế `gatewayLicense.js`).
 2. Gói theo tháng: admin cấp / gia hạn, nhắc hết hạn.
 3. Lịch sử 7 ngày cho gói Dùng thử (đổi so với "lưu vĩnh viễn cho mọi người" của đợt trước — gói trả tiền vẫn vĩnh viễn).
-4. Đổi điểm trả trước → sổ nợ trả sau: trần, chốt tháng, đánh dấu đã thu.
-5. Hoá đơn: cần hỏi kế toán khi là hộ kinh doanh.
+4. Hoá đơn: cần hỏi kế toán khi là hộ kinh doanh.

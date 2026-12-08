@@ -54,7 +54,11 @@ uint32_t s_rev = 0, s_ver = 0, s_ticks = 0, s_tickMs = 0, s_maxTickMs = 0, s_sta
 bool s_healthy = false;
 
 uint8_t s_doReq = 0, s_doWant = 0, s_doPaused = 0, s_doOwned = 0, s_doRelease = 0;
+uint8_t s_pulseReq = 0, s_pulseUsed = 0;   // do_pulse: đề nghị MỘT LẦN chờ main áp; chân script đã dùng cho xung
+std::array<uint32_t, 8> s_pulseMs{};
 std::array<String, 8> s_doWhy;
+std::array<const char*, 8> s_doCode{};     // mã cho do_why(n): chuỗi hằng, nullptr / "" = không bị chặn
+static_assert(SH_PULSE_MIN_MS == kPulseMinMs && SH_PULSE_MAX_MS == kPulseMaxMs, "giới hạn xung của máy ảo phải khớp consts.h");
 std::map<String, Out> s_outs;
 std::array<String, kScriptLogLines> s_log;
 size_t s_logHead = 0, s_logCount = 0;
@@ -110,6 +114,35 @@ void ioSetDoCb(void*, int ch, int on) {
   const SLock l;
   s_doReq |= b;
   s_doWant = static_cast<uint8_t>(on ? (s_doWant | b) : (s_doWant & ~b));
+  s_pulseReq = static_cast<uint8_t>(s_pulseReq & ~b);
+}
+void ioDoPulseCb(void*, int ch, uint32_t ms) {
+  const uint8_t b = static_cast<uint8_t>(1U << (ch - 1));
+  const SLock l;
+  s_pulseReq |= b; s_pulseUsed |= b; s_pulseMs[static_cast<size_t>(ch - 1)] = ms;
+  s_doReq = static_cast<uint8_t>(s_doReq & ~b);   // xung thay cho việc giữ mức
+  s_doWant = static_cast<uint8_t>(s_doWant & ~b);
+}
+void ioDiInfoCb(void*, int ch, sh_di* o) {
+  const DiStats d = ioDiStats(ch - 1);
+  o->rises = d.rises; o->rise_seq = d.riseSeq; o->falls = d.falls; o->state_ms = d.stateMs;
+}
+void ioDoInfoCb(void*, int ch, sh_do* o) {
+  o->wait_ms = ioDoWaitMs(static_cast<uint8_t>(ioDo() ^ (1U << (ch - 1))));
+  o->state_ms = ioDoStateMs(ch - 1);   // lấy IoLock: gọi TRƯỚC SLock
+  const SLock l;
+  o->why = s_doCode[static_cast<size_t>(ch - 1)];
+}
+int ioDoOkCb(void*) { return ioDoOk() ? 1 : 0; }
+int ioQualityCb(void*, const char* key, double* ageS) {
+  const String k(key);
+  const int32_t age = engineAgeMs(k);
+  if (age < 0) { *ageS = -1; return SH_Q_NEVER; }
+  *ageS = age / 1000.0;
+  if (engineBad(k)) { return SH_Q_RANGE; }
+  double v = 0;
+  if (static_cast<uint32_t>(age) > freshMs() || !engineValue(k, v)) { return SH_Q_STALE; }
+  return SH_Q_GOOD;
 }
 int ioFieldCb(void*, const char* key, sh_field* out) {
   Field f;
@@ -144,7 +177,8 @@ int ioClockCb(void*, int* h, int* m, int* wd) {
 int ioOnlineCb(void*) { uint32_t down = 0; return safetyLinkDown(down) ? 0 : 1; }
 void ioLogCb(void*, const char* msg) { note(msg); }
 
-const sh_io kIo = {nullptr, ioDiCb, ioGetDoCb, ioSetDoCb, ioFieldCb, ioValCb, ioSetCb, ioRejectCb, ioNowCb, ioClockCb, ioOnlineCb, ioLogCb};
+const sh_io kIo = {nullptr, ioDiCb, ioGetDoCb, ioSetDoCb, ioFieldCb, ioValCb, ioSetCb, ioRejectCb, ioNowCb, ioClockCb, ioOnlineCb, ioLogCb,
+                   ioDiInfoCb, ioDoInfoCb, ioDoPulseCb, ioDoOkCb, ioQualityCb};
 const sh_limits kLim = {kScriptMemCap, kScriptMaxBeats};
 
 #ifndef GW_SIM
@@ -156,7 +190,7 @@ void psFree(void* p) { heap_caps_free(p); }
 void releaseOutputs() {
   const SLock l;
   s_doRelease = static_cast<uint8_t>(s_doRelease | s_doOwned);
-  s_doReq = 0; s_doWant = 0; s_doOwned = 0;
+  s_doReq = 0; s_doWant = 0; s_doOwned = 0; s_pulseReq = 0; s_pulseUsed = 0;
   for (auto& kv : s_outs) { kv.second.want = 0; }
 }
 
@@ -178,7 +212,7 @@ void fault(const String& why) {
 String load(const String& src) {
   sh_close();
   releaseOutputs();
-  { const SLock l; s_outs.clear(); s_doPaused = 0; for (auto& w : s_doWhy) { w = ""; } s_ticks = 0; s_maxTickMs = 0; s_healthy = false; }
+  { const SLock l; s_outs.clear(); s_doPaused = 0; for (auto& w : s_doWhy) { w = ""; } s_doCode.fill(nullptr); s_ticks = 0; s_maxTickMs = 0; s_healthy = false; }
   if (!src.length()) { return ""; }
   // flawfinder: ignore — bộ đệm cố định, sh_load ghi bằng snprintf(…, sizeof)
   char err[200] = {};
@@ -244,6 +278,46 @@ bool saveScript() {
   if (!n) { LittleFS.remove(kScriptTmp); return false; }
   return LittleFS.rename(kScriptTmp, kScriptPath);
 }
+
+/// Vì sao một đề nghị bật/tắt của script không thực hiện được: mã (cho do_why) + câu giải thích (nhật ký, webapp).
+struct Block { const char* code = ""; String text; };
+using Blocks = std::array<Block, 8>;
+Block fromGate(DoWhy r, const String& w) {
+  Block k;
+  k.code = doWhyCode(r);
+  switch (r) {
+    case DoWhy::SafeMode: k.text = "chế độ an toàn: không bật"; break;
+    case DoWhy::TooFast: k.text = "chờ đủ thời gian tối thiểu bật/tắt"; break;
+    case DoWhy::Need:
+    case DoWhy::Interlock: k.text = "bị chặn: " + w; break;
+    case DoWhy::Unavailable: k.text = "không ghi được đầu ra"; break;
+    case DoWhy::Busy: k.text = "chân đang bật — chưa phát xung được"; break;
+    case DoWhy::Ok:
+    default: break;
+  }
+  return k;
+}
+
+/// Ghi kết quả của các chân vừa xét (chân khác giữ lý do cũ) và nhật ký khi có thay đổi.
+void publishBlocks(uint8_t touched, const Blocks& why, uint8_t from, uint8_t to, uint8_t pulsed) {
+  std::array<String, 16> lines; size_t n = 0;
+  {
+    const SLock l;
+    for (int i = 0; i < 8; i++) {
+      const uint8_t b = static_cast<uint8_t>(1U << i);
+      const size_t k = static_cast<size_t>(i);
+      if (((from ^ to) & b) && n < lines.size()) { lines[n++] = "DO" + String(i + 1) + " → " + ((to & b) ? "BẬT" : "TẮT"); }
+      if ((pulsed & b) && n < lines.size()) { lines[n++] = "DO" + String(i + 1) + " → xung " + String(s_pulseMs[k]) + " ms"; }
+      if (!(touched & b)) { continue; }
+      s_doCode[k] = why[k].code;
+      if (s_doWhy[k] != why[k].text) {
+        s_doWhy[k] = why[k].text;
+        if (why[k].text.length() && n < lines.size()) { lines[n++] = "DO" + String(i + 1) + ": " + why[k].text; }
+      }
+    }
+  }
+  for (size_t k = 0; k < n; k++) { note(lines[k]); }
+}
 }  // namespace
 
 void scriptBegin() {
@@ -299,6 +373,7 @@ String scriptPut(JsonObjectConst in, uint32_t& rev, const String& via) {
 }
 
 void scriptGet(JsonDocument& out) {
+  const uint8_t pulsing = ioPulsing();   // lấy IoLock: gọi TRƯỚC SLock
   {
     const SLock l;
     out["Rev"] = s_rev; out["Id"] = s_id; out["Ver"] = s_ver; out["Name"] = s_name; out["Sha"] = s_sha; out["By"] = s_by; out["Src"] = s_src;
@@ -309,9 +384,11 @@ void scriptGet(JsonDocument& out) {
     const JsonArray da = out["Do"].to<JsonArray>();
     for (int i = 0; i < 8; i++) {
       const uint8_t b = static_cast<uint8_t>(1U << i);
-      if (!(s_doReq & b) && !(s_doPaused & b)) { continue; }
+      if (!((s_doReq | s_doPaused | s_pulseUsed) & b)) { continue; }
       const JsonObject o = da.add<JsonObject>();
-      o["Ch"] = i + 1; o["Want"] = (s_doWant & b) ? 1 : 0; o["Out"] = (cur & b) ? 1 : 0; o["Paused"] = (s_doPaused & b) != 0; o["Why"] = s_doWhy[static_cast<size_t>(i)];
+      const bool pulse = (s_pulseUsed & b) && !(s_doReq & b);
+      if (pulse) { o["Pulse"] = true; }
+      o["Ch"] = i + 1; o["Want"] = ((pulse ? pulsing : s_doWant) & b) ? 1 : 0; o["Out"] = (cur & b) ? 1 : 0; o["Paused"] = (s_doPaused & b) != 0; o["Why"] = s_doWhy[static_cast<size_t>(i)];
     }
     const JsonArray oa = out["Out"].to<JsonArray>();
     for (const auto& kv : s_outs) {
@@ -334,57 +411,77 @@ void scriptGet(JsonDocument& out) {
 }
 
 void scriptIoTick() {
-  uint8_t req = 0, want = 0, release = 0, paused = 0;
+  uint8_t req = 0, want = 0, release = 0, paused = 0, pulse = 0;
+  std::array<uint32_t, 8> pulseMs{};
   {
     const SLock l;
     req = s_doReq; want = s_doWant; release = s_doRelease; paused = s_doPaused;
+    pulse = s_pulseReq; pulseMs = s_pulseMs; s_pulseReq = 0;   // xung: dùng một lần, bị chặn cũng không để dành
   }
-  if (!req && !release) { return; }
-  if (g_locked || leaseActive()) { return; }
+  if (!req && !release && !pulse) { return; }
+  const uint8_t asked = static_cast<uint8_t>(req | pulse);
+  Blocks why;
+  if (g_locked || leaseActive()) {
+    const Block k = g_locked ? Block{"locked", "thiết bị đang bị khoá"} : Block{"lease", "PC đang giữ quyền điều khiển — script tạm dừng"};
+    for (auto& w : why) { w = k; }
+    publishBlocks(asked, why, 0, 0, 0);
+    return;
+  }
   const uint8_t yield = offlineOwnedDo();
   uint8_t blockedCfg = 0;
-  for (int i = 0; i < 8; i++) { if ((req & (1U << i)) && doBlockedByConfig(i)) { blockedCfg = static_cast<uint8_t>(blockedCfg | (1U << i)); } }
-  std::array<String, 8> why;
-  uint8_t from = 0, to = 0, released = 0;
+  for (int i = 0; i < 8; i++) { if ((asked & (1U << i)) && doBlockedByConfig(i)) { blockedCfg = static_cast<uint8_t>(blockedCfg | (1U << i)); } }
+  // ai được ưu tiên: script nhường tay, hẹn giờ, tự động, logic mất mạng — xét TRƯỚC khi đề nghị với trọng tài
+  const auto yields = [&](uint8_t b) {
+    if (paused & b) { return Block{"paused", "đã thao tác tay / tự tắt — script nhường"}; }
+    if (yield & b) { return Block{"yield", "đang trong giờ hẹn / tự động / logic mất mạng — script nhường"}; }
+    if (blockedCfg & b) { return Block{"config", "thiết bị tạm dừng hoặc chỉ đọc"}; }
+    return Block{};
+  };
+  uint8_t from = 0, to = 0, released = 0, started = 0;
   {
-    const IoLock io;
-    from = ioDo(); to = from;
+    DoBatch batch;
+    uint8_t wrote = 0;   // chân đã được trọng tài nhận trong đợt này
     for (int i = 0; i < 8; i++) {
       const uint8_t b = static_cast<uint8_t>(1U << i);
+      const size_t k = static_cast<size_t>(i);
       const bool mine = (req & b) != 0;
       if (!mine && !(release & b)) { continue; }
       const bool on = mine && (want & b);
       if (mine) {
-        if (paused & b) { why[static_cast<size_t>(i)] = "đã thao tác tay / tự tắt — script nhường"; continue; }
-        if (yield & b) { why[static_cast<size_t>(i)] = "đang trong giờ hẹn / tự động / logic mất mạng — script nhường"; continue; }
-        if (blockedCfg & b) { why[static_cast<size_t>(i)] = "thiết bị tạm dừng hoặc chỉ đọc"; continue; }
+        why[k] = yields(b);
+        if (why[k].code[0]) { continue; }
+        ioPulseCancel(b);   // set_do = giữ mức: xung đang chạy không tự tắt nữa
       }
-      if (((to & b) != 0) == on) { released = static_cast<uint8_t>(released | b); continue; }
-      const uint8_t cand = static_cast<uint8_t>(on ? (to | b) : (to & ~b));
-      if (ioDoWaitMs(cand)) { why[static_cast<size_t>(i)] = "chờ đủ thời gian tối thiểu bật/tắt"; continue; }
-      if (on && safeMode()) { why[static_cast<size_t>(i)] = "chế độ an toàn: không bật"; continue; }
+      if (((batch.to() & b) != 0) == on) { released = static_cast<uint8_t>(released | b); continue; }
       String w;
-      if (on && offlineGuard(to, cand, w).length()) { why[static_cast<size_t>(i)] = "bị chặn: " + w; continue; }
-      to = cand; released = static_cast<uint8_t>(released | b);
+      const DoWhy r = batch.request(i, on, w);
+      if (r != DoWhy::Ok) { why[k] = fromGate(r, w); continue; }
+      released = static_cast<uint8_t>(released | b); wrote = static_cast<uint8_t>(wrote | b);
     }
-    if (to != from && !ioSetDo(to)) { to = from; released = 0; }
+    if (!batch.commit()) {
+      released = 0;
+      for (int i = 0; i < 8; i++) { if (wrote & (1U << i)) { why[static_cast<size_t>(i)] = fromGate(DoWhy::Unavailable, ""); } }
+    }
+    from = batch.from(); to = batch.to();
   }
-  std::array<String, 10> lines; size_t n = 0;
+  for (int i = 0; i < 8; i++) {
+    const uint8_t b = static_cast<uint8_t>(1U << i);
+    const size_t k = static_cast<size_t>(i);
+    if (!(pulse & b)) { continue; }
+    why[k] = yields(b);
+    if (why[k].code[0]) { continue; }
+    String w;
+    const DoWhy r = doPulse(i, pulseMs[k], w);
+    if (r == DoWhy::Ok) { started = static_cast<uint8_t>(started | b); }
+    else { why[k] = fromGate(r, w); }
+  }
   {
     const SLock l;
-    s_doRelease = static_cast<uint8_t>(s_doRelease & ~released & ~req);
-    s_doOwned = static_cast<uint8_t>((s_doOwned | (req & to)) & ~(from & ~to));
-    for (int i = 0; i < 8; i++) {
-      const uint8_t b = static_cast<uint8_t>(1U << i);
-      if ((from ^ to) & b) { lines[n++] = "DO" + String(i + 1) + " → " + ((to & b) ? "BẬT" : "TẮT"); }
-      if (s_doWhy[static_cast<size_t>(i)] != why[static_cast<size_t>(i)]) {
-        s_doWhy[static_cast<size_t>(i)] = why[static_cast<size_t>(i)];
-        if (why[static_cast<size_t>(i)].length() && n < lines.size()) { lines[n++] = "DO" + String(i + 1) + ": " + why[static_cast<size_t>(i)]; }
-      }
-    }
+    s_doRelease = static_cast<uint8_t>(s_doRelease & ~released & ~req & ~started);
+    s_doOwned = static_cast<uint8_t>(((s_doOwned | (req & to)) & ~(from & ~to)) | started);
   }
-  for (size_t k = 0; k < n; k++) { note(lines[k]); }
-  if (to != from) { cloudExpedite(); }
+  publishBlocks(static_cast<uint8_t>(asked | release), why, from, to, started);
+  if (to != from || started) { cloudExpedite(); }
 }
 
 void scriptDrainWrites() {
@@ -443,7 +540,8 @@ void scriptNoteManual(uint8_t changed) {
   uint8_t hit = 0;
   {
     const SLock l;
-    hit = static_cast<uint8_t>(changed & s_doReq & ~s_doPaused);
+    hit = static_cast<uint8_t>(changed & (s_doReq | s_pulseUsed) & ~s_doPaused);
+    s_pulseReq = static_cast<uint8_t>(s_pulseReq & ~changed);
     s_doPaused = static_cast<uint8_t>(s_doPaused | hit);
     s_doOwned = static_cast<uint8_t>(s_doOwned & ~changed);
     s_doRelease = static_cast<uint8_t>(s_doRelease & ~changed);

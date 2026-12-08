@@ -318,6 +318,10 @@
     if (!P.plans.length) {
       if (planSel) planSel.hidden = true;
       const L = P.licenses;
+      if (L?.prices && !L.prices.enabled) {
+        card.append(el('p', { class: 'muted', text: 'Gói mua một lần cho từng gateway, vĩnh viễn theo gateway. Muốn mua: nhắn ở đây tên gateway và gói cần. Quản trị viên xác nhận rồi cấp gói, không thanh toán trong app.' }));
+        return;
+      }
       const gw = (L?.gateways || []).map((g) => `${g.name || g.device} (${g.kind === 'mcu' ? 'board' : 'PC'})`).join(', ');
       card.append(el('p', { class: 'muted', text: `Giấy phép tính theo gateway${gw ? ` — gateway của bạn: ${gw}` : ''}.` }),
         el('p', { class: 'muted', text: `Muốn mua: nhắn ở đây tên gateway, số thiết bị, kỳ hạn (tháng / năm / trọn đời gateway) và thời gian lưu${(() => { const o = P.chosenPrice?.(); return o ? ` — đang chọn lưu ${o.days} ngày, giá mỗi thiết bị: ${vnd(o.month)}/tháng, ${vnd(o.year)}/năm, ${vnd(o.lifetime)} trọn đời` : ''; })()}. Quản trị viên xác nhận rồi cấp giấy phép, không thanh toán trong app.` }));

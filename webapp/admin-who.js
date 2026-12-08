@@ -26,13 +26,13 @@
   // users.created_at là chữ 'YYYY-MM-DD HH:MM:SS' giờ UTC (SQLite datetime), các mốc khác là mili giây
   const when = (t) => (t ? new Date(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(t) ? `${String(t).replace(' ', 'T')}Z` : t).toLocaleString('vi-VN') : '—');
   const ago = (t) => { if (!t) return 'chưa có'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'vừa xong' : m < 90 ? `${m} phút trước` : m < 2880 ? `${Math.round(m / 60)} giờ trước` : `${Math.round(m / 1440)} ngày trước`; };
-  const names = (list) => (list || []).map((u) => `${u.username} (#${u.id})${u.disabled ? ' — đã khoá' : ''}`).join(', ');
+  const names = (list) => (list || []).map((u) => `${u.fullName ? `${u.fullName} · ` : ''}${u.username} (#${u.id})${u.disabled ? ' — đã khoá' : ''}`).join(', ');
   const lanText = (s) => { try { const l = JSON.parse(s); return [l.wifi && `Wi-Fi ${l.wifi}`, l.eth && `Ethernet ${l.eth}`].filter(Boolean).join(' · '); } catch { return s || ''; } };
   const gwTitle = (g) => g.name || g.label || '(chưa đặt tên)';
   const planText = (g) => {
     const p = g.plan; if (!p) return '';
-    const until = p.active && p.expiresAt ? ` đến ${new Date(p.expiresAt).toLocaleDateString('vi-VN')}` : p.expiresAt && p.id === 'trial' ? ' (gói trước đã hết hạn)' : '';
-    return `${p.label}${until}${p.launch ? ' (chuyển tiếp)' : ''} · ${g.usedTags ?? '?'}${p.tags != null && p.tags < 100000 ? ` / ${p.tags}` : ''} tag`;
+    const until = p.lifetime ? ' (vĩnh viễn)' : p.active && p.expiresAt ? ` đến ${new Date(p.expiresAt).toLocaleDateString('vi-VN')}` : p.expiresAt && p.id === 'trial' ? ' (gói trước đã kết thúc)' : '';
+    return `${p.label}${until}${p.launch ? ' (chuyển tiếp)' : ''} · ${g.usedTags ?? '?'}${p.tags != null && p.tags < 100000 ? ` / ${p.tags}` : ''} điểm cảm biến`;
   };
   const onlinePill = (g) => el('span', g.online ? '🟢 Trực tuyến' : `⚪ Ngoại tuyến · số liệu ${ago(g.telemetryAt)}`, `who-pill${g.online ? ' on' : ''}`);
   const kv = (rows) => {
@@ -71,9 +71,10 @@
     const u = d.profile; const card = el('div', null, 'who');
     const top = el('div', null, 'who-top');
     const online = d.gateways.filter((g) => g.online).length;
-    top.append(el('span', 'NGƯỜI DÙNG', 'who-pill'), el('b', u.username), el('code', `#${u.id}`), el('span', `${online}/${d.gateways.length} gateway trực tuyến`, `who-pill${online ? ' on' : ''}`));
+    top.append(el('span', 'NGƯỜI DÙNG', 'who-pill'), el('b', u.fullName || u.username), el('code', u.fullName ? `${u.username} · #${u.id}` : `#${u.id}`), el('span', `${online}/${d.gateways.length} gateway trực tuyến`, `who-pill${online ? ' on' : ''}`));
     if (u.disabled) top.appendChild(el('span', 'ĐÃ KHOÁ', 'who-pill bad'));
     card.append(top, kv([
+      ['Họ tên', u.fullName, 'chưa khai'], ['Địa chỉ', u.address, 'chưa khai'],
       ['Vai trò', u.role], ['Widget', u.widgets == null ? '' : `${u.widgets}${u.widgetLimit != null ? ` / ${u.widgetLimit}` : ''}`],
       ['Điều khiển từ xa', u.remoteControl == null ? '' : u.remoteControl ? 'bật' : 'tắt'], ['Đăng nhập gần nhất', u.lastLoginAt ? `${ago(u.lastLoginAt)}${u.lastLoginIp ? ` · ${u.lastLoginIp}` : ''}` : 'chưa có'],
       ['Bảo mật', `${u.passkeys ? `Face ID ${u.passkeys}` : 'chưa Face ID'} · ${u.totpEnabled ? 'Authenticator' : 'chưa Authenticator'}${u.setupComplete ? '' : ' · chưa thiết lập xong'}`],
@@ -150,7 +151,7 @@
   /** Một dòng nhận diện để đưa vào hộp xác nhận. */
   function line(d) {
     if (!d) return '';
-    if (d.profile) return `Người dùng ${d.profile.username} (#${d.profile.id}) · ${d.gateways.length} gateway`;
+    if (d.profile) return `Người dùng ${d.profile.fullName ? `${d.profile.fullName} · ` : ''}${d.profile.username} (#${d.profile.id}) · ${d.gateways.length} gateway${d.profile.address ? `\nĐịa chỉ: ${d.profile.address}` : ''}`;
     if (d.gateways) return `Mã ${d.hw}${d.gateways.length ? `\n${d.gateways.map(line).join('\n')}` : ' (chưa gắn gateway nào)'}`;
     return `${gwTitle(d)} — ${d.site}/${d.device}\nChủ: ${names(d.owners) || 'chưa có chủ'}\nĐịa chỉ: ${d.address || 'chưa có'}\n${d.online ? 'Đang trực tuyến' : 'Ngoại tuyến'}`;
   }

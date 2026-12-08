@@ -186,6 +186,9 @@ const size_t kScriptMaxOuts = 24;
 const size_t kScriptLogLines = 30;
 const unsigned kScriptLogPerSec = 6;
 const uint32_t kScriptWriteGapMs = 1000, kScriptRetryMs = 5000;
+const uint32_t kStateAgeCapMs = 20UL * 24 * 3600 * 1000;   // di_ms / do_ms dừng ở 20 ngày (millis() quay vòng sau 49,7 ngày)
+const uint32_t kPulseMinMs = 50, kPulseMaxMs = 3600UL * 1000;   // độ dài một xung DO
+const uint32_t kPulseRetryMs = 100;                  // chưa được tắt (thời gian tối thiểu, lỗi I2C): thử lại sau ngần này
 const uint32_t kTimeResyncMs = 6UL * 3600 * 1000;   // chỉnh giờ theo server mỗi 6 giờ
 const uint32_t kTimeAskMs = 15000;           // chưa có giờ: hỏi mỗi 15 s
 const uint32_t kTimeAskMinMs = 60000;        // đã có giờ: không hỏi dày hơn

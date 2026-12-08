@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Kênh Bark (đánh thức iPhone) — docs/ALERT-CALL-SMS.md §Bark. Máy chủ Bark giả, không gửi gì ra ngoài.
+ * Kênh Bark (đánh thức iPhone) — docs/ALERTS.md §Bark. Máy chủ Bark giả, không gửi gì ra ngoài.
  * Chạy: node scripts/smoke-bark.js
  */
 import fs from 'node:fs';
@@ -41,7 +41,7 @@ const names = Object.keys(row);
 db.prepare(`INSERT INTO hardware_devices (${names.join(',')}) VALUES (${names.map(() => '?').join(',')})`).run(...names.map((k) => row[k]));
 
 const bark = B.loadBark(env, fakeFetch);
-const s = A.createAlertService(db, { env, providers: { voice: null, sms: null, zalo: null }, telegram: null, bark, log: { error() {} }, notify: () => {} });
+const s = A.createAlertService(db, { env, telegram: null, bark, log: { error() {} }, notify: () => {} });
 const now = Date.now();
 
 ok(s.enabled(), 'chỉ có Bark cũng bật được cảnh báo');

@@ -21,7 +21,10 @@ bool s_btnWas = false, s_resetArmed = false;
 // Lọc: một kênh chỉ đổi mức khi mức thô mới giữ ổn định liên tục ≥ diFilterMs (tuỳ chọn "difilter" của kết nối Modbus RTU, mặc định 20 ms; 0 = tắt lọc).
 volatile uint8_t s_diState = 0;                    // mức đã lọc (bit n = DIn+1 có tín hiệu)
 volatile bool s_diPending = false;   // diStep: còn kênh có mức thô khác mức đã lọc (đang lọc rung)
-volatile uint32_t s_diCount[8] = {0};
+volatile uint32_t s_diCount[8] = {0};             // sườn lên (Modbus đặt lại được)
+volatile uint32_t s_diRiseSeq[8] = {0}, s_diFall[8] = {0}, s_diAt[8] = {0};   // sườn lên / xuống chỉ tăng; millis lần đổi mức gần nhất
+uint8_t s_pulsing = 0;                             // chân đang trong xung (giữ IoLock khi sửa)
+uint32_t s_pulseEnd[8] = {0};
 uint8_t rawDi() {
   uint8_t m = 0;
   for (size_t i = 0; i < DI_PINS.size(); i++) { const bool lvl = digitalRead(DI_PINS[i]); if (DI_ACTIVE_LOW ? !lvl : lvl) { m = static_cast<uint8_t>(m | (1u << i)); } }
@@ -41,10 +44,13 @@ void diStep(uint32_t now) {
     pending = pending || (s_diState & b) != (cand & b);
     if ((s_diState & b) != (cand & b) && (filt == 0 || now - idx(since, i) >= filt)) {
       const uint8_t ns = static_cast<uint8_t>((s_diState & inv8(b)) | (cand & b));
-      if (cand & b) { s_diCount[i] = s_diCount[i] + 1; }
+      if (cand & b) { s_diCount[i] = s_diCount[i] + 1; s_diRiseSeq[i] = s_diRiseSeq[i] + 1;
+      } else { s_diFall[i] = s_diFall[i] + 1; }
+      s_diAt[i] = now;
       s_diState = ns;
     }
     if ((s_diState & b) != (cand & b)) { pending = true; }
+    if (now - s_diAt[i] > kStateAgeCapMs) { s_diAt[i] = now - kStateAgeCapMs; }
   }
   s_diPending = pending;
 }
@@ -132,6 +138,32 @@ void tcaSetOk(bool ok) {
   } else { s_tcaFaults++; logErr("TCA9554 không trả lời / thanh ghi lệch — DO KHÔNG tin được (lần %u)", static_cast<unsigned>(s_tcaFaults)); }
 }
 
+/// Ghi TCA9554 rồi ĐỌC LẠI để xác nhận; lỗi I2C → gỡ kẹt bus, thử lại một lần. Gọi khi đang giữ IoLock. Chân đổi trạng thái thì hết xung.
+bool writeDo(uint8_t mask) {
+  if (!s_tca) { return false; }
+  if (safeMode() && (mask & inv8(s_do))) { return false;   // chế độ an toàn: chỉ cho TẮT (chốt cuối, trọng tài đã chặn trước đó)
+  }
+  bool ok = tcaWrite(0x01, tcaOut(mask));
+  uint8_t o = 0;
+  ok = ok && tcaRead(0x01, o) && o == tcaOut(mask);
+  if (!ok) { i2cRecover(); ok = tcaApply(mask); }   // thử lại MỘT lần sau khi gỡ kẹt bus
+  if (!ok) { tcaSetOk(false); return false; }        // trạng thái chip không rõ: task io sẽ dò lại và ghi s_do (trạng thái cũ)
+  const uint8_t changed = mask ^ s_do; const uint32_t now = millis();
+  for (int i = 0; i < 8; i++) { if (changed & (1 << i)) { s_doLast[i] = now; s_doEver |= 1 << i; } }
+  s_pulsing = static_cast<uint8_t>(s_pulsing & inv8(changed));
+  s_do = mask;
+  return true;
+}
+
+/// Đổi cur → next có được không. Gọi khi đang giữ IoLock.
+DoWhy doCheck(uint8_t cur, uint8_t next, String& why) {
+  if (safeMode() && (next & inv8(cur))) { return DoWhy::SafeMode; }
+  if (ioDoWaitMs(next)) { return DoWhy::TooFast; }
+  const String g = offlineGuard(cur, next, why);
+  if (g.length()) { return g == "logic_need" ? DoWhy::Need : DoWhy::Interlock; }
+  return DoWhy::Ok;
+}
+
 }  // namespace
 
 /// MAIN (mỗi kIoTickMs): kiểm thanh ghi TCA9554 (lệch thì ghi lại, mất thì gỡ kẹt bus và dò lại) + bộ đếm an toàn + CHƯƠNG TRÌNH LOGIC.
@@ -146,6 +178,8 @@ void ioTick() {
     if (ok && (o != tcaOut(s_do) || c != 0x00)) { logf("TCA9554 lệch (out 0x%02X cfg 0x%02X, cần 0x%02X) — ghi lại", o, c, tcaOut(s_do)); ok = tcaApply(s_do); }
     if (!ok) { i2cRecover(); ok = tcaApply(s_do); }
     tcaSetOk(ok);
+    const uint32_t now = millis();
+    for (uint32_t& at : s_doLast) { if (now - at > kStateAgeCapMs) { at = now - kStateAgeCapMs; } }
   }
   safetyTick();
   offlineTick();
@@ -167,8 +201,11 @@ void ioBegin() {
   diStep(millis());                                     // mẫu đầu tiên làm trạng thái ban đầu
   {   // khởi động lại có chủ đích (cập nhật firmware, đổi mạng): enterSafeState() đã lưu bộ đếm xung DI → đọc lại
     Preferences p; p.begin("gw", false);
-    if (p.isKey("dicnt")) { String c = p.getString("dicnt", ""); int ch = 0; unsigned from = 0;
-      for (unsigned i = 0; i <= c.length() && ch < 8; i++) { if (i == c.length() || c[i] == ',') { s_diCount[ch++] = static_cast<uint32_t>(strtoul(c.substring(from, i).c_str(), nullptr, 10)); from = i + 1; } }
+    if (p.isKey("dicnt")) { String c = p.getString("dicnt", ""); int ch = 0; unsigned from = 0;   // 8 số sườn lên, rồi 8 số sườn xuống
+      for (unsigned i = 0; i <= c.length() && ch < 16; i++) { if (i == c.length() || c[i] == ',') {
+        const uint32_t n = static_cast<uint32_t>(strtoul(c.substring(from, i).c_str(), nullptr, 10));
+        if (ch < 8) { s_diCount[ch] = n; } else { s_diFall[ch - 8] = n; }
+        ch++; from = i + 1; } }
       p.remove("dicnt"); }
     p.end();
   }
@@ -217,21 +254,112 @@ bool ioDoOk() { return s_tca; }
 
 uint32_t ioDoLastChange(int ch) { return ch >= 0 && ch < 8 && (s_doEver & (1 << ch)) ? s_doLast[ch] : 0; }
 
-bool ioSetDo(uint8_t mask) {
-  const IoLock l;
-  if (!s_tca) { return false; }
-  if (safeMode() && (mask & inv8(s_do))) { return false;   // chế độ an toàn: chỉ cho TẮT (localWrite báo "safe_mode" trước khi tới đây)
-  }
-  bool ok = tcaWrite(0x01, tcaOut(mask));
-  uint8_t o = 0;
-  ok = ok && tcaRead(0x01, o) && o == tcaOut(mask);
-  if (!ok) { i2cRecover(); ok = tcaApply(mask); }   // thử lại MỘT lần sau khi gỡ kẹt bus
-  if (!ok) { tcaSetOk(false); return false; }        // trạng thái chip không rõ: task io sẽ dò lại và ghi s_do (trạng thái cũ)
-  const uint8_t changed = mask ^ s_do; const uint32_t now = millis();
-  for (int i = 0; i < 8; i++) { if (changed & (1 << i)) { s_doLast[i] = now; s_doEver |= 1 << i; } }
-  s_do = mask;
-  return true;
+DiStats ioDiStats(int ch) {
+  DiStats d;
+  if (ch < 0 || ch >= 8) { return d; }
+  const uint32_t at = s_diAt[ch];   // đọc mốc TRƯỚC millis(): task di (lõi khác) cập nhật giữa chừng cũng không ra số âm
+  d.rises = s_diCount[ch]; d.riseSeq = s_diRiseSeq[ch]; d.falls = s_diFall[ch];
+  d.stateMs = millis() - at;
+  return d;
 }
+void ioDiFallsSet(int ch, uint32_t v) { if (ch >= 0 && ch < 8) { s_diFall[ch] = v; } }
+
+uint32_t ioDoStateMs(int ch) {
+  if (ch < 0 || ch >= 8) { return 0; }
+  const IoLock l;
+  return millis() - s_doLast[ch];
+}
+
+const char* doWhyCode(DoWhy w) {
+  switch (w) {
+    case DoWhy::SafeMode: return "safe_mode";
+    case DoWhy::TooFast: return "wait";
+    case DoWhy::Need: return "need";
+    case DoWhy::Interlock: return "interlock";
+    case DoWhy::Unavailable: return "unavailable";
+    case DoWhy::Busy: return "busy";
+    case DoWhy::Ok:
+    default: return "";
+  }
+}
+
+DoBatch::DoBatch() : from_(s_do), to_(s_do) {}   // lock_ đã lấy trước khi đọc s_do (thứ tự khai báo)
+
+DoWhy DoBatch::request(int ch, bool on, String& why) {
+  if (ch < 0 || ch >= 8) { return DoWhy::Unavailable; }
+  const uint8_t b = bit8(ch);
+  const uint8_t next = static_cast<uint8_t>(on ? (to_ | b) : (to_ & inv8(b)));
+  if (next == to_) { return DoWhy::Ok; }
+  const DoWhy r = doCheck(to_, next, why);
+  if (r == DoWhy::Ok) { to_ = next; }
+  return r;
+}
+
+bool DoBatch::commit() {
+  if (to_ == from_) { return true; }
+  if (writeDo(to_)) { return true; }
+  to_ = from_;
+  return false;
+}
+
+DoWhy doRequestMask(uint8_t mask, String& why) {
+  const IoLock l;
+  const uint8_t before = s_do;
+  if (mask == before) { return DoWhy::Ok; }
+  const DoWhy r = doCheck(before, mask, why);
+  if (r != DoWhy::Ok) { return r; }
+  if (!writeDo(mask)) { return DoWhy::Unavailable; }
+  offlineNoteManual(before ^ mask);   // người đổi DO lúc đang chạy logic mất mạng / script → chúng nhường chân đó
+  return DoWhy::Ok;
+}
+
+DoWhy doPulse(int ch, uint32_t ms, String& why) {
+  if (ch < 0 || ch >= 8) { return DoWhy::Unavailable; }
+  DoBatch batch;
+  if (batch.from() & bit8(ch)) { return DoWhy::Busy; }
+  const DoWhy r = batch.request(ch, true, why);
+  if (r != DoWhy::Ok) { return r; }
+  if (!batch.commit()) { return DoWhy::Unavailable; }
+  s_pulseEnd[ch] = millis() + min(max(ms, kPulseMinMs), kPulseMaxMs);
+  s_pulsing = static_cast<uint8_t>(s_pulsing | bit8(ch));   // sau commit: lần ghi vừa rồi xoá cờ của chân đổi trạng thái
+  return DoWhy::Ok;
+}
+
+void ioPulseCancel(uint8_t mask) { const IoLock l; s_pulsing = static_cast<uint8_t>(s_pulsing & inv8(mask)); }
+
+uint8_t ioPulsing() { const IoLock l; return s_pulsing; }
+
+void ioPulseTick() {
+  uint8_t done = 0;
+  {
+    DoBatch batch;
+    if (!s_pulsing) { return; }
+    const uint32_t now = millis(); uint8_t due = 0;
+    for (int i = 0; i < 8; i++) {
+      if (!(s_pulsing & bit8(i)) || static_cast<int32_t>(now - s_pulseEnd[i]) < 0) { continue; }
+      String why;
+      if (batch.request(i, false, why) == DoWhy::Ok) { due = static_cast<uint8_t>(due | bit8(i)); }
+      else { s_pulseEnd[i] = now + kPulseRetryMs; }
+    }
+    if (!due) { return; }
+    if (batch.commit()) { done = due; s_pulsing = static_cast<uint8_t>(s_pulsing & inv8(due)); }
+    else { for (int i = 0; i < 8; i++) { if (due & bit8(i)) { s_pulseEnd[i] = now + kPulseRetryMs; } } }
+  }
+  if (done) { logf("Hết xung: tắt DO 0x%02X", done); cloudExpedite(); }
+}
+
+uint32_t ioPulseNextMs() {
+  const IoLock l;
+  uint32_t best = UINT32_MAX; const uint32_t now = millis();
+  for (int i = 0; i < 8; i++) {
+    if (!(s_pulsing & bit8(i))) { continue; }
+    const int32_t left = static_cast<int32_t>(s_pulseEnd[i] - now);
+    best = min(best, static_cast<uint32_t>(left > 0 ? left : 0));
+  }
+  return best;
+}
+
+void ioDoForce(uint8_t mask) { const IoLock l; writeDo(mask); s_pulsing = 0; }
 
 void ioLed(uint8_t r, uint8_t g, uint8_t b) { rgbLedWrite(PIN_RGB, r, g, b); }
 

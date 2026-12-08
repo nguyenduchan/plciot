@@ -51,6 +51,8 @@
         <summary>Có mã mời nhà máy?</summary>
         <p class="hint" id="tg-hint">Tem QR gắn sau khi đăng nhập (Cài đặt → Nhà máy).</p>
         <label id="invite-row">Mã mời<input id="invite-code" autocomplete="off" placeholder="Mã mời từ chủ nhà máy"></label>
+        <label>Họ tên<input id="invite-name" maxlength="80" autocomplete="name" placeholder="Không bắt buộc"></label>
+        <label>Địa chỉ<input id="invite-address" maxlength="200" autocomplete="street-address" placeholder="Không bắt buộc"></label>
         <label id="privacy-row" class="privacy-consent">
           <input id="privacy-consent" type="checkbox">
           <span>Tôi đã đọc <a id="privacy-link" href="/privacy.html" target="_blank" rel="noopener">Thông báo bảo vệ dữ liệu cá nhân</a> và đồng ý xử lý dữ liệu để nhận lời mời.</span>
@@ -93,6 +95,9 @@
       </ol>
       <label>Tên đăng nhập<input id="reg-username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" placeholder="vd: nhamay_an"></label>
       <p class="hint reg-sub">4–32 ký tự: chữ thường, số, <code>_ . -</code>; bắt đầu bằng chữ.</p>
+      <label>Họ tên<input id="reg-name" maxlength="80" autocomplete="name" placeholder="vd: Nguyễn Văn An"></label>
+      <label>Địa chỉ<input id="reg-address" maxlength="200" autocomplete="street-address" placeholder="ấp / số nhà, xã, tỉnh"></label>
+      <p class="hint reg-sub">Giúp quản trị viên tìm đúng bạn khi hỗ trợ. Có thể bỏ trống, sửa sau ở Cài đặt.</p>
       <p class="hint reg-sub" id="reg-bio-hint">Bước tiếp theo máy sẽ yêu cầu thêm vân tay / Face ID.</p>
       <label id="reg-privacy-row" class="privacy-consent">
         <input id="reg-privacy-consent" type="checkbox">

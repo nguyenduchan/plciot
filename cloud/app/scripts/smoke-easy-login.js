@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Đăng nhập dễ (SMS OTP / Google / Facebook) — chạy server thật, SMS giả lập, nhà cung cấp OAuth giả. Kèm API điểm.
+// Đăng nhập dễ (Telegram / Google / Facebook) — chạy server thật, bot và nhà cung cấp OAuth giả. Kèm API gói.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,7 +11,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'easy-'));
 Object.assign(process.env, {
   DATA_DIR: path.join(tmp, 'data'), MQTT_CONFIG_DIR: path.join(tmp, 'mqtt'), APP_JWT_SECRET: 'x'.repeat(32), RATE_LIMIT_AUTH: '100', RATE_LIMIT_SENSITIVE: '100', LOGIN_VERIFY_PER_MIN: '100',
-  SHARD_CONTAINER: 'easy-smoke-no-such-container', LOGIN_SMS_ENABLED: 'true', REAUTH_DISABLED: 'true',
+  SHARD_CONTAINER: 'easy-smoke-no-such-container', REAUTH_DISABLED: 'true',
   LOGIN_GOOGLE_CLIENT_ID: 'gid', LOGIN_GOOGLE_CLIENT_SECRET: 'gsec', LOGIN_FACEBOOK_APP_ID: 'fid', LOGIN_FACEBOOK_APP_SECRET: 'fsec',
   WEBAPP_PUBLIC_URL: 'https://app.example.test',
 });
@@ -36,7 +36,6 @@ app.use(express.json());
 const webappSrc = path.resolve(here, '../../../webapp');
 const api = mountAuthentication(app, { db, appPayload: (u) => ({ version: u.version }), registrationContext: { dataDir: process.env.DATA_DIR, webappSrc } });
 
-const sms = [];
 let nonce = '';
 const fakeFetch = async (url) => {
   const u = String(url);
@@ -48,7 +47,7 @@ const fakeFetch = async (url) => {
 };
 const tgSent = [];
 const bot = { username: 'test_bot', polling: true, call: async () => ({ state: 'accepted', result: {} }), send: async (chat, text) => { tgSent.push({ chat, text }); return { state: 'accepted' }; } };
-const easy = mountEasyLogin(app, { db, security: api, registrationContext: { dataDir: process.env.DATA_DIR, webappSrc }, fetchImpl: fakeFetch, telegram: bot, sms: { send: async (m) => { sms.push(m); return { state: 'accepted' }; } } });
+const easy = mountEasyLogin(app, { db, security: api, registrationContext: { dataDir: process.env.DATA_DIR, webappSrc }, fetchImpl: fakeFetch, telegram: bot });
 initTelegramTables(db);
 const tg = createAlertTelegram(db, { bot, people: {}, ack: () => ({}), consentVersion: 't' });
 tg.setLoginHandler(TG_START_PREFIX, easy.telegramStart);
@@ -62,23 +61,46 @@ const call = async (p, body, token, device = 'dev-abcdefgh') => {
 const consent = { consent: true, privacyVersion: PRIVACY_NOTICE_VERSION };
 
 let r = await call('/api/login/easy/config');
-ok(r.body.telegram && r.body.sms && r.body.google && r.body.facebook, 'bật đủ 4 cách');
+ok(r.body.telegram && r.body.google && r.body.facebook, 'bật đủ 3 cách');
 ok(easyLoginConfig({}).facebookButton && !easyLoginConfig({ LOGIN_FACEBOOK_BUTTON: 'false' }).facebookButton, 'công tắc ẩn nút Facebook');
-ok((await call('/api/login/otp/send', { phone: '19001234' })).body.error === 'phone_invalid', 'chặn đầu số lạ');
-r = await call('/api/login/otp/send', { phone: '0912 345 678' });
-const code = () => sms.at(-1).text.match(/\d{6}/)[0];
-ok(r.body.ok && sms.length === 1 && /^Ma xac nhan cua ban la \d{6}$/.test(sms[0].text), 'gửi mã');
-ok((await call('/api/login/otp/send', { phone: '0912345678' })).body.error === 'code_wait', 'chờ 60 giây giữa hai mã');
-ok((await call('/api/login/otp/verify', { phone: '0912345678', code: code() === '000000' ? '111111' : '000000' })).body.error === 'code_wrong', 'mã sai');
-ok((await call('/api/login/otp/verify', { phone: '0912345678', code: code() })).body.error === 'privacy_consent_required', 'tài khoản mới cần đồng ý');
-r = await call('/api/login/otp/verify', { phone: '+84912345678', code: code(), ...consent });
-ok(r.status === 200 && r.body.token && r.body.created, `tạo tài khoản + đăng nhập (${r.body.error || ''})`);
+
+// Telegram: tạo tài khoản và đăng nhập
+const sha64 = (s) => crypto.createHash('sha256').update(s).digest('base64url');
+const tgNew = async (path = '/api/login/telegram/start', auth) => {
+  const sec = crypto.randomBytes(32).toString('base64url');
+  const res = await call(path, { challenge: sha64(sec) }, auth);
+  return { sec, res, payload: res.body.url ? new URL(res.body.url).searchParams.get('start') : '' };
+};
+const press = (chat, payload) => tg.handleUpdate({ message: { chat: { type: 'private', id: chat }, from: { id: chat }, text: `/start ${payload}` } });
+const tgCode = () => tgSent.at(-1).text.match(/<code>(\d{6})<\/code>/)[1];
+const verify = (sec, c, extra = {}) => call('/api/login/telegram/verify', { secret: sec, code: c, ...extra });
+const wrong = (c) => (c === '000000' ? '111111' : '000000');
+let t = await tgNew();
+ok(t.res.body.url?.startsWith('https://t.me/test_bot?start=login_') && t.payload.length <= 64, 'Telegram: đường t.me');
+ok((await verify(t.sec, '123456')).body.error === 'telegram_not_started', 'Telegram: chưa bấm START');
+await press(555, t.payload);
+ok(tgSent.at(-1).chat === '555' && /KHÔNG đưa mã/.test(tgSent.at(-1).text), 'Telegram: bot gửi mã kèm cảnh báo');
+const n = tgSent.length;
+await press(666, t.payload);
+ok(tgSent.length === n + 1 && !/<code>/.test(tgSent.at(-1).text), 'Telegram: chat khác không lấy được mã của đường đã gắn');
+tgSent.pop();
+ok((await verify('khac', tgCode())).body.error === 'telegram_expired', 'Telegram: mã chỉ dùng được trên trình duyệt đã xin');
+ok((await verify(t.sec, wrong(tgCode()))).body.error === 'code_wrong', 'Telegram: mã sai');
+ok((await verify(t.sec, tgCode())).body.error === 'privacy_consent_required', 'Telegram: tài khoản mới cần đồng ý');
+r = await verify(t.sec, tgCode(), { ...consent, fullName: 'Lê Văn Thử', address: 'Cần Thơ' });
+ok(r.status === 200 && r.body.token && r.body.created, `Telegram: tạo tài khoản + đăng nhập (${r.body.error || ''})`);
 const token = r.body.token; const uid = r.body.userId;
-ok((await call('/api/login/otp/verify', { phone: '0912345678', code: code(), ...consent })).body.error === 'code_expired', 'mã chỉ dùng một lần');
-const dump = JSON.stringify([db.prepare('SELECT * FROM login_identities').all(), db.prepare('SELECT * FROM users').all(), db.prepare('SELECT * FROM audit_log').all()]);
-ok(!dump.includes('912345678'), 'DB không có số điện thoại');
+ok(db.prepare('SELECT full_name, address FROM user_contact WHERE user_id = ?').get(uid)?.full_name === 'Lê Văn Thử', 'lưu họ tên, địa chỉ nhập lúc đăng ký');
+ok((await verify(t.sec, tgCode())).body.error === 'telegram_expired', 'Telegram: mã dùng một lần');
+t = await tgNew(); await press(555, t.payload);
+r = await verify(t.sec, tgCode());
+ok(r.body.userId === uid && !r.body.created, 'Telegram: lần sau vào đúng tài khoản');
+t = await tgNew(); await press(555, t.payload);
+for (let i = 0; i < 5; i++) await verify(t.sec, wrong(tgCode()));
+await press(555, t.payload);
+ok((await verify(t.sec, tgCode())).body.error === 'telegram_expired', 'Telegram: sai 5 lần thì bỏ, xin gửi lại không xoá số lần sai');
 r = await call('/api/account/identities', null, token);
-ok(r.body.identities?.[0]?.provider === 'phone' && r.body.identities[0].hint === '678', 'phiên dùng được');
+ok(r.body.identities?.[0]?.provider === 'telegram', 'phiên dùng được');
 const age = (ms) => db.prepare('UPDATE app_sessions SET last_seen = ?, background_at = ? WHERE user_id = ?').run(Date.now() - ms, Date.now() - ms, uid);
 age(3 * 86_400_000);
 ok((await call('/api/account/identities', null, token)).status === 200, 'giữ đăng nhập: 3 ngày không mở vẫn vào, không cần mã mới');
@@ -105,7 +127,7 @@ o = await start('google');
 r = await call('/api/login/oauth/finish', { ticket: o.ticket, secret });
 ok(r.body.userId === gUser && !r.body.created, 'Google: lần sau vào đúng tài khoản, không cần đồng ý lại');
 
-// liên kết Facebook vào tài khoản SMS rồi đăng nhập bằng Facebook
+// liên kết Facebook vào tài khoản Telegram rồi đăng nhập bằng Facebook
 r = await call('/api/account/identities/oauth/start', { provider: 'facebook', challenge }, token);
 const fu = new URL(r.body.url);
 let cb = await call(`/api/login/oauth/facebook/callback?state=${fu.searchParams.get('state')}&code=abc`);
@@ -136,40 +158,7 @@ o = await start('facebook');
 ok((await call('/api/login/oauth/finish', { ticket: o.ticket, secret })).body.error === 'easy_login_not_allowed', 'quản trị không được đăng nhập kiểu này');
 db.prepare("UPDATE users SET role = 'operator' WHERE id = ?").run(uid);
 
-// Telegram
-const sha64 = (s) => crypto.createHash('sha256').update(s).digest('base64url');
-const tgNew = async (path = '/api/login/telegram/start', auth) => {
-  const sec = crypto.randomBytes(32).toString('base64url');
-  const res = await call(path, { challenge: sha64(sec) }, auth);
-  return { sec, res, payload: res.body.url ? new URL(res.body.url).searchParams.get('start') : '' };
-};
-const press = (chat, payload) => tg.handleUpdate({ message: { chat: { type: 'private', id: chat }, from: { id: chat }, text: `/start ${payload}` } });
-const tgCode = () => tgSent.at(-1).text.match(/<code>(\d{6})<\/code>/)[1];
-const verify = (sec, c, extra = {}) => call('/api/login/telegram/verify', { secret: sec, code: c, ...extra });
-const wrong = (c) => (c === '000000' ? '111111' : '000000');
-let t = await tgNew();
-ok(t.res.body.url?.startsWith('https://t.me/test_bot?start=login_') && t.payload.length <= 64, 'Telegram: đường t.me');
-ok((await verify(t.sec, '123456')).body.error === 'telegram_not_started', 'Telegram: chưa bấm START');
-await press(555, t.payload);
-ok(tgSent.at(-1).chat === '555' && /KHÔNG đưa mã/.test(tgSent.at(-1).text), 'Telegram: bot gửi mã kèm cảnh báo');
-const n = tgSent.length;
-await press(666, t.payload);
-ok(tgSent.length === n + 1 && !/<code>/.test(tgSent.at(-1).text), 'Telegram: chat khác không lấy được mã của đường đã gắn');
-tgSent.pop();
-ok((await verify('khac', tgCode())).body.error === 'telegram_expired', 'Telegram: mã chỉ dùng được trên trình duyệt đã xin');
-ok((await verify(t.sec, wrong(tgCode()))).body.error === 'code_wrong', 'Telegram: mã sai');
-ok((await verify(t.sec, tgCode())).body.error === 'privacy_consent_required', 'Telegram: tài khoản mới cần đồng ý');
-r = await verify(t.sec, tgCode(), consent);
-ok(r.body.token && r.body.created, `Telegram: tạo tài khoản (${r.body.error || ''})`);
-const tUser = r.body.userId;
-ok((await verify(t.sec, tgCode())).body.error === 'telegram_expired', 'Telegram: mã dùng một lần');
-t = await tgNew(); await press(555, t.payload);
-r = await verify(t.sec, tgCode());
-ok(r.body.userId === tUser && !r.body.created, 'Telegram: lần sau vào đúng tài khoản');
-t = await tgNew(); await press(555, t.payload);
-for (let i = 0; i < 5; i++) await verify(t.sec, wrong(tgCode()));
-await press(555, t.payload);
-ok((await verify(t.sec, tgCode())).body.error === 'telegram_expired', 'Telegram: sai 5 lần thì bỏ, xin gửi lại không xoá số lần sai');
+// liên kết thêm một chat Telegram khác vào tài khoản đang dùng
 t = await tgNew('/api/account/identities/telegram/start', token); await press(777, t.payload);
 ok(/LIÊN KẾT/.test(tgSent.at(-1).text), 'Telegram: tin liên kết ghi rõ tài khoản');
 r = await verify(t.sec, tgCode());
@@ -178,10 +167,9 @@ t = await tgNew(); await press(777, t.payload);
 ok((await verify(t.sec, tgCode())).body.userId === uid, 'Telegram: vào tài khoản đã liên kết');
 ok(!JSON.stringify(db.prepare("SELECT * FROM login_identities WHERE provider = 'telegram'").all()).match(/\b(555|777)\b/), 'Telegram: DB không giữ mã chat');
 
-r = await call('/api/billing', null, token);
-ok(r.body.points === 0 && r.body.packs.length === 3, 'API điểm');
+ok((await call('/api/billing', null, token)).status === 404, 'API điểm đã bỏ');
 r = await call('/api/gateway-plans', null, token);
-ok(r.body.plans.length === 4, 'API gói');
+ok(r.body.plans.length === 7 && r.body.ranges?.length === 4, 'API gói');
 
 server.close();
 try { db.close(); fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows giữ file */ }

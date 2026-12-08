@@ -32,6 +32,9 @@ static jmp_buf s_kill;
 static int s_armed = 0;
 static char s_line[160];
 static size_t s_line_n = 0;
+/* sườn DI "từ lượt loop() trước": chụp bộ đếm trước mỗi lượt, trong một lượt giá trị không đổi */
+static uint32_t s_rise_seen[8], s_fall_seen[8];
+static uint8_t s_rose = 0, s_fell = 0;
 
 void sh_set_allocator(void *(*alloc_fn)(size_t), void (*free_fn)(void *)) {
   s_alloc = alloc_fn;
@@ -233,6 +236,102 @@ static int n_log(bvm *vm) {
   be_return_nil(vm);
 }
 
+static sh_di di_stats(int ch) {
+  sh_di d;
+  memset(&d, 0, sizeof(d));
+  s_io.di_info(s_io.ud, ch, &d);
+  return d;
+}
+
+static sh_do do_stats(int ch) {
+  sh_do d;
+  memset(&d, 0, sizeof(d));
+  s_io.do_info(s_io.ud, ch, &d);
+  return d;
+}
+
+static void edges_scan(void) {
+  int i;
+  s_rose = s_fell = 0;
+  for (i = 0; i < 8; i++) {
+    const sh_di d = di_stats(i + 1);
+    if (d.rise_seq != s_rise_seen[i]) s_rose = (uint8_t)(s_rose | (1u << i));
+    if (d.falls != s_fall_seen[i]) s_fell = (uint8_t)(s_fell | (1u << i));
+    s_rise_seen[i] = d.rise_seq;
+    s_fall_seen[i] = d.falls;
+  }
+}
+
+static int push_count(bvm *vm, uint32_t v) {
+  be_pushint(vm, (bint)v);
+  be_return(vm);
+}
+static int n_di_rises(bvm *vm) { return push_count(vm, di_stats(arg_channel(vm)).rises); }
+static int n_di_falls(bvm *vm) { return push_count(vm, di_stats(arg_channel(vm)).falls); }
+static int n_di_ms(bvm *vm) { return push_count(vm, di_stats(arg_channel(vm)).state_ms); }
+static int n_di_rose(bvm *vm) {
+  const int ch = arg_channel(vm);
+  be_pushbool(vm, (s_rose >> (ch - 1)) & 1);
+  be_return(vm);
+}
+static int n_di_fell(bvm *vm) {
+  const int ch = arg_channel(vm);
+  be_pushbool(vm, (s_fell >> (ch - 1)) & 1);
+  be_return(vm);
+}
+static int n_do_wait_ms(bvm *vm) { return push_count(vm, do_stats(arg_channel(vm)).wait_ms); }
+static int n_do_ms(bvm *vm) { return push_count(vm, do_stats(arg_channel(vm)).state_ms); }
+static int n_do_why(bvm *vm) {
+  const sh_do d = do_stats(arg_channel(vm));
+  if (!d.why || !d.why[0]) be_return_nil(vm);
+  be_pushstring(vm, d.why);
+  be_return(vm);
+}
+
+static int n_do_pulse(bvm *vm) {
+  const int ch = arg_channel(vm);
+  double ms;
+  if (be_top(vm) < 2 || !be_isnumber(vm, 2)) be_raise(vm, "type_error", "do_pulse(chân, mili giây)");
+  ms = (double)be_toreal(vm, 2);
+  if (!(ms >= SH_PULSE_MIN_MS && ms <= SH_PULSE_MAX_MS)) be_raise(vm, "value_error", "xung từ 50 đến 3600000 mili giây");
+  s_io.do_pulse(s_io.ud, ch, (uint32_t)ms);
+  be_return_nil(vm);
+}
+
+static int n_do_ok(bvm *vm) {
+  be_pushbool(vm, s_io.do_ok(s_io.ud) != 0);
+  be_return(vm);
+}
+
+static int read_quality(bvm *vm, double *age_s) {
+  const char *k = arg_key(vm);
+  sh_field f;
+  memset(&f, 0, sizeof(f));
+  if (!s_io.field(s_io.ud, k, &f)) raise_key(vm, "không có trong cấu hình board", k);
+  return s_io.quality(s_io.ud, k, age_s);
+}
+
+static int n_age(bvm *vm) {
+  double age = -1;
+  read_quality(vm, &age);
+  if (age < 0) be_return_nil(vm);
+  be_pushreal(vm, (breal)age);
+  be_return(vm);
+}
+
+static int n_quality(bvm *vm) {
+  static const char *const names[] = {"good", "stale", "range", "never"};
+  double age = -1;
+  const int q = read_quality(vm, &age);
+  be_pushstring(vm, names[q >= SH_Q_GOOD && q <= SH_Q_NEVER ? q : SH_Q_NEVER]);
+  be_return(vm);
+}
+
+static int n_now_ms(bvm *vm) {
+  be_pushint(vm, (bint)(s_io.now(s_io.ud) * 1000.0 + 0.5));
+  be_return(vm);
+}
+
 /* ------------------------------------------------------------ vòng đời */
 static void heartbeat(bvm *vm, int event, ...) {
   (void)vm;
@@ -294,6 +393,21 @@ int sh_load(const char *src, size_t len, const sh_io *io, const sh_limits *lim, 
   reg("weekday", n_weekday);
   reg("online", n_online);
   reg("log", n_log);
+  reg("di_rises", n_di_rises);
+  reg("di_falls", n_di_falls);
+  reg("di_rose", n_di_rose);
+  reg("di_fell", n_di_fell);
+  reg("di_ms", n_di_ms);
+  reg("do_why", n_do_why);
+  reg("do_wait_ms", n_do_wait_ms);
+  reg("do_ms", n_do_ms);
+  reg("do_pulse", n_do_pulse);
+  reg("do_ok", n_do_ok);
+  reg("age", n_age);
+  reg("quality", n_quality);
+  reg("now_ms", n_now_ms);
+  edges_scan();   /* mốc: sườn trước khi nạp script không tính */
+  s_rose = s_fell = 0;
   s_armed = 1;
   rc = be_loadbuffer(s_vm, "script", src, len);
   if (!rc) rc = be_pcall(s_vm, 0);
@@ -320,6 +434,7 @@ int sh_tick(char *err, size_t errn) {
     return -1;
   }
   s_beats = 0;
+  edges_scan();
   if (setjmp(s_kill)) {
     drop();
     snprintf(err, errn, "timeout_error: loop() chạy quá lâu (lặp vô tận?)");

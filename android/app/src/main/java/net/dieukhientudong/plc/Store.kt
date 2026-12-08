@@ -15,6 +15,12 @@ object Store {
     fun linked(c: Context, key: String, account: String) = prefs(c).edit().putString("key", key).putString("account", account).apply()
     fun unlink(c: Context) = prefs(c).edit().remove("key").remove("account").apply()
 
+    /** Lần cuối liên lạc được máy chủ, và lần cuối đã nhắc mất kết nối (Watchdog). */
+    fun contactedAt(c: Context): Long = prefs(c).getLong("contactedAt", 0L)
+    fun contacted(c: Context, at: Long) = prefs(c).edit().putLong("contactedAt", at).remove("warnedAt").apply()
+    fun warnedAt(c: Context): Long = prefs(c).getLong("warnedAt", 0L)
+    fun warned(c: Context, at: Long) = prefs(c).edit().putLong("warnedAt", at).apply()
+
     /** Thêm hoặc cập nhật cảnh báo (theo id) và đưa lên đầu; giữ trạng thái đã nhận. */
     @Synchronized
     fun save(c: Context, alert: JSONObject): JSONObject {

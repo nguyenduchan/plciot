@@ -1,11 +1,11 @@
 'use strict';
 /**
- * Cài đặt → Thông tin tài khoản → "Đăng nhập bằng Google": liên kết Google (và SMS / Facebook nếu server bật) vào tài khoản đang
+ * Cài đặt → Thông tin tài khoản → "Đăng nhập bằng Google": liên kết Google (và Telegram / Facebook nếu server bật) vào tài khoản đang
  * dùng, hoặc gỡ (server: cloud/app/src/easyLogin.js). Cũng hoàn tất liên kết khi vừa quay về — trên index.html hoặc, nếu app đã
  * khoá trong lúc ở trang Google, trên login.html.
  */
 (function () {
-  const NAME = { telegram: 'Telegram', google: 'Google', facebook: 'Facebook', phone: 'Số điện thoại' };
+  const NAME = { telegram: 'Telegram', google: 'Google', facebook: 'Facebook', phone: 'Số điện thoại (không còn dùng)' };
   const MSG = {
     identity_taken: 'Tài khoản này đã gắn với một tài khoản khác đang có dữ liệu. Đăng nhập tài khoản đó để gỡ liên kết trước.',
     easy_login_not_allowed: 'Tài khoản quản trị không dùng được cách đăng nhập này.',
@@ -17,7 +17,7 @@
     telegram_not_started: 'Chưa thấy bạn bấm START trên Telegram. Bấm bước 1 trước.',
     telegram_login_disabled: 'Đăng nhập bằng Telegram đang tắt.',
     telegram_unreachable: 'Máy chủ chưa kết nối được Telegram, thử lại sau.',
-    code_wrong: 'Mã chưa đúng. Xem lại tin nhắn rồi nhập lại.',
+    code_wrong: 'Mã chưa đúng. Xem lại mã bot vừa gửi rồi nhập lại.',
   };
   const $ = (s) => document.querySelector(s);
   const text = (code) => MSG[code] || window.Security?.errText?.(code) || `Có lỗi (${code}). Thử lại.`;
@@ -114,17 +114,6 @@
       const r = await tgBegin((challenge) => window.withReauth('POST', '/api/account/identities/telegram/start', { challenge }), true);
       return r.ok ? showLinkPanel() : say(text(r.body.error));
     }
-    if (provider === 'phone') {
-      const phone = await window.IosUI.prompt('Nhập số di động để nhận mã đăng nhập:', '', { inputType: 'tel', autocomplete: 'tel', ok: 'Gửi mã' });
-      if (!phone) return;
-      let r = await window.withReauth('POST', '/api/account/identities/phone/send', { phone });
-      if (!r.ok) return say(text(r.body.error));
-      const code = await window.IosUI.prompt('Nhập mã 6 số vừa nhận qua tin nhắn:', '', { inputMode: 'numeric', autocomplete: 'one-time-code' });
-      if (!code) return;
-      r = await window.Security.api('POST', '/api/account/identities/phone/verify', { phone, code });
-      if (!r.ok) return say(text(r.body.error));
-      return load();
-    }
     const secret = b64u(crypto.getRandomValues(new Uint8Array(32)));
     sessionStorage.setItem('oauth-secret', secret);
     const challenge = b64u(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)));
@@ -149,7 +138,7 @@
       const mine = await window.Security.api('GET', '/api/account/identities');
       if (!mine.ok) return;
       const have = new Map((mine.body.identities || []).map((i) => [i.provider, i]));
-      const ways = ['telegram', 'google', 'facebook', 'phone'].filter((p) => (p === 'phone' ? cfg.sms : cfg[p]) || have.has(p));
+      const ways = ['telegram', 'google', 'facebook', 'phone'].filter((p) => cfg[p] || have.has(p));
       box.hidden = !ways.length;
       list.replaceChildren(...ways.map((p) => {
         const i = have.get(p);

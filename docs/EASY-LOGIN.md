@@ -1,4 +1,4 @@
-# Đăng nhập dễ: Telegram, mã SMS, Google, Facebook
+# Đăng nhập dễ: Telegram, Google, Facebook
 
 Mã: `cloud/app/src/easyLogin.js`, `webapp/easy-login.js`, phần liên kết trong `webapp/account-login.js` (Cài đặt → Thông tin tài khoản; `oauth-return.js` giữ vé khi app khoá lúc quay về). Test: `node cloud/app/scripts/smoke-easy-login.js`.
 
@@ -11,23 +11,19 @@ Bật sẵn khi có `TELEGRAM_BOT_TOKEN` và `TELEGRAM_BOT_POLLING` khác `false
 
 ## Quy tắc
 
-- Không lưu số điện thoại: chỉ HMAC + 3 số cuối. Google / Facebook: chỉ mã định danh.
+- Đăng nhập không xin số điện thoại. Google / Facebook: chỉ mã định danh.
 - Không tự gộp tài khoản. Người đã có tài khoản: đăng nhập như cũ rồi **Liên kết**; nếu bấm đăng nhập kiểu mới trước thì sẽ thành tài khoản mới (trống).
 - Tài khoản quản trị không dùng được.
 - Lỡ đăng nhập kiểu mới trước rồi mới liên kết: tài khoản sinh ra còn RỖNG (không mật khẩu / vân tay, không gateway, thiết bị, điểm) thì định danh được chuyển sang tài khoản đang đăng nhập và tài khoản rỗng bị khoá; có dữ liệu thì từ chối (`identity_taken`).
-- **Điều khiển: đã đăng nhập là đủ** (`CONTROL_STEPUP=false`, xem CONTROL-SECURITY.md). Các thao tác nhạy cảm (xuất / xoá tài khoản, liên kết) cần xác thực lại; tài khoản tạo bằng SMS / Google / Facebook không có mật khẩu nên phải thêm vân tay / Face ID trước — chưa thử trên điện thoại thật.
-- Rủi ro của SMS: bị chiếm SIM thì kẻ gian xem được dữ liệu (và điều khiển được thiết bị).
+- **Điều khiển: đã đăng nhập là đủ** (`CONTROL_STEPUP=false`, xem CONTROL-SECURITY.md). Các thao tác nhạy cảm (xuất / xoá tài khoản, liên kết) cần xác thực lại; tài khoản tạo bằng Telegram / Google / Facebook không có mật khẩu nên phải thêm vân tay / Face ID trước — chưa thử trên điện thoại thật.
 
 ## Giữ đăng nhập
 
-Phiên đăng nhập bằng Telegram / SMS / Google / Facebook không khoá khi app ở nền hay mở lại; chỉ hết sau `EASY_KEEP_DAYS` (30) ngày không dùng, hoặc khi đăng xuất / "Đăng xuất mọi máy". Mất máy không khoá màn hình = người nhặt được xem được dữ liệu, **điều khiển được thiết bị** và sửa được cài đặt cảnh báo → dùng "Đăng xuất mọi máy". Tài khoản mật khẩu giữ luật khoá cũ.
+Phiên đăng nhập bằng Telegram / Google / Facebook không khoá khi app ở nền hay mở lại; chỉ hết sau `EASY_KEEP_DAYS` (30) ngày không dùng, hoặc khi đăng xuất / "Đăng xuất mọi máy". Mất máy không khoá màn hình = người nhặt được xem được dữ liệu, **điều khiển được thiết bị** và sửa được cài đặt cảnh báo → dùng "Đăng xuất mọi máy". Tài khoản mật khẩu giữ luật khoá cũ.
 
 ## Bật (`cloud/.env`)
 
 ```bash
-LOGIN_SMS_ENABLED=true          # gửi qua ALERT_SMS_PROVIDER (dryrun = mã chỉ in ra log, đừng dùng trên production)
-LOGIN_SMS_TEMPLATE=             # mặc định "Ma xac nhan cua ban la {code}" — phải khớp mẫu đăng ký với nhà cung cấp
-LOGIN_SMS_PER_DAY=200           # trần chi phí toàn hệ thống; thêm: 3/số/giờ, 6/số/ngày, 40/IP/ngày
 LOGIN_GOOGLE_CLIENT_ID=
 LOGIN_GOOGLE_CLIENT_SECRET=
 LOGIN_FACEBOOK_APP_ID=

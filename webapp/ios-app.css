@@ -60,7 +60,7 @@ body.ui-simple .login-wrap{padding-top:calc(24px + env(safe-area-inset-top));pad
 /* thanh chọn mục trong Cài đặt: nhãn dài xuống dòng, không đè nhau */
 body.ui-simple .set-tabs button{white-space:normal;line-height:1.2;min-width:0;min-height:40px;padding:4px 3px;font-size:12.5px;letter-spacing:-.02em}
 
-/* cài đặt cảnh báo gọi / SMS (alert-settings.js) */
+/* cài đặt cảnh báo (alert-settings.js) */
 #alert-call-panel[hidden]{display:none}
 #alert-call-panel .al-gw{border-top:.5px solid var(--hair,#8884);padding:12px 0}
 #alert-call-panel .al-check{display:flex;align-items:center;gap:12px}

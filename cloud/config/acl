@@ -1,22 +1,13 @@
 # plciot ACL — static roles (do not put per-user lines above MARKER)
-user gw
-topic write gw/+/telemetry
-topic write gw/+/status
-topic write gw/+/ack
-topic write gw/+/history
-topic write gw/+/config
-topic read gw/+/cmd
-
-user edge
-topic write gw/+/telemetry
-topic write gw/+/status
-topic write gw/+/ack
-topic write gw/+/history
-topic write gw/+/config
-topic read gw/+/cmd
-
 user ctl
 topic write gw/+/cmd
+topic write gw/+/rpc
+topic write gw/+/fw
+topic write gw/+/telemetry
+topic write gw/+/status
+topic write gw/+/config
+topic write gw/+/ack
+topic write gw/+/cmdraw
 
 user ingest
 topic read gw/+/telemetry
@@ -24,5 +15,10 @@ topic read gw/+/status
 topic read gw/+/ack
 topic read gw/+/history
 topic read gw/+/config
+topic read gw/+/alert
+topic read gw/+/raw
+topic read gw/+/ackraw
+topic read gw/+/rpcr
+topic read gw/+/fwq
 
 # MARKER_USER_ACL

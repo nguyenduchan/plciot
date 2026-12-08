@@ -55,7 +55,7 @@ Người dùng (và admin) gửi được ảnh trong chat: nút 📷 hoặc dá
 |---|---|---|
 | Hiển thị | `support_messages` | `SUPPORT_MAX_MESSAGES` (200) tin gần nhất / người dùng |
 | Lưu trữ | `support_archive` | Tin cũ hơn được **chuyển** sang (không xoá), tối đa `SUPPORT_ARCHIVE_MAX` (5000) / người dùng. Xem qua nút "Tin cũ hơn" (người dùng + admin) |
-| Sao lưu | `data/backups/app-auto-YYYYMMDD.db` | Mỗi ngày 1 bản (`db.backup`, an toàn khi đang ghi), giữ 7 bản ngày + 4 bản tuần. Bản **ngoài VPS**: `cloud/scripts/pull-backup.ps1` (chạy trên PC, nên đặt lịch hằng tuần) |
+| Sao lưu | `data/backups/app-auto-YYYYMMDD.db` | Mỗi ngày 1 bản (`db.backup`, an toàn khi đang ghi), giữ 1 bản ngày mới nhất (DB_BACKUP_DAILY=1, DB_BACKUP_WEEKLY=0). Bản **ngoài VPS**: `cloud/scripts/pull-backup.ps1` (chạy trên PC, nên đặt lịch hằng tuần) |
 
 - Admin xuất cả hội thoại (gồm kho lưu trữ) bằng nút "Xuất hội thoại" (`/api/admin/support/threads/:uid/export`, có ghi audit `support_export`).
 - Yêu cầu tư vấn đổi gói chờ xử lý: bảng `support_requests` (1/người dùng), xoá khi admin Đồng ý/Từ chối.

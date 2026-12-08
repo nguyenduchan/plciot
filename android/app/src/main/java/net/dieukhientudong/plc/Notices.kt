@@ -6,11 +6,14 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import org.json.JSONObject
 
 object Notices {
     const val ALARM = "alarm"
     const val INFO = "info"
+    const val LINK = "link"
     private const val RECORD = "record"
 
     fun manager(c: Context): NotificationManager = c.getSystemService(NotificationManager::class.java)
@@ -23,6 +26,12 @@ object Notices {
         manager(c).createNotificationChannel(alarm)
         manager(c).createNotificationChannel(NotificationChannel(INFO, "Tin cảnh báo", NotificationManager.IMPORTANCE_HIGH))
         manager(c).createNotificationChannel(NotificationChannel(RECORD, "Nội dung cảnh báo đã đổ chuông", NotificationManager.IMPORTANCE_LOW))
+        // mất kết nối: kêu qua âm lượng Báo thức để máy im lặng vẫn nghe được
+        val link = NotificationChannel(LINK, "Mất kết nối máy chủ", NotificationManager.IMPORTANCE_HIGH)
+        link.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM), AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
+        link.enableVibration(true)
+        link.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        manager(c).createNotificationChannel(link)
     }
 
     /** Tin nằm lại trên thanh thông báo để đọc sau khi tắt chuông; mỗi sự cố một tin. loud = có tiếng báo thường. */

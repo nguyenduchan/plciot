@@ -18,8 +18,8 @@ android {
         applicationId = "net.dieukhientudong.plc"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.4.5"
+        versionCode = 10
+        versionName = "0.5.0"
     }
     if (signing.exists()) {
         val p = Properties().apply { signing.inputStream().use { load(it) } }

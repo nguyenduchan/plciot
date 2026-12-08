@@ -61,9 +61,9 @@ for (let s = 0; s < 120; s += 2) {   // 2 phút, mỗi 2 giây một mẫu: leve
 }
 ok(rows.length === 1, 'sau 2 phút có đúng 1 dòng hoàn chỉnh (phút đầu), phút sau chờ sweep');
 const p0 = JSON.parse(rows[0].payload);
-ok(rows[0].ts === base && p0.w === 60000 && p0.agg.n === 30, 'dòng đầu: ts = đầu phút, 30 mẫu');
-ok(p0.d.tank.level === 29 && p0.agg.mn.tank.level === 0 && p0.agg.mx.tank.level === 58, 'trung bình 29, nhỏ nhất 0, lớn nhất 58');
-ok(p0.d.pump.run === 0.5 && p0.agg.mx.pump.run === 1 && p0.agg.mn.pump.run === 0, 'trạng thái bật/tắt gộp thành tỉ lệ bật');
+ok(rows[0].ts === base && p0.w === 60000 && p0.agg === undefined, 'dòng đầu: ts = đầu phút, 30 mẫu');
+ok(p0.d.tank.level === 29, 'trung bình 29');
+ok(p0.d.pump.run === 0.5, 'trạng thái bật/tắt gộp thành tỉ lệ bật');
 ok(agg.sweep(base + 90_000).length === 0, 'phút hai chưa kết thúc: chưa đẩy ra');
 const tail = agg.sweep(base + 121_000);
 ok(tail.length === 1 && tail[0].ts === base + 60000 && tail[0].meta.site === 's', 'phút hai được đẩy khi kết thúc (gateway ngừng gửi vẫn lưu đủ)');
@@ -80,23 +80,21 @@ ok(agg.add('x', base, { a: { s: 'text', n: NaN } }, 60000) === null && agg.sweep
   const r1 = a.add('k', T + 70_000, { x: { v: 80 } }, 60000, m);   // sang cửa sổ sau (giây 70) → đẩy cửa sổ 1
   const w1 = JSON.parse(r1.payload);
   ok(Math.abs(w1.d.x.v - 15) < 1e-9, `đứng yên 55 s ở 10 rồi 5 s ở 70 → trung bình theo thời gian 15 (không phải 40): ${w1.d.x.v}`);
-  ok(w1.agg.n === 2 && w1.agg.mn.x.v === 10 && w1.agg.mx.x.v === 70, 'n = số mẫu thật, min/max đúng');
   const r2 = a.sweep(T + 121_000)[0];
   const w2 = JSON.parse(r2.payload);
   ok(Math.abs(w2.d.x.v - (70 * 10 + 80 * 50) / 60) < 1e-4, `giá trị 70 được giữ từ đầu cửa sổ 2 tới khi đổi ở giây 70: ${w2.d.x.v}`);
-  ok(w2.agg.mn.x.v === 70 && w2.agg.mx.x.v === 80, 'min/max cửa sổ 2 gồm giá trị giữ từ cửa sổ trước');
   // gateway gửi mỗi chu kỳ lưu một mẫu, dữ liệu không đổi
   const b2 = createTeleAggregator();
   const hb = [];
   for (let i = 0; i < 4; i++) { const r = b2.add('h', T + i * 60_000 + 5000, { y: { v: 42 } }, 60000, m); if (r) hb.push(JSON.parse(r.payload)); }
-  ok(hb.length === 3 && hb.every((p) => p.d.y.v === 42 && p.agg.mn.y.v === 42 && p.agg.mx.y.v === 42 && p.agg.n === 1), 'không đổi, mỗi chu kỳ một mẫu: mỗi cửa sổ một dòng đúng giá trị');
+  ok(hb.length === 3 && hb.every((p) => p.d.y.v === 42), 'không đổi, mỗi chu kỳ một mẫu: mỗi cửa sổ một dòng đúng giá trị');
   // gateway im lặng 5 phút: không giữ giá trị cũ qua khoảng mất liên lạc
   const c2 = createTeleAggregator();
   c2.add('g', T + 5000, { z: { v: 1 } }, 60000, m);
   c2.sweep(T + 61_000);
   c2.add('g', T + 6 * 60_000 + 5000, { z: { v: 9 } }, 60000, m);
   const w3 = JSON.parse(c2.sweep(T + 7 * 60_000 + 1000)[0].payload);
-  ok(w3.d.z.v === 9 && w3.agg.mn.z.v === 9, `sau khi im lặng 5 phút không giữ giá trị cũ (trung bình ${w3.d.z.v})`);
+  ok(w3.d.z.v === 9, `sau khi im lặng 5 phút không giữ giá trị cũ (trung bình ${w3.d.z.v})`);
 }
 
 // ---- cấp gói bằng mã

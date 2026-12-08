@@ -9,7 +9,7 @@
 
 .NOTES
   Token lấy ở @BotFather, gõ ẩn, chuyển qua SSH bằng stdin (không nằm trong lịch sử lệnh). Token được kiểm bằng getMe trước khi ghi.
-  Một token chỉ một tiến trình được long polling. Có sao lưu .env.bak-tg-<giờ>. docs/ALERT-CALL-SMS.md §Telegram.
+  Một token chỉ một tiến trình được long polling. Có sao lưu .env.bak-tg-<giờ>. docs/ALERTS.md §Telegram.
 #>
 param(
   [string] $Target = $(if ($env:PLCIOT_VPS) { $env:PLCIOT_VPS } else { 'plciot-vps' }),

@@ -1,7 +1,7 @@
 /* Trình chạy TESTCASE script logic trên server (cùng máy ảo + lớp kiểm giới hạn với firmware).
  * stdin: lệnh theo dòng (server tạo từ testcase người dùng viết — cloud/app/src/logicScripts.js); stdout: một dòng JSON.
  *   SRC <n>\n<n byte>      FIELD key writable local enabled hasMin min hasMax max
- *   TEST <tên>             DI n v · VAL key v|lost · ONLINE v · CLOCK h m wday | CLOCK lost
+ *   TEST <tên>             DI n v · VAL key v|lost|bad · ONLINE v · CLOCK h m wday | CLOCK lost
  *   WAIT giây              EXPECT_DO n v · EXPECT_VAL key v · EXPECT_REJECT key
  *   FUZZ lượt seed         END
  */
@@ -21,7 +21,8 @@ typedef struct {
   char key[SH_KEY_MAX];
   sh_field f;
   int has_val, has_written, rejected;
-  double val, written;
+  int bad, ever;      /* ngoài dải hợp lệ; đã từng có số liệu */
+  double val, written, seen_at;
 } field_t;
 
 static field_t s_fields[MAX_FIELDS];
@@ -29,6 +30,9 @@ static int s_nfields = 0;
 static char s_src[SH_SRC_MAX + 1];
 static size_t s_len = 0;
 
+static unsigned s_rises[9], s_falls[9];
+static double s_di_at[9], s_do_at[9], s_pulse_end[9];   /* s_pulse_end = 0: không có xung */
+static const char *s_do_why[9];
 static int s_di[9], s_do[9], s_online = 1, s_clock = 1, s_h = 12, s_m = 0, s_wd = 1;
 static double s_now = 0, s_clock_acc = 0;
 static char s_logs[4096], s_fails[4096], s_reject_note[256];
@@ -63,21 +67,68 @@ static field_t *find(const char *key) {
 
 static int io_di(void *ud, int ch) { (void)ud; return s_di[ch]; }
 static int io_get_do(void *ud, int ch) { (void)ud; return s_do[ch]; }
-static void io_set_do(void *ud, int ch, int on) {
-  (void)ud;
+static void put_do(int ch, int on) {
   if (s_do[ch] != on) {
     char b[80];
     snprintf(b, sizeof b, "[%.1fs] DO%d = %d", s_now, ch, on);
     append(s_logs, sizeof s_logs, b);
+    s_do_at[ch] = s_now;
   }
   s_do[ch] = on;
 }
+static void io_set_do(void *ud, int ch, int on) {
+  (void)ud;
+  s_pulse_end[ch] = 0;
+  s_do_why[ch] = NULL;
+  put_do(ch, on);
+}
+static void io_do_pulse(void *ud, int ch, uint32_t ms) {
+  (void)ud;
+  if (s_do[ch]) {   /* như board: chỉ phát xung từ trạng thái tắt */
+    s_do_why[ch] = "busy";
+    return;
+  }
+  s_do_why[ch] = NULL;
+  put_do(ch, 1);
+  s_pulse_end[ch] = s_now + ms / 1000.0;
+}
+static void set_di(int ch, int on) {
+  if (s_di[ch] == on) return;
+  if (on) s_rises[ch]++;
+  else s_falls[ch]++;
+  s_di[ch] = on;
+  s_di_at[ch] = s_now;
+}
+static void io_di_info(void *ud, int ch, sh_di *out) {
+  (void)ud;
+  out->rises = out->rise_seq = s_rises[ch];
+  out->falls = s_falls[ch];
+  out->state_ms = (uint32_t)((s_now - s_di_at[ch]) * 1000.0 + 0.5);
+}
+static void io_do_info(void *ud, int ch, sh_do *out) {
+  (void)ud;
+  out->wait_ms = 0;
+  out->state_ms = (uint32_t)((s_now - s_do_at[ch]) * 1000.0 + 0.5);
+  out->why = s_do_why[ch];
+}
+static int io_do_ok(void *ud) { (void)ud; return 1; }
 static int io_field(void *ud, const char *key, sh_field *out) {
   field_t *f = find(key);
   (void)ud;
   if (!f) return 0;
   *out = f->f;
   return 1;
+}
+static int io_quality(void *ud, const char *key, double *age_s) {
+  field_t *f = find(key);
+  (void)ud;
+  if (!f || !f->ever) {
+    *age_s = -1;
+    return SH_Q_NEVER;
+  }
+  *age_s = s_now - f->seen_at;
+  if (f->bad) return SH_Q_RANGE;
+  return f->has_val ? SH_Q_GOOD : SH_Q_STALE;
 }
 static int io_val(void *ud, const char *key, double *out) {
   field_t *f = find(key);
@@ -127,14 +178,20 @@ static void io_log(void *ud, const char *msg) {
   append(s_logs, sizeof s_logs, b);
 }
 
-static const sh_io IO = {NULL,   io_di,     io_get_do, io_set_do, io_field, io_val,
-                         io_set, io_reject, io_now,    io_clock,  io_online, io_log};
+static const sh_io IO = {NULL,       io_di,      io_get_do,   io_set_do, io_field, io_val,
+                         io_set,     io_reject,  io_now,      io_clock,  io_online, io_log,
+                         io_di_info, io_do_info, io_do_pulse, io_do_ok,  io_quality};
 static const sh_limits LIM = {MEM_CAP, MAX_BEATS};
 
 static void reset_world(void) {
   int i;
   memset(s_di, 0, sizeof s_di);
   memset(s_do, 0, sizeof s_do);
+  for (i = 0; i < 9; i++) {
+    s_rises[i] = s_falls[i] = 0;
+    s_di_at[i] = s_do_at[i] = s_pulse_end[i] = 0;
+    s_do_why[i] = NULL;
+  }
   s_online = 1;
   s_clock = 1;
   s_h = 12;
@@ -144,12 +201,31 @@ static void reset_world(void) {
   s_clock_acc = 0;
   s_logs[0] = s_fails[0] = s_reject_note[0] = 0;
   s_rejects = s_unexpected_reject = 0;
-  for (i = 0; i < s_nfields; i++) s_fields[i].has_val = s_fields[i].has_written = s_fields[i].rejected = 0;
+  for (i = 0; i < s_nfields; i++) {
+    s_fields[i].has_val = s_fields[i].has_written = s_fields[i].rejected = s_fields[i].bad = s_fields[i].ever = 0;
+    s_fields[i].seen_at = 0;
+  }
 }
 
 /* đồng hồ trong test chạy theo WAIT */
+/* số liệu đang có (kể cả ngoài dải) = vừa đọc */
+static void touch(field_t *f) {
+  if (f->has_val || f->bad) {
+    f->ever = 1;
+    f->seen_at = s_now;
+  }
+}
+
 static void advance(void) {
+  int i;
   s_now += TICK_S;
+  for (i = 1; i <= 8; i++) {
+    if (s_pulse_end[i] > 0 && s_now >= s_pulse_end[i] - 1e-9) {
+      s_pulse_end[i] = 0;
+      put_do(i, 0);
+    }
+  }
+  for (i = 0; i < s_nfields; i++) touch(&s_fields[i]);
   s_clock_acc += TICK_S;
   while (s_clock_acc >= 60) {
     s_clock_acc -= 60;
@@ -221,7 +297,7 @@ static void fuzz(int ticks, unsigned seed) {
   start_test();
   for (t = 0; t < ticks && !s_dead; t++) {
     if (t % 4 == 0) {
-      for (i = 1; i <= 8; i++) s_di[i] = rnd(&seed) > 0.5;
+      for (i = 1; i <= 8; i++) set_di(i, rnd(&seed) > 0.5);
       s_online = rnd(&seed) > 0.3;
       s_clock = rnd(&seed) > 0.1;
       s_h = (int)(rnd(&seed) * 23.99);
@@ -234,6 +310,7 @@ static void fuzz(int ticks, unsigned seed) {
         f->has_val = rnd(&seed) > 0.15;
         f->val = lo - span * 0.2 + rnd(&seed) * span * 1.4;
         if (rnd(&seed) < 0.2) f->val = rnd(&seed) > 0.5 ? 1 : 0;
+        touch(f);
       }
     }
     tick();
@@ -297,12 +374,14 @@ int main(void) {
       start_test();
     } else if (!strcmp(cmd, "DI")) {
       int n = atoi(a);
-      if (n >= 1 && n <= 8) s_di[n] = atoi(b) != 0;
+      if (n >= 1 && n <= 8) set_di(n, atoi(b) != 0);
     } else if (!strcmp(cmd, "VAL")) {
       field_t *f = find(a);
       if (f) {
-        f->has_val = strcmp(b, "lost") != 0;
-        f->val = strtod(b, NULL);
+        f->bad = !strcmp(b, "bad");
+        f->has_val = !f->bad && strcmp(b, "lost") != 0;
+        if (f->has_val) f->val = strtod(b, NULL);
+        touch(f);
       }
     } else if (!strcmp(cmd, "ONLINE")) {
       s_online = atoi(a) != 0;

@@ -10,6 +10,7 @@ import { shardOf } from './shards.js';
 import { defaultDays } from './retention.js';
 import { planTelemetryMinMs, freeTelemetryMinMs } from './entitlements.js';
 import { gatewayEntitlement } from './gatewayLicense.js';
+import { gatewayPlan, tagPlanConfig } from './tagPlans.js';
 import {
   decodeClaimQr, bindGatewayHardware, parseHardwareId, verifyClaimSignature, hashClaimSecret, rateLimit, clientIp, audit, getHardwareDeviceQr,
 } from '@plciot/security';
@@ -267,12 +268,13 @@ export function resetEnrollFails() { enrollFails.clear(); }
 
 /** Nhịp gửi khi KHÔNG ai xem webapp = chu kỳ lưu của giấy phép gateway (mặc định 1 phút; gatewayLicense.js). */
 function storeEveryMsFor(db, hw) {
-  try { return gatewayEntitlement(db, hw.site, hw.device).storeEveryMs; } catch { return 60000; }
+  try { return Math.min(60000, gatewayEntitlement(db, hw.site, hw.device).storeEveryMs); } catch { return 60000; }
 }
 
-/** Khoảng cách tối thiểu giữa hai bản telemetry khi có người xem (gói tài khoản của chủ, mặc định 1 giây). */
+/** Khoảng cách tối thiểu giữa hai bản telemetry khi có người xem: gói của gateway (tagPlans.js), gói tắt thì theo tài khoản chủ. */
 function telemetryMinMsFor(db, hw) {
   try {
+    if (tagPlanConfig().enabled) return gatewayPlan(db, hw.site, hw.device).liveMs;
     const owner = hw.claimed_by ? db.prepare('SELECT * FROM users WHERE id = ?').get(hw.claimed_by) : null;
     return owner ? planTelemetryMinMs(owner) : freeTelemetryMinMs();
   } catch { return freeTelemetryMinMs(); }
@@ -285,7 +287,7 @@ function telemetryMinMsFor(db, hw) {
 function retentionDaysFor(db, hw) {
   try {
     const e = gatewayEntitlement(db, hw.site, hw.device);
-    if (!e.history) return 1;
+    if (!e.record) return 1;
     return e.retentionDays > 0 ? e.retentionDays : 0;
   } catch { return defaultDays(); }
 }

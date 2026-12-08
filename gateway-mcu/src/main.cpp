@@ -154,6 +154,7 @@ void loop() {
   simHangPoint("loop");
   const bool more = actLoop();   // 1. tác vụ các thread khác đẩy vào (lệnh, cấu hình, kết quả đọc PLC, gói cloud…) — lần lượt
   ioLoop();                // 2. nút BOOT
+  ioPulseTick();           //    xung DO đến hạn thì tắt
   if (millis() - s_ioAt >= kIoTickMs) { s_ioAt = millis(); ioTick(); }   // 3. TCA9554 + chương trình logic + bộ đếm an toàn
   bool cloudExpected = false;
   { const Lock l; cloudExpected = g_cfg.cloudOn() && g_cfg.cloudHost.length() > 0 && g_cfg.mqttId.length() > 0; }   // đọc String cấu hình dưới khoá
@@ -168,5 +169,7 @@ void loop() {
   const uint32_t since = millis() - s_ioAt; uint32_t sleepMs = since >= kIoTickMs ? 0 : kIoTickMs - since;
   if (sleepMs > kMainMaxSleepMs) { sleepMs = kMainMaxSleepMs; }
   if ((ioButtonBusy() || sysRebootPending()) && sleepMs > kMainBusyPollMs) { sleepMs = kMainBusyPollMs; }
+  const uint32_t pulse = ioPulseNextMs();
+  if (pulse < sleepMs) { sleepMs = pulse; }
   actIdle(sleepMs);
 }

@@ -1,19 +1,12 @@
 'use strict';
 /**
- * Đăng nhập dễ trên trang đăng nhập: nút to cho Telegram (bot gửi mã), SỐ ĐIỆN THOẠI (mã SMS), Google, Facebook (server: cloud/app/src/easyLogin.js).
+ * Đăng nhập dễ trên trang đăng nhập: nút to cho Telegram (bot gửi mã), Google, Facebook (server: cloud/app/src/easyLogin.js).
  * Chạy cùng security/login.js (dùng finishLogin của trang). Cách đăng nhập bằng tên + mật khẩu vẫn ở bên dưới.
  */
 (function () {
   const $ = (s) => document.querySelector(s);
   const MSG = {
-    phone_invalid: 'Số điện thoại chưa đúng. Nhập số di động, ví dụ 0912345678.',
-    code_wait: 'Đã gửi mã rồi. Chờ 1 phút rồi hãy bấm gửi lại.',
-    code_limit: 'Số này đã xin mã quá nhiều lần. Thử lại sau, hoặc nhờ người thân gọi hỗ trợ.',
-    code_wrong: 'Mã chưa đúng. Xem lại tin nhắn rồi nhập lại.',
-    code_expired: 'Mã đã hết hạn. Bấm "Gửi mã" để lấy mã mới.',
-    sms_busy: 'Hệ thống đang bận. Thử lại sau.',
-    sms_failed: 'Không gửi được tin nhắn. Thử lại sau hoặc dùng cách khác.',
-    sms_login_disabled: 'Đăng nhập bằng tin nhắn đang tắt.',
+    code_wrong: 'Mã chưa đúng. Xem lại mã bot vừa gửi rồi nhập lại.',
     easy_login_not_allowed: 'Tài khoản này phải đăng nhập bằng tên và mật khẩu.',
     oauth_expired: 'Phiên đăng nhập đã hết hạn. Bấm lại nút đăng nhập.',
     oauth_cancelled: 'Bạn đã huỷ đăng nhập.',
@@ -39,34 +32,22 @@
   }
   const say = (text, good) => { const m = $('#ez-msg'); if (m) { m.textContent = text; m.className = good ? 'good' : ''; } };
   const fail = (code) => say(MSG[code] || window.Security?.errText?.(code) || `Có lỗi (${code}). Thử lại.`);
-  const consent = () => ($('#ez-consent')?.checked ? { consent: true, privacyVersion } : {});
+  const field = (id) => ($(id)?.value || '').trim();
+  const consent = () => ($('#ez-consent')?.checked ? { consent: true, privacyVersion, fullName: field('#ez-name'), address: field('#ez-address') } : {});
   /** Lần đầu dùng: đưa ô đồng ý tới NGAY dưới nút vừa bấm và cuộn tới đó (để cuối khung thì khuất, người dùng tưởng nút không ăn); đánh dấu là đi tiếp. */
   function needConsent(after, retry) {
     const row = $('#ez-consent-row');
-    after?.after(row, $('#ez-msg'));
+    const who = $('#ez-who');   // họ tên, địa chỉ đứng TRÊN ô đồng ý: đánh dấu là gửi ngay
+    after?.after(who, row, $('#ez-msg'));
+    who.hidden = false;
     row.hidden = false;
-    say('Lần đầu dùng: đánh dấu ô đồng ý ở trên để tiếp tục.');
+    say('Lần đầu dùng: nhập họ tên, địa chỉ (không bắt buộc) rồi đánh dấu ô đồng ý để tiếp tục.');
     $('#ez-consent').onchange = (e) => { if (e.target.checked) { say(''); retry(); } };
-    row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    who.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }
   async function enter(data) {
     say('Đăng nhập thành công, đang mở…', true);
     try { await window.finishLogin(data); } catch (e) { fail(e.message); }
-  }
-
-  /* ---------- mã SMS ---------- */
-  async function sendCode() {
-    const btn = $('#ez-send'); btn.disabled = true;
-    const r = await call('/api/login/otp/send', { phone: $('#ez-phone').value });
-    btn.disabled = false;
-    if (!r.ok) return fail(r.body.error);
-    $('#ez-code-row').hidden = false; $('#ez-code').focus(); btn.textContent = 'Gửi lại mã';
-    return say('Đã gửi tin nhắn có 6 chữ số. Nhập vào ô bên dưới.', true);
-  }
-  async function verify() {
-    const r = await call('/api/login/otp/verify', { phone: $('#ez-phone').value, code: $('#ez-code').value, ...consent() });
-    if (r.ok) return enter(r.body);
-    return r.body.error === 'privacy_consent_required' ? needConsent($('#ez-verify'), verify) : fail(r.body.error);
   }
 
   /* ---------- Telegram ---------- */
@@ -110,17 +91,15 @@
 
   function build(cfg) {
     const pane = $('#pane-login');
-    if (!pane || !(cfg.telegram || cfg.sms || cfg.google || cfg.facebook)) return;
+    if (!pane || !(cfg.telegram || cfg.google || cfg.facebook)) return;
     box = document.createElement('div');
     box.id = 'easy-login';
     box.innerHTML = `
       ${cfg.telegram ? '<button type="button" id="ez-telegram" class="ez-btn">✈️ Đăng nhập bằng <b>Telegram</b></button><div id="ez-tg-row" hidden></div>' : ''}
-      ${cfg.sms ? `<label class="ez-label">Số điện thoại<input id="ez-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="0912 345 678"></label>
-      <button type="button" id="ez-send" class="ez-btn primary">📩 Gửi mã qua ${cfg.zalo ? 'Zalo' : 'tin nhắn'}</button>
-      <div id="ez-code-row" hidden><label class="ez-label">Mã 6 số trong tin nhắn<input id="ez-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••"></label>
-      <button type="button" id="ez-verify" class="ez-btn primary">Đăng nhập</button></div>` : ''}
       ${cfg.google ? '<button type="button" id="ez-google" class="ez-btn">Đăng nhập bằng <b>Google</b></button>' : ''}
       ${cfg.facebook ? '<button type="button" id="ez-facebook" class="ez-btn">Đăng nhập bằng <b>Facebook</b></button>' : ''}
+      <div id="ez-who" hidden><label class="ez-label">Họ tên<input id="ez-name" maxlength="80" autocomplete="name" placeholder="Không bắt buộc"></label>
+      <label class="ez-label">Địa chỉ<input id="ez-address" maxlength="200" autocomplete="street-address" placeholder="Không bắt buộc"></label></div>
       <label id="ez-consent-row" class="privacy-consent" hidden><input id="ez-consent" type="checkbox"><span>Tôi đã đọc <a href="/privacy.html" target="_blank" rel="noopener">Thông báo bảo vệ dữ liệu cá nhân</a> và đồng ý.</span></label>
       <p id="ez-msg" role="status"></p>`;
     const slot = $('#alt-login');   // dưới Face ID, trên nút "Đăng nhập bằng tên đăng nhập"
@@ -128,9 +107,6 @@
     $('#ez-telegram')?.addEventListener('click', startTelegram);
     const waiting = cfg.telegram && window.TelegramLogin.saved();
     if (waiting) telegramSteps(waiting);
-    $('#ez-send')?.addEventListener('click', sendCode);
-    $('#ez-verify')?.addEventListener('click', verify);
-    $('#ez-code')?.addEventListener('input', (e) => { if (e.target.value.replace(/\D/g, '').length === 6) verify(); });
     $('#ez-google')?.addEventListener('click', () => startOauth('google'));
     $('#ez-facebook')?.addEventListener('click', () => startOauth('facebook'));
   }

@@ -177,8 +177,37 @@ void ioBegin();
 uint8_t ioDi();                                  // DI đã lọc rung (task nền lấy mẫu 2 ms; xem io.cpp)
 uint32_t ioDiCount(int ch);                      // số lần chuyển 0→1 (cạnh lên) của DI ch (0..7) sau lọc, 32 bit vòng
 void ioDiCountSet(int ch, uint32_t v);           // đặt lại bộ đếm
+/// Số liệu sườn của một DI. rises = ioDiCount (đặt lại được qua Modbus); riseSeq, falls CHỈ TĂNG (dùng để phát hiện sườn).
+struct DiStats { uint32_t rises = 0, riseSeq = 0, falls = 0, stateMs = 0; };
+DiStats ioDiStats(int ch);
+void ioDiFallsSet(int ch, uint32_t v);           // chỉ để khôi phục sau khởi động lại có chủ đích
 uint8_t ioDo();
-bool ioSetDo(uint8_t mask);                      // ghi TCA9554 rồi ĐỌC LẠI để xác nhận; lỗi I2C → gỡ kẹt bus, thử lại một lần
+uint32_t ioDoStateMs(int ch);                    // DO ch đã ở trạng thái hiện tại bao lâu (dừng ở kStateAgeCapMs)
+
+// ---- GHI DO: MỌI đường ghi (lệnh cloud / LAN / Modbus slave, chương trình logic, hẹn giờ, script, xung) đi qua đây.
+// Trọng tài chung: chế độ an toàn → thời gian tối thiểu bật/tắt → điều kiện + liên động (offlineGuard). Lệnh TẮT chỉ bị thời gian tối thiểu.
+// Ai nhường ai (script nhường hẹn giờ / tay, khoá, lease…) vẫn do nguồn gọi quyết trước khi đề nghị.
+enum class DoWhy : uint8_t { Ok, SafeMode, TooFast, Need, Interlock, Unavailable, Busy };
+const char* doWhyCode(DoWhy w);                  // "" | safe_mode | wait | need | interlock | unavailable | busy
+/// Gom đề nghị từng chân rồi ghi TCA9554 MỘT lần; giữ IoLock suốt vòng đời. Liên động tính cả các chân đã nhận trước đó trong đợt.
+class DoBatch {
+ public:
+  DoBatch();
+  uint8_t from() const { return from_; }
+  uint8_t to() const { return to_; }
+  DoWhy request(int ch, bool on, String& why);   // ch 0..7; why chỉ điền khi Need / Interlock
+  bool commit();                                 // false = không ghi được (to() trở về from())
+ private:
+  IoLock lock_;
+  uint8_t from_, to_;
+};
+DoWhy doRequestMask(uint8_t mask, String& why);  // lệnh tay: được cả mặt nạ hoặc không đổi gì; ghi xong thì logic nhường các chân đó
+DoWhy doPulse(int ch, uint32_t ms, String& why); // chân đang TẮT: bật, firmware tự tắt sau ms (kPulseMinMs..kPulseMaxMs). Đang bật: Busy
+void ioPulseCancel(uint8_t mask);                // nguồn gọi chuyển sang giữ mức: bỏ hẹn tắt
+uint8_t ioPulsing();                             // các chân đang trong xung
+void ioPulseTick();                              // main, mỗi lượt loop: tắt xung đã đến hạn
+uint32_t ioPulseNextMs();                        // còn bao lâu tới xung kế tiếp (UINT32_MAX = không có)
+void ioDoForce(uint8_t mask);                    // ghi KHÔNG qua trọng tài: chỉ để tắt hết trước khi khởi động lại (và máy giả lập)
 bool ioDoOk();                                   // TCA9554 đang trả lời và thanh ghi khớp trạng thái mong muốn (false = DO không tin được)
 // Bảo vệ tiếp điểm relay: thời gian tối thiểu giữa hai lần ĐỔI trạng thái của từng DO. Nguồn: cấu hình board (field Unit 0 có MinToggleMs)
 // và PC đang giữ lease (DoMinMs gửi kèm nhịp tim); lấy giá trị LỚN hơn. Chặn mọi đường ghi DO: engine/cloud, API LAN, Modbus TCP slave.
@@ -241,6 +270,7 @@ void engineAges(JsonObject out);                 // "child.field" → ms từ l�
 int32_t engineAgeMs(const String& key);
 void engineSensorFaults(JsonArray out);          // cảm biến đang ngoài dải hợp lệ (NE43): [{Key, Value, Since}] — chẩn đoán
 bool engineValue(const String& key, double& v);  // giá trị mới nhất "child.field" (false = vòng đọc gần nhất không có)          // -1 = chưa từng đọc được (logic dùng: tuổi quá lớn → coi như mất cảm biến)
+bool engineBad(const String& key);               // giá trị đang ngoài dải hợp lệ (NE43)
 uint32_t engineSeq();
 void engineProbe(const std::vector<Field>& fs, std::vector<double>& out, std::vector<String>& errs);   // đọc thử (không đụng giá trị đang chạy)                            // tăng mỗi chu kỳ đọc xong
 

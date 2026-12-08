@@ -58,6 +58,7 @@ body.no-conv .composer,body.no-conv .conv-tabs,body.no-conv .ch-pane,body.no-con
 .gwc small{color:var(--mut)}
 .gwc .miss{color:var(--bad)}
 .gwc button{justify-self:start;width:auto;margin:4px 0 0;padding:4px 10px;font-size:13px}
+.gwc-acts{display:flex;flex-wrap:wrap;gap:6px}.go{cursor:pointer}.gwc.go:hover,#prof-grid.go:hover{background:var(--accbg)}.gwc button.gw-open{color:var(--acc);font-weight:600}
 .gwc form{display:grid;gap:6px;margin-top:6px}.gwc form label{display:grid;gap:2px}.gwc form input{margin:0}
 .th{display:grid;gap:2px;padding:10px 8px;border-bottom:1px solid var(--line);cursor:pointer;border-radius:8px}
 .th:hover,.th.on{background:var(--accbg)}
@@ -103,7 +104,8 @@ body.no-conv .composer,body.no-conv .conv-tabs,body.no-conv .ch-pane,body.no-con
     <div id="info" class="form hidden">
       <div id="gws"></div>
       <div id="prof" class="hidden" style="margin:0 0 8px;padding:10px;border-radius:12px;box-shadow:0 0 0 1px var(--line)">
-        <div id="prof-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px 12px;font-size:13px"></div>
+        <div id="prof-grid" title="Bấm để mở khách hàng này" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px 12px;font-size:13px;border-radius:8px"></div>
+        <div class="row" style="margin-top:6px"><button id="prof-open" class="fit" type="button">Mở trang Khách hàng ▸</button></div>
         <details id="prof-edit" style="margin-top:8px"><summary>Cập nhật thông tin</summary>
           <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="pf-rc" style="width:auto"> Cho phép điều khiển từ xa</label>
           <label>Ghi chú của admin (chỉ admin thấy)<textarea id="pf-note" rows="3" maxlength="1000"></textarea></label>
@@ -152,9 +154,10 @@ body.no-conv .composer,body.no-conv .conv-tabs,body.no-conv .ch-pane,body.no-con
 <script src="security/device-proof.js?v=20261114c"></script>
 <script src="security/security-client.js?v=20261114c"></script>
 <script src="control.js?v=20261125u"></script>
-<script src="admin-who.js?v=20261208x"></script>
-<script src="admin-plan.js?v=20261208x"></script>
-<script src="admin-chat.js?v=20261208x"></script>
+<script src="admin-who.js?v=20261208q"></script>
+<script src="plan-ranges.js?v=20261208w"></script>
+<script src="admin-plan.js?v=20261208w"></script>
+<script src="admin-chat.js?v=20261208u"></script>
 <script src="back-nav.js?v=5"></script>
 </body>
 </html>
