@@ -79,6 +79,9 @@ export function mountSimRelay(app, { db, requireAuth }) {
   const isMcu = (g) => String(db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(g.site, g.device)?.version || '').startsWith('mcu');
 
   app.post('/api/v1/sim/send', requireAuth, limit, (req, res) => {
+    // TẮT (quyết định 2026-12-09): đọc modem / SMS làm đứt đường 4G vài chục giây → mất điều khiển + giám sát. Webapp chỉ hiện thông tin board tự báo (fwq q:"sim").
+    // Muốn bật lại: SIM_REMOTE_QUERY=true (chỉ để thử, không dùng trên gateway chạy thật).
+    if (process.env.SIM_REMOTE_QUERY !== 'true') return out(res, 410, { error: 'sim_query_disabled' });
     const g = own(req, req.body?.gw);
     if (!g) return out(res, 403, { error: 'forbidden_gateway' });
     if (!isMcu(g)) return out(res, 400, { error: 'not_mcu' });

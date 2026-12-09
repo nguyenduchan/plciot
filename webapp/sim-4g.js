@@ -5,7 +5,7 @@
  *   - Data đã dùng = byte board đếm theo NGÀY (gói báo hằng ngày hoặc khi bấm Kiểm tra) × TCP_OVERHEAD, hiệu chỉnh được theo số nhà mạng báo.
  *   - Gói cước (hạn mức, chu kỳ, giá, hạn dùng) do chủ trạm nhập, lưu ở kho JSON của gateway trên server.
  *   - Nội dung tin nhắn của nhà mạng (SMS 191) KHÔNG hiển thị trên webapp; chỉ hiển thị thông tin lấy từ lệnh AT (tín hiệu, SIM, IP) và bộ đếm byte của board.
- * Nhiệm vụ nằm trong TASKS bên dưới; board chỉ là công cụ chung (modem_at chỉ đọc).
+ * Webapp KHÔNG gửi lệnh AT / SMS xuống modem (đọc modem làm đứt đường 4G vài chục giây, ảnh hưởng điều khiển và giám sát): chỉ hiện thông tin board tự báo.
  */
 (function () {
   const S = window.Security; if (!S) return;
@@ -21,14 +21,6 @@
   const msg = (t, bad) => { if (msgEl) { msgEl.textContent = t || ''; msgEl.style.color = bad ? 'var(--bad,#c33)' : ''; } };
   const DAY = 86_400_000;
   const OVERHEAD = 1.1;            // board chỉ đếm byte trong luồng TLS: cộng ~10% tiêu đề TCP/IP + modem
-  const TASKS = {
-    // MỖI nút = MỘT lệnh AT (đọc modem làm đứt đường 4G tạm thời: gộp nhiều lệnh thì phải chờ lâu); kết quả các lần bấm được gộp lại ở phần thông tin SIM
-    csq: { title: 'Đọc sóng', at: ['AT+CSQ'], wait: '10–40 giây', ms: 4 * 60_000 },
-    sysinfo: { title: 'Đọc loại mạng', at: ['AT+SYSINFO'], wait: '10–40 giây', ms: 4 * 60_000 },
-    iccid: { title: 'Đọc số SIM (ICCID)', at: ['AT+ICCID'], wait: '10–40 giây', ms: 4 * 60_000 },
-    cnum: { title: 'Đọc số thuê bao', at: ['AT+CNUM'], wait: '10–40 giây', ms: 4 * 60_000 },
-    cip: { title: 'Đọc địa chỉ IP 4G', at: ['AT+CIP'], wait: '10–40 giây', ms: 4 * 60_000 },
-  };   // chỉ lệnh AT: nội dung tin nhắn nhà mạng (SMS) không hiển thị trên webapp
 
   const css = document.createElement('style');
   css.textContent = `
@@ -40,6 +32,7 @@
     .sim-grid div{border:1px solid var(--line,#444);border-radius:10px;padding:8px}.sim-grid b{display:block;font-size:18px}.sim-grid small{opacity:.7}
     .sim-days{display:flex;align-items:flex-end;gap:2px;height:46px;margin:8px 0 2px}.sim-days i{flex:1;background:#3b82f6;border-radius:2px 2px 0 0;min-height:2px}
     .sim-warn{border:1px solid #f59e0b;border-radius:10px;padding:8px;margin:8px 0;color:#d97706}.sim-warn.bad{border-color:#e5484d;color:#e5484d}
+    .sim-topup{border:1px solid var(--line,#444);border-radius:12px;padding:10px;margin:10px 0}.sim-topup.urgent{border-color:#e5484d}
     .sim-card .btns{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
     .sim-card form label{display:block;font-size:13px;margin:6px 0 2px;opacity:.8}.sim-card form input{width:100%;box-sizing:border-box}`;
   document.head.appendChild(css);
@@ -112,11 +105,9 @@
 
   // ---- giao diện
   const state = new Map();   // gw → { results, store, name, mcu }
-  const jobs = new Map();    // gw → { id, kind, until }
-  let pollT = 0;
 
   function signal(i) {
-    if (!i) return '<span class="muted">Chưa có thông tin SIM — bấm các nút “Đọc …” bên dưới.</span>';
+    if (!i) return '<span class="muted">Chưa có thông tin SIM — board tự báo khi nối cloud và mỗi ngày một lần.</span>';
     const bars = i.csq == null ? '' : i.csq >= 20 ? 'tốt' : i.csq >= 12 ? 'khá' : i.csq >= 5 ? 'yếu' : 'rất yếu';
     return `<div class="sim-grid">
       <div><small>Mạng</small><b>${esc(i.net || '—')}</b><small>${i.lte === false ? 'không phải 4G' : ''}</small></div>
@@ -141,7 +132,7 @@
     let head;
     if (pct != null) head = `<div class="sim-row"><b style="font-size:20px">${mb(used)} / ${mb(quota)}</b><span>đã dùng ${pct}%</span></div><div class="sim-bar ${cls}"><i style="width:${pct}%"></i></div>`;
     else if (used != null) head = `<div class="sim-row"><b style="font-size:20px">Đã dùng ${mb(used)}</b><span>trong chu kỳ này</span></div><div class="sim-warn" style="color:inherit;border-color:var(--line,#555)">Nhập “Hạn mức data” ở mục <b>Gói cước &amp; hiệu chỉnh</b> để xem đã dùng bao nhiêu % / còn lại bao nhiêu.</div>`;
-    else head = `<div class="sim-warn" style="color:inherit;border-color:var(--line,#555)">Chưa có số liệu data. Bấm một nút <b>Đọc …</b> bên dưới để lấy ngay; board cũng tự báo mỗi ngày.</div>`;
+    else head = `<div class="sim-warn" style="color:inherit;border-color:var(--line,#555)">Chưa có số liệu data. Board tự báo khi nối cloud và mỗi ngày một lần.</div>`;
     const exp = plan?.expiresOn ? Math.ceil((Date.parse(`${plan.expiresOn}T00:00:00+07:00`) - Date.now()) / DAY) : null;
     return `<div class="sim-sum">${head}
       <div class="sim-grid">
@@ -156,7 +147,7 @@
   }
 
   function usageHtml(u, plan) {
-    if (!u) return '<p class="muted">Chưa có số liệu data: board gửi bộ đếm mỗi ngày một lần, hoặc bấm một nút “Đọc …” để lấy ngay.</p>';
+    if (!u) return '<p class="muted">Chưa có số liệu data: board gửi bộ đếm khi nối cloud và mỗi ngày một lần.</p>';
     const pct = u.pct == null ? null : Math.min(100, u.pct);
     const cls = u.pct == null ? '' : u.pct >= 100 ? 'bad' : u.pct >= 80 ? 'warn' : '';
     const max = Math.max(1, ...u.days.map((x) => x.b));
@@ -176,16 +167,45 @@
       <div class="muted" style="font-size:12px">${u.calibrated ? 'Đã hiệu chỉnh theo số nhà mạng báo.' : `Ước tính từ byte board đếm (+${Math.round((OVERHEAD - 1) * 100)}% tiêu đề mạng); nhập số nhà mạng báo ở mục Gói cước để chính xác hơn.`} Số liệu tới ${esc(when(u.ts))}.</div>`;
   }
 
+  const vnd = (n) => `${Number(n).toLocaleString('vi-VN')} đ`;
+  const phoneFmt = (s) => String(s || '').replace(/^(\d{4})(\d{3})(\d+)$/, '$1 $2 $3');
+
+  /** NẠP TIỀN / GIA HẠN: gom đủ thông tin để người dùng nạp đúng số, đúng gói. Hệ thống KHÔNG thanh toán hộ: nạp ở ứng dụng / trang của nhà mạng. */
+  function topupHtml(gw, plan, info) {
+    const p = plan || {};
+    const phone = p.phone || info?.num || '';
+    const exp = p.expiresOn ? Math.ceil((Date.parse(`${p.expiresOn}T00:00:00+07:00`) - Date.now()) / DAY) : null;
+    const expTxt = exp == null ? '—' : exp < 0 ? `đã hết hạn ${-exp} ngày` : exp === 0 ? 'hết hạn hôm nay' : `còn ${exp} ngày`;
+    const urgent = exp != null && exp <= 3;
+    if (!phone && !p.planName && !p.priceVnd) {
+      return '<div class="sim-topup"><b>Nạp tiền / gia hạn</b><p class="muted" style="margin:6px 0 0">Nhập <b>số điện thoại của SIM</b> và thông tin gói ở mục “Gói cước &amp; hiệu chỉnh” bên dưới để xem đủ thông tin cần khi nạp tiền.</p></div>';
+    }
+    const url = /^https:\/\//i.test(p.topupUrl || '') ? p.topupUrl : '';
+    return `<div class="sim-topup${urgent ? ' urgent' : ''}"><b>Nạp tiền / gia hạn</b>
+      <div class="sim-grid">
+        <div><small>Số điện thoại cần nạp</small><b style="font-size:20px;letter-spacing:.5px">${esc(phoneFmt(phone) || '—')}</b>${phone ? `<small><a href="#" data-copy="${esc(phone)}">Sao chép số</a></small>` : '<small>chưa nhập</small>'}</div>
+        <div><small>Nhà mạng / gói</small><b style="font-size:15px">${esc(p.carrier || '—')}${p.planName ? ` · ${esc(p.planName)}` : ''}</b><small>${p.quotaMb ? `${mb(p.quotaMb * 1048576)} mỗi chu kỳ` : ''}</small></div>
+        <div><small>Giá gói</small><b>${p.priceVnd ? vnd(p.priceVnd) : '—'}</b><small>${p.cycleDay ? `chu kỳ ngày ${esc(p.cycleDay)} hằng tháng` : ''}</small></div>
+        <div><small>Hạn gói / SIM</small><b style="font-size:15px">${p.expiresOn ? esc(dmy(p.expiresOn)) : '—'}</b><small>${esc(expTxt)}</small></div>
+      </div>
+      ${urgent ? `<div class="sim-warn${exp < 0 ? ' bad' : ''}">Gói ${exp < 0 ? 'đã hết hạn' : 'sắp hết hạn'} — nạp / gia hạn để gateway không mất kết nối 4G.</div>` : ''}
+      <div class="btns">${url ? `<a class="fit primary" style="padding:8px 14px;border-radius:10px;text-decoration:none" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Mở trang nạp tiền của nhà mạng</a>` : ''}</div>
+      <p class="muted" style="font-size:12px;margin:0">Nạp tiền bằng ứng dụng / trang chính thức của nhà mạng hoặc điểm giao dịch, cho đúng số trên. Hệ thống không thanh toán hộ và không giữ thông tin thẻ.${url ? '' : ' Có thể nhập “Liên kết nạp tiền” ở mục Gói cước để có nút mở nhanh.'}</p>
+    </div>`;
+  }
+
   function planForm(gw, plan, u) {
     const p = plan || {};
     return `<details style="margin-top:8px"${p.quotaMb ? '' : ' open'}><summary>Gói cước &amp; hiệu chỉnh${p.quotaMb ? '' : ' — nhập hạn mức để xem % đã dùng'}</summary>
       <form data-plan="${esc(gw)}">
+        <label>Số điện thoại của SIM (số cần nạp tiền)</label><input name="phone" type="tel" inputmode="tel" maxlength="14" placeholder="09xx xxx xxx" value="${esc(p.phone || '')}">
         <label>Nhà mạng</label><input name="carrier" maxlength="30" value="${esc(p.carrier || 'Viettel')}">
         <label>Tên gói</label><input name="planName" maxlength="60" value="${esc(p.planName || '')}">
         <label>Hạn mức data mỗi chu kỳ (MB)</label><input name="quotaMb" type="number" min="1" inputmode="numeric" value="${esc(p.quotaMb || '')}">
         <label>Ngày bắt đầu chu kỳ (1–31)</label><input name="cycleDay" type="number" min="1" max="31" inputmode="numeric" value="${esc(p.cycleDay || 1)}">
         <label>Giá gói (đồng)</label><input name="priceVnd" type="number" min="0" inputmode="numeric" value="${esc(p.priceVnd || '')}">
         <label>Hạn dùng của gói / SIM</label><input name="expiresOn" type="date" value="${esc(p.expiresOn || '')}">
+        <label>Liên kết nạp tiền của nhà mạng (tuỳ chọn, https://…)</label><input name="topupUrl" type="url" inputmode="url" maxlength="200" placeholder="https://" value="${esc(p.topupUrl || '')}">
         <label>Ghi chú</label><input name="note" maxlength="200" value="${esc(p.note || '')}">
         <div class="btns"><button type="submit" class="primary fit">Lưu gói cước</button></div>
       </form>
@@ -201,15 +221,12 @@
 
   function card(gw) {
     const s = state.get(gw); const store = s.store || {}; const u = usageOf(s.results, store.plan, store.calib);
-    const job = jobs.get(gw);
-    const btns = Object.entries(TASKS).map(([k, t]) => `<button type="button" class="fit${k === 'csq' ? ' primary' : ''}" data-task="${k}" data-gw="${esc(gw)}"${job ? ' disabled' : ''}>${esc(t.title)}</button>`).join('');
     return `<div class="sim-card" data-sim="${esc(gw)}">
       <div><b>${esc(s.name || gw.split('/')[1])}</b> <span class="muted">· ID ${esc(gw.split('/')[1])}${store.plan?.planName ? ` · ${esc(store.plan.carrier || '')} ${esc(store.plan.planName)}` : ''}</span></div>
       ${summaryHtml(s.results, u, store.plan)}
+      ${topupHtml(gw, store.plan, simInfo(s.results))}
       ${u ? `<details style="margin-top:8px"><summary>Chi tiết data theo ngày &amp; dự báo</summary>${usageHtml(u, store.plan)}</details>` : ''}
       ${signal(simInfo(s.results))}
-      ${job ? `<div class="sim-warn" style="color:inherit;border-color:var(--line,#555)">⟳ Đang chờ board: ${esc(TASKS[job.kind].title)} (${esc(TASKS[job.kind].wait)}). Gateway tạm mất kết nối 4G trong lúc đọc modem rồi tự nối lại.</div>` : ''}
-      <div class="btns">${btns}</div>
       ${planForm(gw, store.plan, u)}
     </div>`;
   }
@@ -247,31 +264,10 @@
     s.store = data; return true;
   }
 
-  async function poll() {
-    clearTimeout(pollT);
-    if (!jobs.size) return;
-    for (const [gw, job] of [...jobs]) {
-      await loadOne(gw);
-      const s = state.get(gw);
-      const hit = s.results.find((r) => r.id === job.id);
-      if (hit) { jobs.delete(gw); msg(hit.body?.err ? `${TASKS[job.kind].title}: ${S.errText(hit.body.err) || hit.body.err}` : `${TASKS[job.kind].title}: đã nhận kết quả.`, Boolean(hit.body?.err)); }
-      else if (Date.now() > job.until) { jobs.delete(gw); msg(`${TASKS[job.kind].title}: chưa nhận được trả lời từ board (mất kết nối, chưa bật modem 4G hoặc firmware cũ).`, true); }
-    }
-    draw();
-    if (jobs.size) pollT = setTimeout(poll, 5000);
-  }
-
   body.addEventListener('click', async (e) => {
-    const b = e.target.closest('button[data-task]'); if (!b) return;
-    const gw = b.dataset.gw; const k = b.dataset.task; const t = TASKS[k];
-    const ask = `${t.title}: đọc modem (${t.wait}).\n\nGateway tạm mất kết nối 4G vài chục giây rồi tự nối lại. Tiếp tục?`;
-    if (!await window.IosUI.confirm(ask)) return;
-    b.disabled = true;
-    const r = await api('POST', '/api/v1/sim/send', { gw, cmds: t.at });
-    if (!r.ok) { b.disabled = false; return msg(r.body.error === 'too_soon' ? `Chờ ${r.body.retryAfterSec || 20} giây rồi thử lại.` : S.errText(r.body.error), true); }
-    jobs.set(gw, { id: r.body.id, kind: k, until: Date.now() + t.ms });
-    msg(`Đã gửi lệnh “${t.title}” — chờ board trả lời (${t.wait}).`);
-    draw(); poll();
+    const a = e.target.closest('a[data-copy]'); if (!a) return;
+    e.preventDefault();
+    try { await navigator.clipboard.writeText(a.dataset.copy); msg('Đã sao chép số điện thoại.'); } catch { msg(`Số điện thoại: ${a.dataset.copy}`); }
   });
 
   body.addEventListener('submit', async (e) => {
@@ -279,14 +275,18 @@
     const gw = f.dataset.plan || f.dataset.calib; if (!gw) return;
     const fd = Object.fromEntries(new FormData(f).entries());
     if (f.dataset.plan) {
-      const plan = { carrier: fd.carrier.trim(), planName: fd.planName.trim(), quotaMb: Number(fd.quotaMb) || null, cycleDay: Math.min(31, Math.max(1, Number(fd.cycleDay) || 1)), priceVnd: Number(fd.priceVnd) || null, expiresOn: fd.expiresOn || '', note: fd.note.trim() };
+      const phone = String(fd.phone || '').replace(/[\s.\-()]/g, '');
+      if (phone && !/^\+?\d{9,13}$/.test(phone)) return msg('Số điện thoại không hợp lệ (9–13 chữ số).', true);
+      const topupUrl = String(fd.topupUrl || '').trim();
+      if (topupUrl && !/^https:\/\/[^\s]+$/i.test(topupUrl)) return msg('Liên kết nạp tiền phải bắt đầu bằng https://', true);
+      const plan = { phone, topupUrl, carrier: fd.carrier.trim(), planName: fd.planName.trim(), quotaMb: Number(fd.quotaMb) || null, cycleDay: Math.min(31, Math.max(1, Number(fd.cycleDay) || 1)), priceVnd: Number(fd.priceVnd) || null, expiresOn: fd.expiresOn || '', note: fd.note.trim() };
       if (await saveStore(gw, { plan })) { msg('Đã lưu gói cước.'); draw(); }
     } else {
       const usedMb = Number(fd.usedMb);
       if (!Number.isFinite(usedMb) || usedMb < 0) return msg('Nhập số MB hợp lệ.', true);
       const s = state.get(gw); const plan = s.store?.plan; const cy = cycleOf(plan?.cycleDay || 1);
       const m = latest(s.results, (b) => Array.isArray(b.days) && b.days);
-      if (!m) return msg('Chưa có số liệu từ board — bấm một nút “Đọc …” trước.', true);
+      if (!m) return msg('Chưa có số liệu từ board — chờ board tự báo.', true);
       const counted = m.v.filter((x) => x[0] >= cy.start).reduce((a, x) => a + x[1], 0);
       if (await saveStore(gw, { calib: { cycleStart: cy.start, usedBytes: Math.round(usedMb * 1048576), counted, at: Date.now() } })) { msg('Đã hiệu chỉnh.'); draw(); }
     }
