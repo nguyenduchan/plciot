@@ -255,6 +255,11 @@ void modemLinkResult(bool ok);                   // thread cloud: nối cloud qu
 String modemPut(JsonObjectConst in);             // main: lưu cài đặt {Enabled,Baud,Apn,User,Pass,Auth,CheckHours}; "" = ok
 bool modemRaw(const String& list);   // bản dev: dò lệnh AT qua cáp USB
 String modemRun(const String& op);               // xếp một việc: apply | info | restart | balance | data | promo; "" = ok
+String modemSimReport();                         // JSON {q:"sim",auto:1,tx,rx,days,info}: báo hằng ngày lên server (webapp Quản lý 4G đọc)
+bool modemAtRemote(const String& id, JsonArrayConst cmds, String& err);   // sys modem_at (server ký): xếp loạt lệnh AT chỉ đọc cho task modem
+bool modemSmsRemote(const String& id, const String& to, const String& text, String& err);   // sys modem_sms (server ký): SMS tới đầu số nhà mạng 3 chữ số
+bool modemTakeAtResult(String& out);             // kết quả loạt lệnh (JSON fwq q:"sim") đang chờ gửi lên server
+void modemAtResultSent();
 void modemStatus(JsonObject out);                // cài đặt (không có mật khẩu) + thông tin SIM + trả lời của tổng đài
 
 // ---------------------------------------------------------------- slave.cpp: CHẾ ĐỘ GATEWAY (lease) + Modbus TCP slave
@@ -392,6 +397,7 @@ void scriptNoteManualField(const String& key);
 // Mọi bản cài phải có chữ ký nhà phát triển `fw1|<sha256>|<phiên bản>` khớp FW_SIGN_PUBKEY (fwkey.h).
 void otaBegin();                                 // sau storeBegin: phát hiện vừa cập nhật / vừa quay về bản cũ
 void otaLoop();                                  // loop(): xác nhận bản mới khi khoẻ (hoặc quay về), tải từ server khi vừa được duyệt
+void otaCancel(const String& by);                // tín hiệu ota_cancel có chữ ký server: dừng tải, đóng cửa sổ cho phép
 void otaAllow(uint32_t ttlSec, const String& by);   // tín hiệu ota_allow có chữ ký server
 bool otaApproved(String& why);
 String otaNonce();                                 // GET /api/ota/nonce: mã dùng một lần cho lệnh cho phép chuyển qua gateway PC

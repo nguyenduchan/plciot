@@ -2,7 +2,7 @@
 /*
  * Lịch sử hệ thống (server: mcuOta.js). Minh bạch cho chủ trạm: phiên bản đang chạy, bản cập nhật nhà phát triển đề xuất,
  * ai duyệt / ai cài đặt từ xa / gateway báo gì (ghép PC lạ, nạp firmware chưa duyệt hoặc sai chữ ký, tự quay về bản cũ, chế độ an toàn…).
- * Board Waveshare chỉ cài bản mới trong 15 phút sau khi CHỦ TRẠM bấm "Cho phép cập nhật" (cần Face ID / TOTP như điều khiển).
+ * Board Waveshare chỉ cài bản mới sau khi CHỦ TRẠM bấm "Cho phép cập nhật" (cần Face ID / TOTP như điều khiển).
  */
 (function () {
   const S = window.Security; if (!S) return;
@@ -28,7 +28,7 @@
   const when = (ts) => (ts ? new Date(ts).toLocaleString('vi-VN') : '—');
   const TYPE = {
     logic_propose: 'Đề xuất đổi logic', logic_approve: 'Duyệt logic', logic_reject: 'Từ chối logic', logic_timer: 'Hẹn giờ', logic_user: 'Cài đặt tự động', logic_changed: 'Logic gateway đổi', rpc_badsig: 'Cài đặt từ xa sai chữ ký',
-    ota_approve: 'Duyệt cập nhật', gateway_setup_end: 'Kết thúc cài đặt tại chỗ', setup_end: 'Kết thúc cài đặt tại chỗ', setup_done: 'KTV hoàn tất cài đặt', ota_relay: 'Chuyển lệnh cập nhật qua gateway PC', ota_mqtt: 'Tải firmware qua MQTT', gateway_reboot: 'Khởi động lại từ xa', reboot_remote: 'Board khởi động lại từ xa', radmin_rpc: 'Cài đặt từ xa', radmin_consent_on: 'Bật hỗ trợ từ xa', radmin_consent_off: 'Tắt hỗ trợ từ xa',
+    ota_approve: 'Duyệt cập nhật', ota_cancel: 'Hủy cập nhật', gateway_setup_end: 'Kết thúc cài đặt tại chỗ', setup_end: 'Kết thúc cài đặt tại chỗ', setup_done: 'KTV hoàn tất cài đặt', ota_relay: 'Chuyển lệnh cập nhật qua gateway PC', ota_mqtt: 'Tải firmware qua MQTT', gateway_reboot: 'Khởi động lại từ xa', reboot_remote: 'Board khởi động lại từ xa', radmin_rpc: 'Cài đặt từ xa', radmin_consent_on: 'Bật hỗ trợ từ xa', radmin_consent_off: 'Tắt hỗ trợ từ xa',
     gateway_lost_report: 'Báo mất', ota_rollback: 'Quay về bản cũ', ota_badsig: 'Firmware sai chữ ký', ota_denied: 'Từ chối cập nhật',
     pc_paired: 'Ghép PC quản trị', pc_pair_request: 'PC lạ xin ghép', login_fail: 'Đăng nhập sai', safe_mode: 'Chế độ an toàn', factory_reset: 'Xoá cấu hình',
   };
@@ -56,20 +56,23 @@
   };
   function card(h) {
     const kind = h.kind === 'mcu' ? 'Waveshare' : 'Gateway PC';
-    const left = h.pending ? Math.max(1, Math.ceil((h.pending.until - Date.now()) / 60000)) : 0;
-    const upd = h.updateAvailable && h.release && h.pending
+    const key = `${h.site}/${h.device}`;
+    // đang tải / cài / vừa xong: thanh tiến độ (ota-progress.js) thay cho nút duyệt
+    const upd = h.progress && window.OtaProgress
+      ? `<div style="border:1px solid var(--line,#444);border-radius:10px;padding:10px;margin:8px 0" data-otap="${esc(key)}"></div>`
+      : h.updateAvailable && h.release && h.pending
       // đã cho phép, board đang tải/cài: KHÔNG hiện lại nút (tránh duyệt hai lần); trang tự làm mới tới khi board báo bản mới
       ? `<div style="border:1px solid var(--line,#444);border-radius:10px;padding:10px;margin:8px 0">
           <b>Đang cập nhật firmware lên ${esc(h.release.version)}</b>
-          <div class="muted" style="margin:6px 0">${esc(h.pending.by || 'Bạn')} đã cho phép lúc ${esc(when(h.pending.at))}. Gateway đang tự tải và cài, sẽ tự khởi động lại (~20 giây) rồi báo phiên bản mới — trang tự cập nhật. Quyền cài còn ${left} phút.</div>
+          <div class="muted" style="margin:6px 0">${esc(h.pending.by || 'Bạn')} đã cho phép lúc ${esc(when(h.pending.at))}. Gateway đang tự tải và cài, sẽ tự khởi động lại (~20 giây) rồi báo phiên bản mới — trang tự cập nhật.</div>
         </div>`
       : h.updateAvailable && h.release
       ? `<div style="border:1px solid var(--line,#444);border-radius:10px;padding:10px;margin:8px 0">
           <b>${older(h.release.version, h.version) ? 'Đổi firmware' : 'FIRMWARE'}: ${esc(h.version || '?')} → ${esc(h.release.version)}</b> <span class="muted">${esc(when(h.release.builtAt && Date.parse(h.release.builtAt)))}</span>
           ${h.release.notes ? `<div class="muted" style="white-space:pre-wrap;margin:6px 0">${esc(h.release.notes)}</div>` : ''}
-          <div class="muted" style="margin:6px 0">Gateway chỉ cài trong 15 phút sau khi bạn cho phép; trước khi khởi động lại các đầu ra được TẮT; bản mới không chạy ổn thì tự quay về bản cũ.</div>
+          <div class="muted" style="margin:6px 0">Gateway chỉ cài sau khi bạn cho phép (hủy giữa chừng được); trước khi khởi động lại các đầu ra được TẮT; bản mới không chạy ổn thì tự quay về bản cũ.</div>
           ${older(h.release.version, h.version) ? '<div style="color:var(--bad,#e5484d);font-weight:700;margin:6px 0">Đây là bản CŨ HƠN bản đang chạy, có thể mất tính năng đang dùng (ví dụ script).</div>' : ''}
-          <button class="${older(h.release.version, h.version) ? '' : 'primary '}fit" data-ota="${esc(`${h.site}/${h.device}`)}" data-old="${older(h.release.version, h.version) ? 1 : ''}">${older(h.release.version, h.version) ? 'Cài firmware cũ hơn' : 'Cho phép cập nhật firmware'} (15 phút)</button>
+          <button class="${older(h.release.version, h.version) ? '' : 'primary '}fit" data-ota="${esc(`${h.site}/${h.device}`)}" data-old="${older(h.release.version, h.version) ? 1 : ''}">${older(h.release.version, h.version) ? 'Cài firmware cũ hơn' : 'Cho phép cập nhật firmware'}</button>
         </div>`
       : '';   // đã chạy đúng bản trên máy chủ: không hiện mục firmware
     const reboot = h.kind === 'mcu'
@@ -97,12 +100,13 @@
     if (!gws.length) { body.innerHTML = '<span class="muted">Chưa có gateway nào.</span>'; return; }
     const hs = await Promise.all(gws.map((x) => S.getShared(`/api/v1/system-history?gw=${encodeURIComponent(`${x.site}/${x.device}`)}`)));
     body.innerHTML = hs.filter((h) => h.ok).map((h) => card(h.body)).join('');
+    for (const h of hs) if (h.ok && h.body.progress) window.OtaProgress?.watch(`${h.body.site}/${h.body.device}`, h.body.progress);
     // còn gateway đang chờ cài: hỏi lại mỗi 15 s (khi mục đang mở) để ẩn mục cập nhật ngay khi board báo phiên bản mới
     clearTimeout(pollT);
     if (hs.some((h) => h.ok && h.body.pending)) pollT = setTimeout(() => { if (sec.open) load(true); }, 15000);
     body.querySelectorAll('[data-ota]').forEach((b) => b.addEventListener('click', async () => {
       const gw = b.dataset.ota;
-      if (!await window.IosUI.confirm(`Cho phép gateway ${gw} cập nhật firmware trong 15 phút tới?${b.dataset.old ? '\n\nCHÚ Ý: đây là bản CŨ HƠN.' : ''}\n\nGateway sẽ tự tải bản đó, kiểm chữ ký nhà phát triển rồi cài. Các đầu ra (bơm, van…) được TẮT trong lúc khởi động lại (~20 giây).`)) return;
+      if (!await window.IosUI.confirm(`Cho phép gateway ${gw} cập nhật firmware?${b.dataset.old ? '\n\nCHÚ Ý: đây là bản CŨ HƠN.' : ''}\n\nGateway sẽ tự tải bản đó, kiểm chữ ký nhà phát triển rồi cài; bạn hủy giữa chừng được. Các đầu ra (bơm, van…) được TẮT trong lúc khởi động lại (~20 giây).`)) return;
       b.disabled = true;
       const r = await withStepUp('POST', '/api/v1/ota/approve', { gw });
       b.disabled = false;
@@ -124,4 +128,5 @@ Các đầu ra (bơm, van…) được TẮT, board khởi động lại khoản
     }));
   }
   sec.addEventListener('toggle', () => { if (sec.open) load(); });
+  document.addEventListener('ota-progress-ended', () => { if (sec.open) setTimeout(() => load(true), 2500); });
 })();

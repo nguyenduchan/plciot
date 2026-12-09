@@ -1,7 +1,8 @@
 import { shardCount, shardUrls } from './shards.js';
 import { recordReportedLogic } from './gatewayLogic.js';
 import { onRpcReply } from './remoteAdmin.js';
-import { onFwRequest } from './mcuOta.js';
+import { onFwRequest, otaNoteStatus, otaNoteRollback } from './mcuOta.js';
+import { simNoteAck } from './simRelay.js';
 import mqtt from 'mqtt';
 import { insertEvent } from './historyStore.js';
 import { evaluateBackfill } from './backfill.js';
@@ -147,7 +148,7 @@ export function startMqttIngest(db) {
       const parsed = resolveIngestTopic(db, t);
       if (!parsed) return;
       const { site, device, kind } = parsed;
-      if (kind === 'ack') onGatewayAck(parsed.mqttId, buf);   // board đã trả lời: ngừng phát lại lệnh
+      if (kind === 'ack') { onGatewayAck(parsed.mqttId, buf); simNoteAck(db, parsed, buf); }   // board đã trả lời: ngừng phát lại lệnh; modem_* bị từ chối thì ghi lỗi cho webapp
       if (kind === 'rpcr') { onRpcReply(parsed.mqttId, buf); return; }   // trả lời cài đặt từ xa: không lưu, chỉ chuyển cho yêu cầu đang chờ
       if (kind === 'fwq') { onFwRequest(db, parsed.mqttId, buf); return; }   // board hỏi firmware qua MQTT (HTTPS hỏng): không lưu
       if (kind === 'ackraw') {
@@ -295,10 +296,12 @@ export function startMqttIngest(db) {
         // Gateway tự tính cảnh báo: server chỉ chuyển tiếp đúng tài khoản + lưu sự kiện vào DB
         const alert = parseGatewayAlert(text);
         if (!alert) return;
+        if (alert.key === 'sec.ota_rollback') otaNoteRollback(site, device, now);
         forwardGatewayAlert(db, { site, device, alert, grade: alertGrade(site, device, alert.key) });
         alertOnGatewayAlert(site, device, alert, text, now);   // gửi cảnh báo theo cài đặt của chủ gateway
       }
 
+      if (kind === 'status') otaNoteStatus(site, device, text, now);   // tiến độ cập nhật firmware trên webapp
       if (kind === 'status') onNocodeStatus(db, parsed, text);   // gateway no-code: theo dõi online/offline để server tự báo offline
       if (kind === 'status') alertOnStatus(site, device, text, now);   // báo khi mất kết nối
       if (kind === 'status') watchTransientStatus(db, { site, device, text, now });   // updating / rebooting: chờ board trở lại, quá hạn mới cảnh báo

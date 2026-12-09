@@ -82,6 +82,23 @@ webapp đăng nhập thật; `analyze.ps1` chưa chạy cho thay đổi này (b�
 Bản dev có lệnh qua cáp USB: `modem.set` (`…,"Data":2`), `modem.status` (có `TxBytes`, `RxBytes`, `BadFrames`, `Skipped`, `Resent`, `UartErr`),
 `modem.run`, `modem.at`; `dev.wifi {"Off":true}` tắt Wi-Fi mà giữ mật khẩu, `dev.https {"Path":…}`, `dev.otadry` (tải firmware, không ghi flash).
 
+## Quản lý data 4G trên webapp (09/12/2026, chưa thử trên phần cứng)
+
+Cài đặt → **Data 4G & gói cước** (`webapp/sim-4g.js`): data đã dùng / còn lại, chu kỳ, trung bình ngày, dự báo, cảnh báo ≥ 80 % / 100 % hạn mức và sắp hết hạn gói, tín hiệu + SIM, hỏi nhà mạng (SMS 191), gói cước chủ trạm tự nhập, hiệu chỉnh theo số nhà mạng báo. Chỉ board Waveshare có modem; Wi-Fi / dây không quản lý.
+
+**Phân vai: board là công cụ chung, server chỉ chuyển tiếp, webapp xử lý.**
+
+| | Làm gì |
+|---|---|
+| Board (`modem.cpp`) | (1) đếm byte qua modem theo NGÀY (40 ngày, `/simdays.json`, ghi flash ≤ 30 phút/lần), (2) `sys modem_at {id,cmds[]}`: lệnh AT **chỉ đọc** (`kModemReadTags`, không có `=`), (3) `sys modem_sms {id,to,text}`: SMS tới đầu số **3 chữ số**, nội dung ≤ 24 ký tự chữ/số. Kết quả `fwq {q:"sim", id, tx, rx, days, info, r | sms}`; báo hằng ngày `auto:1` (`kSimReportMs`). Đọc modem / SMS làm **đứt đường 4G** vài chục giây – vài phút, kết quả đi sau khi nối lại |
+| Server (`simRelay.js`) | `POST /api/v1/sim/send`, `GET /api/v1/sim/results`, `GET/PUT /api/v1/sim/store` (JSON thô ≤ 8 KB: gói cước, hiệu chỉnh). Chỉ chủ gateway, ≥ 20 s giữa hai lệnh, ghi `audit` `sim_send`; lưu 20 kết quả gần nhất nguyên văn. Không hiểu nội dung |
+| Webapp | danh sách nhiệm vụ (`TASKS`: AT tín hiệu, TK / KTTK / KMKM tới 191), đọc `+CSQ/+SYSINFO/…`, tính data = Σ byte ngày trong chu kỳ × 1,1 (hoặc số nhà mạng báo + phần đếm thêm), dự báo, cảnh báo |
+
+- Modem USR **không có lệnh đọc data còn lại của SIM**: số "đã dùng" là ước tính của board (chưa kể mọi lưu lượng khác của SIM). Muốn đúng thì hiệu chỉnh theo số nhà mạng.
+- Cảnh báo hiện ở webapp khi mở (không đẩy push). Khởi động lại đột ngột mất tối đa 30 phút bộ đếm.
+- Thêm nhà mạng khác / lệnh khác = sửa `TASKS` trong webapp (đầu số vẫn phải 3 chữ số, lệnh phải nằm trong `kModemReadTags`).
+- DB schema 36: `sim_result`, `sim_store`. Chưa build firmware / chưa chạy `analyze.ps1`.
+
 ## Mất gói trên 4G (09/12/2026)
 
 Cơ chế: [PROTOCOL.md](PROTOCOL.md) mục *Hàng đợi ưu tiên và chống mất gói*. Mất byte giữa luồng TLS thì phiên buộc phải đóng; thứ bảo vệ dữ liệu là phát lại sau khi nối lại.

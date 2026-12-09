@@ -274,6 +274,15 @@ const char* const kModemDefaultApn = "v-internet";   // APN Viettel
 const size_t kModemApnMax = 50;              // giới hạn của AT+APN
 // Hỏi tổng đài bằng SMS. Số và nội dung CỐ ĐỊNH (không cho gõ tự do): tin nhắn tuỳ ý có thể đăng ký gói cước / gọi dịch vụ tính tiền.
 const char* const kModemSmsNumber = "191";
+// Lệnh AT CHỈ ĐỌC gửi từ xa (webapp → server → sys modem_at, có chữ ký server). Không có "=": đổi cấu hình modem chỉ làm tại chỗ (đổi APN từ xa = mất đường 4G duy nhất).
+constexpr std::array<const char*, 13> kModemReadTags = {"CSQ", "SYSINFO", "ICCID", "IMEI", "CNUM", "CIP", "CCLK", "VER", "APN", "WKMOD", "SIMSWITCH", "CEREG", "CGATT"};
+const size_t kModemSmsToLen = 3, kModemSmsTextMax = 24;   // SMS từ xa: đầu số nhà mạng 3 chữ số, nội dung ngắn (không tới số thường / đầu số tính phí)
+const uint32_t kModemMeterMs = 60000, kModemMeterSaveMs = 1800000;   // cộng byte qua modem vào bộ đếm NGÀY mỗi phút; ghi flash tối đa 30 phút một lần
+const size_t kModemMeterDays = 40;           // giữ bộ đếm 40 ngày gần nhất (webapp tính data theo chu kỳ cước)
+const uint32_t kSimReportMs = 86400000;      // tự báo bộ đếm + thông tin SIM lên server mỗi NGÀY một lần (~600 B)
+const size_t kModemRemoteAtMax = 20;         // độ dài một lệnh
+const size_t kModemRemoteAtN = 8;            // số lệnh một lần
+const size_t kModemRemoteReplyMax = 160;     // trả lời mỗi lệnh gửi lên server tối đa ngần này byte
 struct ModemQuery { const char* id; const char* title; const char* sms; };
 constexpr std::array<ModemQuery, 3> kModemQueries = {{{"balance", "số dư tài khoản", "TK"}, {"data", "dung lượng data", "KTTK"}, {"promo", "tài khoản khuyến mãi", "KMKM"}}};
 const int kModemAutoQueries = 2;             // tự kiểm tra theo lịch: số dư + data (hai mục đầu)

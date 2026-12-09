@@ -60,8 +60,11 @@
         if (L.ok && L.body.pending) next.push({ type: 'logic', gw, id: L.body.pending.id, by: L.body.pending.by, note: L.body.pending.note, changed: L.body.pending.changed || [] });
         if (C.ok && C.body.pending && C.body.canDecide) next.push({ type: 'script', gw, id: C.body.pending.id, by: C.body.pending.by, note: C.body.pending.note, name: C.body.pending.name, ver: C.body.pending.ver, remove: C.body.pending.remove });
         // tab giám sát chỉ bản MỚI HƠN, kể cả lúc đang cài; hạ phiên bản chỉ làm và theo dõi trong Cài đặt
-        if (H.ok && H.body.kind === 'mcu' && H.body.updateAvailable && H.body.release && newer(H.body.release.version, H.body.version)) {
-          next.push({ type: H.body.pending ? 'ota-wait' : 'ota', gw, version: H.body.release.version, from: H.body.version, notes: H.body.release.notes });
+        const p = H.ok ? H.body.progress : null;
+        if (p && p.phase !== 'done' && p.phase !== 'cancelled' && H.body.version !== p.to && newer(p.to, p.from || H.body.version)) {
+          next.push({ type: 'ota-wait', gw, version: p.to, from: p.from || (H.body.version === p.to ? '' : H.body.version), progress: p });
+        } else if (H.ok && H.body.kind === 'mcu' && H.body.updateAvailable && H.body.release && newer(H.body.release.version, H.body.version)) {
+          next.push({ type: H.body.pending ? 'ota-wait' : 'ota', gw, version: H.body.release.version, from: H.body.version, notes: H.body.release.notes, builtAt: H.body.release.builtAt });
         }
       }));
       // việc về điều khiển trước, firmware sau cùng
@@ -81,10 +84,11 @@
     if (i.type === 'logic') return `<div class="pu-it"><span class="pu-k">LOGIC OFFLINE</span><b>Chờ duyệt luật mới</b><small>${who}${i.changed.length ? ` · đổi: ${i.changed.map((c) => `DO${esc(c)}`).join(', ')}` : ''}</small>
       <div class="pu-r"><button type="button" class="primary fit" data-lok="${i.id}">Duyệt logic</button><button type="button" class="fit" data-lno="${i.id}">Từ chối</button></div></div>`;
     const ver = `${esc(i.from || '?')} → ${esc(i.version)}`;
-    if (i.type === 'ota-wait') return `<div class="pu-it"><span class="pu-k">FIRMWARE</span><b>Đang cập nhật ${ver}</b><small>Board đang tự tải và cài, sẽ khởi động lại (~20 giây).</small></div>`;
-    return `<div class="pu-it"><span class="pu-k">FIRMWARE</span><b>Có bản mới: ${ver}</b>
-      <small>Thay phần mềm của board, không phải duyệt logic hay script.${i.notes ? ` ${esc(String(i.notes).slice(0, 140))}` : ''}</small>
-      <div class="pu-r"><button type="button" class="primary fit" data-ota="1">Cho phép cập nhật firmware (15 phút)</button></div></div>`;
+    if (i.type === 'ota-wait') return `<div class="pu-it"><span class="pu-k">FIRMWARE</span><b>Cập nhật ${i.from ? ver : esc(i.version)}</b>
+      ${i.progress && window.OtaProgress ? `<div data-otap="${esc(i.gw)}"></div>` : '<small>Board đang tự tải và cài, sẽ khởi động lại (~20 giây).</small>'}</div>`;
+    return `<div class="pu-it" data-otainfo="1" style="cursor:pointer" title="Xem nội dung thay đổi"><span class="pu-k">FIRMWARE</span><b>Có bản mới: ${ver}</b>
+      <small>Thay phần mềm của board, không phải duyệt logic hay script.${i.notes ? ` ${esc(String(i.notes).slice(0, 140))}` : ''} <u>Xem thay đổi</u></small>
+      <div class="pu-r"><button type="button" class="primary fit" data-ota="1">Cho phép cập nhật firmware</button></div></div>`;
   }
 
   function draw() {
@@ -94,6 +98,7 @@
     const html = list.map(row).join('');
     bar.hidden = !list.length;
     if (bar.__h !== html) { bar.__h = html; bar.innerHTML = html; }
+    for (const i of list) if (i.progress) window.OtaProgress?.watch(i.gw, i.progress);
   }
 
   /** Dùng bởi devices.js: gateway ("site/device") có việc chờ không / đang xem gateway nào. */
@@ -104,7 +109,16 @@
   };
 
   bar.addEventListener('click', async (e) => {
-    const b = e.target.closest('button'); if (!b) return;
+    const b = e.target.closest('button');
+    if (!b) {
+      if (!e.target.closest('[data-otainfo]')) return;
+      const it = items.find((x) => x.gw === shownGw && x.type === 'ota'); if (!it) return;
+      const d = it.builtAt ? new Date(it.builtAt).toLocaleString('vi-VN') : '';
+      return window.IosUI.alert(`Firmware ${it.from || '?'} → ${it.version}${d ? `
+Phát hành: ${d}` : ''}
+
+${String(it.notes || '').trim() || 'Chưa có mô tả thay đổi cho bản này.'}`);
+    }
     const gw = shownGw; const name = nameOf(gw);
     const find = (type) => items.find((i) => i.gw === gw && i.type === type);
     const done = async (m) => { await window.IosUI.alert(m); await load(); window.DevicesUi?.render?.(); };
@@ -128,12 +142,13 @@
     }
     if (b.dataset.ota) {
       const i = find('ota'); if (!i) return;
-      if (!await window.IosUI.confirm(`Cho phép ${name} cài FIRMWARE ${i.version} (đang chạy ${i.from}) trong 15 phút tới?\n\nCác đầu ra được TẮT trong lúc khởi động lại (~20 giây); bản mới lỗi thì tự quay về bản cũ.`)) return;
+      if (!await window.IosUI.confirm(`Cho phép ${name} cài FIRMWARE ${i.version} (đang chạy ${i.from})?\n\nBạn hủy giữa chừng được. Các đầu ra được TẮT trong lúc khởi động lại (~20 giây); bản mới lỗi thì tự quay về bản cũ.`)) return;
       const r = await send('/api/v1/ota/approve', { gw }, 'Xác nhận cho phép cập nhật firmware');
       return r.ok ? done(`Đã cho phép cài ${r.body.version} — board sẽ tự cài trong vài phút.`) : failed(r);
     }
   });
 
+  document.addEventListener('ota-progress-ended', () => setTimeout(load, 2500));
   document.addEventListener('plc-gw-active', () => { if (!items.length) load(); });
   [2500, 9000, 25000].forEach((ms) => setTimeout(load, ms));   // phiên / danh sách gateway có thể chưa sẵn lúc mới mở: thử lại vài lần đầu
   setInterval(load, 120000);

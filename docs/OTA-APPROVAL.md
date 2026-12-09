@@ -103,6 +103,16 @@ Sự cố 2026-11-27 (u15/gw03, board ở nhà, người ở văn phòng): board
 - Server (`pushAlerts.watchTransientStatus`): không cảnh báo ngay; board không báo trạng thái khác trong 5 phút (`rebooting`) / 15 phút (`updating`) → push "không trở lại…".
 - Webapp Lịch sử hệ thống: đã duyệt mà board chưa cài → "Đang cập nhật lên …" (ẩn nút), tự làm mới 15 s đến khi board báo bản mới; server 409 `already_latest` nếu đã mới nhất.
 
+## Thanh tiến độ trên webapp (09/12/2026)
+
+- `GET /api/v1/ota/progress?gw=` (webapp hỏi mỗi 3 s), hiển thị bởi `webapp/ota-progress.js` ở tab gateway và Lịch sử hệ thống: chờ board → tải (%, KB, KB/s, thời gian còn lại) → cài, khởi động lại → tự kiểm tra → xong / đã quay về.
+- Phần tải tính từ vị trí từng đoạn board xin qua MQTT (`mcuOta.js`, giữ trong RAM) nên **board đang chạy bản cũ cũng có số thật**. Tải HTTPS dự phòng và đường qua gateway PC không có %.
+- Phần cài / tự kiểm không đo được: thanh chạy qua lại và số giây; tự kiểm ước theo 75 s.
+- Board từ bản có thay đổi này gửi `fwq {q:"ver",v}` mỗi lần nối MQTT → webapp biết ngay bản mới đã chạy (bản cũ hơn: chờ lượt hỏi cấu hình, có thể tới 30 phút khi đang có người xem).
+- **Không giới hạn tổng thời gian tải:** cửa sổ 15 phút chỉ để board BẮT ĐẦU; khi board còn đang xin đoạn mà cửa sổ còn dưới 5 phút, server tự gửi lại `ota_allow` (cùng người đã duyệt). Chủ trạm dừng bằng nút **Hủy cập nhật**.
+- **Hủy giữa chừng** (`POST /api/v1/ota/cancel`, không cần Face ID/TOTP vì chỉ thu hẹp quyền): server gửi `{sys:"ota_cancel"}` (ký cmd1; firmware mới: dừng tải, đóng cửa sổ) và trả `err cancelled` cho mọi yêu cầu đoạn của board cũ. Yêu cầu cập nhật được GIỮ 24 giờ (webapp: *Đã hủy… Tiếp tục cập nhật*); Tiếp tục = duyệt lại (Face ID/TOTP), tải lại từ đầu. Không hủy được khi đã tải đủ / đang cài.
+- Bản board cũ chưa hiểu `ota_cancel` có thể quay sang tải HTTPS dự phòng (ẩn danh, server không chặn được) sau hai lần MQTT lỗi.
+
 ## Nhật ký & cảnh báo đỏ
 
 - Board: `/events.log` (LittleFS, vòng ~24 KB), `GET /api/events` (LAN; GatewayAdmin đọc được qua cloud), `GET /api/ota` (phiên bản, đang được duyệt không, ai duyệt, chờ xác nhận).

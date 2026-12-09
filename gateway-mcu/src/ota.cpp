@@ -368,6 +368,13 @@ void otaDryRun() {
   s_mq = Mq(); s_mq.on = true; s_mq.dry = true; mqSend();
 }
 
+void otaCancel(const String& by) {
+  const bool was = s_mq.on || s_job.on;
+  if (s_mq.on) { s_mq.on = false; otaAbort(); }
+  s_until = 0; s_pullTried = true;   // không tự tải lại tới khi chủ trạm cho phép lần nữa (otaAllow đặt lại cờ)
+  if (was) { evLog("ota_cancel", "Chủ trạm (" + (by.length() ? by : String("?")) + ") hủy cập nhật firmware giữa chừng — dừng tải, bản đang chạy giữ nguyên"); }
+}
+
 void otaRemoteReboot(const String& by) {
   evLog("reboot_remote", "Chủ trạm (" + (by.length() ? by : String("?")) + ") khởi động lại board từ xa — TẮT đầu ra, khởi động lại", true);
   if (s_mq.on) { s_mq.on = false; otaAbort(); }

@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <esp_random.h>
 #include <utility>
+#include <vector>
 
 namespace {
 const char* const kPath = "/modem.json";
@@ -43,9 +44,12 @@ struct State {
   int pending = -1;         // việc chờ task lấy (Op), -1 = không có
   bool busy = false;
   int nonLte = 0, restarts = 0;
+  String smsTo, smsText;    // SMS theo yêu cầu từ xa (modem_sms)
+  String atId, atResult;    // loạt lệnh AT chỉ đọc từ xa: mã lệnh + kết quả chờ gửi lên server
+  std::vector<String> atCmds;
 };
 
-enum Op : uint8_t { OpApply = 0, OpInfo = 1, OpRestart = 2, OpAuto = 3, OpRaw = 4, OpQuery = 10 };   // OpQuery + i = hỏi kModemQueries[i]
+enum Op : uint8_t { OpApply = 0, OpInfo = 1, OpRestart = 2, OpAuto = 3, OpRaw = 4, OpAtRemote = 5, OpSmsRemote = 6, OpQuery = 10 };   // OpQuery + i = hỏi kModemQueries[i]
 
 SemaphoreHandle_t s_mx = xSemaphoreCreateRecursiveMutex();   // khoá LÁ: chỉ giữ khi chép trạng thái, không giữ khi chờ modem
 struct MLock {
@@ -364,8 +368,8 @@ bool waitLte() {
 }
 
 /// Gửi text tới tổng đài và gom tin trả lời. Gọi khi modem đang ở chế độ lệnh; khi trở về modem ở chế độ nào cũng được (người gọi đặt lại NET).
-String smsExchange(const char* text, String& reply) {
-  if (!atOk("AT+WKMOD=SMS") || !atOk(String("AT+DSTNUM=") + kModemSmsNumber) || !atOk("AT+SMSFLT=OFF")) { return "Modem không nhận cài đặt chế độ SMS."; }
+String smsExchange(const char* to, const char* text, String& reply) {
+  if (!atOk("AT+WKMOD=SMS") || !atOk(String("AT+DSTNUM=") + to) || !atOk("AT+SMSFLT=OFF")) { return "Modem không nhận cài đặt chế độ SMS."; }
   atOk("AT+VOLTEEN=ON");     // ví dụ "SMS mode" của sổ tay DR502-E: SMS trên 4G; bản firmware không có lệnh này thì bỏ qua
   setStep("chuyển modem sang chế độ SMS, chờ khởi động lại…");
   if (!atOk("AT+S") || !waitBack()) { return "Modem không trả lời sau khi chuyển sang chế độ SMS."; }
@@ -374,7 +378,7 @@ String smsExchange(const char* text, String& reply) {
   exitAt();
   nap(kModemSmsSettleMs);
   drain();
-  setStep(String("gửi \"") + text + "\" tới " + kModemSmsNumber + ", chờ trả lời…");
+  setStep(String("gửi \"") + text + "\" tới " + to + ", chờ trả lời…");
   if (!send(text)) { return "Không ghi được ra cổng RS485."; }
   String got;
   const uint32_t t0 = millis(); uint32_t last = 0;
@@ -396,7 +400,7 @@ void doQuery(int i) {
   const ModemQuery& q = idx(kModemQueries, i);
   setStep(String("hỏi ") + q.title + "…");
   if (!enterAt(true)) { setErr(kNoReply); const MLock l; Reply& r = idx(s_st.replies, i); r.err = kNoReply; r.text = ""; r.at = millis(); return; }
-  String reply; const String err = smsExchange(q.sms, reply);
+  String reply; const String err = smsExchange(kModemSmsNumber, q.sms, reply);
   // LUÔN đặt lại chế độ mạng, kể cả khi hỏi hỏng — ở chế độ SMS mọi byte trên dây là một tin nhắn
   setStep("đặt modem lại chế độ mạng 4G…");
   const bool back = enterAt(true) && atOk("AT+WKMOD=NET") && atOk("AT+S") && waitBack();
@@ -408,6 +412,114 @@ void doQuery(int i) {
     const String ev = String(q.title) + " (SIM): " + reply;
     actPost("sim", [ev] { evLog("sim", ev, false); });
   }
+}
+
+// ---------------------------------------------------------------- đếm byte qua modem theo NGÀY
+// Webapp (Quản lý 4G) tự tính data đã dùng theo chu kỳ cước từ các bộ đếm này; board chỉ ĐO (không biết gói cước). Ngày = số ngày Việt Nam kể từ 1970.
+const char* const kDaysPath = "/simdays.json";
+std::vector<std::pair<uint32_t, uint32_t>> s_days;   // {ngày, byte} — giữ bằng MLock
+uint32_t s_meterTotal = 0, s_meterCarry = 0, s_meterAt = 0, s_meterSaved = 0;
+bool s_meterDirty = false;
+
+void meterLoad() {
+  File f = LittleFS.open(kDaysPath, "r");
+  if (!f) { return; }
+  JsonDocument d;
+  const bool ok = !deserializeJson(d, f);
+  f.close();
+  if (!ok) { return; }
+  const MLock l;
+  for (JsonVariantConst e : d.as<JsonArrayConst>()) {
+    if (s_days.size() < kModemMeterDays && e[0].is<uint32_t>() && e[1].is<uint32_t>()) { s_days.emplace_back(e[0].as<uint32_t>(), e[1].as<uint32_t>()); }
+  }
+}
+void meterSave() {
+  JsonDocument d;
+  const JsonArray a = d.to<JsonArray>();
+  { const MLock l; for (const auto& p : s_days) { const JsonArray e = a.add<JsonArray>(); e.add(p.first); e.add(p.second); } }
+  File f = LittleFS.open("/simdays.tmp", "w");
+  if (!f) { return; }
+  const size_t n = serializeJson(d, f); f.close();
+  if (n > 0) { LittleFS.rename("/simdays.tmp", kDaysPath); }
+}
+/// Cộng byte mới qua modem vào bộ đếm ngày. Chưa có giờ (board mới khởi động) thì giữ lại, tính khi có giờ.
+void meterTick(bool force) {
+  const uint32_t now = millis();
+  if (!force && s_meterAt != 0 && now - s_meterAt < kModemMeterMs) { return; }
+  s_meterAt = now != 0 ? now : 1;
+  const uint32_t total = static_cast<uint32_t>(s_txBytes) + static_cast<uint32_t>(s_rxBytes);
+  s_meterCarry += total - s_meterTotal; s_meterTotal = total;
+  if (s_meterCarry > 0 && timeSynced()) {
+    const auto day = static_cast<uint32_t>((nowMs() / 1000 + 25200) / 86400);
+    const MLock l;
+    if (s_days.empty() || s_days.back().first != day) { s_days.emplace_back(day, 0U); if (s_days.size() > kModemMeterDays) { s_days.erase(s_days.begin()); } }
+    s_days.back().second += s_meterCarry; s_meterCarry = 0; s_meterDirty = true;
+  }
+  if (s_meterDirty && now - s_meterSaved >= kModemMeterSaveMs) { s_meterSaved = now; s_meterDirty = false; meterSave(); }
+}
+/// Bộ đếm + thông tin SIM đính vào mọi gói q:"sim" gửi server.
+void addMeter(JsonDocument& d, bool fresh) {
+  if (fresh) { meterTick(true); }   // chỉ task modem (meterTick không an toàn đa luồng); luồng cloud lấy số đã đo tới phút trước
+  d["tx"] = static_cast<uint32_t>(s_txBytes); d["rx"] = static_cast<uint32_t>(s_rxBytes); d["boot"] = millis() / 1000;
+  const MLock l;
+  const JsonArray a = d["days"].to<JsonArray>();
+  for (const auto& p : s_days) { const JsonArray e = a.add<JsonArray>(); e.add(p.first); e.add(p.second); }
+  const Info& n = s_st.info;
+  if (n.at) {
+    const JsonObject i = d["info"].to<JsonObject>();
+    i["csq"] = n.csq; i["net"] = n.netName; i["iccid"] = n.iccid; i["num"] = n.number; i["apn"] = n.apn; i["ip"] = n.ip;
+  }
+}
+
+// ---------------------------------------------------------------- lệnh AT chỉ đọc từ xa
+/// Chạy loạt lệnh đã được kiểm (modemAtRemote) rồi để kết quả chờ gửi lên server. Modem phải ra khỏi chế độ truyền suốt nên đường dữ liệu 4G
+/// đứt vài chục giây (nối lại tự động) — kết quả đi sau khi nối lại. Ý nghĩa từng lệnh / cách đọc kết quả do server + webapp quyết định.
+void doAtRemote() {
+  String id; std::vector<String> cmds;
+  { const MLock l; id = s_st.atId; cmds = std::move(s_st.atCmds); s_st.atCmds.clear(); }
+  setStep("đọc modem theo yêu cầu từ xa…");
+  JsonDocument d;
+  d["q"] = "sim"; d["id"] = id;
+  const JsonArray r = d["r"].to<JsonArray>();
+  if (!enterAt(true)) { setErr(kNoReply); d["err"] = "no_reply"; }
+  else {
+    for (const String& c : cmds) {
+      String resp; at(c, resp);
+      resp.replace("\r", " "); resp.replace("\n", " ");
+      String t = cleanText(resp);
+      if (t.length() > kModemRemoteReplyMax) { t = strRange(t, 0, static_cast<int>(kModemRemoteReplyMax)); }
+      const JsonArray o = r.add<JsonArray>(); o.add(c); o.add(t);
+      wdtFeed(WD_MODEM);
+    }
+    readAll();   // làm mới thông tin SIM / sóng trong trạng thái cục bộ
+    exitAt();
+    setErr("");
+  }
+  addMeter(d, true);
+  String out; serializeJson(d, out);
+  const MLock l; s_st.atResult = std::move(out);
+}
+
+/// SMS tới đầu số nhà mạng theo yêu cầu từ xa (nội dung do server quyết định theo từng nhiệm vụ: hỏi số dư, dung lượng, …).
+/// Luồng như doQuery: LUÔN đặt modem lại chế độ mạng. Đường 4G đứt 1–3 phút; kết quả (tin trả lời) đi sau khi nối lại.
+void doSmsRemote() {
+  String id, to, text;
+  { const MLock l; id = s_st.atId; to = s_st.smsTo; text = s_st.smsText; }
+  setStep(String("gửi SMS \"") + text + "\" tới " + to + " theo yêu cầu từ xa…");
+  JsonDocument d;
+  d["q"] = "sim"; d["id"] = id;
+  String reply, err;
+  if (!enterAt(true)) { err = kNoReply; }
+  else { err = smsExchange(to.c_str(), text.c_str(), reply); }
+  setStep("đặt modem lại chế độ mạng 4G…");
+  const bool back = enterAt(true) && atOk("AT+WKMOD=NET") && atOk("AT+S") && waitBack();
+  if (back) { readAll(); exitAt(); } else { s_applied = false; }
+  setErr(err.length() ? err : back ? String("") : String("Chưa đặt lại được chế độ mạng — board sẽ thử lại."));
+  const JsonObject o = d["sms"].to<JsonObject>();
+  o["to"] = to; o["text"] = text; o["reply"] = reply; if (err.length()) { o["err"] = err; }
+  addMeter(d, true);
+  String out; serializeJson(d, out);
+  const MLock l; s_st.atResult = std::move(out);
 }
 
 // ---------------------------------------------------------------- giữ modem ở 4G
@@ -654,6 +766,8 @@ void runOp(int op) {
   else if (op == OpInfo) { doInfo(); }
   else if (op == OpRestart) { doRestart("theo yêu cầu"); }
   else if (op == OpRaw) { doRaw(); }
+  else if (op == OpAtRemote) { doAtRemote(); }
+  else if (op == OpSmsRemote) { doSmsRemote(); }
   else if (op == OpAuto) { for (int i = 0; i < kModemAutoQueries; i++) { doQuery(i); } }
   else if (op >= OpQuery) { doQuery(op - OpQuery); }
 }
@@ -676,6 +790,7 @@ int takeOp() {
 }
 
 void modemTick() {
+  if (s_enabled) { meterTick(false); }
   const int op = takeOp();
   if (op < 0) { return; }
   s_nextCheck = millis() + kModemCheckMs;
@@ -733,6 +848,7 @@ bool save(const Settings& c) {
 }  // namespace
 
 void modemBegin() {
+  meterLoad();
   File f = LittleFS.open(kPath, "r");
   if (!f) { return; }
   JsonDocument d;
@@ -840,6 +956,52 @@ String modemRun(const String& op) {
   s_st.pending = code; s_st.op = std::move(title);
   return "";
 }
+
+/// Một lệnh AT chỉ-đọc cho phép gửi từ xa: AT+<TAG> hoặc AT+<TAG>? với TAG trong kModemReadTags (không dấu '=', không lệnh hành động).
+bool remoteAtOk(const String& cmd) {
+  String t = cmd; t.trim(); t.toUpperCase();
+  if (t.length() > kModemRemoteAtMax || !t.startsWith("AT+")) { return false; }
+  if (t.endsWith("?")) { t.remove(t.length() - 1); }
+  for (const char* k : kModemReadTags) { if (t == String("AT+") + k) { return true; } }
+  return false;
+}
+
+bool modemAtRemote(const String& id, JsonArrayConst cmds, String& err) {
+  if (!s_enabled || s_probeOnly) { err = "modem_off"; return false; }
+  if (cmds.isNull() || cmds.size() == 0 || cmds.size() > kModemRemoteAtN) { err = "bad_cmds"; return false; }
+  std::vector<String> v;
+  for (JsonVariantConst c : cmds) {
+    const char* p = c | "";
+    if (!remoteAtOk(String(p))) { err = "not_allowed"; return false; }
+    v.emplace_back(p);
+  }
+  const MLock l;
+  if (s_st.busy || s_st.pending >= 0) { err = "busy"; return false; }
+  s_st.atId = id; s_st.atCmds = std::move(v); s_st.atResult = ""; s_st.pending = OpAtRemote; s_st.op = "đọc modem từ xa";
+  return true;
+}
+/// SMS từ xa: chỉ tới ĐẦU SỐ nhà mạng 3 chữ số (vd. 191), nội dung ngắn chỉ chữ + số + khoảng trắng — không gửi được tới số thường hay đầu số tính phí 4 chữ số trở lên.
+bool modemSmsRemote(const String& id, const String& to, const String& text, String& err) {
+  if (!s_enabled || s_probeOnly) { err = "modem_off"; return false; }
+  bool ok = to.length() == kModemSmsToLen && text.length() > 0 && text.length() <= kModemSmsTextMax;
+  for (const char c : to) { ok = ok && isdigit(static_cast<unsigned char>(c)) != 0; }
+  for (const char c : text) { ok = ok && (isalnum(static_cast<unsigned char>(c)) != 0 || c == ' '); }
+  if (!ok) { err = "not_allowed"; return false; }
+  const MLock l;
+  if (s_st.busy || s_st.pending >= 0) { err = "busy"; return false; }
+  s_st.atId = id; s_st.smsTo = to; s_st.smsText = text; s_st.atResult = ""; s_st.pending = OpSmsRemote; s_st.op = "gửi SMS từ xa";
+  return true;
+}
+String modemSimReport() {
+  if (!s_enabled || s_probeOnly) { return ""; }
+  JsonDocument d;
+  d["q"] = "sim"; d["auto"] = 1;
+  addMeter(d, false);
+  String out; serializeJson(d, out);
+  return out;
+}
+bool modemTakeAtResult(String& out) { const MLock l; if (s_st.atResult.length() == 0) { return false; } out = s_st.atResult; return true; }
+void modemAtResultSent() { const MLock l; s_st.atResult = ""; }
 
 void modemStatus(JsonObject out) {
   const MLock l;

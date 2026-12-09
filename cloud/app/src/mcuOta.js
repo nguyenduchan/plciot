@@ -19,6 +19,7 @@ import { signCmd } from './cmdSign.js';
 import { withSchema, isValidMqttId } from './contract.js';
 import { recordGatewayClient } from './gatewayUpdate.js';
 import { publishSigned } from './controlPublisher.js';
+import { simIngest } from './simRelay.js';
 import crypto from 'node:crypto';
 
 export const OTA_WINDOW_SEC = 15 * 60;
@@ -37,6 +38,82 @@ export function readMcuRelease(releasesDir, channel = '') {
     return { version: m.version, sha256: m.sha256, sig: String(m.sig), size: fs.statSync(bin).size, builtAt: m.builtAt || null, notes: String(m.notes || ''), bin };
   } catch { return null; }
 }
+
+// ------------------------------------------------------------------ TIẾN ĐỘ cập nhật (thanh % trên webapp)
+// Board xin từng đoạn qua MQTT và chỉ xin đoạn kế khi ĐÃ GHI xong đoạn trước → vị trí xin (off) = phần đã tải + ghi, không cần board báo thêm.
+// Giữ trong RAM (server khởi động lại giữa chừng: đoạn kế dựng lại). Tải HTTPS dự phòng / qua gateway PC không có tiến độ theo đoạn.
+const progress = new Map();   // "site/device" → { from, to, size, off, at, samples, sentAt, rebootAt, newAt, failAt }
+const STALL_MS = 45_000;                 // quá lâu không xin đoạn kế → "tạm ngừng"
+const FORGET_MS = 20 * 60_000;           // bỏ dở: quên
+const CHECK_MS = 75_000;                 // bản mới tự kiểm sức khoẻ (board đòi chạy ≥ 60 s)
+const DONE_SHOW_MS = 3 * 60_000;         // giữ dòng "xong / lỗi" trên webapp
+const SPEED_WINDOW_MS = 40_000;
+const CANCEL_KEEP_MS = 24 * 3_600_000;   // đã hủy: giữ yêu cầu để bấm Tiếp tục
+const EXTEND_BELOW_MS = 5 * 60_000;      // đang tải mà cửa sổ cho phép còn dưới ngần này → server cho phép tiếp (không giới hạn tổng thời gian)
+
+function noteChunk(key, from, rel, off, len, now = Date.now()) {
+  let p = progress.get(key);
+  if (!p || p.to !== rel.version || off < p.off || p.newAt || p.failAt) { p = { from, to: rel.version, size: rel.size, off, samples: [], startedAt: now }; progress.set(key, p); }
+  p.off = off; p.at = now; p.rebootAt = 0;
+  p.sentAt = off + len >= rel.size ? now : 0;
+  p.samples.push([now, off]);
+  while (p.samples.length > 2 && now - p.samples[0][0] > SPEED_WINDOW_MS) p.samples.shift();
+}
+
+/** mqttIngest: trạng thái board ("rebooting" sau khi nhận đủ = đang khởi động bản mới). */
+export function otaNoteStatus(site, device, text, now = Date.now()) {
+  const p = progress.get(`${site}/${device}`);
+  if (p?.sentAt && String(text).trim() === 'rebooting') p.rebootAt = now;
+}
+
+/** mqttIngest: board báo đã tự quay về bản cũ. */
+export function otaNoteRollback(site, device, now = Date.now()) {
+  const p = progress.get(`${site}/${device}`);
+  if (p && !p.failAt) p.failAt = now;
+}
+
+/** Trạng thái cập nhật cho webapp; null = không có gì đang diễn ra. approval = { until } khi còn cửa sổ cho phép. */
+function otaState(key, version, approval, now = Date.now()) {
+  let p = progress.get(key);
+  if (p) {
+    if (version === p.to && !p.newAt) p.newAt = now;
+    const end = p.failAt || (p.newAt ? p.newAt + CHECK_MS : 0);
+    if (p.cancelledAt ? now - p.cancelledAt > CANCEL_KEEP_MS : end ? now - end > DONE_SHOW_MS : now - p.at > FORGET_MS) { progress.delete(key); p = null; }
+  }
+  const remainSec = approval ? Math.max(0, Math.round((approval.until - now) / 1000)) : 0;
+  if (!p) return approval && version !== approval.to ? { phase: 'waiting', to: approval.to, remainSec } : null;
+  const out = { from: p.from, to: p.to, size: p.size, done: p.sentAt ? p.size : p.off, remainSec };
+  if (p.cancelledAt) return { ...out, phase: 'cancelled', done: p.off };
+  if (p.failAt) return { ...out, phase: 'failed' };
+  if (p.newAt) return now - p.newAt < CHECK_MS ? { ...out, phase: 'check', sec: Math.round((now - p.newAt) / 1000), of: CHECK_MS / 1000 } : { ...out, phase: 'done' };
+  if (p.sentAt) return { ...out, phase: 'install', sec: Math.round((now - p.sentAt) / 1000), rebooting: Boolean(p.rebootAt) };
+  const [t0, o0] = p.samples[0]; const [t1, o1] = p.samples[p.samples.length - 1];
+  const bps = t1 - t0 >= 2000 ? Math.round(((o1 - o0) * 1000) / (t1 - t0)) : 0;
+  const stalled = now - p.at > STALL_MS;
+  return { ...out, phase: 'download', stalled, bps: stalled ? 0 : bps, etaSec: !stalled && bps > 0 ? Math.round((p.size - p.off) / bps) : null };
+}
+
+/** Hủy tải giữa chừng: yêu cầu cập nhật vẫn giữ (phase 'cancelled'), board được bảo dừng, bấm Tiếp tục thì duyệt lại. */
+function cancelUpdate(db, g, rel, version, now = Date.now()) {
+  const key = `${g.site}/${g.device}`;
+  let p = progress.get(key);
+  if (p?.sentAt || p?.newAt || p?.failAt) return false;   // đã tải đủ / đang cài: không hủy được nữa
+  if (!p) p = { from: version, to: rel.version, size: rel.size, off: 0, samples: [], startedAt: now, at: now, sentAt: 0, rebootAt: 0 };
+  p.cancelledAt = now;
+  progress.set(key, p);
+  return true;
+}
+const isCancelled = (key) => Boolean(progress.get(key)?.cancelledAt);
+
+/** Lần duyệt còn hiệu lực của một gateway ({ at, until, by, to }) hoặc null. */
+function activeApproval(db, key) {
+  const ap = db.prepare(`SELECT a.ts, a.detail, u.username FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
+      WHERE a.event = 'ota_approve' AND a.detail LIKE ? ORDER BY a.ts DESC LIMIT 1`).get(`${key} %`);
+  const until = ap ? Number(ap.ts) + OTA_WINDOW_SEC * 1000 : 0;
+  if (!ap || until <= Date.now()) return null;
+  return { at: Number(ap.ts), until, by: ap.username || '', to: / → (\S+) /.exec(String(ap.detail))?.[1] || '' };
+}
+const versionOf = (db, site, device) => db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(site, device)?.version || null;
 
 // ------------------------------------------------------------------ firmware QUA MQTT (đường chính: tải nền, board vẫn giám sát / điều khiển)
 // Board gửi gw/<mqttId>/fwq {q:"info",ch} | {q:"get",ch,ver,off,n}; server trả gw/<mqttId>/fw {t:"info",version,size,sha256,sig} |
@@ -71,9 +148,21 @@ export async function onFwRequest(db, mqttId, buf, { publish = publishSigned, re
     const ms = Date.now();
     return Promise.resolve(publish(mqttId, 'fw', signCmd(mqttId, withSchema({ sys: 'time', ms, n, ts: ms })))).catch((e) => console.error('fw publish', e.message));
   }
+  // Quản lý 4G: kết quả lệnh modem_at / modem_sms hoặc báo hằng ngày — lưu nguyên văn cho webapp (simRelay.js)
+  if (q?.q === 'sim') return simIngest(db, dev, q);
+  // board báo phiên bản ngay khi nối MQTT (không phải chờ lượt hỏi cấu hình HTTPS) → webapp biết bản mới đã chạy
+  if (q?.q === 'ver') {
+    const v = String(q.v || '');
+    if (!/^mcu-[0-9A-Za-z._-]{1,28}$/.test(v)) return;
+    recordGatewayClient(db, dev.site, dev.device, { 'x-gateway-version': v });
+    const p = progress.get(`${dev.site}/${dev.device}`);
+    if (p?.sentAt && p.rebootAt && v === p.from) otaNoteRollback(dev.site, dev.device);
+    return;
+  }
   const rel = readMcuRelease(releasesDir, channelOf(q?.ch));
   if (!rel) return send({ t: 'err', e: 'no_release' });
   const key = `${dev.site}/${dev.device}`;
+  if (isCancelled(key) && (q?.q === 'info' || q?.q === 'get')) return send({ t: 'err', e: 'cancelled' });   // bản board cũ chưa hiểu ota_cancel: dừng ở đây
   if (q?.q === 'info') {
     if (!r.audited || now - r.audited > 600_000) {   // mỗi board ghi lịch sử tối đa 1 lần / 10 phút (board hỏi lại mỗi phút / mỗi 30 s khi kiểm tra sức khoẻ)
       r.audited = now;
@@ -86,6 +175,18 @@ export async function onFwRequest(db, mqttId, buf, { publish = publishSigned, re
     const off = Number(q.off); const n = Math.min(Math.max(Number(q.n) || FW_CHUNK_MAX, 1), FW_CHUNK_MAX);
     if (!Number.isInteger(off) || off < 0 || off >= rel.size) return send({ t: 'err', e: 'bad_offset' });
     const chunk = readBin(rel).subarray(off, off + n);
+    const from = versionOf(db, dev.site, dev.device);
+    if (from !== rel.version) noteChunk(key, from, rel, off, chunk.length);
+    const pr = progress.get(key);
+    if (pr && !pr.sentAt) {
+      // không giới hạn tổng thời gian tải: còn dưới 5 phút thì server tự cho phép tiếp (cùng người đã duyệt), bấm Hủy mới dừng
+      const t = Date.now();
+      if (!pr.until || pr.until <= t) { const ap = activeApproval(db, key); pr.until = ap?.until || 0; pr.by = ap?.by || pr.by || ''; }
+      if (pr.until && pr.until - t < EXTEND_BELOW_MS) {
+        notifyGateway(db, dev.site, dev.device, 'ota_allow', { ttl: OTA_WINDOW_SEC, by: pr.by, ver: rel.version, id: `oa-${crypto.randomBytes(6).toString('hex')}` });
+        pr.until = t + OTA_WINDOW_SEC * 1000;
+      }
+    }
     if (off + chunk.length >= rel.size) audit(db, 'ota_mqtt', { detail: `${key} đã nhận đủ firmware ${rel.version} qua MQTT (${rel.size} byte)` });
     return send({ t: 'data', ver: rel.version, off, z: chunk.toString('base64') });
   }
@@ -130,6 +231,7 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
     const a = authorize(req);
     if (a.error) { audit(db, 'control_denied', { userId: req.user.id, ip: clientIp(req), detail: `ota_approve ${a.reason || a.error}` }); return out(res, a.status || 401, a); }
     const by = String(req.user.username || `user${req.user.id}`).slice(0, 40);
+    if (isCancelled(`${g.site}/${g.device}`)) progress.delete(`${g.site}/${g.device}`);   // Tiếp tục sau khi hủy: tải lại từ đầu
     notifyGateway(db, g.site, g.device, 'ota_allow', { ttl: OTA_WINDOW_SEC, by, ver: rel.version, id: `oa-${crypto.randomBytes(6).toString('hex')}` });
     audit(db, 'ota_approve', { userId: req.user.id, ip: clientIp(req), detail: `${g.site}/${g.device} ${cl?.version || '?'} → ${rel.version} (${OTA_WINDOW_SEC / 60} phút)` });
     res.json({ ok: true, until: Date.now() + OTA_WINDOW_SEC * 1000, version: rel.version });
@@ -190,11 +292,35 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
     const key = `${dev.site}/${dev.device}`;
     const ap = db.prepare("SELECT ts, user_id FROM audit_log WHERE event = 'ota_approve' AND detail LIKE ? ORDER BY ts DESC LIMIT 1").get(`${key} %`);
     const left = ap ? Math.floor((Number(ap.ts) + OTA_WINDOW_SEC * 1000 - Date.now()) / 1000) : 0;
-    if (left < 30) return out(res, 404, { error: 'not_approved', release });
+    if (left < 30 || isCancelled(key)) return out(res, 404, { error: 'not_approved', release });
     const by = String(db.prepare('SELECT username FROM users WHERE id = ?').get(ap.user_id)?.username || 'chủ trạm').slice(0, 40);
     const packet = signCmd(id, withSchema({ sys: 'ota_allow', ttl: left, by, nonce, ts: Date.now() }));
     audit(db, 'ota_relay', { ip: clientIp(req), detail: `${key} ${ver || '?'} → ${release?.version || '?'} (qua gateway PC, còn ${Math.ceil(left / 60)} phút)` });
     res.json({ ok: true, packet, ttl: left, release });
+  });
+
+  /** Hủy cập nhật đang tải: {gw}. Chỉ THU HẸP quyền nên không cần Face ID/TOTP. Yêu cầu giữ lại để Tiếp tục. */
+  app.post('/api/v1/ota/cancel', requireAuth, limit, (req, res) => {
+    const gw = typeof req.body?.gw === 'string' ? req.body.gw.trim() : '';
+    const g = mine(req, gw);
+    if (!g || g.shared) return out(res, 403, { error: g ? 'view_only_share' : 'forbidden_gateway' });
+    const version = versionOf(db, g.site, g.device);
+    const rel = readMcuRelease(releasesDir, channelOf(version));
+    if (!rel) return out(res, 404, { error: 'no_release' });
+    if (!cancelUpdate(db, g, rel, version)) return out(res, 409, { error: 'not_cancellable' });
+    const by = String(req.user.username || `user${req.user.id}`).slice(0, 40);
+    notifyGateway(db, g.site, g.device, 'ota_cancel', { by, id: `oc-${crypto.randomBytes(6).toString('hex')}` });
+    audit(db, 'ota_cancel', { userId: req.user.id, ip: clientIp(req), detail: `${g.site}/${g.device} huỷ cập nhật ${version || '?'} → ${rel.version} (yêu cầu vẫn giữ)` });
+    res.json({ ok: true });
+  });
+
+  /** Tiến độ cập nhật (webapp hỏi mỗi vài giây khi đang cài — nhẹ hơn nhiều so với system-history). */
+  const progressLimit = rateLimit({ windowMs: 60_000, max: 120, keyFn: (req) => `${clientIp(req)}:otaprog:${req.user?.id || 'na'}` });
+  app.get('/api/v1/ota/progress', requireAuth, progressLimit, (req, res) => {
+    const g = mine(req, String(req.query.gw || ''));
+    if (!g) return out(res, 403, { error: 'forbidden_gateway' });
+    const key = `${g.site}/${g.device}`;
+    res.json({ progress: otaState(key, versionOf(db, g.site, g.device), activeApproval(db, key)), canApprove: !g.shared });
   });
 
   /** Lịch sử hệ thống của một gateway (chủ xem): phiên bản, bản mới, sự kiện server + cảnh báo bảo mật của board. */
@@ -208,7 +334,7 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
     const events = [];
     const key = `${g.site}/${g.device}`;
     for (const r of db.prepare(`SELECT ts, event, detail FROM audit_log
-        WHERE (event IN ('ota_approve', 'ota_relay', 'ota_mqtt', 'gateway_reboot', 'gateway_setup_end', 'logic_propose', 'logic_approve', 'logic_reject', 'logic_timer', 'logic_user', 'radmin_rpc', 'radmin_consent_on', 'radmin_consent_off', 'gateway_lost_report'))
+        WHERE (event IN ('ota_approve', 'ota_cancel', 'ota_relay', 'ota_mqtt', 'gateway_reboot', 'gateway_setup_end', 'logic_propose', 'logic_approve', 'logic_reject', 'logic_timer', 'logic_user', 'radmin_rpc', 'radmin_consent_on', 'radmin_consent_off', 'gateway_lost_report'))
           AND (detail LIKE ? OR detail LIKE ?) ORDER BY ts DESC LIMIT 60`).all(`% ${key} %`, `%${key}%`)) {
       events.push({ ts: Number(r.ts), src: 'server', type: r.event, text: r.detail });
     }
@@ -223,16 +349,13 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
     const updateAvailable = Boolean(rel && cl?.version && rel.version !== cl.version);
     // Đã cho phép (≤ 15 phút) đúng bản mới này mà board chưa báo phiên bản mới → webapp hiện "đang chờ board cài", KHÔNG hiện lại nút duyệt
     let pending = null;
-    if (updateAvailable) {
-      const ap = db.prepare(`SELECT a.ts, a.detail, u.username FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
-          WHERE a.event = 'ota_approve' AND a.detail LIKE ? ORDER BY a.ts DESC LIMIT 1`).get(`${key} %`);
-      const until = ap ? Number(ap.ts) + OTA_WINDOW_SEC * 1000 : 0;
-      if (ap && until > Date.now() && String(ap.detail).includes(`→ ${rel.version} `)) pending = { at: Number(ap.ts), until, by: ap.username || '' };
-    }
+    const ap = activeApproval(db, key);
+    if (updateAvailable && ap?.to === rel.version && !isCancelled(key)) pending = { at: ap.at, until: ap.until, by: ap.by };
     res.json({
       site: g.site, device: g.device, kind, version: cl?.version || null, lastSeen: cl?.lastSeen || null,
       release: rel ? { version: rel.version, builtAt: rel.builtAt, notes: rel.notes } : null,
       updateAvailable, pending,
+      progress: kind === 'mcu' ? otaState(key, cl?.version || null, ap) : null,
       events: events.slice(0, 100),
     });
   });

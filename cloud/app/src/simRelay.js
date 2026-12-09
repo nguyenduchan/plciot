@@ -1,0 +1,118 @@
+/**
+ * QUẢN LÝ 4G — server CHỈ CHUYỂN TIẾP (webapp xử lý: chọn lệnh, đọc kết quả, tính data đã dùng, gói cước, cảnh báo — webapp/sim-4g.js).
+ *
+ *   webapp → POST /api/v1/sim/send {gw, cmds:[…]} hoặc {gw, sms:{to,text}}  → server ký lệnh gửi board:
+ *        sys modem_at  {id, cmds[]}      loạt lệnh AT CHỈ ĐỌC (board tự kiểm danh sách cho phép)
+ *        sys modem_sms {id, to, text}    SMS tới đầu số nhà mạng 3 chữ số (board tự kiểm)
+ *   board → gw/<id>/fwq {q:"sim", …}  (trả lời lệnh có id, hoặc báo hằng ngày) → server LƯU NGUYÊN VĂN
+ *   webapp → GET /api/v1/sim/results?gw=  đọc lại; GET/PUT /api/v1/sim/store?gw=  kho JSON thô của webapp (gói cước, hiệu chỉnh…)
+ * Server không hiểu nội dung: chỉ chủ gateway mới gửi / đọc được, giới hạn tần suất và kích thước, ghi nhật ký (audit). Chống lạm dụng nằm
+ * ở đây (chủ + tần suất) và ở board (danh sách lệnh đọc, đầu số 3 chữ số) — xem docs/MODEM-4G.md.
+ */
+import crypto from 'node:crypto';
+import { audit, clientIp, rateLimit } from '@plciot/security';
+import { gatewaysOfUser } from './mqttIds.js';
+import { notifyGateway } from './gatewayNotify.js';
+
+const KEEP = 20;                  // kết quả giữ lại cho mỗi gateway
+const BODY_MAX = 8 * 1024;        // một kết quả / kho JSON
+const SEND_GAP_MS = 20_000;       // hai lệnh cho cùng gateway cách nhau tối thiểu (SMS có thể tính cước)
+const lastSend = new Map();
+
+export function initSimTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sim_result (
+      site TEXT NOT NULL, device TEXT NOT NULL, ts INTEGER NOT NULL,
+      id TEXT, body TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sim_result ON sim_result(site, device, ts);
+    CREATE TABLE IF NOT EXISTS sim_store (
+      site TEXT NOT NULL, device TEXT NOT NULL, body TEXT NOT NULL, updated_at INTEGER NOT NULL,
+      PRIMARY KEY (site, device)
+    );
+  `);
+}
+
+function save(db, dev, id, bodyObj, now) {
+  const body = JSON.stringify(bodyObj);
+  if (body.length > BODY_MAX) return;
+  db.prepare('INSERT INTO sim_result (site, device, ts, id, body) VALUES (?, ?, ?, ?, ?)').run(dev.site, dev.device, now, id || null, body);
+  db.prepare(`DELETE FROM sim_result WHERE site = ? AND device = ? AND ts NOT IN
+    (SELECT ts FROM sim_result WHERE site = ? AND device = ? ORDER BY ts DESC LIMIT ${KEEP})`).run(dev.site, dev.device, dev.site, dev.device);
+}
+
+/** mcuOta.onFwRequest: board gửi fwq {q:"sim", …} — lưu nguyên văn, không hiểu nội dung. */
+export function simIngest(db, dev, q, now = Date.now()) {
+  const id = typeof q.id === 'string' && q.id.length <= 40 ? q.id : '';
+  const { q: _q, ...rest } = q;
+  save(db, dev, id, rest, now);
+}
+
+/** mqttIngest: ack của lệnh modem_*: thành công thì đợi kết quả ở fwq; board TỪ CHỐI (không bật modem, bận, không cho phép) thì lưu lỗi để webapp biết. */
+export function simNoteAck(db, dev, buf, now = Date.now()) {
+  let a; try { a = JSON.parse(Buffer.from(buf).toString('utf8')); } catch { return; }
+  const id = String(a?.id || '');
+  if (!id.startsWith('sm-') || a.ok !== false) return;
+  if (a.err === 'replayed_cmd') return;   // bản sao của lệnh đang chạy (gói phát lại khi board nối lại): kết quả thật sẽ về qua fwq, đừng ghi đè bằng lỗi
+  save(db, dev, id, { err: String(a.err || 'rejected').slice(0, 60) }, now);
+}
+
+export function mountSimRelay(app, { db, requireAuth }) {
+  const out = (res, st, b) => res.status(st).json(b);
+  const limit = rateLimit({ windowMs: 60_000, max: 60, keyFn: (req) => `${clientIp(req)}:sim:${req.user?.id || 'na'}` });
+  const own = (req, gw) => {
+    const g = gatewaysOfUser(db, req.user).find((x) => `${x.site}/${x.device}` === String(gw));
+    return g && !g.shared ? g : null;   // chỉ chủ gateway (người được chia sẻ chỉ xem giám sát)
+  };
+  const isMcu = (g) => String(db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(g.site, g.device)?.version || '').startsWith('mcu');
+
+  app.post('/api/v1/sim/send', requireAuth, limit, (req, res) => {
+    const g = own(req, req.body?.gw);
+    if (!g) return out(res, 403, { error: 'forbidden_gateway' });
+    if (!isMcu(g)) return out(res, 400, { error: 'not_mcu' });
+    const cmds = req.body?.cmds; const sms = req.body?.sms;
+    const key = `${g.site}/${g.device}`;
+    let sys; let extra;
+    if (Array.isArray(cmds) && !sms) {
+      if (cmds.length < 1 || cmds.length > 8 || !cmds.every((c) => typeof c === 'string' && /^AT\+[A-Za-z]{2,12}\??$/.test(c))) return out(res, 400, { error: 'bad_cmds' });
+      sys = 'modem_at'; extra = { cmds };
+    } else if (sms && !cmds) {
+      if (!/^\d{3}$/.test(String(sms.to)) || !/^[A-Za-z0-9 ]{1,24}$/.test(String(sms.text))) return out(res, 400, { error: 'bad_sms' });
+      sys = 'modem_sms'; extra = { to: String(sms.to), text: String(sms.text) };
+    } else return out(res, 400, { error: 'bad_request' });
+    const now = Date.now();
+    const wait = (lastSend.get(key) || 0) + SEND_GAP_MS - now;
+    if (wait > 0) return out(res, 429, { error: 'too_soon', retryAfterSec: Math.ceil(wait / 1000) });
+    lastSend.set(key, now);
+    if (lastSend.size > 5000) lastSend.clear();
+    const id = `sm-${crypto.randomBytes(6).toString('hex')}`;
+    notifyGateway(db, g.site, g.device, sys, { id, ...extra });
+    audit(db, 'sim_send', { userId: req.user.id, ip: clientIp(req), detail: `${key} ${sys} ${sys === 'modem_sms' ? `${extra.text} → ${extra.to}` : extra.cmds.join(' ')}` });
+    res.json({ ok: true, id });
+  });
+
+  app.get('/api/v1/sim/results', requireAuth, limit, (req, res) => {
+    const g = own(req, req.query.gw);
+    if (!g) return out(res, 403, { error: 'forbidden_gateway' });
+    const rows = db.prepare('SELECT ts, id, body FROM sim_result WHERE site = ? AND device = ? ORDER BY ts DESC LIMIT ?').all(g.site, g.device, KEEP);
+    res.json({ mcu: isMcu(g), results: rows.map((r) => { let b = null; try { b = JSON.parse(r.body); } catch { /* bỏ */ } return { ts: r.ts, id: r.id || '', body: b }; }) });
+  });
+
+  app.get('/api/v1/sim/store', requireAuth, limit, (req, res) => {
+    const g = own(req, req.query.gw);
+    if (!g) return out(res, 403, { error: 'forbidden_gateway' });
+    const r = db.prepare('SELECT body, updated_at FROM sim_store WHERE site = ? AND device = ?').get(g.site, g.device);
+    let data = null; try { data = r ? JSON.parse(r.body) : null; } catch { data = null; }
+    res.json({ data, updatedAt: r?.updated_at || null });
+  });
+
+  app.put('/api/v1/sim/store', requireAuth, limit, (req, res) => {
+    const g = own(req, req.body?.gw);
+    if (!g) return out(res, 403, { error: 'forbidden_gateway' });
+    const body = JSON.stringify(req.body?.data ?? null);
+    if (body.length > BODY_MAX) return out(res, 413, { error: 'too_large' });
+    db.prepare(`INSERT INTO sim_store (site, device, body, updated_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(site, device) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at`).run(g.site, g.device, body, Date.now());
+    res.json({ ok: true });
+  });
+}

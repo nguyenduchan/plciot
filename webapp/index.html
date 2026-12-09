@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="vi">
 <head>
 <meta charset="utf-8">
@@ -177,6 +177,7 @@
         <div class="set-tabs" role="tablist" aria-label="Cài đặt">
           <button type="button" role="tab" data-sub="acct" class="on">Thông tin tài khoản</button>
           <button type="button" role="tab" data-sub="gw">Gateway</button>
+          <button type="button" role="tab" data-sub="net">Mạng 4G</button>
           <button type="button" role="tab" data-sub="ui">Giao diện</button>
           <button type="button" role="tab" data-sub="plan">Gói dịch vụ</button>
         </div>
@@ -213,6 +214,13 @@
             <p class="muted" id="lost-msg"></p>
           </details>
         </div>
+        </div>
+        <div class="set-pane" data-pane="net" hidden>
+          <div id="sim-sec">
+            <p class="muted">Chỉ cho gateway Waveshare dùng modem 4G (Wi-Fi / dây không giới hạn data nên không cần quản lý). Kết quả lần gần nhất hiện sẵn; bấm nút để lấy số liệu mới.</p>
+            <div id="sim-body" class="muted"></div>
+            <p class="muted" id="sim-msg"></p>
+          </div>
         </div>
         <div class="set-pane" data-pane="acct">
         <div class="panel form" id="support-link">
@@ -490,7 +498,7 @@
 <script src="account-contact.js?v=20261208a"></script>
 <script src="plan-ranges.js?v=20261208w"></script>
 <script src="plan.js?v=20261208w"></script>
-<script src="settings-tabs.js?v=20261207a"></script>
+<script src="settings-tabs.js?v=20261209b"></script>
 <script src="export-data.js?v=20261118a"></script>
 <script src="viewing.js?v=20261125b"></script>
 <script src="sol-multi.js?v=8"></script>
@@ -499,9 +507,11 @@
 <script src="devices.js?v=20261209link"></script>
 <script src="lost.js?v=20261204share"></script>
 <script src="remote-support.js?v=20261208u"></script>
-<script src="system-history.js?v=20261208t"></script>
+<script src="ota-progress.js?v=20261209b"></script>
+<script src="system-history.js?v=20261209ota2"></script>
+<script src="sim-4g.js?v=20261209b"></script>
 <script src="gateway-logic.js?v=20261208m"></script>
-<script src="pending-updates.js?v=20261208t"></script>
+<script src="pending-updates.js?v=20261209ota4"></script>
 <script src="app.js?v=20261209link"></script>
 <script src="security/account.js"></script>
 <script src="back-nav.js?v=5"></script>

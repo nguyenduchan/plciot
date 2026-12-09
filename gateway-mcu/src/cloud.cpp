@@ -445,6 +445,21 @@ void cmdLogic(String raw, uint32_t tIn, CmdWrite& w) {
       if (!trusted) { logf("Bỏ ota_allow không có chữ ký server"); return; }
       otaAllow(r["ttl"] | kOtaWindowSec, String(r["by"] | ""));
       if (id.length()) { const String a = ack(id, true); rememberAck(id, a); sendAck(a); }   // server ngừng phát lại
+    } else if (sys == "ota_cancel") {
+      // chủ trạm bấm "Hủy" khi đang tải firmware: dừng tải, đóng cửa sổ cho phép (chỉ THU HẸP quyền; vẫn cần chữ ký server)
+      if (!trusted) { logf("Bỏ ota_cancel không có chữ ký server"); return; }
+      otaCancel(String(r["by"] | ""));
+      if (id.length()) { const String a = ack(id, true); rememberAck(id, a); sendAck(a); }
+    } else if (sys == "modem_at") {
+      // webapp (Quản lý 4G) hỏi modem: loạt lệnh AT CHỈ ĐỌC. Chỉ nhận có chữ ký server; modem tự kiểm danh sách lệnh cho phép.
+      if (!trusted || !id.length()) { logf("Bỏ modem_at không có chữ ký server / id"); return; }
+      String e; const bool ok = modemAtRemote(id, r["cmds"].as<JsonArrayConst>(), e);
+      const String a = ack(id, ok, e); rememberAck(id, a); sendAck(a);
+    } else if (sys == "modem_sms") {
+      // webapp (Quản lý 4G) hỏi nhà mạng bằng SMS (số dư, dung lượng…): chỉ nhận có chữ ký server; modem tự kiểm đầu số + nội dung
+      if (!trusted || !id.length()) { logf("Bỏ modem_sms không có chữ ký server / id"); return; }
+      String e; const bool ok = modemSmsRemote(id, String(r["to"] | ""), String(r["text"] | ""), e);
+      const String a = ack(id, ok, e); rememberAck(id, a); sendAck(a);
     } else if (sys == "reboot") {
       // chủ trạm bấm "Khởi động lại" trên webapp (Face ID/TOTP ở server). Chữ ký server + ts/id (checkReplay) chặn phát lại.
       if (!trusted || !id.length()) { logf("Bỏ lệnh reboot không có chữ ký server / id"); return; }
@@ -920,6 +935,7 @@ void noteConnect(bool ok) {
 /// KÊNH board đang dùng để gửi dữ liệu: bản tin riêng <base>/link ("4g" | "wifi" | "eth", retain). Chỉ vài chục byte, gửi khi vừa nối và
 /// khi đổi kênh — KHÔNG kèm vào telemetry / config (tốn data 4G). Wi-Fi đứng trước dây theo mức ưu tiên định tuyến của ESP-IDF.
 String s_linkKind;
+uint32_t s_simAt = 0;   // lần báo hằng ngày gần nhất (0 = chưa báo từ khi khởi động)
 void publishLinkKind(bool always) {
   String w, e; netLan(w, e);
   const String k = s_via4g ? "4g" : w.length() ? "wifi" : "eth";
@@ -1141,7 +1157,8 @@ void cloudLoop() {
     s_state = St::Connecting;
     const bool joined = connectMqtt();
     noteConnect(joined);
-    if (joined) { s_state = St::Connected; s_backoff = kMqttBackoffMinMs; s_nextRefresh = millis() + kFirstRefreshMs; wdtFeedSelf(); cmdMacWarmup(g_cfg.mqttId, g_cfg.cmdKey); }   // khoá HMAC lệnh tính sẵn: lệnh đầu cũng nhanh
+    if (joined) { s_state = St::Connected; s_backoff = kMqttBackoffMinMs; s_nextRefresh = millis() + kFirstRefreshMs; wdtFeedSelf(); cmdMacWarmup(g_cfg.mqttId, g_cfg.cmdKey);   // khoá HMAC lệnh tính sẵn: lệnh đầu cũng nhanh
+      publish("fwq", String("{\"q\":\"ver\",\"v\":\"") + FW_VERSION + "\"}", false); }   // báo phiên bản ngay: webapp biết bản mới đã chạy
     else {   // lùi dần (gấp đôi, tối đa 30 s) + ngẫu nhiên ±50%: các board cùng rớt không thử lại đồng loạt
       s_state = St::Disconnected; s_link = false;
       s_nextTry = millis() + s_backoff / 2U + jitterMs(s_backoff);
@@ -1164,6 +1181,18 @@ void cloudLoop() {
   // status đổi (online ↔ plc_fault ↔ updating): đang tải/cài firmware → "updating" (webapp hiện "Đang cập nhật firmware")
   const String st = engineStatus() == "plc_fault" ? "plc_fault" : "online";   // tải firmware nền không đổi trạng thái: điều khiển bình thường
   if (st != s_lastStatus) { s_lastStatus = st; publish("status", st, true); }
+
+  // báo hằng ngày: bộ đếm byte qua modem 4G + thông tin SIM (lần đầu sau khi nối, rồi mỗi 24 giờ)
+  if (s_link && modemEnabled() && (!s_simAt || millis() - s_simAt >= kSimReportMs)) {
+    const String j = modemSimReport();
+    s_simAt = millis() != 0 ? millis() : 1;
+    if (j.length() > 0) { publish("fwq", j, false); }
+  }
+  // kết quả lệnh AT chỉ đọc gửi từ xa (Quản lý 4G trên webapp) — chờ tới khi MQTT nối lại (đọc modem làm đứt đường 4G vài chục giây)
+  if (s_link && modemEnabled()) {
+    String j;
+    if (modemTakeAtResult(j) && publish("fwq", j, false)) { modemAtResultSent(); }
+  }
 
   // địa chỉ LAN (DHCP đổi, cắm/rút dây) hoặc bật/tắt cài đặt hiện trường đổi → gửi lại config cho webapp biết
   {
