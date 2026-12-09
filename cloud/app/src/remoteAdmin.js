@@ -30,6 +30,7 @@ import { signRpc } from './cmdSign.js';
 const SKEW_MS = 60_000;
 const NONCE_TTL_MS = 10 * 60_000;
 const RPC_TIMEOUT_MS = Number(process.env.RADMIN_RPC_TIMEOUT_MS || 25_000);
+const RPC_RESEND_MS = Number(process.env.RADMIN_RPC_RESEND_MS || 6_000);
 const MAX_REQ_B64 = 12_000;   // thân yêu cầu sau gzip+base64 (broker cho tối đa 16 KB một gói)
 const MAX_PARTS = 64;         // trả lời tối đa ~190 KB base64
 
@@ -122,7 +123,18 @@ export async function callGateway(mqttId, { method, path, body, label, mcu = fal
     const msg = { rid, ts: Date.now(), m: method, p: path, b, adm: label };
     if (mcu) msg.enc = 'b64';
     if (appr) msg.appr = appr;
-    await publishSigned(mqttId, 'rpc', signRpc(mqttId, msg));
+    const signed = signRpc(mqttId, msg);
+    await publishSigned(mqttId, 'rpc', signed);
+    // CHỐNG MẤT GÓI (board 4G đang nối lại thì yêu cầu rơi mất): phát lại ĐÚNG gói đã ký tới khi có trả lời. Board nhớ rid: không làm lại,
+    // chỉ gửi lại trả lời. Chỉ board (mcu) — gateway PC nối dây ổn định.
+    if (mcu) {
+      const again = setInterval(() => {
+        const p = pending.get(rid);
+        if (!p) { clearInterval(again); return; }
+        if (!p.n) publishSigned(mqttId, 'rpc', signed).catch((e) => console.error('rpc retry', e.message));   // chưa nhận phần trả lời nào
+      }, RPC_RESEND_MS);
+      result.finally(() => clearInterval(again));
+    }
   } catch (e) {
     const p = pending.get(rid); if (p) { clearTimeout(p.timer); pending.delete(rid); }
     return { status: 503, body: JSON.stringify({ Ok: false, Err: 'mqtt_unavailable' }) };

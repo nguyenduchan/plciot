@@ -80,7 +80,7 @@ int NetworkClientSecure::connect(const char* host, uint16_t port) {
   int err = 0; int el = sizeof err;
   if (select(0, nullptr, &w, nullptr, &tv) <= 0 || (getsockopt(s_, SOL_SOCKET, SO_ERROR, (char*)&err, &el), err)) { printf("[sim] TLS: không nối TCP được %s:%u\n", host, port); stop(); return 0; }
   nb = 0; ioctlsocket(s_, FIONBIO, &nb);
-  setTimeout(s_, hsTimeoutMs_);
+  ::setTimeout(s_, hsTimeoutMs_);
 
   mbedtls_ssl_init(&ssl_); mbedtls_ssl_config_init(&conf_); inited_ = true;
   mbedtls_ssl_config_defaults(&conf_, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
@@ -89,7 +89,7 @@ int NetworkClientSecure::connect(const char* host, uint16_t port) {
   if (insecure_) mbedtls_ssl_conf_authmode(&conf_, MBEDTLS_SSL_VERIFY_NONE);
   else { mbedtls_ssl_conf_authmode(&conf_, MBEDTLS_SSL_VERIFY_REQUIRED); mbedtls_ssl_conf_ca_chain(&conf_, roots(), nullptr); }
   mbedtls_ssl_setup(&ssl_, &conf_);
-  mbedtls_ssl_set_hostname(&ssl_, host);
+  mbedtls_ssl_set_hostname(&ssl_, sni_ ? sni_ : host);
   mbedtls_ssl_set_bio(&ssl_, &s_, sendCb, recvCb, nullptr);
   uint32_t t0 = millis(); int r;
   while ((r = mbedtls_ssl_handshake(&ssl_)) != 0) {
@@ -98,7 +98,7 @@ int NetworkClientSecure::connect(const char* host, uint16_t port) {
       stop(); return 0;
     }
   }
-  setTimeout(s_, 100);   // sau bắt tay: đọc ngắn để available() không chặn lâu
+  ::setTimeout(s_, 100);   // sau bắt tay: đọc ngắn để available() không chặn lâu
   open_ = true; rxLen_ = rxPos_ = 0;
   return 1;
 }
@@ -181,7 +181,8 @@ esp_err_t esp_http_client_perform(esp_http_client_handle_t h) {
   if (https) {
     if (h->cfg.crt_bundle_attach) tls.useSystemRoots(); else tls.setInsecure();
     tls.setHandshakeTimeout(max(5, h->cfg.timeout_ms / 1000));
-    if (!tls.connect(host.c_str(), (uint16_t)port)) return ESP_FAIL;
+    const bool ok = h->cfg.common_name ? tls.connect(IPAddress(127, 0, 0, 1), (uint16_t)port, h->cfg.common_name, nullptr, nullptr, nullptr) : tls.connect(host.c_str(), (uint16_t)port);
+    if (!ok) return ESP_ERR_HTTP_CONNECT;
     wr = [&](const uint8_t* p, size_t n) { return tls.write(p, n); }; rdf = [&](uint8_t* b, size_t n) { return tls.read(b, n); }; alive = [&] { return (bool)tls.connected(); };
   } else {
     if (!plain.connect(host.c_str(), port, 5000)) return ESP_FAIL;
@@ -189,8 +190,8 @@ esp_err_t esp_http_client_perform(esp_http_client_handle_t h) {
   }
   struct { std::function<size_t(const uint8_t*, size_t)>& w; std::function<int(uint8_t*, size_t)>& r; std::function<bool()>& a;
     size_t write(const uint8_t* p, size_t n) { return w(p, n); } int read(uint8_t* b, size_t n) { return r(b, n); } bool connected() { return a(); } } c{wr, rdf, alive};
-  std::string req = std::string(h->cfg.method == HTTP_METHOD_POST ? "POST " : "GET ") + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\nUser-Agent: plciot-gw-sim\r\n";
-  for (auto& kv : h->headers) req += kv.first + ": " + kv.second + "\r\n";
+  std::string req = std::string(h->cfg.method == HTTP_METHOD_POST ? "POST " : "GET ") + path + " HTTP/1.1\r\nHost: " + (h->cfg.common_name ? std::string(h->cfg.common_name) : host) + "\r\nConnection: close\r\nUser-Agent: plciot-gw-sim\r\n";
+  for (auto& kv : h->headers) if (kv.first != "Host") req += kv.first + ": " + kv.second + "\r\n";
   if (h->cfg.method == HTTP_METHOD_POST) { char b[48]; snprintf(b, sizeof b, "Content-Length: %u\r\n", (unsigned)h->body.size()); req += b; }
   req += "\r\n"; req += h->body;
   if (c.write((const uint8_t*)req.data(), req.size()) != req.size()) return ESP_FAIL;

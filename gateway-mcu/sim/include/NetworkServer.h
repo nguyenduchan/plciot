@@ -7,9 +7,11 @@
 class NetworkServer {
  public:
   explicit NetworkServer(int port) : port_(port) {}
+  NetworkServer(const IPAddress& /*addr*/, int port) : port_(port), loopback_(true) {}
   void begin();
   NetworkClient accept();
  private:
   int port_;
+  bool loopback_ = false;
   SOCKET ls_ = INVALID_SOCKET;
 };

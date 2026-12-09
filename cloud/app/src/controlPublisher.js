@@ -2,6 +2,7 @@ import mqtt from 'mqtt';
 import { topicOf, withSchema } from './contract.js';
 import { shardOf, allShards, shardUrls } from './shards.js';
 import { signCmd } from './cmdSign.js';
+import { PRIO, sendQueued, commandDone } from './gwQueue.js';
 
 /**
  * Kênh duy nhất được phép ghi …/cmd (user MQTT `ctl`, xem mqttProvision.js).
@@ -52,13 +53,15 @@ function whenConnected(c) {
 
 /** Publish chuỗi đã ký sẵn lên gw/<mqttId>/<kind> (kind do server ghi: cmd | rpc). */
 export async function publishSigned(mqttId, kind, raw) {
-  if (override) return override(null, null, raw, { mqttId, kind });
+  // rpc (cài đặt từ xa, logic) và đoạn firmware là việc phụ; gói giờ (fw có "sys":"time") thuộc mức giám sát
+  const prio = kind === 'cmd' ? PRIO.CONTROL : kind === 'fw' && String(raw).includes('"sys":"time"') ? PRIO.MONITOR : PRIO.BULK;
+  if (override) return sendQueued(mqttId, prio, () => override(null, null, raw, { mqttId, kind }));
   const c = ensure(shardOf(mqttId));
   await whenConnected(c);
   const topic = topicOf({ mqttId }, kind);
-  return new Promise((resolve, reject) => {
+  return sendQueued(mqttId, prio, () => new Promise((resolve, reject) => {
     c.publish(topic, raw, { qos: 1 }, (err) => (err ? reject(err) : resolve({ topic })));
-  });
+  }));
 }
 
 /**
@@ -77,6 +80,32 @@ export async function publishAsServer(mqttId, kind, payload, { retain = false, q
   });
 }
 
+// CHỐNG MẤT GÓI server → board (4G chập chờn: board đang nối lại thì gói QoS 1 tới broker vẫn mất vì phiên sạch): lệnh có id mà chưa
+// thấy ack thì phát lại ĐÚNG gói đã ký. Board nhớ id đã làm → chỉ trả lại ack cũ, không làm hai lần. Quá hạn tuổi lệnh (10 s) thì board từ chối.
+const RETRY_AT_MS = [2500, 3000, 3000];   // phát lại ở giây 2,5 · 5,5 · 8,5 (4G nối lại mất ~5 s)
+const unacked = new Map();          // `${mqttId}|${id}` → hẹn giờ
+let retryFilter = null;
+/** (mqttId) → true nếu gateway này chịu được lệnh phát lại (board Waveshare). */
+export function setCmdRetryFilter(fn) { retryFilter = fn || null; }
+/** Gọi từ mqttIngest khi có gw/<mqttId>/ack: ngừng phát lại. */
+export function onGatewayAck(mqttId, buf) {
+  let id; try { id = JSON.parse(Buffer.from(buf).toString('utf8'))?.id; } catch { return; }
+  commandDone(mqttId, id);   // hàng đợi: nhả gói cập nhật đang giữ
+  const key = `${mqttId}|${id}`;
+  clearTimeout(unacked.get(key)); unacked.delete(key);
+}
+function retryUntilAck(mqttId, id, resend, delays = RETRY_AT_MS) {
+  const key = `${mqttId}|${id}`;
+  clearTimeout(unacked.get(key));
+  const next = (i) => {
+    if (i >= delays.length) { unacked.delete(key); return; }
+    const t = setTimeout(() => { Promise.resolve(resend()).catch((e) => console.error('cmd retry', e.message)); next(i + 1); }, delays[i]);
+    t.unref?.();
+    unacked.set(key, t);
+  };
+  next(0);
+}
+
 /**
  * @param {string} site
  * @param {string} device
@@ -91,11 +120,18 @@ export async function publishCmd(site, device, cmd, opts = {}) {
     const handled = await cmdInterceptor(opts.mqttId, payload);
     if (handled) return handled;
   }
-  if (override) return override(site, device, payload, opts);
-  const c = ensure(shardOf(opts.mqttId));   // lệnh tới đúng nhóm broker chứa gateway
-  await whenConnected(c);
-  const topic = topicOf({ mqttId: opts.mqttId }, 'cmd');
-  return new Promise((resolve, reject) => {
-    c.publish(topic, signCmd(opts.mqttId, payload), { qos: 1 }, (err) => (err ? reject(err) : resolve({ topic })));
-  });
+  let send;
+  if (override) send = () => override(site, device, payload, opts);
+  else {
+    const c = ensure(shardOf(opts.mqttId));   // lệnh tới đúng nhóm broker chứa gateway
+    await whenConnected(c);
+    const topic = topicOf({ mqttId: opts.mqttId }, 'cmd');
+    const raw = signCmd(opts.mqttId, payload);
+    send = () => new Promise((resolve, reject) => { c.publish(topic, raw, { qos: 1 }, (err) => (err ? reject(err) : resolve({ topic }))); });
+  }
+  // 'reboot' không phát lại: board vừa khởi động xong không còn nhớ id → có thể khởi động lại lần nữa
+  if (payload.id && payload.sys !== 'reboot' && opts.mqttId && retryFilter?.(opts.mqttId)) retryUntilAck(opts.mqttId, payload.id, send);
+  // lệnh người dùng (và tín hiệu có id cần board trả lời) = mức điều khiển; tín hiệu còn lại = mức giám sát
+  const prio = !payload.sys || payload.id ? PRIO.CONTROL : PRIO.MONITOR;
+  return sendQueued(opts.mqttId, prio, send, { commandId: payload.id });
 }

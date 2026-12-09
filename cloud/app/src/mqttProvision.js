@@ -101,7 +101,7 @@ export function userAclBlock(mqttUser, mqttIds, role = 'operator', scopes = ['te
   const u = sanitizeId(mqttUser);
   const control = secure;
   const directWrite = control && !controlViaServer();
-  const readKinds = ['telemetry', 'status', 'ack', 'history', 'config'].filter((k) => scopes.includes(k) || (control && k === 'ack') || (k === 'config' && scopes.includes('telemetry')));
+  const readKinds = ['telemetry', 'status', 'ack', 'history', 'config', 'link'].filter((k) => scopes.includes(k) || (control && k === 'ack') || (k === 'config' && scopes.includes('telemetry')) || (k === 'link' && scopes.includes('status')));
   const lines = [`user ${u}`];
   for (const id of (mqttIds || []).filter(isValidMqttId)) {
     const base = topicBase({ mqttId: id });
@@ -119,6 +119,7 @@ export function deviceAclBlock(mqttUser, { mqttId }) {
   const lines = [
     `user ${u}`,
     ...DEVICE_WRITE_KINDS.map((k) => `topic write ${base}/${k}`),
+    `topic write ${base}/link`,   // kênh đang dùng (4g / wifi / eth) — server không cần đọc, webapp đọc thẳng
     `topic write ${base}/rpcr`,
     `topic write ${base}/fwq`,
     `topic read ${base}/cmd`,

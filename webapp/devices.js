@@ -530,7 +530,7 @@
     const el = document.querySelector('.dev-head h2'); if (!el) return;
     const g = currentGw();
     const st = g ? gwState[g.base] : null;
-    const text = !g ? 'Thiết bị' : st === 'online' ? 'Trực tuyến' : st === 'updating' ? 'Đang cập nhật' : st === 'rebooting' ? 'Đang khởi động lại' : st === 'plc_fault' ? 'Mất liên lạc PLC' : st === 'connecting' ? 'Đang kết nối' : st === 'nodata' ? 'Không có dữ liệu · số liệu cũ' : 'Mất kết nối · số liệu cũ';
+    const text = !g ? 'Thiết bị' : st === 'online' ? `Trực tuyến${linkName(g.base) ? ` · ${linkName(g.base)}` : ''}` : st === 'updating' ? 'Đang cập nhật' : st === 'rebooting' ? 'Đang khởi động lại' : st === 'plc_fault' ? 'Mất liên lạc PLC' : st === 'connecting' ? 'Đang kết nối' : st === 'nodata' ? 'Không có dữ liệu · số liệu cũ' : 'Mất kết nối · số liệu cũ';
     const cls = st === 'online' ? 'gw-line on' : st && st !== 'offline' && st !== 'nodata' ? 'gw-line warn' : 'gw-line';
     if (el.className !== cls) el.className = cls;
     if (el.textContent !== text) el.textContent = text;
@@ -616,7 +616,7 @@
       const lanHtml = lan ? `<small class="gw-lan">Trong mạng nội bộ: ${[lan.wifi ? `Wi-Fi ${esc(lan.wifi)}` : '', lan.eth ? `dây ${esc(lan.eth)}` : ''].filter(Boolean).join(' · ')}</small>
         <a class="fit gw-local" href="https://${esc(lanIp)}/m" target="_blank" rel="noopener" title="Điện thoại phải cùng mạng với board; đăng nhập cần nhấn BOOT trên board. Hoặc nhấn BOOT rồi bắt Wi-Fi PLCIOT-… của board.">📱 Mở cài đặt tại chỗ</a>` : '';
       const about = `${g.purpose ? `<small class="gw-about">${esc(g.purpose)}</small>` : ''}${g.address ? `<small class="gw-about">📍 ${esc(g.address)}</small>` : g.shared ? '' : '<small class="gw-missing">Chưa có địa chỉ nơi lắp — bấm Sửa thông tin để tránh nhầm trạm.</small>'}`;
-      return `<div class="gw-set-row"><div class="gw-title"><b>${esc(g.name || g.device)}</b>${about}<small>ID ${esc(g.device)} · ${esc(g.site)} · ${devs.length ? `${devs.length} thiết bị · ${nw} widget` : 'chưa có thiết bị'}${g.shared ? ' · được chia sẻ, chỉ xem' : ''}</small>${active}${lanHtml}</div>
+      return `<div class="gw-set-row"><div class="gw-title"><b>${esc(g.name || g.device)}</b>${about}<small>ID ${esc(g.device)} · ${esc(g.site)} · ${devs.length ? `${devs.length} thiết bị · ${nw} widget` : 'chưa có thiết bị'}${gwState[g.base] === 'online' && linkName(g.base) ? ` · đang trực tuyến qua ${linkName(g.base)}` : ''}${g.shared ? ' · được chia sẻ, chỉ xem' : ''}</small>${active}${lanHtml}</div>
         <div class="gw-set-act">${g.shared ? '' : `<button type="button" class="fit gw-ren" data-site="${esc(g.site)}" data-device="${esc(g.device)}" title="Tên, chức năng, địa chỉ nơi lắp (ID không đổi)">✎ Sửa thông tin</button>`}
         <button type="button" class="fit danger gw-rm" data-site="${esc(g.site)}" data-device="${esc(g.device)}" data-n="${devs.length}" data-shared="${g.shared ? 1 : 0}" title="Gỡ cả gateway khỏi tài khoản">Gỡ gateway</button></div></div>`;
     }).join('') : '<p class="muted">Chưa có gateway. Bấm <b>+ Thêm</b> ở màn hình Thiết bị để quét QR trên tem.</p>';
@@ -1286,6 +1286,14 @@
 
   /** Gateway publish <base>/config: server đã upsert → tải lại dashboard (debounce vì ingest ghi DB trước khi UI hỏi). */
   let cfgTimer = null;
+  const gwLink = {};   // base gateway → kênh board đang dùng để lên server (board báo trong gói config)
+  const LINK_NAME = { wifi: 'Wi-Fi', eth: 'dây mạng', '4g': '4G' };
+  const linkName = (base) => LINK_NAME[gwLink[base]] || '';
+  function onLink(kind, base) {
+    if (gwLink[base] === kind) return;
+    gwLink[base] = kind;
+    renderGwLine(); renderGwSettings();   // nhãn trên cùng của app.js tự vẽ lại mỗi giây
+  }
   function onConfig() {
     clearTimeout(cfgTimer);
     cfgTimer = setTimeout(() => { load().catch(() => {}); }, 1500);
@@ -1319,7 +1327,7 @@
   }
 
   window.DevicesUi = { load, onConfig, onTelemetry, onAck, openModal, openPoint, getDashboard: () => dashboard, catchUp, render: () => render(),
-    activeBase: () => currentGw()?.base || '', activeName: () => currentGw()?.name || currentGw()?.device || '' };   // topic gốc gw/<mqttId> của tab gateway đang chọn
+    activeBase: () => currentGw()?.base || '', activeName: () => currentGw()?.name || currentGw()?.device || '', activeLink: () => linkName(currentGw()?.base), onLink };   // topic gốc gw/<mqttId> của tab gateway đang chọn
 
   document.addEventListener('DOMContentLoaded', () => {
     $('#dev-add')?.addEventListener('click', openModal);

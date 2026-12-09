@@ -57,7 +57,7 @@ class MqttLink {
       .on('error', () => { if (!this.stopped) { this.drop(); h.status('offline'); } })
       .on('message', (t, p, retained) => this.msg(t, p, retained));
     this.bases.forEach((b) => {
-      ['telemetry', 'status', 'ack', 'history', 'config'].forEach((k) => this.c.subscribe(`${b}/${k}`));
+      ['telemetry', 'status', 'ack', 'history', 'config', 'link'].forEach((k) => this.c.subscribe(`${b}/${k}`));
     });
   }
   /**
@@ -145,6 +145,7 @@ class MqttLink {
       }
       else if (k === 'ack') { const a = JSON.parse(p); this.h.ack(a); window.DevicesUi?.onAck?.(a); }
       else if (k === 'history') this.h.history(JSON.parse(p));
+      else if (k === 'link') window.DevicesUi?.onLink?.(String(p), base);   // board đang gửi dữ liệu qua Wi-Fi / dây / 4G
       else if (k === 'config') window.DevicesUi?.onConfig?.(JSON.parse(p), base);   // gateway thêm/bớt thiết bị → dựng lại dashboard
     } catch {}
   }
@@ -425,7 +426,9 @@ function renderStatus() {
   document.body.classList.toggle('stale', stale);
   const pc = 'pill ' + (st === 'online' && !stale ? 'on' : st === 'plc_fault' || st === 'online' || st === 'updating' || st === 'rebooting' ? 'warn' : 'off');
   const base = { nodata: '■ Không có dữ liệu', online: '● Trực tuyến', plc_fault: '▲ PLC mất liên lạc', connecting: '■ Đang kết nối', offline: serverUp() ? '■ Gateway offline' : '■ Mất kết nối', updating: '⟳ Đang cập nhật firmware', rebooting: '⟳ Đang khởi động lại' }[st] || st;
-  const pt = st === 'online' && stale ? (age != null ? `▲ Dữ liệu cũ · ${ageText(age)}` : '▲ Chờ dữ liệu') : st === 'online' && age != null ? `${base} · ${ageText(age)} trước` : base;
+  const via = st === 'online' ? window.DevicesUi?.activeLink?.() : '';
+  const pt0 = st === 'online' && stale ? (age != null ? `▲ Dữ liệu cũ · ${ageText(age)}` : '▲ Chờ dữ liệu') : st === 'online' && age != null ? `${base} · ${ageText(age)} trước` : base;
+  const pt = via ? `${pt0} · ${via}` : pt0;
   if (pill.className !== pc) pill.className = pc;
   if (pill.textContent !== pt) pill.textContent = pt;   // chỉ ghi khi chữ đổi (mỗi giây gọi một lần)
   renderAlarmBar();

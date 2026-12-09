@@ -23,6 +23,7 @@
 // Nhật ký /events.log (LittleFS, vòng ~24 KB): cập nhật, duyệt, quay lại bản cũ, ghép/đăng nhập PC, từ chối… Sự kiện bảo mật
 // đồng thời gửi cảnh báo `gw/<id>/alert` k="sec.*" → server đẩy thông báo đỏ về điện thoại chủ trạm.
 #include "gw.h"
+#include <array>
 #include "fwkey.h"
 #include <LittleFS.h>
 #include <Preferences.h>
@@ -241,8 +242,6 @@ bool otaWrite(const uint8_t* p, size_t n, String& err) {
   return true;
 }
 
-bool otaBusy() { return s_job.on; }
-
 void otaAbort() { const JobLock jl; if (s_job.on) { Update.abort(); mbedtls_sha256_free(&s_job.ctx); s_job.on = false; } }
 
 bool otaFinish(String& err) {
@@ -290,14 +289,16 @@ String netDiag(const String& url) {
 // bắt tay TLS mới (đường HTTPS hỏng vì RAM trong phân mảnh / DNS vẫn tải được). An toàn như HTTPS: chữ ký nhà phát triển kiểm trước khi
 // xoá phân vùng (otaStart), SHA-256 thật đối chiếu sau khi ghi (otaFinish). Gói "fw" chỉ server (user ctl) ghi được (ACL).
 namespace {
-struct Mq { bool on = false, info = false, health = false; String ver; size_t off = 0, size = 0; uint32_t at = 0; int tries = 0; int pct = 0; } s_mq;
+int s_mqFails = 0;   // tải nền qua MQTT hỏng liên tiếp → lần sau dùng HTTPS (đứng chờ ~20 s, không điều khiển được)
+struct Mq { bool on = false, info = false, health = false, dry = false; String sha; mbedtls_sha256_context hash{}; uint32_t t0 = 0; String ver; size_t off = 0, size = 0; uint32_t at = 0; int tries = 0; int pct = 0; bool lost = false; uint32_t due = 0; } s_mq;
 
 void mqSend() {
   JsonDocument d;
   d["q"] = s_mq.info ? "get" : "info"; d["ch"] = FW_CHANNEL;
-  if (s_mq.info) { d["ver"] = s_mq.ver; d["off"] = static_cast<uint32_t>(s_mq.off); d["n"] = static_cast<uint32_t>(kOtaMqChunk); }
+  if (s_mq.info) { d["ver"] = s_mq.ver; d["off"] = static_cast<uint32_t>(s_mq.off); d["n"] = static_cast<uint32_t>(cloudVia4g() ? kOtaMqChunk4g : kOtaMqChunk); }
   String s; serializeJson(d, s);
   s_mq.at = millis(); if (!s_mq.at) { s_mq.at = 1; }
+  s_mq.due = 0;
   if (!cloudPublishFwq(s)) { logf("OTA MQTT: chưa gửi được yêu cầu (MQTT chưa nối)"); }
 }
 /// health = chỉ hỏi thông tin (kiểm tra sức khoẻ bản mới: còn lấy được thông tin firmware từ server không).
@@ -306,7 +307,7 @@ void mqFail(const String& why) {
   const bool job = s_mq.info;
   s_mq.on = false;
   if (job) { otaAbort(); }
-  if (!s_mq.health) { s_pullTried = false; evLog("ota_fail", "Tải firmware qua MQTT lỗi: " + why + " — thử lại sau 1 phút"); }
+  if (!s_mq.health) { s_mqFails++; s_pullTried = false; evLog("ota_fail", "Tải firmware qua MQTT lỗi: " + why + " — thử lại sau 1 phút"); }
 }
 }  // namespace
 
@@ -319,11 +320,14 @@ void otaOnFw(const uint8_t* p, size_t n) {
   if (t == "info" && !s_mq.info) {
     const String ver = d["version"] | ""; const String sha = d["sha256"] | ""; const String sig = d["sig"] | ""; const size_t size = d["size"] | static_cast<size_t>(0);
     if (s_mq.health) { s_mq.on = false; s_srvOk = ver.length() > 0; logf("Kiểm tra sau cập nhật: lấy được thông tin firmware qua MQTT (%s)", ver.c_str()); return; }
-    if (ver == FW_VERSION) { s_mq.on = false; evLog("ota_info", "Đã là bản mới nhất (" + ver + ", hỏi qua MQTT)"); return; }
     String err;
-    if (!otaStart(size, ver, sha, sig, "server qua MQTT", err)) { s_mq.on = false; return; }   // otaStart đã ghi sự kiện (chưa duyệt / sai chữ ký)
+    if (s_mq.dry) { mbedtls_sha256_init(&s_mq.hash); mbedtls_sha256_starts(&s_mq.hash, 0); s_mq.sha = sha; s_mq.t0 = millis(); }
+    else {
+      if (ver == FW_VERSION) { s_mq.on = false; evLog("ota_info", "Đã là bản mới nhất (" + ver + ", hỏi qua MQTT)"); return; }
+      if (!otaStart(size, ver, sha, sig, "server qua MQTT", err)) { s_mq.on = false; return; }   // otaStart đã ghi sự kiện (chưa duyệt / sai chữ ký)
+    }
     s_mq.info = true; s_mq.ver = ver; s_mq.size = size; s_mq.off = 0; s_mq.tries = 0;
-    evLog("ota_info", "HTTPS tới server lỗi — tải firmware " + ver + " (" + String(static_cast<unsigned>(size / 1024)) + " KB) qua MQTT");
+    evLog("ota_info", "Tải nền firmware " + ver + " (" + String(static_cast<unsigned>(size / 1024)) + " KB) qua MQTT" + (cloudVia4g() ? " (4G)" : "") + " — vẫn giám sát, điều khiển");
     mqSend();
     return;
   }
@@ -338,18 +342,30 @@ void otaOnFw(const uint8_t* p, size_t n) {
     }
     wdtFeedSelf();
     String err;
-    if (!otaWrite(buf.data(), m, err)) { s_mq.on = false; s_pullTried = false; evLog("ota_fail", "Ghi firmware " + s_mq.ver + " (MQTT) lỗi: " + err + " — thử lại sau 1 phút"); return; }
+    if (s_mq.dry) { mbedtls_sha256_update(&s_mq.hash, buf.data(), m); }
+    else if (!otaWrite(buf.data(), m, err)) { s_mq.on = false; s_pullTried = false; evLog("ota_fail", "Ghi firmware " + s_mq.ver + " (MQTT) lỗi: " + err + " — thử lại sau 1 phút"); return; }
     s_mq.off += m; s_mq.tries = 0;
     const int pct = static_cast<int>(s_mq.off * 100 / s_mq.size);
     if (pct / 25 != s_mq.pct / 25) { logf("OTA MQTT: %d%% (%u/%u)", pct, static_cast<unsigned>(s_mq.off), static_cast<unsigned>(s_mq.size)); }
     s_mq.pct = pct;
     if (s_mq.off >= s_mq.size) {
       s_mq.on = false;
+      if (s_mq.dry) {
+        std::array<uint8_t, 32> h{}; mbedtls_sha256_finish(&s_mq.hash, h.data()); mbedtls_sha256_free(&s_mq.hash);
+        String hex; for (const uint8_t v : h) { if (v < 16) { hex += '0'; } hex += String(v, HEX); }
+        logf("Thử tải firmware %s qua MQTT: %u B trong %u s, SHA-256 %s", s_mq.ver.c_str(), static_cast<unsigned>(s_mq.size), static_cast<unsigned>((millis() - s_mq.t0) / 1000), hex == s_mq.sha ? "KHỚP" : "SAI");
+        return;
+      }
       if (!otaFinish(err)) { s_pullTried = false; evLog("ota_fail", "Cài firmware " + s_mq.ver + " (MQTT) lỗi: " + err + " — thử lại sau 1 phút"); }
       return;
     }
-    mqSend();
+    s_mq.due = millis(); if (!s_mq.due) { s_mq.due = 1; }   // otaLoop hỏi đoạn kế: giãn nhịp và nhường điều khiển
   }
+}
+
+void otaDryRun() {
+  if (s_mq.on) { return; }
+  s_mq = Mq(); s_mq.on = true; s_mq.dry = true; mqSend();
 }
 
 void otaRemoteReboot(const String& by) {
@@ -403,7 +419,7 @@ void pullFromServer() {
   if (st != 200 || deserializeJson(m, resp)) {
     // HTTPS hỏng: ghi rõ lỗi (DNS / TCP / TLS) + RAM trong để chẩn đoán không cần cổng USB, rồi tải QUA MQTT nếu MQTT đang nối.
     // MQTT cũng không có: otaLoop thử lại HTTPS sau 1 phút (s_pullTried = false).
-    const String diag = st < 0 ? netDiag(base) : String("");
+    const String diag = st < 0 && !cloudVia4g() ? netDiag(base) : String("");
     const bool viaMqtt = cloudLinkOk();
     evLog("ota_info", "Đã duyệt nhưng chưa lấy được thông tin bản mới từ server qua HTTPS (HTTP " + String(st) + (httpsLastError().length() ? " " + httpsLastError() : String("")) +
           (diag.length() ? "; " + diag : String("")) + heapText() + ")" + (viaMqtt ? " — chuyển sang tải qua MQTT" : " — thử lại sau 1 phút"));
@@ -412,8 +428,15 @@ void pullFromServer() {
   }
   const String ver = m["version"] | ""; const String sha = m["sha256"] | ""; const String sig = m["sig"] | ""; const size_t size = m["size"] | static_cast<size_t>(0);
   if (ver == FW_VERSION) { evLog("ota_info", "Đã là bản mới nhất (" + ver + ")"); return; }
+  // Đường chính trên MỌI kênh: tải TỪNG ĐOẠN qua MQTT, board vẫn giám sát / điều khiển (HTTPS đứng chờ cả lần tải nên không làm được).
+  // 4G còn bắt buộc: RS485 không có điều khiển luồng, đang ghi flash thì byte tải liên tục bị mất.
+  if (cloudVia4g() || s_mqFails < kOtaMqFailMax) {
+    if (cloudLinkOk()) { logf("OTA: tải firmware %s qua MQTT", ver.c_str()); mqStart(false); } else { s_pullTried = false; }
+    return;
+  }
   String err;
   if (!otaStart(size, ver, sha, sig, "server", err)) { return; }
+  cloudNoteUpdating();   // HTTPS: task cloud đứng chờ tới khi tải xong — webapp phải biết là tạm không điều khiển được
   Dl d;
   esp_http_client_config_t c = {};
   const String url = base + "/api/v1/mcu-firmware/download" + chq();
@@ -567,11 +590,18 @@ void otaLoop() {
       logf("Không có bản cũ để quay về — giữ bản đang chạy");
     }
   }
-  // tải qua MQTT: chờ trả lời quá 15 s → hỏi lại; quá kOtaMqTries lần / mất MQTT / hết cửa sổ cho phép → bỏ (thử lại sau 1 phút)
+  // tải qua MQTT: chờ trả lời quá 15 s → hỏi lại; quá kOtaMqTries lần / hết cửa sổ cho phép → bỏ (thử lại sau 1 phút); mất MQTT giữa chừng → tải tiếp
   if (s_mq.on) {
-    if (!s_mq.health && s_mq.info && !windowOpen()) { mqFail("hết thời gian cho phép giữa chừng");
-    } else if (!cloudLinkOk()) { mqFail("mất kết nối MQTT");
-    } else if (millis() - s_mq.at >= kOtaMqWaitMs) {
+    if (!s_mq.health && !s_mq.dry && s_mq.info && !windowOpen()) { mqFail("hết thời gian cho phép giữa chừng");
+    } else if (!cloudLinkOk()) {
+      if (!s_mq.info) { mqFail("mất kết nối MQTT"); }   // đang tải dở: chờ nối lại rồi hỏi tiếp ĐÚNG vị trí (cửa sổ cho phép vẫn là hạn chót)
+      s_mq.lost = true;
+    } else if (s_mq.lost) {
+      s_mq.lost = false; s_mq.tries = 0; logf("OTA MQTT: nối lại — hỏi tiếp từ byte %u", static_cast<unsigned>(s_mq.off)); mqSend();
+    } else if (s_mq.due != 0U) {
+      const uint32_t waited = millis() - s_mq.due;
+      if (waited >= kOtaReqGapMs && (!cloudControlBusy() || waited >= kOtaYieldMaxMs)) { mqSend(); }
+    } else if (millis() - s_mq.at >= (cloudVia4g() ? kOtaMqWait4gMs : kOtaMqWaitMs)) {
       if (++s_mq.tries > kOtaMqTries) { mqFail("server không trả lời (" + String(s_mq.info ? "đoạn " + String(static_cast<unsigned>(s_mq.off)) : String("thông tin")) + ")");
       } else { mqSend(); }
     }

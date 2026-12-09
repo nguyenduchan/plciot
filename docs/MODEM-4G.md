@@ -3,13 +3,94 @@
 Cấu hình, đọc thông tin SIM và hỏi số dư đều làm **từ board Waveshare** (trang cài đặt điện thoại → tab **4G**).
 Mã: `gateway-mcu/src/modem.cpp`, thông số cố định ở `gateway-mcu/src/consts.h` (mục MODEM).
 
-> **Trạng thái (06/12/2026): đã thử một phần với modem thật** (firmware modem V2.3.06): vào lệnh AT, đưa cấu hình, `AT+S`, `AT+Z`, đọc
-> IMEI / ICCID / CSQ chạy được. `AT+SYSINFO` trả `0,LTE` (không có dịch vụ), không có IP. **Modem đang đọc một thẻ khác với SIM Viettel trong khe**
-> (ICCID đầu `898611` thay vì `898404`); `AT+SIMSWITCH?` trả `1` (lệnh này chỉ thấy trong tài liệu DR154, ở đó có thẻ gắn sẵn và `1` = ưu tiên thẻ ngoài).
-> Hỏi số dư, đăng ký mạng 4G, tin SMS **chưa thử với modem thật**; phần đó mới thử bằng modem giả `tools/dr502_sim.py`.
+> **Trạng thái (09/12/2026): board chạy được HOÀN TOÀN qua 4G (MQTT + HTTPS)**, đã thử với modem thật (firmware modem V2.3.06, SIM Viettel
+> trong khe nhận được) và firmware board `mcu-0.6.4-dev` — xem mục *Đường dữ liệu 4G*. Hỏi số dư bằng SMS vẫn **chưa thử với modem thật**.
+> Lỗi "khe SIM không nhận thẻ" ghi ngày 06/12 (mục dưới) không còn.
 
-> **Dữ liệu của board lên cloud CHƯA đi qua modem 4G.** Board vẫn lên mạng bằng Wi-Fi / Ethernet. Phần này chỉ cấu hình modem, giữ nó
-> sẵn sàng trên 4G và đọc thông tin / số dư SIM.
+## Đường dữ liệu 4G
+
+```
+board: MQTT → WebSocket → TLS ─ cầu 127.0.0.1:18883 ─┐                       ┌─ socket A → plc-mqtt.dieukhientudong.net:443
+                                                     ├─ RS485 115200 ─ modem ┤
+board: HTTPS (esp_http_client) ─ cầu 127.0.0.1:18884 ┘                       └─ socket B → plc.dieukhientudong.net:443
+```
+
+Modem chỉ chuyển byte: TLS (kiểm CA + tên miền), khoá, chữ ký lệnh vẫn nằm trên board như khi đi Wi-Fi/dây. Không đổi gì ở server.
+Hai socket dùng chung cổng nối tiếp bằng **giao thức phân phối socket** (`AT+SDPEN`):
+
+| Chiều | Khung |
+|---|---|
+| board → modem | `55 FD AA` · độ dài (2 byte, = n + 2) · socket (`61` A, `62` B) · `00` · n byte · tổng (từ byte socket) |
+| modem → board | `AA FD 55` · độ dài · socket · cờ (bit 7 = modem báo lỗi) · dữ liệu · tổng |
+
+Mã lỗi modem: `00` đầu gói · `01` độ dài · `02` tham số · `04` tổng kiểm (khung hỏng trên dây, **chưa gửi lên mạng** → board phát lại) ·
+`10` socket chưa nối (đóng phiên đó). Khung lỗi ghi socket `00` = của khung vừa phát. Đã kiểm trên DR502 thật: một khung nhận có thể dài vài kB.
+
+**Chọn đường** (tab 4G → *Đưa dữ liệu lên máy chủ qua 4G*, `Data` trong `/api/m/modem`):
+
+| Giá trị | |
+|---|---|
+| 0 Không (mặc định) | chỉ cấu hình modem như trước |
+| 1 Dự phòng | đi Wi-Fi/dây; sang 4G khi không có Wi-Fi/dây hoặc nối cloud hỏng 3 lần liền; mất hẳn rồi có lại thì quay về ngay, còn chuyển do nối hỏng thì 10 phút sau thử lại một lần |
+| 2 Luôn qua 4G | MQTT **và HTTPS** chỉ đi modem (Wi-Fi/dây vẫn dùng cho LAN) |
+
+**Qua 4G làm được như Wi-Fi**: giám sát, điều khiển, hỏi lại cấu hình, thư viện thiết bị mẫu, đăng ký / gắn tài khoản (kể cả board chưa đăng ký),
+cập nhật firmware (tải **qua MQTT từng đoạn 3840 byte**: RS485 không có điều khiển luồng; mất kết nối giữa chừng thì tải tiếp đúng chỗ).
+
+**Cấu hình board đưa xuống modem** (chỉ ghi mục khác, rồi `AT+S`):
+
+| Lệnh | Giá trị | Vì sao |
+|---|---|---|
+| `SIMSWITCH` | `0,0` | dùng SIM trong khe |
+| `WKMOD`, `APN` | `NET`, `v-internet,,,0` | |
+| `UART` | `115200,8,1,NONE,RS485` | giữ nguyên trường cuối của modem |
+| `SOCKA`, `SOCKB` | `TCP,<broker>,443`, `TCP,<máy chủ API>,443`; `SOCKAEN`/`SOCKBEN` `ON` | board chưa đăng ký: A tạm trỏ về máy chủ API |
+| `SOCKASL`, `SOCKRSTIM` | `LONG`, `10` | modem không cho chu kỳ nối lại ngắn hơn 10 s |
+| `SDPEN` | `ON` | hai socket chung cổng |
+| `SOCKC/DEN` | `OFF` | |
+| `REGEN`, `HEARTEN`, `CACHEN` | `OFF` | byte modem tự chèn / gửi lại làm hỏng TLS (`HEARTEN` xuất xưởng đang bật) |
+| `UARTFT`, `UARTFL` | `10`, `1024` | khung gửi xuống ≤ 520 byte, cách nhau 80 ms |
+| `NATEN`, `RSTIM` | `OFF`, `0` | như trước |
+
+**RS485 bán song công** — những chỗ phải giữ đúng (đã gặp lỗi thật):
+
+- UART phải giao byte sớm (`setRxFIFOFull(16)`): mặc định giao từng cụm ~120 byte nên board tưởng dây đã im và phát chen vào.
+- Không phát khi đang nhận dở khung; chờ dây im 20 ms.
+- Cầu không lấy khoá cấu hình chung ở mỗi vòng (luồng khác giữ khoá lâu thì cầu bỏ lỡ dữ liệu).
+- MQTT đứng giữa một gói 11 s → đóng kết nối (`ws.cpp`). Để PubSubClient bỏ dở rồi đọc tiếp, nó ghi tràn bộ đệm và board **crash**
+  (đã xảy ra 09/12 khi tải firmware; chốt này có tác dụng cả trên Wi-Fi/dây).
+
+**Hành vi**: đang mở đường dữ liệu thì board không hỏi thông tin định kỳ (số sóng là lần đọc lúc mở đường). Bấm *Đọc thông tin* / hỏi số dư
+đóng đường tạm thời rồi mở lại. Nối cloud qua 4G hỏng 6 lần liền → khởi động lại modem (cách nhau ≥ 10 phút). Sau khi board hoặc modem
+khởi động, lần nối TLS đầu thường hỏng (phiên TCP cũ trên modem) rồi lần sau được: lên cloud sau khoảng 11–15 s.
+
+**Giới hạn còn lại**: modem chiếm cổng RS485 duy nhất của board → không dùng chung với thiết bị Modbus RTU (phần cứng).
+
+**Đã thử trên phần cứng (09/12/2026)**, Wi-Fi board tắt hẳn:
+
+- Điều khiển (lệnh phát bằng `publishCmd` của server trong container, không qua đăng nhập web): 40/40 rồi 100/100 lệnh `ok`,
+  trung vị 0,77 s, tối đa 0,98 s; 12 phút không khung hỏng, không mất byte.
+- Khởi động nguội không Wi-Fi/dây; lệnh khởi động lại từ server → nối lại sau ~12 s.
+- HTTPS qua modem trả `200`.
+- Tải trọn firmware 1,8 MB qua MQTT **không cài**: 620 s, SHA-256 khớp, đứt 2 lần và tải tiếp được (cửa sổ chủ trạm duyệt là 15 phút).
+- *Dự phòng* với Wi-Fi thật: có Wi-Fi → đi Wi-Fi (~4 s); mất → 4G (~6 s); có lại → Wi-Fi (~3,5 s).
+- Dung lượng: ~135 byte/s ≈ 350 MB/tháng **chưa kể TCP/IP**, trên board thử có script đảo DO mỗi 5 s; mỗi lần cập nhật firmware ~2,6 MB.
+
+**Chưa thử**: cập nhật firmware thật do chủ trạm duyệt; đăng ký board mới / gắn tài khoản trên phần cứng; chạy nhiều giờ; sóng yếu;
+webapp đăng nhập thật; `analyze.ps1` chưa chạy cho thay đổi này (bắt buộc trước khi phát hành firmware).
+
+Bản dev có lệnh qua cáp USB: `modem.set` (`…,"Data":2`), `modem.status` (có `TxBytes`, `RxBytes`, `BadFrames`, `Skipped`, `Resent`, `UartErr`),
+`modem.run`, `modem.at`; `dev.wifi {"Off":true}` tắt Wi-Fi mà giữ mật khẩu, `dev.https {"Path":…}`, `dev.otadry` (tải firmware, không ghi flash).
+
+## Mất gói trên 4G (09/12/2026)
+
+Cơ chế: [PROTOCOL.md](PROTOCOL.md) mục *Hàng đợi ưu tiên và chống mất gói*. Mất byte giữa luồng TLS thì phiên buộc phải đóng; thứ bảo vệ dữ liệu là phát lại sau khi nối lại.
+
+- Thử bằng `dev.loss {"Tx":5}` (bỏ hoặc làm hỏng 5% khung chiều lên): 6–7 lần đứt trong 3 phút. `ack` đang chờ được phát lại sau khi nối, không watchdog.
+- Lệnh gửi lúc board mất kết nối lâu hơn 10 s thì không chạy (đúng thiết kế). Trong phép thử trên, khoảng 1/4–1/3 số lệnh rơi vào trường hợp này.
+- Lỗi board tự thấy trên RS485 → nối lại sau ~1,5 s. Server huỷ phiên TLS vì thiếu byte → board vẫn chờ ngẫu nhiên 0–30 s như mọi lần mất kết nối (thư viện TLS không cho biết lý do).
+- **Crash đã sửa (09/12/2026):** hàm báo lỗi UART gọi `logf` trên `uart_event_task` (stack 2 KB) → tràn stack, hỏng heap, board khởi động lại ở task bất kỳ (watchdog `wifi`, assert heap ở `modem`, panic `lan`). Nay hàm đó chỉ đếm, task modem ghi nhật ký. Lỗi UART thường xảy ra lúc board ghi flash.
+- **Giới hạn còn lại:** đang truyền hai chiều nhiều (nạp script 5,5 KB liên tục + lệnh mỗi 1,5 s) thì RS485 bán song công va chạm, phiên TLS đứt nhiều lần liền; cài đặt từ xa có thể hết giờ (504) và lệnh quá 10 s bị bỏ. Nâng `kModemBridgeQuietMs` 20 → 80 ms không cải thiện rõ.
 
 ## Tài liệu hãng nói gì
 
@@ -87,11 +168,12 @@ Cần khoá thật ở mức modem → hỏi USR xin lệnh (hỗ trợ: h.usrio
 | Dùng modem 4G | tắt | |
 | APN | `v-internet` | chữ, số, `. - _` |
 | Tài khoản / mật khẩu APN, xác thực | trống, Không | Viettel thường để trống; mật khẩu không trả về trình duyệt |
+| Đưa dữ liệu lên máy chủ qua 4G | Không | xem mục *Đường dữ liệu 4G* |
 | Tốc độ cổng nối tiếp | 115200 8N1 | modem đang ở tốc độ khác → board tự dò 115200/9600/19200/38400/57600 rồi đặt theo ô này |
 | Tự kiểm tra số dư | tắt | |
 
 Khi bấm **Lưu và cấu hình modem**, board chỉ ghi những mục đang khác rồi `AT+S`: `WKMOD=NET`, `APN`, `UART`,
-`SOCKAEN/BEN/CEN/DEN=OFF` (mặc định hãng nối tới máy chủ thử `test.usr.cn`), `NATEN=OFF` (không nhận lệnh cấu hình từ phía mạng),
+`SOCKBEN/CEN/DEN=OFF`, `SOCKAEN=OFF` khi không dùng 4G làm đường dữ liệu (mặc định hãng nối tới máy chủ thử `test.usr.cn`), `NATEN=OFF` (không nhận lệnh cấu hình từ phía mạng),
 `RSTIM=0` (không tự khởi động lại vì không có dữ liệu).
 
 - **Modem chiếm riêng cổng RS485.** Còn thiết bị Modbus RTU thì không bật được modem; đang bật modem thì không thêm được thiết bị RS485

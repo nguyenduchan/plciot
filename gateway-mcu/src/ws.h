@@ -17,8 +17,8 @@ class WsClient final : public Client {
   WsClient& operator=(WsClient&&) = delete;
 
   /// Mở TLS tới host:port rồi bắt tay WebSocket tại path. Trả true khi server trả 101 + Accept đúng. err = lý do khi lỗi.
-  // flawfinder: ignore — open() là bắt tay WebSocket qua TLS, không mở tệp
-  bool open(const String& host, uint16_t port, const String& path, int32_t timeoutMs, String& err);
+  /// viaPort != 0: TCP tới 127.0.0.1:viaPort (cầu modem 4G) — TLS vẫn gửi SNI và kiểm chứng chỉ theo host.
+  bool open(const String& host, uint16_t port, const String& path, int32_t timeoutMs, String& err, uint16_t viaPort = 0);   // flawfinder: ignore — open() là bắt tay WebSocket qua TLS, không mở tệp
 
   // Client (PubSubClient chỉ dùng khi đã mở bằng open(): connected() đúng nên nó không tự gọi connect)
   int connect(IPAddress /*ip*/, uint16_t /*port*/) override { return 0; }
@@ -34,6 +34,8 @@ class WsClient final : public Client {
   void flush() override {}
   void stop() override;
   uint8_t connected() override;
+  /// Mã gói của một PUBACK đã đọc được (broker xác nhận tin QoS 1). false = không còn.
+  bool takeAck(uint16_t& id);
   operator bool() override { return connected() != 0U; }   // NOLINT(google-explicit-constructor,hicpp-explicit-conversions): chữ ký của Client
 
  private:
@@ -41,6 +43,8 @@ class WsClient final : public Client {
   bool sendFrame(uint8_t opcode, const uint8_t* p, size_t n);
   void onControl();                  // frame điều khiển đã đủ: ping → pong, close → đóng
   bool readLine(String& line, uint32_t deadline);
+  void track(const uint8_t* p, size_t n);   // theo ranh giới gói MQTT đã giao cho người đọc
+  void guardStall();                        // đứng giữa một gói quá lâu → đóng (PubSubClient bỏ dở rồi đọc lệch sẽ ghi tràn bộ đệm)
 
   NetworkClientSecure& tls_;
   bool open_ = false;
@@ -55,4 +59,10 @@ class WsClient final : public Client {
   uint8_t rx_[1024] = {};
   size_t rxLen_ = 0, rxPos_ = 0;
   uint8_t tx_[1024] = {};
+  uint8_t mqPos_ = 0;                // 0 = chờ byte loại gói · 1 = đang đọc độ dài · 2 = đang đọc thân
+  uint32_t mqLeft_ = 0, mqShift_ = 0, mqAt_ = 0;
+  uint8_t mqType_ = 0;               // byte loại của gói đang đọc
+  uint16_t mqId_ = 0;                // mã gói đang ghép của PUBACK
+  uint16_t acks_[16] = {};           // PUBACK chờ takeAck (đầy thì bỏ: tin sẽ được gửi lại)
+  size_t ackN_ = 0;
 };

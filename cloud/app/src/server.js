@@ -38,7 +38,7 @@ import { mountPlcControl } from './plcControlRoutes.js';
 import { mountHwReports } from './hwReports.js';
 import { mountMcuOta, mountOtaAdmin } from './mcuOta.js';
 import { plcControlConfig } from './plcCommands.js';
-import { startControlPublisher } from './controlPublisher.js';
+import { startControlPublisher, setCmdRetryFilter } from './controlPublisher.js';
 import { mountSite } from './siteRoutes.js';
 import { mountPush } from './webPush.js';
 import { publicSite } from './publicSite.js';
@@ -544,6 +544,9 @@ app.listen(PORT, '0.0.0.0', () => {
   setMacPeerResolver((mqttId) => db.prepare(`SELECT h.gw_pubkey AS pk FROM devices d JOIN hardware_devices h ON h.site = d.site AND h.device = d.device
     WHERE d.mqtt_id = ? AND h.gw_pubkey IS NOT NULL`).get(mqttId)?.pk || null);
   startControlPublisher();
+  // chống mất gói: lệnh chưa có ack thì phát lại — chỉ board Waveshare (nhớ id đã làm nên không thực hiện hai lần)
+  setCmdRetryFilter((mqttId) => Boolean(db.prepare(`SELECT 1 FROM devices d JOIN gateway_clients g ON g.site = d.site AND g.device = d.device
+    WHERE d.mqtt_id = ? AND g.version LIKE 'mcu%'`).get(mqttId)));
   startBundleSync(db, { dataDir: DATA_DIR, shellDir: SHELL_DIR });
   // ACL gateway cần cho phép ghi kind 'alert' (sự kiện cảnh báo do gateway tự tính): dựng lại từ DB mỗi lần khởi động
   try { rebuildAclFromUsers(db); reloadMosquitto(); } catch (e) { console.error('acl rebuild', e.message); }

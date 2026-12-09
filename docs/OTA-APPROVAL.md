@@ -85,9 +85,20 @@ Sự cố 2026-11-27 (u15/gw03, board ở nhà, người ở văn phòng): board
 - **Lưu ý:** board chạy bản cũ hơn 0.4.16-dev chưa có các phần trên. Bản đầu tiên có chúng phải vào board bằng đường cũ (HTTPS chạy, hoặc LAN qua GatewayApp).
 - Sau khi deploy server phải dựng lại ACL broker: `docker exec plciot-app node scripts/sync-mqtt-acl.js`, cho các quyền `fwq`/`fw`.
 
+## Tải nền, vẫn giám sát và điều khiển (từ mcu-0.6.4-dev)
+
+- Board tải firmware qua **kết nối MQTT đang có** trên mọi kênh (dây, Wi-Fi, 4G), từng đoạn (8 KB; 4G 3,8 KB). Đứt kết nối thì nối lại và tải tiếp đúng chỗ.
+- Vừa có lệnh điều khiển thì board hoãn xin đoạn kế (tối đa 5 s). Trạng thái vẫn `online`, webapp vẫn điều khiển được.
+- Tải qua MQTT lỗi hai lần (ngoài 4G) thì mới quay lại tải HTTPS như cũ; lúc đó board báo `updating`.
+- `sim-ota-mqtt-e2e.js` còn giả định HTTPS đi trước, chưa cập nhật theo hành vi này.
+
+**Đo trên board thật qua 4G (09/12/2026, mcu-0.6.4-dev → 0.6.5-dev):** cài thành công, tự kiểm đạt mạng / đường cập nhật / I/O. Tải ~1,8 KB/s, 1,85 MB mất khoảng 18 phút; một lần mất kết nối 24 s rồi tải tiếp đúng chỗ. Trong 17 phút đầu: 99/101 lệnh điều khiển có phản hồi, trễ giữa 1,1 s, lâu nhất 9,4 s.
+
+**Còn mở:** 18 phút dài hơn cửa sổ cho phép 15 phút. Hết cửa sổ giữa chừng thì board bỏ phần đã tải. Lần thử này phải duyệt lần hai (gia hạn) mới xong.
+
 ## Trạng thái cho webapp (từ mcu-0.4.30-dev)
 
-- Board báo `status` = **`updating`** khi đang tải/cài firmware (`otaBusy`), **`rebooting`** ngay trước khi khởi động lại (cài xong, lệnh khởi động lại từ xa, đổi mạng,
+- Board báo `status` = **`updating`** khi tải firmware qua HTTPS (tải nền qua MQTT thì vẫn `online`), **`rebooting`** ngay trước khi khởi động lại (cài xong, lệnh khởi động lại từ xa, đổi mạng,
   quay về bản cũ) rồi ngắt MQTT GỌN (`cloudGoingDown`) → broker không phát di chúc `offline`. Webapp: "⟳ Đang cập nhật firmware" / "⟳ Đang khởi động lại" (không phải "Mất kết nối").
 - Server (`pushAlerts.watchTransientStatus`): không cảnh báo ngay; board không báo trạng thái khác trong 5 phút (`rebooting`) / 15 phút (`updating`) → push "không trở lại…".
 - Webapp Lịch sử hệ thống: đã duyệt mà board chưa cài → "Đang cập nhật lên …" (ẩn nút), tự làm mới 15 s đến khi board báo bản mới; server 409 `already_latest` nếu đã mới nhất.

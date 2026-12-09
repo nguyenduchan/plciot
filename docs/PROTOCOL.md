@@ -58,6 +58,7 @@ Cùng các `kind` dưới đây. Chi tiết onboard partner, MQTTS, schema: [PAR
 | `<base>/telemetry` | gw → app | `{"schema":1,"r":[D0..D39]}` hoặc `schema:2` kèm `"d":{ childId: {…} }` (nhiều thiết bị con / UI contract) | có |
 | `<base>/history` | gw → app | `{"c":[49],"s":giây,"n":số giờ,"r":giây chạy,"m":[49]}` mỗi 60 s (lịch sử theo giờ do PLC giữ) | có |
 | `<base>/status` | gw → app | `online` / `plc_fault` / `offline` (LWT) | có |
+| `<base>/link` | gw (board) → app | `eth` / `wifi` / `4g`: kênh board đang dùng để gửi dữ liệu. Gói riêng, rất nhỏ, chỉ gửi khi nối cloud hoặc khi đổi kênh | có |
 | `<base>/cmd` | app → gw | `{"schema":1,"id":"x","a":4,"v":5}` ghi D4 = 5 (chỉ user `ctl`) | không |
 | `<base>/alert` | gw → app | `{"schema":1,"k":"tank1.level","lv":"high","v":95.2,"txt":"Bồn nước: Mức nước vượt ngưỡng cao (95.2 %)","ts":…}` — cảnh báo ngưỡng low/high do **gateway tự tính** (`AlertEngine`, báo khi chuyển trạng thái, tối thiểu 5 phút giữa hai lần cùng mức); server chỉ lưu vào DB và chuyển tiếp Web Push tới đúng tài khoản của gateway | không |
 | `<base>/ack` | gw → app | `{"id":"x","ok":true}`; từ chối: `{"id":"x","ok":false,"err":"…"}` — `toggle_too_fast` (đầu ra số đổi trạng thái sớm hơn `toggleMs`) kèm `"waitMs"` = số ms còn phải chờ (gateway C#; firmware board chỉ trả `err`) | không |
@@ -68,6 +69,22 @@ Cùng các `kind` dưới đây. Chi tiết onboard partner, MQTTS, schema: [PAR
 
 Tài khoản `gw` / `edge` (thiết bị) và user app được phân quyền riêng trong `cloud/config/acl`:
 app không thể giả mạo telemetry; chỉ `ctl` (app server) được ghi lệnh.
+
+## Hàng đợi ưu tiên và chống mất gói (board Waveshare)
+
+Ba hàng đợi **riêng**, không gộp, ở cả board (gửi và nhận) và server (theo từng gateway). Hàng trên đi trước, đầy hàng nào chỉ bỏ gói của hàng đó.
+
+| Hàng | Board → server | Server → board |
+|---|---|---|
+| Điều khiển | `ack`, `alert` | `cmd` |
+| Giám sát | `status`, `link`, `telemetry`, `config`, hỏi giờ | tín hiệu hệ thống, trả giờ |
+| Cập nhật | `rpcr`, yêu cầu đoạn firmware, gửi bù | `rpc` (cài đặt từ xa, logic), đoạn firmware |
+
+- Hàng cập nhật: mỗi lượt một gói. Server giữ gói cập nhật khi gateway còn lệnh chờ phản hồi (trần 5 s) — `cloud/app/src/gwQueue.js`.
+- Board → server: `ack`, `alert`, `rpcr`, gửi bù đi QoS 1, giữ tới khi có PUBACK, nối lại thì phát lại. Gói "giá trị mới nhất" đi QoS 0.
+- Server → board: lệnh chưa có `ack` thì phát lại **đúng gói đã ký** ở giây 2,5 · 5,5 · 8,5; `rpc` chưa có trả lời thì phát lại mỗi 6 s. Board nhớ lệnh đã làm (`id`) và `rpc` cuối (`rid`): không làm lại, chỉ trả lại phản hồi.
+- Lệnh cũ quá `cmdMaxAgeSec` (10 s) vẫn bị từ chối `stale_cmd`: mất mạng lâu thì lệnh không được chạy muộn.
+- Thử: `node cloud/app/scripts/smoke-gw-queue.js`, `smoke-cmd-retry.js`.
 
 ## Lịch sử theo giờ
 PLC tự lưu 48 giờ gần nhất, không cần đồng hồ thời gian thực: app tính mốc của giờ hiện tại từ `s` (giây đã trôi qua) và đồng hồ của máy người dùng. Khi PLC mất điện, thời gian tắt máy không được đếm, nên một khung giờ có thể dài hơn 60 phút thực.

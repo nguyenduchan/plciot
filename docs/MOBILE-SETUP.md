@@ -105,8 +105,8 @@ DI/DO + trạng thái, giá trị, KTV nào đang đăng nhập, ai sửa gần 
 
 ## Modem 4G (tab "4G")
 
-Cấu hình USR-DR502 (SIM Viettel) trên cổng RS485: APN, tốc độ, đọc thông tin SIM, hỏi số dư qua SMS; modem dùng riêng cổng RS485.
-`PUT /api/m/modem`, `POST /api/m/modem/run {Op}` chỉ tại chỗ; trạng thái ở `Modem` trong `/api/m/state`. Chi tiết, đấu dây, bước thử: [MODEM-4G.md](MODEM-4G.md).
+Cấu hình USR-DR502 (SIM Viettel) trên cổng RS485: đường dữ liệu 4G (không / dự phòng / luôn), APN, tốc độ, đọc thông tin SIM, hỏi số dư qua SMS; modem dùng riêng cổng RS485.
+`PUT /api/m/modem {…, Data}`, `POST /api/m/modem/run {Op}` chỉ tại chỗ; trạng thái ở `Modem` trong `/api/m/state`. Chi tiết, đấu dây, bước thử: [MODEM-4G.md](MODEM-4G.md).
 
 ## Giới hạn hiện tại
 

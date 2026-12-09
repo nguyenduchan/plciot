@@ -22,6 +22,11 @@ class NetworkClientSecure : public Client {
   int connect(IPAddress ip, uint16_t port) override { return connect(ip.toString().c_str(), port); }
   int connect(const char* host, uint16_t port) override;
   int connect(const char* host, uint16_t port, int32_t /*timeoutMs*/) { return connect(host, port); }   // Arduino-ESP32 3.x: có thời gian chờ
+  /// TCP tới ip nhưng SNI + kiểm chứng chỉ theo host (cầu modem 4G).
+  int connect(IPAddress ip, uint16_t port, const char* host, const char* /*ca*/, const char* /*cert*/, const char* /*key*/) {
+    sni_ = host; const int r = connect(ip.toString().c_str(), port); sni_ = nullptr; return r;
+  }
+  void setTimeout(uint32_t) {}
   size_t write(uint8_t c) override { return write(&c, 1); }
   size_t write(const uint8_t* p, size_t n) override;
   int available() override;
@@ -36,6 +41,7 @@ class NetworkClientSecure : public Client {
   SOCKET socket() const { return s_; }
  private:
   bool fill(int waitMs);
+  const char* sni_ = nullptr;
   SOCKET s_ = INVALID_SOCKET;
   bool insecure_ = false, open_ = false, inited_ = false;
   unsigned long hsTimeoutMs_ = 10000;

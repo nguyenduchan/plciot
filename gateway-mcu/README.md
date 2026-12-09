@@ -117,7 +117,7 @@ Chi tiết + thử tự động (`python tools/mobile_setup_test.py`): [../docs/
 ## Modem 4G USR-DR502
 
 Tab **4G** trên trang `/m`: cấu hình modem (SIM Viettel) qua cổng RS485, đọc thông tin SIM, hỏi số dư. Modem dùng riêng cổng RS485;
-dữ liệu lên cloud chưa đi qua modem; **chưa thử với modem thật**. Thử PC: `python tools/modem_test.py`. [../docs/MODEM-4G.md](../docs/MODEM-4G.md).
+MQTT và HTTPS đi được qua 4G, không cần Wi-Fi/dây (tuỳ chọn *Dự phòng* / *Luôn 4G*), đã thử với modem thật 09/12/2026. Thử PC: `python tools/modem_test.py`. [../docs/MODEM-4G.md](../docs/MODEM-4G.md).
 
 ## LED
 

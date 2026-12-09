@@ -231,13 +231,27 @@ bool mbWrite(const Field& f, int addr, const uint16_t* words, int count, String&
 bool rs485ModemOpen(int baud);                   // đặt UART 8-N-1 theo baud (false = modem đã tắt)
 size_t rs485ModemRead(uint8_t* buf, size_t max); // đọc những byte đang chờ (không chặn)
 bool rs485ModemWrite(const uint8_t* p, size_t n);
+uint32_t rs485ModemErrors();                     // lỗi UART (tràn, sai khung) từ lúc khởi động
+int rs485ModemLastError();                       // mã lỗi UART gần nhất (hardwareSerial_error_t)
 
 // ---------------------------------------------------------------- modem.cpp: modem 4G USR-DR502 trên RS485 (docs/MODEM-4G.md)
+void otaDryRun();                                // bản dev: tải firmware qua MQTT, không ghi flash
 void modemBegin();                               // storeBegin: đọc /modem.json (sau LittleFS)
 void modemStart();                               // setup: chạy task "modem"
 void modemForget();                              // xoá dữ liệu chủ
 bool modemEnabled();
 int modemBaud();
+// Đường dữ liệu 4G: modem là ống TCP trong suốt tới broker; board nối TLS vào cầu 127.0.0.1:modemLinkPort().
+int modemDataMode();                             // 0 không · 1 dự phòng · 2 luôn qua 4G
+void modemLinkWant(bool on);                     // thread cloud: có cần đường dữ liệu lúc này không
+bool modemLinkReady();
+uint16_t modemLinkPort();                        // socket A (MQTT)
+uint16_t modemApiPort();
+bool modemTakeLocalFault();                      // phiên vừa đứt do mất byte tại chỗ (nối lại nhanh được)
+void modemDevLoss(int txPct, int rxPct);       // bản dev: thử chống mất gói                         // socket B (HTTPS tới modemApiHost())
+String modemApiHost();
+bool cloudVia4g();                               // cloud.cpp: đường ra server hiện là modem 4G
+void modemLinkResult(bool ok);                   // thread cloud: nối cloud qua 4G được / hỏng
 String modemPut(JsonObjectConst in);             // main: lưu cài đặt {Enabled,Baud,Apn,User,Pass,Auth,CheckHours}; "" = ok
 bool modemRaw(const String& list);   // bản dev: dò lệnh AT qua cáp USB
 String modemRun(const String& op);               // xếp một việc: apply | info | restart | balance | data | promo; "" = ok
@@ -293,7 +307,8 @@ bool mobileHandle(const HttpRequest& q, HttpResponse& r);   // true = đã xử 
 bool mobileEnabled();
 bool mobileApWanted();
 void mobileEndSetup(const String& by);            // kết thúc phiên cài đặt tại chỗ (KTV "Chạy bình thường" / chủ trạm trên webapp)
-bool otaBusy();                                  // ota.cpp: đang tải/cài firmware → status "updating" cho webapp
+void cloudNoteUpdating();                        // sắp tải kiểu đứng chờ (HTTPS): báo status "updating" cho webapp
+bool cloudControlBusy();                         // cloud.cpp: vừa có lệnh điều khiển — việc phụ nên nhường
 void cloudGoingDown(const char* st);             // chỉ trong thread cloud (main dùng cloudRequestGoingDown)
 void cloudRequestGoingDown(const char* st);      // main: nhờ thread cloud báo trạng thái + ngắt MQTT gọn (không chặn)
 bool cloudGoingDownDone();             // cloud.cpp: sắp khởi động lại → status "rebooting" + ngắt MQTT GỌN (không bắn "offline" oan)                           // đang lắp đặt (nhấn BOOT / có KTV đăng nhập) → phát Wi-Fi cài đặt PLCIOT-xxxx
@@ -406,6 +421,7 @@ bool evNextAlert(String& out);                   // cảnh báo bảo mật ch�
 void evAlertSent();
 int httpsGet(const String& url, String& resp);
 int httpsGetOnCloud(const String& url, String& resp);   // cloud.cpp: như httpsGet nhưng chạy trên task cloud (core 1) — dùng từ task lan
+int httpsPostOnCloud(const String& path, const String& body, String& resp);   // như httpsPost nhưng task cloud chạy (gọi từ task lan)
 void cloudRunPendingGet();
 int httpsPost(const String& path, const String& body, String& resp);   // cloud.cpp: POST JSON tới <server>/<path> (không token)
 String httpsLastError();                          // cloud.cpp: tên lỗi ESP-IDF của lần HTTPS gần nhất ("" = không lỗi)   // cloud.cpp: GET HTTPS (CA của ESP-IDF)

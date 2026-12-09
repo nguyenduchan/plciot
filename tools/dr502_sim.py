@@ -9,7 +9,9 @@ chưa lưu), chế độ SMS (byte trên dây → tin nhắn tới AT+DSTNUM, ti
 import argparse, socket, threading, time
 
 DEFAULTS = {'WKMOD': 'NET', 'APN': 'CMNET,,,0', 'SOCKAEN': 'ON', 'SOCKBEN': 'OFF', 'SOCKCEN': 'OFF', 'SOCKDEN': 'OFF', 'NATEN': 'ON',
-            'RSTIM': '1800', 'UART': '115200,8,1,NONE,NONE', 'DSTNUM': '1008610010', 'SMSFLT': 'ON', 'VOLTEEN': 'OFF'}
+            'RSTIM': '1800', 'UART': '115200,8,1,NONE,RS485', 'DSTNUM': '1008610010', 'SMSFLT': 'ON', 'VOLTEEN': 'OFF',
+            'SOCKA': 'TCP,test.usr.cn,2317', 'SOCKASL': 'LONG', 'SOCKRSTIM': '60', 'UARTFT': '50', 'REGEN': 'OFF', 'HEARTEN': 'ON', 'SDPEN': 'OFF',
+            'CACHEN': 'ON', 'SIMSWITCH': '1', 'SOCKB': 'TCP,test.usr.cn,2317', 'UARTFL': '1024'}
 
 
 class Modem:
@@ -21,7 +23,12 @@ class Modem:
         self.saves = 0; self.restarts = 0
         self.sms = []                     # (số, nội dung) đã gửi
         self.replies = {'TK': 'TK goc: 52000d, HSD: 31/12/2027.', 'KTTK': 'Goi ST120K: con 12,5 GB toc do cao.'}
-        self.stray = b''                  # byte lạ ở chế độ mạng (vd. khung Modbus lọt vào modem)
+        self.stray = b''                  # byte lạ ở chế độ mạng khi socket A tắt (vd. khung Modbus lọt vào modem)
+        self.tx = {'A': b'', 'B': b''}    # byte board gửi qua socket A / B (đã bóc khung phân phối socket)
+        self.sdp = b''; self.bad = 0
+        self.wlock = threading.Lock()
+        self.forward = False              # True: chuyển tiếp TCP thật tới địa chỉ SOCKA (cần Internet)
+        self.up = {}
         self.lines = []                   # mọi lệnh AT đã nhận
         self.lock = threading.Lock(); self.conn = None
 
@@ -50,6 +57,8 @@ class Modem:
                 'ICCID': '+ICCID:89840480001234567890', 'CNUM': '+CNUM: "","84961234567",129', 'VER': '+VER:V1.1.01.000000.0000',
                 'CIP': '+CIP:10.1.167.22', 'CCLK': '+CCLK:"26/12/06,10:15:00+28"'}
         name = cmd.rstrip('?')
+        info['SOCKBLK'] = '+SOCKBLK:' + ('Connected' if self.run['SOCKBEN'] == 'ON' else 'Disconnected')
+        info['SOCKALK'] = '+SOCKALK:' + ('Connected' if self.run['SOCKAEN'] == 'ON' and 'LTE' in self.net[1] else 'Disconnected')
         if name in info: return ok(info[name])
         if name in self.run and (cmd == name or cmd == name + '?'): return ok(f'+{name}:{self.run[name]}')
         if '=' in cmd:
@@ -72,8 +81,54 @@ class Modem:
                 text = d.decode('latin-1'); self.sms.append((self.run['DSTNUM'], text))
                 r = self.replies.get(text)
                 if r: threading.Timer(1.0, self.out, [r]).start()
+            elif self.run['SDPEN'] == 'ON':
+                self.sdp += d; self.parse_sdp()
             else:
                 self.stray += d
+
+    # giao thức phân phối socket: 55 FD AA | dài | socket | 00 | dữ liệu | tổng ; trả về: AA FD 55 ...
+    def parse_sdp(self):
+        while True:
+            i = self.sdp.find(b'\x55\xfd\xaa')
+            if i < 0: self.sdp = self.sdp[-2:]; return
+            self.sdp = self.sdp[i:]
+            if len(self.sdp) < 5: return
+            n = int.from_bytes(self.sdp[3:5], 'big')
+            if len(self.sdp) < 6 + n: return
+            body, chk = self.sdp[5:5 + n], self.sdp[5 + n]
+            self.sdp = self.sdp[6 + n:]
+            if sum(body) & 0xFF != chk: self.bad += 1; continue
+            if 6 + n + 2 > int(self.run['UARTFL']): self.bad += 1; continue
+            sock, data = body[0], body[2:]
+            key = 'A' if sock == 0x61 else 'B'
+            self.tx[key] += data
+            if self.forward: self.send_up(key, data)
+
+    def frame(self, sock, data, flag=0):
+        body = bytes([sock, flag]) + data
+        return b'\xaa\xfd\x55' + len(body).to_bytes(2, 'big') + body + bytes([sum(body) & 0xFF])
+
+    def send_up(self, key, d):
+        sock = 0x61 if key == 'A' else 0x62
+        try:
+            if not self.up.get(key):
+                _, host, port = self.run['SOCK' + key].split(',')
+                s = socket.create_connection((host, int(port)), 10)
+                s.settimeout(None)
+                self.up[key] = s
+                threading.Thread(target=self.read_up, args=(key, s), daemon=True).start()
+            self.up[key].sendall(d)
+        except OSError:
+            self.up.pop(key, None)
+            self.out(self.frame(sock, b'\x10', 0x80))
+
+    def read_up(self, key, s):
+        while True:
+            try: d = s.recv(8000)      # modem thật gói được cả vài kB vào một khung
+            except OSError: break
+            if not d: break
+            with self.wlock: self.out(self.frame(0x61 if key == 'A' else 0x62, d))
+        if self.up.get(key) is s: self.up.pop(key, None)
 
     def serve(self, port):
         srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); srv.bind(('127.0.0.1', port)); srv.listen(2)

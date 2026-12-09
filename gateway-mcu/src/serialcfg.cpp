@@ -9,6 +9,8 @@
 #include "consts.h"
 #include <ArduinoJson.h>
 
+void devSetWifiOff(bool off);
+
 #ifndef GW_SIM
 namespace {
 String s_line;
@@ -37,6 +39,23 @@ void handle(const String& line) {
 #ifdef FW_DEV_PUBKEY2
   } else if (cmd == "modem.at") {          // bản dev: {"cmd":"modem.at","List":"<các lệnh AT, cách nhau bằng xuống dòng>"} → log "Modem: AT> …"
     r["Ok"] = modemRaw(q["List"] | "");
+  } else if (cmd == "modem.status") {      // bản dev: trạng thái modem như tab 4G
+    r["Ok"] = true; modemStatus(r["Modem"].to<JsonObject>());
+  } else if (cmd == "modem.set") {         // bản dev: như PUT /api/m/modem
+    const String e = modemPut(q.as<JsonObjectConst>());
+    r["Ok"] = !e.length(); r["Err"] = e;
+  } else if (cmd == "dev.wifi") {          // bản dev: {"cmd":"dev.wifi","Off":true} tắt Wi-Fi (giữ mật khẩu) để thử chỉ 4G
+    devSetWifiOff(q["Off"] | false); r["Ok"] = true;
+  } else if (cmd == "dev.https") {         // bản dev: {"cmd":"dev.https","Path":"/api/v1/mcu-firmware?ch=dev"}
+    String resp; const int st = httpsGetOnCloud(String(SERVER_API_URL) + String(q["Path"] | "/api/v1/mcu-firmware"), resp);
+    r["Ok"] = st > 0; r["Status"] = st; r["Bytes"] = resp.length(); r["Err"] = httpsLastError();
+  } else if (cmd == "dev.loss") {          // bản dev: {"cmd":"dev.loss","Tx":5,"Rx":5} cố ý làm mất % khung trên cầu 4G
+    modemDevLoss(q["Tx"] | 0, q["Rx"] | 0); r["Ok"] = true;
+  } else if (cmd == "dev.otadry") {
+    otaDryRun(); r["Ok"] = true;
+  } else if (cmd == "modem.run") {         // bản dev: {"cmd":"modem.run","Op":"apply|info|restart"}
+    const String e = modemRun(q["Op"] | "");
+    r["Ok"] = !e.length(); r["Err"] = e;
 #endif
   } else { r["Ok"] = false; r["Err"] = "unknown_cmd"; }
   reply(r);

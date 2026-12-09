@@ -188,6 +188,7 @@ function mdLive(){const m=S.Modem||{},i=m.Info;if(!m.Enabled)return'';
   let h=`<div class="card"><h3>Trạng thái</h3>`;
   if(m.Busy)h+=`<p>⏳ ${esc(m.Step||m.Op||'đang làm…')}</p>`;
   if(m.Err)h+=`<p class="errtx">⚠ ${esc(m.Err)}</p>`;
+  if(m.Data)h+=`<p><span class="dot ${m.Linked?'on':'bad'}"></span>Đường dữ liệu 4G: <b>${m.Linked?'đang mở':'chưa mở'}</b> <span class="muted">· đã truyền ${((m.TxBytes||0)/1048576).toFixed(2)} MB lên, ${((m.RxBytes||0)/1048576).toFixed(2)} MB xuống từ lúc board khởi động</span></p>`;
   if(i){h+=`<p><span class="dot ${i.Lte?'on':'bad'}"></span><b>${i.Lte?'Đang ở mạng 4G (LTE)':'KHÔNG ở 4G: '+esc(i.Net||'không rõ')}</b> <span class="muted">· ${age(i.AgeSec)}</span></p>`+
     row('Sóng',`${bars(i.Csq)}${i.Dbm!==undefined?' ('+i.Dbm+' dBm)':''}`)+row('Số thuê bao',esc(i.Number||'SIM không ghi số'))+row('ICCID (số SIM)',esc(i.Iccid||'—'))+row('IMEI modem',esc(i.Imei||'—'))+
     row('APN',esc(i.Apn||'—'))+row('Địa chỉ IP 4G',esc(i.Ip||'—'))+row('Chế độ làm việc',esc(i.Mode||'—'))+row('Giờ mạng',esc(i.Time||'—'))+row('Firmware modem',esc(i.Version||'—'))}
@@ -201,16 +202,17 @@ function mdLive(){const m=S.Modem||{},i=m.Info;if(!m.Enabled)return'';
   return h+'</div>'}
 function mdHtml(){const m=S.Modem||{},ext=devs('rs485');
   const opt=(list,v)=>list.map(([x,n])=>`<option value="${x}" ${x===v?'selected':''}>${n}</option>`).join('');
-  return`<div class="card"><h3>Modem 4G USR-DR502</h3><p class="muted">Nối A↔A, B↔B vào cổng RS485 của board; modem cấp nguồn riêng 9–36 V DC. Modem dùng <b>riêng</b> cổng RS485 (không chung dây với thiết bị Modbus).<br>Mạng: <b>chỉ 4G</b> — không có tuỳ chọn khác.</p>
+  return`<div class="card"><h3>Modem 4G USR-DR502</h3><p class="muted">Nối A↔A, B↔B vào cổng RS485 của board; modem cấp nguồn riêng 9–36 V DC. Modem dùng <b>riêng</b> cổng RS485 (không chung dây với thiết bị Modbus).<br>Mạng của modem: <b>chỉ 4G</b>.</p>
   ${!m.Enabled&&ext.length?`<p class="errtx">Đang có thiết bị RS485 (${ext.map(d=>esc(d.Title)).join(', ')}) — xoá trước khi bật modem.</p>`:''}
   <label class="chk"><input type="checkbox" id="mden" ${m.Enabled?'checked':''}><span>Dùng modem 4G trên cổng RS485</span></label>
+  <label>Đưa dữ liệu lên máy chủ qua 4G</label><select id="mddata">${opt([[0,'Không (chỉ cấu hình modem)'],[1,'Dự phòng: khi mất Wi-Fi / dây'],[2,'Luôn qua 4G']],m.Data||0)}</select>
   <label>APN của nhà mạng (Viettel: v-internet)</label><input id="mdapn" autocapitalize="off" value="${esc(m.Apn)}">
   <div class="row"><div><label>Tài khoản APN (thường để trống)</label><input id="mdus" autocapitalize="off" value="${esc(m.User)}"></div><div><label>Mật khẩu APN</label><input id="mdpw" type="password" placeholder="${m.HasPass?'(giữ nguyên)':''}"></div></div>
   <div class="row"><div><label>Xác thực APN</label><select id="mdau">${opt([[0,'Không'],[1,'PAP (1)'],[2,'CHAP (2)']],m.Auth)}</select></div>
   <div><label>Tốc độ cổng nối tiếp</label><select id="mdbd">${opt([115200,57600,38400,19200,9600].map(b=>[b,b]),m.Baud)}</select></div></div>
   <label>Tự kiểm tra số dư + data</label><select id="mdch">${opt([[0,'Tắt (chỉ khi bấm)'],[12,'12 giờ một lần'],[24,'Mỗi ngày'],[168,'Mỗi tuần']],m.CheckHours)}</select>
   <p><button id="mdsv" class="pri" style="width:100%" ${m.Busy?'disabled':''} onclick="mdSave()">Lưu và cấu hình modem</button></p></div><div id="mdlive">${mdLive()}</div>`}
-async function mdSave(){const b={Enabled:$('mden').checked,Apn:$('mdapn').value.trim(),User:$('mdus').value.trim(),Auth:+$('mdau').value,Baud:+$('mdbd').value,CheckHours:+$('mdch').value};
+async function mdSave(){const b={Enabled:$('mden').checked,Apn:$('mdapn').value.trim(),User:$('mdus').value.trim(),Auth:+$('mdau').value,Baud:+$('mdbd').value,CheckHours:+$('mdch').value,Data:+$('mddata').value};
   if($('mdpw').value||!b.User)b.Pass=$('mdpw').value;
   const j=await api('PUT','/api/m/modem',b);toast(j.Msg||j.Err||'Đã lưu',j.Ok?'ok':'bad');if(!j.Ok)return;await refresh();REV=S.Rev;render()}
 async function mdRun(op){const j=await api('POST','/api/m/modem/run',{Op:op});if(!j.Ok)toast(j.Msg||j.Err,'bad');await refresh();renderLive()}

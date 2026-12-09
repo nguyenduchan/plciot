@@ -2,6 +2,7 @@
 
   python tools/modem_test.py            (cần gateway-mcu/build-sim/gw-sim.exe: .\\gateway-mcu\\build.ps1 -Sim)
 
+MODEM_TEST_NET=1: thử thêm đường dữ liệu 4G tới broker thật (cần Internet).
 Chỉ chứng minh firmware làm đúng theo tài liệu hãng — KHÔNG chứng minh modem thật trả lời như vậy (docs/MODEM-4G.md).
 """
 import json, os, shutil, socket, ssl, subprocess, sys, tempfile, time, urllib.request, urllib.error
@@ -196,6 +197,63 @@ try:
     ok(j.get('Ok'), 'tắt modem → thêm lại được thiết bị RS485')
     time.sleep(3)
     ok(b'\x01\x04' in modem.stray, 'tắt modem → cổng RS485 trở lại Modbus (khung FC04 ra dây)')
+
+    # ---- 4G làm đường dữ liệu: socket A trong suốt tới broker, TLS chạy trên board qua cầu nội bộ
+    proc.kill(); proc.wait(); log.close(); time.sleep(1)
+    host = 'plc-mqtt.dieukhientudong.net'
+    net = bool(os.environ.get('MODEM_TEST_NET'))        # MODEM_TEST_NET=1: chuyển tiếp TCP thật tới broker (tài khoản giả → bị từ chối)
+    modem.forward = net
+    with open(os.path.join(data, 'config.json'), 'w', encoding='utf-8') as fh:
+        json.dump({'Config': {'ConfigSchema': 1, 'Site': 'factory1', 'Device': 'wsh-test', 'Mobile': 'Auto', 'PollMs': 1000, 'Pack': [], 'Connections': [],
+                              'CloudApiUrl': 'https://plc.dieukhientudong.net' if net else 'http://127.0.0.1:9', 'MqttId': '0123456789abcdef', 'CloudHost': host, 'CloudUser': 'khong-co-that',
+                              'CloudWsHost': host, 'CloudWsPort': 443, 'CloudWsPath': '/mqtt'}, 'Fields': {}, 'Devices': {}}, fh)
+    try: os.remove(os.path.join(data, 'modem.json'))
+    except OSError: pass
+    start('sim4.log')
+    open(os.path.join(data, 'boot.txt'), 'w').close(); time.sleep(1.5)
+    TOKEN = req('POST', '/api/m/login', {'Name': 'Anh Tư'}, token='')[1].get('Token', '')
+    st, j = put({**base, 'Data': 3})
+    ok(st == 400, f'từ chối: đường dữ liệu không hợp lệ — {j.get("Msg")}')
+    modem.tx = {'A': b'', 'B': b''}
+    st, j = put({**base, 'Data': 2})
+    ok(j.get('Ok'), f'bật 4G làm đường dữ liệu: {j.get("Msg")}')
+    m = until(lambda x: x.get('Linked'), 60, 'mở đường dữ liệu')
+    s = modem.saved
+    ok(s['SOCKA'] == f'TCP,{host},443' and s['SOCKB'] == 'TCP,plc.dieukhientudong.net,443' and s['SOCKBEN'] == 'ON' and s['SDPEN'] == 'ON'
+       and s['SOCKAEN'] == 'ON' and s['HEARTEN'] == 'OFF' and s['REGEN'] == 'OFF' and s['CACHEN'] == 'OFF'
+       and s['UART'].endswith(',RS485'), f'socket A tới broker, B tới API, chung cổng bằng khung phân phối, giữ chế độ RS485: {s["SOCKA"]} {s["SOCKB"]} {s["UART"]}')
+    ok(m.get('Linked') and m.get('Data') == 2, 'cầu 4G mở')
+    t0 = time.time()
+    while host.encode() not in modem.tx['A'] and time.time() - t0 < 40: time.sleep(0.5)
+    ok(modem.tx['A'][:1] == b'\x16' and host.encode() in modem.tx['A'] and not modem.bad, 'board gửi TLS ClientHello có SNI = tên miền qua socket A, khung đúng tổng kiểm')
+    if net:
+        def logged(t):
+            with open(os.path.join(data, 'sim4.log'), encoding='utf-8', errors='replace') as fh: return t in fh.read()
+        t0 = time.time()
+        while not logged('Cloud từ chối') and time.time() - t0 < 60: time.sleep(1)
+        ok(logged('Cloud từ chối'), 'TLS (chứng chỉ thật) + WebSocket + MQTT đi trọn qua cầu; broker từ chối tài khoản giả')
+        # HTTPS qua socket B: tải thư viện thiết bị mẫu bằng tài khoản giả → server thật trả lời (từ chối), không tạo gì trên server
+        st, j = req('POST', '/api/m/catalog', {})
+        t0 = time.time()
+        while b'plc.dieukhientudong.net' not in modem.tx['B'] and time.time() - t0 < 20: time.sleep(0.5)
+        ok(modem.tx['B'][:1] == b'' and b'plc.dieukhientudong.net' in modem.tx['B'] and md().get('RxBytes', 0) > 3000 and not logged('HTTPS https://plc.dieukhientudong.net/api/v1/gateway/device-templates lỗi'),
+           f'HTTPS (chứng chỉ thật) đi qua socket B song song MQTT, nhận được trả lời: {st} {str(j)[:200]}')
+    m = run('info')
+    ok(not m.get('Err') and m.get('Info', {}).get('Lte'), 'đang mở đường dữ liệu vẫn đọc được thông tin SIM')
+    ok(until(lambda x: x.get('Linked'), 60, 'mở lại').get('Linked'), '…rồi tự mở lại đường dữ liệu')
+    if net:   # dự phòng: Wi-Fi/dây nối cloud hỏng liên tiếp (tài khoản giả) → tự chuyển 4G
+        with open(os.path.join(data, 'sim4.log'), encoding='utf-8', errors='replace') as fh: mark = len(fh.read())
+        def after():
+            with open(os.path.join(data, 'sim4.log'), encoding='utf-8', errors='replace') as fh: return fh.read()[mark:]
+        put({**base, 'Data': 1})
+        t0 = time.time()
+        while 'chuyển sang đường Wi-Fi/dây' not in after() and time.time() - t0 < 30: time.sleep(1)
+        ok('chuyển sang đường Wi-Fi/dây' in after(), 'dự phòng: còn Wi-Fi/dây thì đi Wi-Fi/dây')
+        t0 = time.time()
+        while 'chuyển sang đường 4G' not in after() and time.time() - t0 < 150: time.sleep(1)
+        ok('chuyển sang đường 4G' in after(), 'dự phòng: Wi-Fi/dây hỏng liên tiếp → chuyển 4G')
+    put({**base, 'Data': 0}); until(lambda x: not x['Busy'] and x.get('Info'), 40, 'tắt đường dữ liệu')
+    ok(modem.saved['SOCKAEN'] == 'OFF' and modem.saved['SOCKBEN'] == 'OFF' and modem.saved['SDPEN'] == 'OFF' and not md().get('Linked'), 'tắt đường dữ liệu → tắt socket A, B và khung phân phối')
 finally:
     if proc: proc.kill()
     if log: log.close()

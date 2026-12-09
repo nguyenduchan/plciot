@@ -274,7 +274,7 @@ IPAddress NetworkClient::remoteIP() const {
 void NetworkServer::begin() {
   ls_ = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   SetHandleInformation((HANDLE)ls_, HANDLE_FLAG_INHERIT, 0);   // ESP.restart() chạy lại chương trình: tiến trình mới không được thừa kế socket
-  sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_port = htons((u_short)port_); a.sin_addr.s_addr = INADDR_ANY;
+  sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_port = htons((u_short)port_); a.sin_addr.s_addr = loopback_ ? htonl(INADDR_LOOPBACK) : INADDR_ANY;
   if (bind(ls_, (sockaddr*)&a, sizeof a) != 0 || listen(ls_, 8) != 0) { printf("[sim] KHÔNG mở được cổng %d (đang có chương trình khác dùng? đặt SIM_API_PORT)\n", port_); closesocket(ls_); ls_ = INVALID_SOCKET; return; }
   u_long nb = 1; ioctlsocket(ls_, FIONBIO, &nb);
 }

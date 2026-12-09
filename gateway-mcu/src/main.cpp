@@ -60,7 +60,7 @@ void ledTick() {
   if (g_locked) { ioLed(blink ? 32 : 0, 0, 0);   // bị khoá (báo mất): đỏ nhấp nháy
   } else if (safeMode()) { ioLed(blink ? 32 : 0, blink ? 12 : 0, 0);   // chế độ an toàn: cam nhấp nháy
   } else if (!ioDoOk()) { ioLed(blink ? 24 : 0, 0, blink ? 24 : 0);   // TCA9554 không trả lời: tím nhấp nháy — DO không tin được
-  } else if (!netUp()) { ioLed(24, 0, 0);   // mất cả Ethernet lẫn Wi-Fi
+  } else if (!netUp() && !cloudLinkOk()) { ioLed(24, 0, 0);   // mất cả Ethernet lẫn Wi-Fi (và không nối được qua 4G)
   } else if (est == "plc_fault" || est == "no_devices") { ioLed(20, 14, 0);
   } else if (cs == "Connecting" || cs == "Disconnected") { ioLed(0, 0, 24);
   } else { ioLed(0, 20, 0); }

@@ -16,7 +16,7 @@
 //   POST /api/m/dio {Kind:"do"|"di",Ch,Title,Icon,Fb,Child?}             POST /api/m/probe {Child} | {Template,Unit}
 //   POST /api/m/write {Child,Field,Value}                                POST /api/m/do {Ch,On}   (thử chân DO trước khi đặt tên)
 //   POST /api/m/finish              → tắt trang (chạy thật)              POST /api/m/logout
-//   PUT  /api/m/modem {Enabled,Baud,Apn,User,Pass,Auth,CheckHours}       POST /api/m/modem/run {Op: apply|info|restart|balance|data|promo}
+//   PUT  /api/m/modem {Enabled,Baud,Apn,User,Pass,Auth,CheckHours,Data}       POST /api/m/modem/run {Op: apply|info|restart|balance|data|promo}
 #include "gw.h"
 #include "https.h"
 #include "consts.h"
@@ -75,7 +75,7 @@ bool loadCatalog(JsonDocument& d) {
 /// Tải lại từ server nếu được; trả câu báo trạng thái ("" = mới nhất từ server).
 String refreshCatalog(JsonDocument& cache) {
   const bool have = loadCatalog(cache);
-  if (!netUp()) { return have ? "Board chưa có mạng — dùng danh sách đã lưu." : "Board chưa có mạng và chưa từng tải danh sách thiết bị mẫu."; }
+  if (!netUp() && !cloudVia4g()) { return have ? "Board chưa có mạng — dùng danh sách đã lưu." : "Board chưa có mạng và chưa từng tải danh sách thiết bị mẫu."; }
   String base = g_cfg.apiUrl.length() ? g_cfg.apiUrl : String(SERVER_API_URL);
   while (base.endsWith("/")) { base.remove(base.length() - 1); }
   String url = base + "/api/v1/device-templates";
@@ -516,8 +516,8 @@ void hDo() {
 // Điện thoại KHÔNG cầm mật khẩu/token; deviceCode chỉ nằm trong RAM board. Tài khoản khác đang giữ board → server tạo yêu cầu chuyển chủ.
 
 void hAccountStart() {
-  if (!netUp()) { fail("offline", "Board chưa có mạng (cắm dây mạng hoặc cài Wi-Fi bằng GatewayApp)."); return; }
-  String resp; const int st = httpsPost("/api/v1/gateway/login/start", "{}", resp);
+  if (!netUp() && !cloudVia4g()) { fail("offline", "Board chưa có mạng (cắm dây mạng hoặc cài Wi-Fi bằng GatewayApp)."); return; }
+  String resp; const int st = httpsPostOnCloud("/api/v1/gateway/login/start", "{}", resp);
   JsonDocument r;
   if (st != 200 || deserializeJson(r, resp) || !r["deviceCode"].is<const char*>()) {
     fail("server", st < 0 ? "Board không nối được server (" + httpsLastError() + ")." : "Server báo lỗi HTTP " + String(st) + "."); return;
@@ -533,7 +533,7 @@ void hAccountPoll() {
   if (!s_dc.length() || static_cast<int32_t>(millis() - s_dcUntil) > 0) { s_dc = ""; fail("expired", "Mã đã hết hạn — bấm lấy mã mới."); return; }
   if (s_dcLastPoll && millis() - s_dcLastPoll < 2500) { o["Status"] = "pending"; sendDoc(o); return; }   // server chặn hỏi < 2 giây
   s_dcLastPoll = millis();
-  String resp; const int st = httpsPost("/api/v1/gateway/login/poll", "{\"deviceCode\":\"" + s_dc + "\"}", resp);
+  String resp; const int st = httpsPostOnCloud("/api/v1/gateway/login/poll", "{\"deviceCode\":\"" + s_dc + "\"}", resp);
   JsonDocument r; deserializeJson(r, resp);
   const String status = r["status"] | ""; const String e = r["error"] | "";
   if (st == 200 && status == "pending") { o["Status"] = "pending"; sendDoc(o); return; }

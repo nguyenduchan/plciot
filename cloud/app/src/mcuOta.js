@@ -38,7 +38,7 @@ export function readMcuRelease(releasesDir, channel = '') {
   } catch { return null; }
 }
 
-// ------------------------------------------------------------------ firmware QUA MQTT (board: HTTPS hỏng mà MQTT vẫn nối)
+// ------------------------------------------------------------------ firmware QUA MQTT (đường chính: tải nền, board vẫn giám sát / điều khiển)
 // Board gửi gw/<mqttId>/fwq {q:"info",ch} | {q:"get",ch,ver,off,n}; server trả gw/<mqttId>/fw {t:"info",version,size,sha256,sig} |
 // {t:"data",ver,off,z(base64)} | {t:"err",e}. Không cần duyệt ở đây: file đã công khai qua HTTPS; board chỉ CÀI khi chủ trạm đã cho phép
 // (cửa sổ ota_allow) và chữ ký nhà phát triển + SHA-256 đúng. Chỉ server (user ctl) ghi được fw (ACL) — người khác không chen gói được.
@@ -77,7 +77,7 @@ export async function onFwRequest(db, mqttId, buf, { publish = publishSigned, re
   if (q?.q === 'info') {
     if (!r.audited || now - r.audited > 600_000) {   // mỗi board ghi lịch sử tối đa 1 lần / 10 phút (board hỏi lại mỗi phút / mỗi 30 s khi kiểm tra sức khoẻ)
       r.audited = now;
-      audit(db, 'ota_mqtt', { detail: `${key} hỏi firmware qua MQTT (HTTPS của board lỗi) → ${rel.version}` });
+      audit(db, 'ota_mqtt', { detail: `${key} tải firmware nền qua MQTT → ${rel.version}` });
     }
     return send({ t: 'info', version: rel.version, size: rel.size, sha256: rel.sha256, sig: rel.sig });
   }
@@ -130,7 +130,7 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
     const a = authorize(req);
     if (a.error) { audit(db, 'control_denied', { userId: req.user.id, ip: clientIp(req), detail: `ota_approve ${a.reason || a.error}` }); return out(res, a.status || 401, a); }
     const by = String(req.user.username || `user${req.user.id}`).slice(0, 40);
-    notifyGateway(db, g.site, g.device, 'ota_allow', { ttl: OTA_WINDOW_SEC, by, ver: rel.version });
+    notifyGateway(db, g.site, g.device, 'ota_allow', { ttl: OTA_WINDOW_SEC, by, ver: rel.version, id: `oa-${crypto.randomBytes(6).toString('hex')}` });
     audit(db, 'ota_approve', { userId: req.user.id, ip: clientIp(req), detail: `${g.site}/${g.device} ${cl?.version || '?'} → ${rel.version} (${OTA_WINDOW_SEC / 60} phút)` });
     res.json({ ok: true, until: Date.now() + OTA_WINDOW_SEC * 1000, version: rel.version });
   });

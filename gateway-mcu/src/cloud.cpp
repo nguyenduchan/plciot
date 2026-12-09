@@ -15,6 +15,8 @@
 #include <esp_random.h>
 #include <sys/time.h>
 #include <time.h>
+#include <algorithm>
+#include <array>
 #include <deque>
 #ifndef GW_SIM
 #include <lwip/sockets.h>
@@ -45,8 +47,11 @@ struct MqLock {
 // Gói đến: callback của PubSubClient chỉ CHÉP vào hàng (đang giữ khoá MQTT); xử lý (kiểm chữ ký, ghi PLC, cài đặt từ xa, OTA) chạy sau
 // khi nhả khoá → xử lý lâu không chặn publish của task khác, và không có vòng khoá MQTT <-> khoá API.
 struct InMsg { String topic; std::string payload; };
-std::vector<InMsg> s_inbox;
-size_t s_inboxBytes = 0;
+// BA hàng đợi nhận độc lập: điều khiển (cmd) · giám sát (giờ) · cập nhật (rpc, đoạn firmware). Mỗi hàng giới hạn riêng.
+struct InQueue { const char* name = ""; size_t maxCount = 0, maxBytes = 0; std::deque<InMsg> q; size_t bytes = 0; };
+InQueue s_inControl{"điều khiển", kInboxMax, kInControlBytes, {}, 0};
+InQueue s_inMonitor{"giám sát", kInMonitorMax, kInControlBytes, {}, 0};
+InQueue s_inUpdate{"cập nhật", kInboxMax, kInboxBytesMax, {}, 0};
 volatile bool s_wanted = false;   // cloud cần nối (chưa xét có mạng hay không) — wifi.cpp đọc
 uint32_t s_nextTry = 0, s_backoff = kMqttBackoffMinMs;
 uint32_t s_lastTele = 0, s_expediteUntil = 0, s_liveUntil = 0;
@@ -85,9 +90,7 @@ bool mqttIdOk(const String& s) {
 }
 
 TaskHandle_t s_cloudTask = nullptr;
-// Hàng chờ gửi: main (và thread khác ngoài cloud) không chờ khoá MQTT — xếp hàng, thread cloud gửi ở lượt sau (giữ thứ tự).
-struct OutMsg { String kind, payload; bool retain = false; };
-std::deque<OutMsg> s_outbox;
+// Hàng đợi gửi: main (và thread khác ngoài cloud) không chờ khoá MQTT — xếp hàng, thread cloud gửi.
 SemaphoreHandle_t s_outMx = xSemaphoreCreateRecursiveMutex();
 volatile void* s_cloudThread = nullptr;
 void* selfThread() {
@@ -97,41 +100,146 @@ void* selfThread() {
   return reinterpret_cast<void*>(xTaskGetCurrentTaskHandle());
 #endif
 }
-bool sendNow(const char* kind, const String& payload, bool retain, uint32_t lockMs);
-bool publish(const char* kind, const String& payload, bool retain, uint32_t lockMs = kMqttLockMs) {
-  if (s_cloudThread != selfThread()) {
-    xSemaphoreTakeRecursive(s_outMx, portMAX_DELAY);
-    if (s_outbox.size() >= kOutboxMax) { logErr("Hàng chờ gửi cloud đầy — bỏ gói %s cũ nhất", s_outbox.front().kind.c_str()); s_outbox.pop_front(); }
-    s_outbox.push_back({String(kind), payload, retain});
-    xSemaphoreGiveRecursive(s_outMx);
-    if (s_cloudTask) { xTaskNotifyGive(s_cloudTask);   // thread cloud đang ngủ (chưa nối) → dậy gửi
-    }
-    return true;
-  }
-  return sendNow(kind, payload, retain, lockMs);
+
+// ---------------------------------------------------------------- CÁC HÀNG ĐỢI GỬI (board → server) + CHỐNG MẤT GÓI
+// BA hàng đợi ĐỘC LẬP, mỗi hàng giới hạn riêng (đầy chỉ bỏ tin của chính nó — cập nhật không chiếm chỗ của điều khiển). Gửi theo thứ tự
+// ưu tiên, hàng trên hết mới tới hàng dưới:
+//   ĐIỀU KHIỂN  ack, cảnh báo
+//   GIÁM SÁT    status, link, telemetry, config, hỏi giờ
+//   CẬP NHẬT    trả lời cài đặt từ xa / logic, yêu cầu đoạn firmware, dữ liệu gửi bù
+// ack / cảnh báo / rpcr / gửi bù đi MQTT QoS 1: giữ trong hàng tới khi broker trả PUBACK; đứt kết nối (4G chập chờn, mất byte trên RS485
+// → đóng phiên TLS) thì phát lại sau khi nối lại. PubSubClient chỉ gửi được QoS 0 nên gói QoS 1 dựng ở đây, PUBACK do WsClient bắt.
+// Bản tin còn lại là "giá trị mới nhất": QoS 0, nối lại thì bỏ bản cũ (board gửi lại toàn bộ).
+struct TxMsg { String kind, payload; uint16_t id = 0; uint32_t at = 0; bool retain = false, reliable = false, sent = false, dup = false, backfill = false; };
+struct TxQueue {
+  const char* name = "";
+  size_t maxCount = 0, maxBytes = 0;
+  size_t inflight = 0;          // số tin QoS 1 được chờ PUBACK cùng lúc
+  size_t perPass = 0;           // số gói tối đa gửi mỗi lượt
+  std::deque<TxMsg> q;
+  size_t bytes = 0;
+  void erase(const std::deque<TxMsg>::iterator& it) { bytes -= it->payload.length(); q.erase(it); }
+};
+TxQueue s_qControl{"điều khiển", kTxControlMax, kTxControlBytes, kRelInflight, kTxControlMax, {}, 0};
+TxQueue s_qMonitor{"giám sát", kTxMonitorMax, kTxMonitorBytes, kRelInflight, kTxMonitorMax, {}, 0};
+TxQueue s_qBulk{"cập nhật", kTxBulkMax, kTxBulkBytes, kRelBulkInflight, 1, {}, 0};   // mỗi lượt MỘT gói: điều khiển luôn chen được vào giữa
+const std::array<TxQueue*, 3> s_txQueues = {&s_qControl, &s_qMonitor, &s_qBulk};   // đúng thứ tự ưu tiên
+uint16_t s_txId = kRelIdFirst;
+bool s_backfillWait = false;                 // một gói gửi bù đang chờ PUBACK
+
+TxQueue& queueFor(const TxMsg& m) {
+  if (m.kind == "ack" || m.kind == "alert") { return s_qControl; }
+  if (m.backfill || m.kind == "rpcr" || (m.kind == "fwq" && m.payload.indexOf("\"time\"") < 0)) { return s_qBulk; }
+  return s_qMonitor;
 }
-/// THREAD CLOUD: gửi các gói main xếp hàng (mất kết nối: giữ lại, gửi khi nối lại — tối đa kOutboxMax).
-void flushOutbox() {
-  for (int k = 0; k < static_cast<int>(kOutboxMax); k++) {
-    OutMsg m;
+
+/// Mọi task.
+void txPush(TxMsg m) {
+  xSemaphoreTakeRecursive(s_outMx, portMAX_DELAY);
+  TxQueue& t = queueFor(m);
+  if (m.kind == "status" || m.kind == "link") {   // chỉ bản mới nhất có nghĩa
+    for (auto it = t.q.begin(); it != t.q.end();) { if (it->kind == m.kind) { t.bytes -= it->payload.length(); it = t.q.erase(it); } else { ++it; } }
+  }
+  while (!t.q.empty() && (t.q.size() >= t.maxCount || t.bytes + m.payload.length() > t.maxBytes)) {
+    logErr("Hàng đợi %s đầy — bỏ gói %s cũ nhất", t.name, t.q.front().kind.c_str());
+    if (t.q.front().backfill) { s_backfillWait = false; }
+    t.erase(t.q.begin());
+  }
+  if (m.reliable) { m.id = s_txId; s_txId = s_txId == UINT16_MAX ? kRelIdFirst : static_cast<uint16_t>(s_txId + 1U); }
+  t.bytes += m.payload.length();
+  t.q.push_back(std::move(m));
+  xSemaphoreGiveRecursive(s_outMx);
+}
+
+/// Dựng và gửi một gói PUBLISH (đang giữ khoá MQTT).
+bool txWrite(const String& topic, const TxMsg& m) {
+  if (!m.reliable) {
+    const bool ok = s_mqtt.publish(topic.c_str(), reinterpret_cast<const uint8_t*>(m.payload.c_str()), m.payload.length(), m.retain);
+    if (!ok) { logf("Gửi %s lỗi (%u byte)", topic.c_str(), m.payload.length()); }
+    return ok;
+  }
+  const size_t body = 2U + topic.length() + 2U + m.payload.length();
+  std::vector<uint8_t> p;
+  p.reserve(body + 5U);
+  p.push_back(static_cast<uint8_t>(0x32U | (m.dup ? 0x08U : 0U)));
+  size_t left = body;
+  do { uint8_t b = static_cast<uint8_t>(left % 128U); left /= 128U; if (left > 0U) { b = static_cast<uint8_t>(b | 0x80U); } p.push_back(b); } while (left > 0U);
+  p.push_back(static_cast<uint8_t>(topic.length() >> 8U)); p.push_back(static_cast<uint8_t>(topic.length() & 0xFFU));
+  p.insert(p.end(), topic.c_str(), topic.c_str() + topic.length());
+  p.push_back(static_cast<uint8_t>(m.id >> 8U)); p.push_back(static_cast<uint8_t>(m.id & 0xFFU));
+  p.insert(p.end(), m.payload.c_str(), m.payload.c_str() + m.payload.length());
+  return s_ws.write(p.data(), p.size()) == p.size();
+}
+
+/// Một hàng đợi (đang giữ cả hai khoá). false = không gửi được (đứt) → dừng, không để hàng dưới chen lên.
+bool txSend(const String& b, TxQueue& t) {
+  size_t flying = 0, sent = 0;
+  for (auto it = t.q.begin(); it != t.q.end() && sent < t.perPass;) {
+    if (!s_mqtt.connected()) { return false; }
+    if (it->reliable && it->sent && millis() - it->at < kRelAckMs) { flying++; ++it; continue; }
+    if (it->reliable && flying >= t.inflight) { return true; }
+    if (it->sent) { it->dup = true; logf("Chưa được xác nhận sau %u s — gửi lại %s", static_cast<unsigned>(kRelAckMs / 1000), it->kind.c_str()); }
+    if (!txWrite(b + "/" + it->kind, *it)) { return false; }
+    sent++;
+    if (it->reliable) { it->sent = true; it->at = millis(); flying++; ++it; }
+    else { t.bytes -= it->payload.length(); it = t.q.erase(it); }
+  }
+  return true;
+}
+
+/// THREAD CLOUD: nhận PUBACK, rồi gửi theo thứ tự ưu tiên.
+void txService() {
+  if (s_cloudThread != selfThread()) { return; }
+  const String b = base();   // trước khi lấy khoá MQTT (base() lấy g_lock)
+  bool backfillDone = false;
+  {
+    const MqLock l(kMqttLockMs);
+    if (!l.ok) { return; }
     xSemaphoreTakeRecursive(s_outMx, portMAX_DELAY);
-    const bool any = !s_outbox.empty(); if (any) { m = s_outbox.front(); s_outbox.pop_front(); }
+    uint16_t id = 0;
+    while (s_ws.takeAck(id)) {
+      for (TxQueue* t : s_txQueues) {
+        const auto it = std::find_if(t->q.begin(), t->q.end(), [id](const TxMsg& m) { return m.reliable && m.sent && m.id == id; });
+        if (it == t->q.end()) { continue; }
+        if (it->backfill) { backfillDone = true; s_backfillWait = false; }
+        t->erase(it);
+        break;
+      }
+    }
+    for (TxQueue* t : s_txQueues) { if (!txSend(b, *t)) { break; } }
     xSemaphoreGiveRecursive(s_outMx);
-    if (!any) { return; }
-    if (!sendNow(m.kind.c_str(), m.payload, m.retain, kMqttLockMs)) {   // chưa gửi được: trả lại đầu hàng, thử lượt sau
-      xSemaphoreTakeRecursive(s_outMx, portMAX_DELAY); s_outbox.push_front(m); xSemaphoreGiveRecursive(s_outMx);
-      return;
+  }
+  if (backfillDone) { actRun("gửi bù: xong gói", [] { backfillAck(); }); }
+}
+
+/// Vừa nối lại: bỏ bản tin "giá trị mới nhất" còn kẹt; tin QoS 1 chưa có PUBACK phát lại (đánh dấu DUP).
+void txReconnected() {
+  size_t again = 0, all = 0;
+  xSemaphoreTakeRecursive(s_outMx, portMAX_DELAY);
+  for (TxQueue* t : s_txQueues) {
+    for (auto it = t->q.begin(); it != t->q.end();) {
+      if (!it->reliable) { t->bytes -= it->payload.length(); it = t->q.erase(it); continue; }
+      if (it->sent) { it->sent = false; it->dup = true; again++; }
+      all++; ++it;
     }
   }
+  xSemaphoreGiveRecursive(s_outMx);
+  if (all > 0U) { logf("Nối lại: gửi %u tin đang chờ (%u tin phát lại vì chưa được xác nhận)", static_cast<unsigned>(all), static_cast<unsigned>(again)); }
 }
-bool sendNow(const char* kind, const String& payload, bool retain, uint32_t lockMs) {
-  const String t = base() + "/" + kind;   // trước khi lấy khoá MQTT (base() lấy g_lock)
-  const MqLock l(lockMs);
-  if (!l.ok) { logf("Gửi %s: kết nối cloud đang bận — bỏ qua", kind); return false; }
-  if (!s_mqtt.connected()) { return false; }
-  const bool ok = s_mqtt.publish(t.c_str(), reinterpret_cast<const uint8_t*>(payload.c_str()), payload.length(), retain);
-  if (!ok) { logf("Gửi %s lỗi (%u byte)", t.c_str(), payload.length()); }
-  return ok;
+
+void txWake() {
+  if (s_cloudThread == selfThread()) { txService();   // gửi ngay, không chờ lượt sau (độ trễ lệnh)
+  } else if (s_cloudTask) { xTaskNotifyGive(s_cloudTask); }
+}
+
+/// Xếp một bản tin vào hàng đợi theo loại. false = bản tin QoS 0 mà đang không có kết nối (người gọi tự gửi lại sau).
+bool publish(const char* kind, const String& payload, bool retain) {
+  TxMsg m; m.kind = kind; m.payload = payload; m.retain = retain;
+  m.reliable = m.kind == "ack" || m.kind == "alert" || m.kind == "rpcr";
+  if (!m.reliable && !s_link) { return false; }
+  txPush(std::move(m));
+  txWake();
+  return true;
 }
 
 String ack(const String& id, bool ok, const String& err = "") {
@@ -142,6 +250,18 @@ String ack(const String& id, bool ok, const String& err = "") {
   String s; serializeJson(d, s); return s;
 }
 void sendAck(const String& json) { logf("GW→Cloud ack %s", json.c_str()); publish("ack", json, false); }
+// CHỐNG MẤT GÓI chiều server → board: server phát lại đúng gói đã ký khi chưa thấy trả lời. Lệnh đã làm rồi thì KHÔNG làm lại, chỉ trả
+// lại ack cũ. (Chỉ thread cloud ghi; cmdLogic trên main đọc khi thread cloud đang đứng chờ.)
+std::deque<std::pair<String, String>> s_doneCmds;   // id → ack đã gửi
+void rememberAck(const String& id, const String& json) {
+  if (!id.length()) { return; }
+  s_doneCmds.emplace_back(id, json);
+  if (s_doneCmds.size() > kDoneCmdMax) { s_doneCmds.pop_front(); }
+}
+const String* doneAck(const String& id) {
+  for (const auto& d : s_doneCmds) { if (d.first == id) { return &d.second; } }
+  return nullptr;
+}
 void reject(const String& id, const String& err) { logf("Từ chối lệnh từ cloud: %s", err.c_str()); sendAck(ack(id, false, err)); }
 
 /// TelemetryGate.GapMs: vừa có lệnh → 0; có người xem → minMs; không ai xem → max(idleMs, minMs); idleMs ≤ 0 → minMs.
@@ -204,6 +324,7 @@ void rpcReply(const String& rid, int st, const String& body) {
   }
 }
 
+String s_lastRpcRid, s_lastRpcBody; int s_lastRpcSt = 0;   // trả lời gần nhất: server phát lại yêu cầu thì gửi lại, không làm lại
 void onRpc(const String& raw) {
   String key, mid; { const Lock l; key = g_cfg.cmdKey; mid = g_cfg.mqttId; }
   if (!key.length()) { logf("Bỏ yêu cầu cài đặt từ xa: chưa có khoá ký của server"); return; }
@@ -227,13 +348,16 @@ void onRpc(const String& raw) {
     const String seenKey = "rpc:" + rid;
     if (s_seenIds.count(seenKey)) { dup = true; } else { s_seenIds[seenKey] = now; }
   });
-  if (dup) { return;   // phát lại: im lặng
+  if (dup) {   // phát lại: KHÔNG làm lại; đúng yêu cầu vừa làm (trả lời có thể đã mất) thì gửi lại trả lời, còn lại im lặng
+    if (rid == s_lastRpcRid) { logf("Cài đặt từ xa: nhận lại yêu cầu đã làm — gửi lại trả lời"); rpcReply(rid, s_lastRpcSt, s_lastRpcBody); }
+    return;
   }
   const String b = d["b"] | ""; const String enc = d["enc"] | ""; String body;
   if (b.length() && (enc != "b64" || !b64dec(b, body))) { rpcReply(rid, 415, "{\"Ok\":false,\"Err\":\"bad_body_encoding\"}"); return; }
   const String m = d["m"] | ""; const String p = d["p"] | ""; const String adm = d["adm"] | ""; const String appr = d["appr"] | ""; String resp;
   const int st = apiRpc(m, p, body, adm, appr, resp);
   logf("Cài đặt từ xa (%s): %s %s → %d", adm.c_str(), m.c_str(), p.c_str(), st);
+  s_lastRpcRid = rid; s_lastRpcSt = st; s_lastRpcBody = resp;
   rpcReply(rid, st, resp);
 }
 
@@ -302,6 +426,9 @@ void cmdLogic(String raw, uint32_t tIn, CmdWrite& w) {
   if (deserializeJson(d, raw) || !d.is<JsonObject>()) { reject("", "bad_json"); return; }
   const JsonObjectConst r = d.as<JsonObjectConst>();
   String id = r["id"].is<const char*>() ? String(r["id"].as<const char*>()) : r["id"].isNull() ? String("") : r["id"].as<String>();
+  if (trusted && id.length()) {
+    if (const String* done = doneAck(id)) { logf("Lệnh %s đã làm rồi — gửi lại phản hồi", id.c_str()); sendAck(*done); return; }
+  }
   const String rep = checkReplay(r, id);
   if (rep.length()) { reject(id, rep); return; }
   if (r["sys"].is<const char*>()) {   // tín hiệu hệ thống từ server, không phải lệnh PLC
@@ -317,6 +444,7 @@ void cmdLogic(String raw, uint32_t tIn, CmdWrite& w) {
       // chủ trạm bấm "Cho phép cập nhật" trên webapp (đã qua Face ID/TOTP ở server) — chỉ nhận khi có chữ ký server
       if (!trusted) { logf("Bỏ ota_allow không có chữ ký server"); return; }
       otaAllow(r["ttl"] | kOtaWindowSec, String(r["by"] | ""));
+      if (id.length()) { const String a = ack(id, true); rememberAck(id, a); sendAck(a); }   // server ngừng phát lại
     } else if (sys == "reboot") {
       // chủ trạm bấm "Khởi động lại" trên webapp (Face ID/TOTP ở server). Chữ ký server + ts/id (checkReplay) chặn phát lại.
       if (!trusted || !id.length()) { logf("Bỏ lệnh reboot không có chữ ký server / id"); return; }
@@ -325,7 +453,7 @@ void cmdLogic(String raw, uint32_t tIn, CmdWrite& w) {
     } else if (sys == "setup_end") {
       // chủ trạm bấm "Kết thúc cài đặt" trên webapp: đã nhấn BOOT nhưng không cài nữa → đóng cửa sổ, huỷ phiên KTV, tắt Wi-Fi cài đặt
       if (!trusted || !id.length()) { logf("Bỏ lệnh setup_end không có chữ ký server / id"); return; }
-      sendAck(ack(id, true));
+      const String a = ack(id, true); rememberAck(id, a); sendAck(a);
       mobileEndSetup("chủ trạm " + String(r["by"] | "") + " trên webapp");
       s_republish = true;
     } else if (sys == "live") {
@@ -372,21 +500,38 @@ void handleMsg(const char* topic, const uint8_t* payload, unsigned int len) {
   const JsonArray t = a["t"].to<JsonArray>();   // chẩn đoán độ trễ (ms): kiểm chữ ký, ghi đầu ra, lượt dài nhất của thread cloud ~10 s gần đây
   t.add((w.tSig - w.tIn) / 1000); t.add((tW1 - tW0) / 1000); t.add(max(s_loopMax, s_loopMaxPrev));
   String s; serializeJson(a, s);
+  rememberAck(w.id, s);
   sendAck(s);
 }
 
-/// Callback PubSubClient (đang giữ khoá MQTT): chỉ chép vào hàng. Hàng đầy (server dồn dập / task cloud chậm) → bỏ gói mới, ghi log.
+/// Callback PubSubClient (đang giữ khoá MQTT): chỉ chép vào đúng hàng. Hàng đầy (server dồn dập / task cloud chậm) → bỏ gói mới, ghi log.
 void onMessage(char* topic, uint8_t* payload, unsigned int len) {   // NOLINT(misc-const-correctness): chữ ký do PubSubClient quy định
-  if (s_inbox.size() >= kInboxMax || s_inboxBytes + len > kInboxBytesMax) { logErr("Cloud→GW: hàng gói đến đầy — bỏ gói %s (%u byte)", topic, len); return; }
-  s_inbox.push_back({String(topic), std::string(reinterpret_cast<const char*>(payload), len)});
-  s_inboxBytes += len;
+  InMsg m{String(topic), std::string(reinterpret_cast<const char*>(payload), len)};
+  InQueue& t = m.topic.endsWith("/cmd") ? s_inControl
+             : m.topic.endsWith("/fw") && len < 1024U && m.payload.find("\"sys\":\"time\"") != std::string::npos ? s_inMonitor : s_inUpdate;
+  if (t.q.size() >= t.maxCount || t.bytes + len > t.maxBytes) { logErr("Cloud→GW: hàng đợi %s đầy — bỏ gói %s (%u byte)", t.name, topic, len); return; }
+  t.bytes += len;
+  t.q.push_back(std::move(m));
 }
 
-/// Xử lý các gói đã nhận (task cloud, KHÔNG giữ khoá MQTT).
+/// Lấy một gói khỏi hàng đợi nhận rồi xử lý (KHÔNG giữ khoá MQTT khi xử lý). false = hàng rỗng.
+bool handleNext(InQueue& t) {
+  InMsg m;
+  {
+    const MqLock l;
+    if (t.q.empty()) { return false; }
+    m = std::move(t.q.front()); t.q.pop_front(); t.bytes -= m.payload.size();
+  }
+  handleMsg(m.topic.c_str(), reinterpret_cast<const uint8_t*>(m.payload.data()), static_cast<unsigned>(m.payload.size()));
+  wdtFeedSelf();
+  return true;
+}
+
+/// Task cloud: hết điều khiển, rồi hết giám sát, rồi MỘT gói cập nhật — lệnh mới đọc được xen giữa hai gói cập nhật.
 void drainInbox() {
-  std::vector<InMsg> in;
-  { const MqLock l; in.swap(s_inbox); s_inboxBytes = 0; }
-  for (auto& m : in) { handleMsg(m.topic.c_str(), reinterpret_cast<const uint8_t*>(m.payload.data()), static_cast<unsigned>(m.payload.size())); wdtFeedSelf(); }
+  while (handleNext(s_inControl)) {}
+  while (handleNext(s_inMonitor)) {}
+  handleNext(s_inUpdate);
 }
 
 // ---------------------------------------------------------------- HTTPS tới server (chứng chỉ kiểm bằng bộ CA của ESP-IDF)
@@ -429,6 +574,7 @@ void timeFromDate(const String& date) {
 }
 
 /// HTTPS (chứng chỉ CA của ESP-IDF) tới VPS, hoặc http:// tới server cài trên PC trong LAN (trường hợp offline, không có CA công khai).
+volatile bool s_via4g = false;   // đường đang dùng: modem 4G (cầu trên RS485) hay Wi-Fi/dây
 String s_httpsErr;   // lỗi HTTPS gần nhất (để nhật ký sự kiện nói rõ vì sao, không chỉ "HTTP -1")
 
 // MỘT yêu cầu HTTPS mỗi lúc (task lan + cloud cùng dùng): bắt tay TLS cần ~17 KB RAM trong liền — hai cái song song dễ hỏng cả hai.
@@ -455,20 +601,44 @@ int httpsJson(const String& url, const String& body, const String& bearer, Strin
   const Rel rel;
   wdtFeedSelf();
   s_httpsErr = "";
-  { IPAddress ip; String de; if (!netResolve(hostOf(url), ip, kHttpDnsMs, &de)) { s_httpsErr = de; logf("HTTPS %s lỗi: %s", url.c_str(), de.c_str()); return -1; } }
+  // Đường 4G: TCP tới cầu nội bộ (socket B của modem), TLS vẫn gửi SNI + kiểm chứng chỉ theo tên máy chủ API; modem tự phân giải tên
+  const bool via = s_via4g && url.startsWith("https://");
+  const String host = hostOf(url);
+  String target = url;
+  if (via) {
+    if (host != modemApiHost()) { s_httpsErr = "host_not_via_4g"; logf("HTTPS %s lỗi: đường 4G chỉ tới được %s", url.c_str(), modemApiHost().c_str()); return -1; }
+    const int slash = url.indexOf('/', 8);
+    target = "https://127.0.0.1:" + String(modemApiPort()) + (slash >= 0 ? strFrom(url, slash) : String("/"));
+    for (const uint32_t t0 = millis(); !modemLinkReady() && millis() - t0 < kModemHttpWaitMs;) { wdtFeedSelf(); delay(200); }
+    if (!modemLinkReady()) { s_httpsErr = "modem_link_down"; logf("HTTPS %s lỗi: đường 4G chưa mở", url.c_str()); return -1; }
+  } else {
+    IPAddress ip; String de;
+    if (!netResolve(host, ip, kHttpDnsMs, &de)) { s_httpsErr = de; logf("HTTPS %s lỗi: %s", url.c_str(), de.c_str()); return -1; }
+  }
   wdtFeedSelf();
   esp_http_client_config_t c = {};
-  c.url = url.c_str(); c.method = get ? HTTP_METHOD_GET : HTTP_METHOD_POST; c.timeout_ms = kHttpTimeoutMs;
+  if (via) { c.common_name = host.c_str(); }
+  c.url = target.c_str(); c.method = get ? HTTP_METHOD_GET : HTTP_METHOD_POST; c.timeout_ms = kHttpTimeoutMs;
   c.crt_bundle_attach = esp_crt_bundle_attach; c.event_handler = httpEvent; c.user_data = &b;
   esp_http_client_handle_t h = esp_http_client_init(&c);
   if (!h) { s_httpsErr = "init_failed"; return -1; }
+  if (via) {
+    esp_http_client_set_header(h, "Host", host.c_str());
+    esp_http_client_set_header(h, "Connection", "close");   // socket B của modem là MỘT phiên TCP: server phải đóng để lần sau bắt tay trên phiên mới
+  }
   esp_http_client_set_header(h, "Content-Type", "application/json");
   esp_http_client_set_header(h, "X-Gateway-Version", FW_VERSION);
   esp_http_client_set_header(h, "X-Gateway-Kind", "mcu");
   const String auth = "Bearer " + bearer;
   if (bearer.length()) { esp_http_client_set_header(h, "Authorization", auth.c_str()); }
   if (!get) { esp_http_client_set_post_field(h, body.c_str(), static_cast<int>(body.length())); }
-  const esp_err_t e = esp_http_client_perform(h);
+  esp_err_t e = esp_http_client_perform(h);
+  // 4G: phiên TCP của socket B có thể vừa bị server đóng, modem đang nối lại → lỗi NỐI (yêu cầu chưa đi) thì thử lại
+  for (int k = 1; via && e == ESP_ERR_HTTP_CONNECT && k < kModemHttpTries; k++) {
+    for (const uint32_t t0 = millis(); millis() - t0 < kModemHttpRetryMs;) { wdtFeedSelf(); delay(200); }
+    e = esp_http_client_perform(h);
+    wdtFeedSelf();
+  }
   const int st = e == ESP_OK ? esp_http_client_get_status_code(h) : -1;
   esp_http_client_cleanup(h);
   wdtFeedSelf();
@@ -727,6 +897,36 @@ void refreshApply(JsonDocument& k) {
 /// Mỗi bước có hạn và báo sống giữa các bước: DNS ≤ 4 s · TCP ≤ 5 s · bắt tay TLS ≤ 8 s · bắt tay WebSocket ≤ 5 s ·
 /// mỗi lần gửi/nhận ≤ 5 s (SO_SNDTIMEO/RCVTIMEO = hạn nối) — không bước nào chạm hạn watchdog 15 s của task cloud.
 /// Cấu hình còn của bản MQTTS cũ (chưa có địa chỉ WSS) → hỏi server qua HTTPS trước (refreshApply ghi địa chỉ WSS).
+int s_directFails = 0;
+uint32_t s_retryDirectAt = 0;
+
+/// Có đi đường 4G không: chế độ "luôn 4G", hoặc "dự phòng" khi Wi-Fi/dây không có hay nối cloud hỏng liên tiếp.
+bool want4g() {
+  const int mode = modemDataMode();
+  if (mode == 0) { return false; }
+  if (mode == 2 || !netUplink()) { return true; }
+  if (s_directFails < kRouteDirectFailMax) { return false; }
+  if (static_cast<int32_t>(millis() - s_retryDirectAt) < 0) { return true; }
+  s_directFails = kRouteDirectFailMax - 1;   // thử lại Wi-Fi/dây MỘT lần: vẫn hỏng thì về 4G ngay
+  return false;
+}
+void noteConnect(bool ok) {
+  if (s_via4g) { modemLinkResult(ok); return; }
+  if (ok) { s_directFails = 0; return; }
+  if (modemDataMode() != 1) { return; }
+  if (++s_directFails >= kRouteDirectFailMax) { s_retryDirectAt = millis() + kRouteRetryDirectMs; }
+}
+
+/// KÊNH board đang dùng để gửi dữ liệu: bản tin riêng <base>/link ("4g" | "wifi" | "eth", retain). Chỉ vài chục byte, gửi khi vừa nối và
+/// khi đổi kênh — KHÔNG kèm vào telemetry / config (tốn data 4G). Wi-Fi đứng trước dây theo mức ưu tiên định tuyến của ESP-IDF.
+String s_linkKind;
+void publishLinkKind(bool always) {
+  String w, e; netLan(w, e);
+  const String k = s_via4g ? "4g" : w.length() ? "wifi" : "eth";
+  if (!always && k == s_linkKind) { return; }
+  if (publish("link", k, true)) { s_linkKind = k; }
+}
+
 bool connectMqtt() {
   bool wss = false;
   { const Lock lk; wss = g_cfg.cloudWsHost.length() && g_cfg.cloudWsPort > 0; }
@@ -741,7 +941,10 @@ bool connectMqtt() {
   String host, path, user, site, device, b; int port = 0;
   { const Lock lk; host = g_cfg.cloudWsHost; port = g_cfg.cloudWsPort; path = g_cfg.cloudWsPath; user = g_cfg.cloudUser; site = g_cfg.site; device = g_cfg.device; b = "gw/" + g_cfg.mqttId; }
   const String pass = cloudPassword();
-  { IPAddress ip; String de; if (!netResolve(host, ip, kMqttResolveMs, &de)) { logf("Cloud: %s (%s)", de.c_str(), host.c_str()); return false; } }
+  if (!s_via4g) {   // đường 4G: modem tự phân giải tên
+    IPAddress ip; String de;
+    if (!netResolve(host, ip, kMqttResolveMs, &de)) { logf("Cloud: %s (%s)", de.c_str(), host.c_str()); return false; }
+  }
   wdtFeedSelf();
   const String cfgMsg = configMessage();   // lấy g_lock TRƯỚC khoá MQTT: khoá MQTT luôn là khoá trong cùng (không vòng khoá)
   const String st0 = engineStatus() == "plc_fault" ? "plc_fault" : "online";
@@ -752,7 +955,7 @@ bool connectMqtt() {
   // Thời gian chờ nối TCP: mặc định của thư viện 30 s → mất internet thì MỖI lần thử nối chặn task 30 s. Hạn này cũng là
   // SO_SNDTIMEO/RCVTIMEO của socket (mỗi lần gửi/nhận sau đó ≤ 5 s).
   String werr;
-  if (!s_ws.open(host, static_cast<uint16_t>(port), path, static_cast<int32_t>(kMqttConnectMs), werr)) {
+  if (!s_ws.open(host, static_cast<uint16_t>(port), path, static_cast<int32_t>(kMqttConnectMs), werr, s_via4g ? modemLinkPort() : uint16_t{0})) {
     logf("Cloud: wss://%s%s — %s", host.c_str(), path.c_str(), werr.c_str()); return false;
   }
   wdtFeedSelf();
@@ -769,11 +972,13 @@ bool connectMqtt() {
   s_mqtt.subscribe((b + "/rpc").c_str(), 1);   // cài đặt từ xa (GatewayAdmin): chương trình logic, xem trạng thái/nhật ký
   s_mqtt.subscribe((b + "/fw").c_str(), 0);    // firmware qua MQTT khi HTTPS hỏng (board hỏi lại khi mất gói)
   s_connKey = key;
-  logf("Đã nối cloud wss://%s%s (TLS, kiểm CA + tên miền)", host.c_str(), path.c_str());
+  logf("Đã nối cloud wss://%s%s qua %s (TLS, kiểm CA + tên miền)", host.c_str(), path.c_str(), s_via4g ? "4G" : "Wi-Fi/dây");
   // đồng bộ lại trạng thái hiện tại lên cloud (các bản tin retain)
   s_lastStatus = st0;
   s_link = true;
+  txReconnected();
   publish("status", s_lastStatus, true);
+  publishLinkKind(true);
   wdtFeedSelf();
   publish("config", cfgMsg, true);
   s_telePending = true;
@@ -798,7 +1003,10 @@ void cloudSetTask(TaskHandle_t t) { s_cloudTask = t; }
 /// tối đa kCloudIdleMs.
 void cloudWait() {
   bool pending = false;
-  xSemaphoreTakeRecursive(s_outMx, portMAX_DELAY); pending = !s_outbox.empty(); xSemaphoreGiveRecursive(s_outMx);
+  xSemaphoreTakeRecursive(s_outMx, portMAX_DELAY);
+  for (const TxQueue* t : s_txQueues) { for (const auto& m : t->q) { pending = pending || (s_link && !m.sent); } }
+  xSemaphoreGiveRecursive(s_outMx);
+  pending = pending || !s_inUpdate.q.empty();
   if (pending || s_goDownReq || s_restart || s_republish) { return; }
 #ifndef GW_SIM
   if (s_link) {
@@ -836,13 +1044,16 @@ void cloudBegin() {
   s_nextTry = millis() + jitterMs(kMqttBootJitterMaxMs);
   s_mqtt.setBufferSize(kMqttBufferBytes);    // bản tin config tối đa 16 KB (max_packet_size của broker)
   s_mqtt.setKeepAlive(kMqttKeepAliveSec);
-  s_mqtt.setSocketTimeout(kMqttSocketSec);           // chờ phần còn lại của một gói ≤ 5 s (gói dở dang không giữ task cloud lâu)
+  s_mqtt.setSocketTimeout(kMqttSocketSec);           // chờ phần còn lại của một gói (gói dở dang không giữ task cloud lâu; ws.cpp đóng trước khi hết hạn)
   s_mqtt.setCallback(onMessage);
 }
 
 /// Cấu hình đổi: CHỈ nối lại khi thông số kết nối cloud đổi (như gateway C# không ngắt cloud khi tạm dừng thiết bị) —
 /// đổi khác (thiết bị, nhãn, chu kỳ…) chỉ gửi lại bản tin config, webapp không thấy gateway "offline" chớp nhoáng.
 bool cloudWanted() { return s_wanted; }
+bool cloudVia4g() { return s_via4g; }
+void cloudNoteUpdating() { s_lastStatus = "updating"; publish("status", s_lastStatus, true); }
+bool cloudControlBusy() { return s_lastCmdAt != 0U && millis() - s_lastCmdAt < kOtaYieldAfterCmdMs; }
 bool cloudLinkOk() { return s_link; }   // MQTT đang nối = đường mạng hiện tại ra được Internet (cờ — đọc được từ mọi task)
 bool cloudPublishFwq(const String& json) { return publish("fwq", json, false); }
 void cloudRestart() {
@@ -851,7 +1062,7 @@ void cloudRestart() {
 }
 
 bool cloudAction(const String& action, const String& api, const String& value, String& msg) {
-  if (!netUp()) { msg = "Board chưa có mạng."; return false; }
+  if (!netUp() && !s_via4g) { msg = "Board chưa có mạng."; return false; }
   if (action == "register") { return doRegister(api, value, msg); }
   if (action == "enroll") { return doEnroll(api, value, msg); }
   msg = action == "password" ? "Gateway Waveshare không dùng mật khẩu: PC admin được ghép bằng nút BOOT (hoặc đăng nhập webapp), sau đó vào tự động."
@@ -861,7 +1072,7 @@ bool cloudAction(const String& action, const String& api, const String& value, S
 
 bool cloudOwnsBoard(const String& webToken, String& why) {
   if (!mqttIdOk(g_cfg.mqttId)) { why = "board_not_registered"; return false; }   // chưa đăng ký server nào: chỉ ghép được bằng nút BOOT
-  if (!netUp()) { why = "server_unreachable"; return false; }
+  if (!netUp() && !s_via4g) { why = "server_unreachable"; return false; }
   String resp;
   const int st = httpsJson(apiBase("") + "/api/v1/gateway/mine", "", webToken, resp, true);
   if (st < 0) { why = "server_unreachable"; return false; }
@@ -882,7 +1093,11 @@ void cloudLoop() {
   s_cloudThread = selfThread();
   cloudRunPendingGet();
   noteLoopGap();
-  const bool hasIp = netUplink();   // hotspot cài đặt (192.168.4.1) không phải đường ra Internet: nối thử chỉ sinh lỗi DNS
+  const bool via = want4g();
+  if (via != s_via4g) {
+    s_via4g = via; s_restart = true;
+    logf("Cloud: chuyển sang đường %s", via ? "4G (modem)" : "Wi-Fi/dây");
+  }
   // không dùng NTP bên thứ ba: giờ lấy từ server (askServerTime / header Date HTTPS tới plc.dieukhientudong.net)
 
   // nhờ thread này báo trạng thái + ngắt MQTT gọn trước khi khởi động lại (main yêu cầu — cloudRequestGoingDown)
@@ -896,7 +1111,9 @@ void cloudLoop() {
   bool cloudOn = false, want = false;
   { const Lock l; cloudOn = g_cfg.cloudOn(); want = cloudOn && mqttIdOk(g_cfg.mqttId) && g_cfg.cloudHost.length() && !leaseActive(); }   // chế độ gateway: PC là đường báo duy nhất
   s_wanted = want;
-  want = want && hasIp;
+  modemLinkWant(s_via4g && cloudOn && !leaseActive());   // kể cả board chưa đăng ký: đăng ký / gắn tài khoản qua HTTPS cũng đi 4G
+  // hotspot cài đặt (192.168.4.1) không phải đường ra Internet: nối thử chỉ sinh lỗi DNS
+  want = want && (s_via4g ? modemLinkReady() : netUplink());
   if (s_restart) {
     s_restart = false;
     const MqLock l;
@@ -917,11 +1134,14 @@ void cloudLoop() {
   if (!up) {
     // Mất kết nối giữa chừng (VPS khởi động lại, Cloudflare/nhà mạng chập chờn): hàng nghìn board rớt CÙNG LÚC → chờ ngẫu nhiên
     // trước lần nối đầu để không dồn bắt tay TLS vào cùng một giây (bão nối lại).
-    if (s_state == St::Connected) { const uint32_t w = jitterMs(kMqttRejoinMaxMs); logf("Mất kết nối cloud — nối lại sau %u ms", static_cast<unsigned>(w)); s_nextTry = millis() + w; }
+    if (s_state == St::Connected) { const bool local = modemTakeLocalFault() && s_via4g;   // lỗi chỉ của board này: không có bão nối lại
+      const uint32_t w = jitterMs(local ? kMqttLocalRejoinMs : kMqttRejoinMaxMs); logf("Mất kết nối cloud — nối lại sau %u ms", static_cast<unsigned>(w)); s_nextTry = millis() + w; }
     s_state = St::Disconnected;
     if (static_cast<int32_t>(millis() - s_nextTry) < 0) { return; }
     s_state = St::Connecting;
-    if (connectMqtt()) { s_state = St::Connected; s_backoff = kMqttBackoffMinMs; s_nextRefresh = millis() + kFirstRefreshMs; wdtFeedSelf(); cmdMacWarmup(g_cfg.mqttId, g_cfg.cmdKey); }   // khoá HMAC lệnh tính sẵn: lệnh đầu cũng nhanh
+    const bool joined = connectMqtt();
+    noteConnect(joined);
+    if (joined) { s_state = St::Connected; s_backoff = kMqttBackoffMinMs; s_nextRefresh = millis() + kFirstRefreshMs; wdtFeedSelf(); cmdMacWarmup(g_cfg.mqttId, g_cfg.cmdKey); }   // khoá HMAC lệnh tính sẵn: lệnh đầu cũng nhanh
     else {   // lùi dần (gấp đôi, tối đa 30 s) + ngẫu nhiên ±50%: các board cùng rớt không thử lại đồng loạt
       s_state = St::Disconnected; s_link = false;
       s_nextTry = millis() + s_backoff / 2U + jitterMs(s_backoff);
@@ -931,7 +1151,7 @@ void cloudLoop() {
   }
   { const MqLock l; s_mqtt.loop(); s_link = s_mqtt.connected(); }
   drainInbox();
-  flushOutbox();
+  txService();
 
   // giờ từ server: chưa có giờ → hỏi mỗi 15 s; đã có → chỉnh lại mỗi 6 giờ
   if (s_link && g_cfg.cmdKey.length()) {
@@ -942,7 +1162,7 @@ void cloudLoop() {
   }
 
   // status đổi (online ↔ plc_fault ↔ updating): đang tải/cài firmware → "updating" (webapp hiện "Đang cập nhật firmware")
-  const String st = otaBusy() ? "updating" : engineStatus() == "plc_fault" ? "plc_fault" : "online";
+  const String st = engineStatus() == "plc_fault" ? "plc_fault" : "online";   // tải firmware nền không đổi trạng thái: điều khiển bình thường
   if (st != s_lastStatus) { s_lastStatus = st; publish("status", st, true); }
 
   // địa chỉ LAN (DHCP đổi, cắm/rút dây) hoặc bật/tắt cài đặt hiện trường đổi → gửi lại config cho webapp biết
@@ -953,6 +1173,7 @@ void cloudLoop() {
       const String k = w + "|" + e + "|" + (mobileEnabled() ? "1" : "0") + (mobileApWanted() ? "1" : "0");
       if (s_lan.length() && k != s_lan) { s_republish = true; }
       s_lan = k;
+      if (s_link) { publishLinkKind(false); }
     }
   }
 
@@ -966,11 +1187,11 @@ void cloudLoop() {
   }
 
   // gửi bù dữ liệu lúc offline: ~10 bản tin/giây, cũ nhất trước
-  if (g_cfg.sendData && !g_locked && static_cast<int32_t>(millis() - s_nextBackfill) >= 0) {
+  if (g_cfg.sendData && !g_locked && !s_backfillWait && static_cast<int32_t>(millis() - s_nextBackfill) >= 0) {
     String p;
     bool has = false; actRun("gửi bù: lấy gói", [&] { has = backfillNext(p); });   // tệp hàng đợi gửi bù: main ghi, ở đây đọc → qua main
     if (has) {
-      if (publish("telemetry", p, false)) { actRun("gửi bù: xong gói", [] { backfillAck(); }); }
+      s_backfillWait = true; { TxMsg m; m.kind = "telemetry"; m.payload = std::move(p); m.reliable = true; m.backfill = true; txPush(std::move(m)); } txService();   // chỉ bỏ khỏi hàng đợi flash khi broker xác nhận đã nhận
       s_nextBackfill = millis() + kBackfillGapMs;
     } else { s_nextBackfill = millis() + kBackfillIdleMs; }
   }
@@ -983,7 +1204,7 @@ void cloudLoop() {
     if (!s_refreshDueAt) { s_refreshDueAt = now ? now : 1; }
     const bool busy = live() || (s_lastCmdAt && now - s_lastCmdAt < kRefreshBusyMs);
     if (busy && now - s_refreshDueAt < kRefreshDeferMaxMs) { s_nextRefresh = now + kRefreshDeferMs;
-    } else { s_refreshDueAt = 0; s_nextRefresh = now + (g_cfg.sendData ? kRefreshClaimedMs : kRefreshUnclaimedMs); refreshConfig(); }
+    } else { s_refreshDueAt = 0; s_nextRefresh = now + (g_cfg.sendData ? kRefreshClaimedMs : kRefreshUnclaimedMs); if (netUplink() || s_via4g) { refreshConfig(); } }
   }
 }
 
@@ -998,7 +1219,7 @@ void cloudGoingDown(const char* st) {
   if (!l.ok) { logf("Báo cloud \"%s\": kết nối cloud đang bận — bỏ qua", st); return; }
   if (!s_mqtt.connected()) { return; }
   publish("status", st, true);
-  for (int i = 0; i < 5; i++) { s_mqtt.loop(); delay(20); }
+  for (int i = 0; i < 5; i++) { s_mqtt.loop(); txService(); delay(20); }
   s_mqtt.disconnect();
   s_link = false;
   s_lastStatus = st;
@@ -1008,14 +1229,15 @@ void cloudGoingDown(const char* st) {
 int httpsGet(const String& url, String& resp) { return httpsJson(url, "", "", resp, true); }
 
 // GET HTTPS do task CLOUD (core 1) chạy thay người gọi: bắt tay TLS ~3 s làm đứng cả core 0 (task di bị watchdog giết), nên lệnh từ
-// task lan (trang /m tải thư viện mẫu) không tự gọi httpsGet mà nhờ đây. Một việc mỗi lúc (api giữ s_apiMx). 0 rảnh · 1 xếp hàng · 3 đang chạy · 2 xong.
+// task lan (trang /m tải thư viện mẫu, gắn tài khoản) không tự gọi HTTPS mà nhờ đây. Một việc mỗi lúc (api giữ s_apiMx). 0 rảnh · 1 xếp hàng · 3 đang chạy · 2 xong.
 namespace {
-struct CloudGet { String url; String resp; int st = -1; volatile int state = 0; } s_cg;
+struct CloudGet { String url; String body; String resp; bool get = true; int st = -1; volatile int state = 0; } s_cg;
 }
-int httpsGetOnCloud(const String& url, String& resp) {
-  if (selfThread() == s_cloudThread) { return httpsGet(url, resp); }
+namespace {
+int onCloud(const String& url, const String& body, bool get, String& resp) {
+  if (selfThread() == s_cloudThread) { return httpsJson(url, body, "", resp, get); }
   if (s_cg.state != 0) { s_httpsErr = "busy"; return -1; }
-  s_cg.url = url; s_cg.resp = ""; s_cg.st = -1; s_cg.state = 1;
+  s_cg.url = url; s_cg.body = body; s_cg.get = get; s_cg.resp = ""; s_cg.st = -1; s_cg.state = 1;
   if (s_cloudTask) { xTaskNotifyGive(s_cloudTask); }
   const uint32_t t0 = millis();
   for (;;) {
@@ -1028,11 +1250,14 @@ int httpsGetOnCloud(const String& url, String& resp) {
   resp = s_cg.resp; const int st = s_cg.st; s_cg.state = 0;
   return st;
 }
+}  // namespace
+int httpsGetOnCloud(const String& url, String& resp) { return onCloud(url, "", true, resp); }
+int httpsPostOnCloud(const String& path, const String& body, String& resp) { return onCloud(apiBase("") + path, body, false, resp); }
 /// Gọi đầu cloudLoop (thread cloud).
 void cloudRunPendingGet() {
   if (s_cg.state != 1) { return; }
   s_cg.state = 3;
-  s_cg.st = httpsJson(s_cg.url, "", "", s_cg.resp, true);
+  s_cg.st = httpsJson(s_cg.url, s_cg.body, "", s_cg.resp, s_cg.get);
   s_cg.state = 2;
 }
 int httpsPost(const String& path, const String& body, String& resp) { return httpsJson(apiBase("") + path, body, "", resp); }   // POST JSON tới server cloud (đường dẫn /api/…)

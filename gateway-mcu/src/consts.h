@@ -118,12 +118,14 @@ const uint32_t kStackLan = 12 * 1024, kStackCloud = 12 * 1024, kStackPoll = 8192
 // MQTT
 const uint32_t kMqttConnectMs = 5000;        // nối TCP tới broker = SO_SNDTIMEO/RCVTIMEO của socket
 const uint32_t kMqttHandshakeSec = 8;        // bắt tay TLS
-const uint16_t kMqttSocketSec = 5;           // PubSubClient: chờ phần còn lại của một gói
+const uint16_t kMqttSocketSec = 12;          // PubSubClient: chờ phần còn lại của một gói (đường 4G có lúc ngưng vài giây)
+const uint32_t kMqttStallMs = 11000;         // đứng giữa gói ngần này → đóng kết nối TRƯỚC khi PubSubClient bỏ dở
 const uint16_t kMqttKeepAliveSec = 30;
 const uint32_t kMqttLockMs = 3000;           // task khác chờ khoá MQTT để gửi tối đa ngần này rồi bỏ qua
 const uint32_t kMqttGoingDownLockMs = 2000;  // báo "rebooting" trước khi khởi động lại
 const uint32_t kMqttBackoffMinMs = 2000, kMqttBackoffMaxMs = 30000;   // nối lại: 2 s, gấp đôi mỗi lần, tối đa 30 s (mỗi lần ngẫu nhiên ±50%)
 const uint32_t kMqttRejoinMaxMs = 30000;     // mất kết nối giữa chừng: chờ ngẫu nhiên 0–30 s rồi mới nối lại (chống bão nối lại)
+const uint32_t kMqttLocalRejoinMs = 1500;    // đứt do mất byte trên RS485 của chính board: nối lại sớm
 const uint32_t kMqttBootJitterMaxMs = 15000; // khởi động: lần nối đầu chờ ngẫu nhiên 0–15 s (cả khu vực có điện lại cùng lúc)
 const uint32_t kMqttResolveMs = 4000;        // DNS tên broker (thường 0: broker theo IP / đã đệm)
 const uint16_t kMqttBufferBytes = 16384 + 512;   // bản tin config tối đa 16 KB (max_packet_size của broker)
@@ -166,14 +168,24 @@ const uint32_t kModbusRtuBaseMs = 150;       // RTU: chờ = 150 ms + thời gia
 
 // ---------------------------------------------------------------- 6. CHU KỲ / GIỚI HẠN
 // cloud
-const size_t kInboxMax = 16, kInboxBytesMax = size_t{64} * 1024;   // hàng gói MQTT đến chờ xử lý
-const size_t kOutboxMax = 32;                // hàng chờ gửi MQTT (main → thread cloud); đầy thì bỏ gói cũ nhất
+const size_t kInboxMax = 16, kInboxBytesMax = size_t{64} * 1024;   // hàng gói MQTT đến chờ xử lý (điều khiển / cập nhật)
+const size_t kInMonitorMax = 4, kInControlBytes = size_t{16} * 1024;
 const uint32_t kExpediteMs = 3000;           // sau lệnh / logic đổi đầu ra: gửi telemetry ngay trong ngần này
 const uint32_t kSeenIdTtlMs = 300000;        // nhớ id lệnh đã thấy (chống phát lại)
 const size_t kSeenIdMax = 512;
 const unsigned kRpcPartChars = 3000;         // trả lời cài đặt từ xa chia phần (server chặn gói > 4 KB)
 const uint32_t kRpcMaxAgeMs = 60000;         // rpc lệch giờ quá ngần này → stale_rpc
 const unsigned kRpcMaxBytes = 16000, kCmdMaxBytes = 1024;
+// chống mất gói (cloud.cpp): tin gửi QoS 1 chờ broker xác nhận
+// ba hàng đợi gửi độc lập: số gói / số byte tối đa mỗi hàng
+const size_t kTxControlMax = 32, kTxControlBytes = size_t{16} * 1024;
+const size_t kTxMonitorMax = 24, kTxMonitorBytes = size_t{64} * 1024;   // config ≤ 16 KB + các phần telemetry
+const size_t kTxBulkMax = 80, kTxBulkBytes = size_t{256} * 1024;        // ≥ 64 phần của một trả lời rpc dài nhất (~3 KB / phần)
+const size_t kRelInflight = 8;               // số tin đang chờ PUBACK cùng lúc
+const size_t kRelBulkInflight = 2;           // … trong đó trả lời cài đặt từ xa / gửi bù (việc phụ)
+const uint32_t kRelAckMs = 10000;            // quá hạn chưa có PUBACK → gửi lại
+const uint16_t kRelIdFirst = 0x8000;         // mã gói riêng, không trùng mã subscribe của PubSubClient
+const size_t kDoneCmdMax = 16;               // ack của các lệnh gần nhất (server phát lại lệnh → trả lại ack)
 // script logic (script.cpp)
 const uint32_t kStackScript = 12 * 1024;
 const uint32_t kScriptTickMs = 500;                  // chu kỳ gọi loop()
@@ -221,8 +233,13 @@ const uint32_t kOtaBusyMs = 30000;           // bản đang cài còn dữ liệ
 const uint32_t kOtaPullRetryMs = 60000;      // tải từ server lỗi → thử lại sau
 const uint32_t kOtaSrvCheckMs = 30000;       // kiểm tra sức khoẻ: hỏi server mỗi
 const size_t kOtaMqChunk = 8192;             // tải qua MQTT: base64 ~11 KB < gói 16 KB của broker
-const uint32_t kOtaMqWaitMs = 15000;
-const int kOtaMqTries = 6;
+const size_t kOtaMqChunk4g = 3840;           // 4G: trả lời (base64) lọt trong cửa sổ TCP 5,7 kB của cầu nội bộ
+const uint32_t kOtaMqWaitMs = 15000, kOtaMqWait4gMs = 6000;
+const int kOtaMqTries = 12;
+// tải firmware là việc phụ: đang có người điều khiển thì hoãn hỏi đoạn kế (có trần, để vẫn kịp cửa sổ cho phép)
+const uint32_t kOtaYieldAfterCmdMs = 3000, kOtaYieldMaxMs = 5000;
+const uint32_t kOtaReqGapMs = 120;           // server chặn > 100 yêu cầu / 10 s / board
+const int kOtaMqFailMax = 2;                 // tải nền hỏng ngần này lần liền → HTTPS (không chạy trên 4G)
 const size_t kEventLogMax = size_t{24} * 1024;       // /events.log đầy → xoay vòng
 // nhật ký lỗi nghiêm trọng (errlog.cpp)
 const size_t kErrLogMax = size_t{16} * 1024;         // /errors.log đầy → xoay vòng (giữ 2 file)
@@ -286,4 +303,29 @@ const uint32_t kModemSmsSettleMs = 1000;     // sau AT+ENTM, trước khi ghi n�
 const uint32_t kModemPollMs = 20, kModemIdleMs = 500;
 const size_t kModemRxMax = 700;              // trả lời dài nhất giữ lại
 const uint32_t kStackModem = 8192;
-const size_t kModemUartRx = 1024;            // bộ đệm nhận UART khi modem dùng RS485 (tin nhắn dài)
+const size_t kModemUartRx = 8192;            // bộ đệm nhận UART khi modem dùng RS485 (chuỗi chứng chỉ TLS, tin nhắn dài)
+// đường dữ liệu 4G (socket A trong suốt tới broker)
+const uint16_t kModemBridgePort = 18883;     // cầu nội bộ trên 127.0.0.1
+constexpr size_t kModemBridgeChunk = 512;
+const uint32_t kModemTurnMs = 20;            // dây phải im ngần này trước khi gửi lệnh AT
+const uint32_t kModemBridgeQuietMs = 20;      // đang nhận từ modem thì chưa phát (RS485 hai chiều chung dây)
+const uint32_t kModemBridgeIdleMs = 2;
+const uint32_t kModemPackMs = 10;            // AT+UARTFT: gói dữ liệu nối tiếp sau ngần này im lặng
+const uint32_t kModemSockRetrySec = 10;      // AT+SOCKRSTIM (tối thiểu của modem)
+const uint32_t kModemLinkWaitMs = 30000;     // chờ socket A nối tới server
+const uint16_t kModemApiPort = 18884;        // cầu nội bộ cho HTTPS (socket B)
+const uint8_t kModemSockA = 0x61, kModemSockB = 0x62;   // mã socket của giao thức phân phối
+const size_t kModemFrameOverhead = 8;        // đầu gói 3 + dài 2 + socket + cờ + tổng
+const uint32_t kModemPackLen = 1024;         // AT+UARTFL: khung gửi xuống phải ngắn hơn
+const uint32_t kModemFrameGapMs = 80;
+const uint8_t kModemRxFifo = 16;             // UART giao byte sớm (mặc định ~120 byte ≈ 10 ms: tưởng dây đã im)
+const uint8_t kModemErrSend = 0x10;          // mã lỗi của modem: socket chưa nối
+const uint32_t kModemCfgCheckMs = 2000;      // cầu: xem lại cấu hình (lấy khoá chung) thưa thôi
+const uint32_t kModemSlowMs = 1000;          // một lượt của cầu lâu hơn ngần này: ghi nhật ký
+const int kModemResendMax = 3;               // phát lại khung bị modem từ chối
+const uint32_t kModemFrameStallMs = 8000;     // khung đang nhận mà dây im ngần này = mất byte        // giữa hai khung gửi xuống (> AT+UARTFT) để modem không gộp
+const int kModemHttpTries = 4;               // HTTPS qua 4G: thử lại khi socket B đang nối lại
+const uint32_t kModemHttpRetryMs = 4000, kModemHttpWaitMs = 20000;
+const int kModemLinkFailMax = 6;             // nối cloud qua 4G hỏng liên tiếp → khởi động lại modem
+const int kRouteDirectFailMax = 3;           // chế độ dự phòng: Wi-Fi/dây nối cloud hỏng ngần này lần → chuyển 4G
+const uint32_t kRouteRetryDirectMs = 10UL * 60 * 1000;   // …và sau ngần này thử lại Wi-Fi/dây

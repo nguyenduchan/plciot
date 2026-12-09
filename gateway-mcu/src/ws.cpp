@@ -48,9 +48,16 @@ bool WsClient::readLine(String& line, uint32_t deadline) {
 }
 
 // flawfinder: ignore — open() là bắt tay WebSocket qua TLS, không mở tệp
-bool WsClient::open(const String& host, uint16_t port, const String& path, int32_t timeoutMs, String& err) {
+bool WsClient::open(const String& host, uint16_t port, const String& path, int32_t timeoutMs, String& err, uint16_t viaPort) {
   stop();
-  if (tls_.connect(host.c_str(), port, timeoutMs) == 0) { err = "không nối được TLS (mạng / chứng chỉ / tên miền)"; return false; }
+  int ok = 0;
+  if (viaPort != 0U) {
+    tls_.setTimeout(static_cast<uint32_t>(timeoutMs));   // overload dưới đây không nhận hạn chờ (mặc định 30 s > watchdog)
+    ok = tls_.connect(IPAddress(127, 0, 0, 1), viaPort, host.c_str(), nullptr, nullptr, nullptr);
+  } else {
+    ok = tls_.connect(host.c_str(), port, timeoutMs);
+  }
+  if (ok == 0) { err = "không nối được TLS (mạng / chứng chỉ / tên miền)"; return false; }
   uint8_t nonce[16] = {};
   esp_fill_random(nonce, sizeof nonce);
   const String key = b64(nonce, sizeof nonce);
@@ -80,6 +87,7 @@ bool WsClient::open(const String& host, uint16_t port, const String& path, int32
   if (!acceptOk) { err = "Sec-WebSocket-Accept sai"; tls_.stop(); return false; }
   open_ = true;
   hdrLen_ = 0; hdrNeed_ = 2; left_ = 0; op_ = 0; inFrame_ = false; ctlLen_ = 0; rxLen_ = 0; rxPos_ = 0;
+  mqPos_ = 0; mqLeft_ = 0; mqShift_ = 0; ackN_ = 0;
   return true;
 }
 
@@ -173,14 +181,46 @@ void WsClient::pump() {
   }
 }
 
+void WsClient::track(const uint8_t* p, size_t n) {
+  mqAt_ = millis();
+  for (size_t i = 0; i < n; i++) {
+    if (mqPos_ == 0) { mqPos_ = 1; mqType_ = p[i]; mqId_ = 0; mqLeft_ = 0; mqShift_ = 0; continue; }
+    if (mqPos_ == 1) {
+      mqLeft_ |= static_cast<uint32_t>(p[i] & 0x7FU) << mqShift_;
+      mqShift_ += 7U;
+      if ((p[i] & 0x80U) == 0U) { mqPos_ = mqLeft_ > 0U ? 2 : 0; }
+      continue;
+    }
+    if (mqType_ == 0x40U) { mqId_ = static_cast<uint16_t>((mqId_ << 8U) | p[i]); }
+    if (--mqLeft_ == 0U) {
+      mqPos_ = 0;
+      if (mqType_ == 0x40U && ackN_ < sizeof acks_ / sizeof acks_[0]) { acks_[ackN_++] = mqId_; }
+    }
+  }
+}
+
+bool WsClient::takeAck(uint16_t& id) {
+  if (ackN_ == 0U) { return false; }
+  id = acks_[--ackN_];
+  return true;
+}
+
+void WsClient::guardStall() {
+  if (!open_ || mqPos_ == 0) { return; }
+  wdtFeedSelf();   // PubSubClient đang chờ phần còn lại của gói
+  if (millis() - mqAt_ >= kMqttStallMs) { logf("MQTT: đứng giữa một gói %u ms — đóng kết nối", static_cast<unsigned>(millis() - mqAt_)); stop(); }
+}
+
 int WsClient::available() {
   pump();
+  if (rxLen_ == rxPos_) { guardStall(); }
   return static_cast<int>(rxLen_ - rxPos_);
 }
 
 // flawfinder: ignore — read() của Client: chỉ trả byte đã có trong rx_, không quá size
 int WsClient::read() {
   if (available() <= 0) { return -1; }
+  track(&rx_[rxPos_], 1);
   return rx_[rxPos_++];
 }
 
@@ -191,6 +231,7 @@ int WsClient::read(uint8_t* buf, size_t size) {
   if (n > size) { n = size; }
   // flawfinder: ignore — n = min(size, rxLen_ - rxPos_) nên không vượt buf lẫn rx_
   memcpy(buf, rx_ + rxPos_, n);
+  track(buf, n);
   rxPos_ += n;
   return static_cast<int>(n);
 }

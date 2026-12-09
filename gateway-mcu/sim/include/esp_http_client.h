@@ -7,6 +7,7 @@
 typedef int esp_err_t;
 #define ESP_OK 0
 #define ESP_FAIL -1
+#define ESP_ERR_HTTP_CONNECT 0x7002
 const char* esp_err_to_name(esp_err_t e);
 typedef enum { HTTP_METHOD_GET, HTTP_METHOD_POST } esp_http_client_method_t;
 typedef enum { HTTP_EVENT_ERROR, HTTP_EVENT_ON_CONNECTED, HTTP_EVENT_ON_HEADER, HTTP_EVENT_ON_DATA, HTTP_EVENT_ON_FINISH, HTTP_EVENT_DISCONNECTED } esp_http_client_event_id_t;
@@ -27,6 +28,7 @@ typedef struct {
   esp_err_t (*crt_bundle_attach)(void* conf) = nullptr;
   http_event_handle_cb event_handler = nullptr;
   void* user_data = nullptr;
+  const char* common_name = nullptr;   // SNI + tên kiểm chứng chỉ khi url trỏ tới địa chỉ khác
 } esp_http_client_config_t;
 esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t* config);
 esp_err_t esp_http_client_set_header(esp_http_client_handle_t client, const char* key, const char* value);

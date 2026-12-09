@@ -161,12 +161,21 @@ void modbusReconfigure() {
   logf("RS485: %d baud, parity %s", baud, s_parity.c_str());
 }
 
+namespace { volatile uint32_t s_uartErrors = 0; volatile int s_uartLast = 0; }
 bool rs485ModemOpen(int baud) {
   const BusLock b; const UartLock u;
   if (!modemEnabled()) { return false; }
   if (!s_modemUart || baud != s_baud) { uartStart(baud, SERIAL_8N1, true); s_parity = ""; }
+#ifndef GW_SIM
+  Serial1.setRxFIFOFull(kModemRxFifo);
+  // Chạy trên uart_event_task (stack chỉ 2 KB): CHỈ ghi nhận, KHÔNG gọi logf — tràn stack đè heap, board crash ở task bất kỳ về sau.
+  Serial1.onReceiveError([](hardwareSerial_error_t e) { s_uartLast = static_cast<int>(e); s_uartErrors = s_uartErrors + 1; });
+#endif
   return true;
 }
+
+uint32_t rs485ModemErrors() { return s_uartErrors; }
+int rs485ModemLastError() { return s_uartLast; }
 
 size_t rs485ModemRead(uint8_t* buf, size_t max) {
   const UartLock u;

@@ -96,6 +96,21 @@ static uint32_t s_bootAt = 0, s_okSince = 0;
 static int s_pref = 0;                            // đường ra Internet đang chọn: 0 chưa chọn, 1 dây, 2 Wi-Fi
 static std::atomic<bool> s_manual{false};         // người dùng đang quét / đổi mạng: không chen ngang bằng lần nối lại tự động
 static std::atomic<uint8_t> s_reason{0};          // mã lý do rớt ĐẦU TIÊN của đợt mất Wi-Fi (task sự kiện ghi)
+bool devWifiOff();
+namespace { void staBegin(const String& ssid); }
+
+bool devWifiOff() {
+#ifdef FW_DEV_PUBKEY2
+  return secretGet("dev_wifioff") == "1";
+#else
+  return false;
+#endif
+}
+void devSetWifiOff(bool off) {
+  secretSet("dev_wifioff", off ? "1" : "0");
+  const String ssid = secretGet("wifi_ssid");
+  if (off) { WiFi.disconnect(false, false); } else if (ssid.length()) { staBegin(ssid); }
+}
 
 void wifiBegin() {
   s_bootAt = millis();
@@ -110,7 +125,7 @@ void wifiBegin() {
     const uint8_t r = info.wifi_sta_disconnected.reason;
     if (r != WIFI_REASON_ASSOC_LEAVE && !s_reason) s_reason = r;   // ASSOC_LEAVE = chính ta ngắt
   }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
-  String ssid = secretGet("wifi_ssid");
+  String ssid = devWifiOff() ? String("") : secretGet("wifi_ssid");
   if (ssid.length()) {
     WiFi.begin(ssid.c_str(), secretGet("wifi_pass").c_str());
     logf("Wi-Fi: đang nối \"%s\" (đã lưu)", ssid.c_str());
@@ -157,7 +172,7 @@ void rejoinTick(uint32_t now) {
   static bool s_wasUp = false, s_reported = false;
   static uint32_t s_downAt = 0;
   if (s_manual) { s_rj.reset(); s_wasUp = false; s_reported = false; s_downAt = 0; s_reason = 0; return; }
-  const String ssid = secretGet("wifi_ssid");
+  const String ssid = devWifiOff() ? String("") : secretGet("wifi_ssid");
   const bool up = staReady();
   if (up && !s_wasUp) {
     if (s_reported) evLog("wifi_up", "Wi-Fi nối lại sau " + String((now - s_downAt) / 1000) + " s (" + reasonText() + ", tự thử " + String(s_rj.attempts()) + " lần)");
@@ -173,7 +188,7 @@ void rejoinTick(uint32_t now) {
   in.staUp = up;
   in.cloudStale = s_pref == 2 && cloudWanted() && !cloudLinkOk();
   in.techBusy = mobileApWanted() || (s_apOn && WiFi.softAPgetStationNum() > 0);
-  in.canReboot = !in.techBusy && !netEthUp() && !leaseActive() && ioDo() == 0 && !sysRebootPending();
+  in.canReboot = !in.techBusy && !netEthUp() && !cloudLinkOk() && !leaseActive() && ioDo() == 0 && !sysRebootPending();
   const WifiAct act = s_rj.tick(in);
   if (act == WifiAct::None) return;
   if (!up && !s_reported) { s_reported = true; evLog("wifi_down", "Wi-Fi \"" + ssid + "\" mất kết nối (" + reasonText() + ") — board tự nối lại"); }
