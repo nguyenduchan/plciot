@@ -16,7 +16,7 @@
 //   POST /api/m/dio {Kind:"do"|"di",Ch,Title,Icon,Fb,Child?}             POST /api/m/probe {Child} | {Template,Unit}
 //   POST /api/m/write {Child,Field,Value}                                POST /api/m/do {Ch,On}   (thử chân DO trước khi đặt tên)
 //   POST /api/m/finish              → tắt trang (chạy thật)              POST /api/m/logout
-//   PUT  /api/m/modem {Enabled,Baud,Apn,User,Pass,Auth,CheckHours,Data}       POST /api/m/modem/run {Op: apply|info|restart|balance|data|promo}
+//   PUT  /api/m/modem {Enabled,Baud,Apn,User,Pass,Auth,CheckHours,Data}       POST /api/m/modem/run {Op: apply|reset|info|restart|balance|data|promo}
 #include "gw.h"
 #include "https.h"
 #include "consts.h"

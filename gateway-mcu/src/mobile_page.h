@@ -191,18 +191,20 @@ function mdLive(){const m=S.Modem||{},i=m.Info;if(!m.Enabled)return'';
   if(m.Data)h+=`<p><span class="dot ${m.Linked?'on':'bad'}"></span>Đường dữ liệu 4G: <b>${m.Linked?'đang mở':'chưa mở'}</b> <span class="muted">· đã truyền ${((m.TxBytes||0)/1048576).toFixed(2)} MB lên, ${((m.RxBytes||0)/1048576).toFixed(2)} MB xuống từ lúc board khởi động</span></p>`;
   if(i){h+=`<p><span class="dot ${i.Lte?'on':'bad'}"></span><b>${i.Lte?'Đang ở mạng 4G (LTE)':'KHÔNG ở 4G: '+esc(i.Net||'không rõ')}</b> <span class="muted">· ${age(i.AgeSec)}</span></p>`+
     row('Sóng',`${bars(i.Csq)}${i.Dbm!==undefined?' ('+i.Dbm+' dBm)':''}`)+row('Số thuê bao',esc(i.Number||'SIM không ghi số'))+row('ICCID (số SIM)',esc(i.Iccid||'—'))+row('IMEI modem',esc(i.Imei||'—'))+
-    row('APN',esc(i.Apn||'—'))+row('Địa chỉ IP 4G',esc(i.Ip||'—'))+row('Chế độ làm việc',esc(i.Mode||'—'))+row('Giờ mạng',esc(i.Time||'—'))+row('Firmware modem',esc(i.Version||'—'))}
+    row('APN',esc(i.Apn||'—'))+row('Địa chỉ IP 4G',esc(i.Ip||'—'))+row('Chế độ làm việc',esc(i.Mode||'—'))+row('Cấu hình chuẩn',i.Std?'đã đặt':'chưa')+row('Giờ mạng',esc(i.Time||'—'))+row('Firmware modem',esc(i.Version||'—'))}
   else if(!m.Busy)h+='<p class="muted">Chưa đọc được thông tin từ modem.</p>';
   if(m.Restarts)h+=`<p class="muted">Board đã khởi động lại modem ${m.Restarts} lần.</p>`;
+  if(m.Clears)h+=`<p class="muted">Board đã khôi phục gốc modem ${m.Clears} lần từ lúc khởi động.</p>`;
   const dis=m.Busy?'disabled':'';
-  h+=`<div class="acts"><button ${dis} onclick="mdRun('info')">Đọc thông tin</button><button ${dis} onclick="mdRun('restart')">Khởi động lại modem</button></div></div>
+  h+=`<div class="acts"><button ${dis} onclick="mdRun('info')">Đọc thông tin</button><button ${dis} onclick="mdRun('restart')">Khởi động lại modem</button></div>
+  <div class="acts"><button ${dis} onclick="mdReset()">Khôi phục gốc modem rồi cấu hình lại</button></div></div>
   <div class="card"><h3>Tài khoản SIM (hỏi tổng đài ${esc(m.SmsNumber)} bằng SMS)</h3><p class="muted">Mỗi lần hỏi mất khoảng 1–3 phút: modem chuyển sang chế độ SMS rồi trở lại.</p>`;
   for(const q of m.Queries||[]){h+=`<div class="acts"><button class="pri" ${dis} onclick="mdRun('${q.Id}')">Kiểm tra ${esc(q.Title)} (${esc(q.Sms)})</button></div>`;
     if(q.AgeSec!==undefined)h+=`<div class="probe">${q.Text?`<div style="white-space:pre-wrap">${esc(q.Text)}</div>`:''}${q.Err?`<div class="errtx">${esc(q.Err)}</div>`:''}<div class="muted">${age(q.AgeSec)}</div></div>`}
   return h+'</div>'}
 function mdHtml(){const m=S.Modem||{},ext=devs('rs485');
   const opt=(list,v)=>list.map(([x,n])=>`<option value="${x}" ${x===v?'selected':''}>${n}</option>`).join('');
-  return`<div class="card"><h3>Modem 4G USR-DR502</h3><p class="muted">Nối A↔A, B↔B vào cổng RS485 của board; modem cấp nguồn riêng 9–36 V DC. Modem dùng <b>riêng</b> cổng RS485 (không chung dây với thiết bị Modbus).<br>Mạng của modem: <b>chỉ 4G</b>.</p>
+  return`<div class="card"><h3>Modem 4G USR-DR502</h3><p class="muted">Nối A↔A, B↔B vào cổng RS485 của board; modem cấp nguồn riêng 9–36 V DC. Modem dùng <b>riêng</b> cổng RS485 (không chung dây với thiết bị Modbus).<br>Mạng của modem: <b>chỉ 4G</b>.<br>Modem đã cài sẵn gì cũng dùng được: board tự dò tốc độ cổng nối tiếp, modem lạ thì khôi phục gốc rồi đặt cấu hình chuẩn.</p>
   ${!m.Enabled&&ext.length?`<p class="errtx">Đang có thiết bị RS485 (${ext.map(d=>esc(d.Title)).join(', ')}) — xoá trước khi bật modem.</p>`:''}
   <label class="chk"><input type="checkbox" id="mden" ${m.Enabled?'checked':''}><span>Dùng modem 4G trên cổng RS485</span></label>
   <label>Đưa dữ liệu lên máy chủ qua 4G</label><select id="mddata">${opt([[0,'Không (chỉ cấu hình modem)'],[1,'Dự phòng: khi mất Wi-Fi / dây'],[2,'Luôn qua 4G']],m.Data||0)}</select>
@@ -215,6 +217,7 @@ function mdHtml(){const m=S.Modem||{},ext=devs('rs485');
 async function mdSave(){const b={Enabled:$('mden').checked,Apn:$('mdapn').value.trim(),User:$('mdus').value.trim(),Auth:+$('mdau').value,Baud:+$('mdbd').value,CheckHours:+$('mdch').value,Data:+$('mddata').value};
   if($('mdpw').value||!b.User)b.Pass=$('mdpw').value;
   const j=await api('PUT','/api/m/modem',b);toast(j.Msg||j.Err||'Đã lưu',j.Ok?'ok':'bad');if(!j.Ok)return;await refresh();REV=S.Rev;render()}
+async function mdReset(){if(confirm('Xoá mọi cài đặt đang có trong modem (về mặc định của hãng) rồi đặt lại cấu hình chuẩn? Đường 4G đứt khoảng 1–3 phút.'))await mdRun('reset')}
 async function mdRun(op){const j=await api('POST','/api/m/modem/run',{Op:op});if(!j.Ok)toast(j.Msg||j.Err,'bad');await refresh();renderLive()}
 // ---------------- gắn tài khoản chủ trạm (mã 8 số, chủ trạm duyệt trên webapp — điện thoại không nhập mật khẩu)
 let AC=null,acT=null;

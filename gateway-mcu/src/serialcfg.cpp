@@ -53,7 +53,7 @@ void handle(const String& line) {
     modemDevLoss(q["Tx"] | 0, q["Rx"] | 0); r["Ok"] = true;
   } else if (cmd == "dev.otadry") {
     otaDryRun(); r["Ok"] = true;
-  } else if (cmd == "modem.run") {         // bản dev: {"cmd":"modem.run","Op":"apply|info|restart"}
+  } else if (cmd == "modem.run") {         // bản dev: {"cmd":"modem.run","Op":"apply|reset|info|restart"}
     const String e = modemRun(q["Op"] | "");
     r["Ok"] = !e.length(); r["Err"] = e;
 #endif

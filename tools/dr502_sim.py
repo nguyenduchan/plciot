@@ -3,7 +3,10 @@
   python tools/dr502_sim.py --port 5487          rồi chạy gw-sim với SIM_RS485_TCP=127.0.0.1:5487, bật modem ở trang /m → tab 4G
 
 Mô phỏng: bắt tay "+++" → "a" → "a" → "+ok", lệnh AT (có echo), AT+ENTM / AT+S (lưu + khởi động lại) / AT+Z (khởi động lại, bỏ thay đổi
-chưa lưu), chế độ SMS (byte trên dây → tin nhắn tới AT+DSTNUM, tin trả lời đẩy ra dây). Nội dung trả lời của tổng đài là BỊA để thử.
+chưa lưu) / AT+CLEAR (khôi phục gốc + khởi động lại), khoá cấu hình AT+SAFEATEN (đăng nhập AT+SIGNINAT, sai → "+CME ERROR: 73"),
+chế độ SMS (byte trên dây → tin nhắn tới AT+DSTNUM, tin trả lời đẩy ra dây). Nội dung trả lời của tổng đài là BỊA để thử.
+Lệch khung UART: gw-sim chạy với SIM_RS485_FMT=1 báo "<baud> <N|E|O>" ở đầu mỗi kết nối; khác AT+UART đang chạy của modem → mọi byte
+hai chiều bị bỏ (như sai tốc độ / parity trên dây thật). MQTTEN là cài đặt "chỉ phần mềm hãng đặt được" (không có lệnh) — chỉ AT+CLEAR xoá.
 Định dạng trả lời lấy theo ví dụ trong "4G CAT1 AT Command Manual"; modem thật có thể khác — kiểm lại khi có nguồn.
 """
 import argparse, socket, threading, time
@@ -11,12 +14,18 @@ import argparse, socket, threading, time
 DEFAULTS = {'WKMOD': 'NET', 'APN': 'CMNET,,,0', 'SOCKAEN': 'ON', 'SOCKBEN': 'OFF', 'SOCKCEN': 'OFF', 'SOCKDEN': 'OFF', 'NATEN': 'ON',
             'RSTIM': '1800', 'UART': '115200,8,1,NONE,RS485', 'DSTNUM': '1008610010', 'SMSFLT': 'ON', 'VOLTEEN': 'OFF',
             'SOCKA': 'TCP,test.usr.cn,2317', 'SOCKASL': 'LONG', 'SOCKRSTIM': '60', 'UARTFT': '50', 'REGEN': 'OFF', 'HEARTEN': 'ON', 'SDPEN': 'OFF',
-            'CACHEN': 'ON', 'SIMSWITCH': '1', 'SOCKB': 'TCP,test.usr.cn,2317', 'UARTFL': '1024'}
+            'CACHEN': 'ON', 'SIMSWITCH': '1', 'SOCKB': 'TCP,test.usr.cn,2317', 'UARTFL': '1024',
+            'SAFEATEN': 'OFF', 'CMDPW': 'usr.cn#', 'SOCKABKEN': 'OFF', 'SOCKBBKEN': 'OFF', 'HEARTTP': 'NET'}
+HIDDEN = {'MQTTEN': 'OFF', 'LOGINPW': 'usr_cn'}   # không có lệnh AT đọc / ghi; LOGINPW = mật khẩu AT+SIGNINAT
 
 
 class Modem:
     def __init__(self):
-        self.saved = dict(DEFAULTS); self.run = dict(DEFAULTS)
+        self.saved = dict(DEFAULTS); self.run = dict(DEFAULTS); self.hidden = dict(HIDDEN)
+        self.uart = self.saved['UART']    # khung UART đang chạy (đổi khi khởi động lại)
+        self.fmt = None                   # khung board báo (SIM_RS485_FMT); None = không báo → coi như khớp
+        self.logged = False; self.clears = 0
+        self.imei = '864333040712457'
         self.at = False; self.armed = 0.0; self.buf = b''; self.down_until = 0.0
         self.dead = False                 # mất nguồn / đứt dây
         self.net = (4, 'LTE')
@@ -32,9 +41,14 @@ class Modem:
         self.lines = []                   # mọi lệnh AT đã nhận
         self.lock = threading.Lock(); self.conn = None
 
+    def fmt_ok(self):
+        if self.fmt is None: return True
+        u = self.uart.split(',')
+        return self.fmt == (int(u[0]), {'NONE': 'N', 'EVEN': 'E', 'ODD': 'O'}.get(u[3], '?'))
+
     def out(self, b):
         c = self.conn
-        if c and not self.dead:
+        if c and not self.dead and self.fmt_ok():
             try: c.sendall(b if isinstance(b, bytes) else b.encode())
             except OSError: pass
 
@@ -42,18 +56,26 @@ class Modem:
         if save: self.saved = dict(self.run); self.saves += 1
         else: self.run = dict(self.saved)
         self.restarts += 1; self.at = False; self.armed = 0; self.buf = b''; self.down_until = time.time() + 1.0
+        self.uart = self.saved['UART']; self.logged = False
 
     def command(self, line):
         self.lines.append(line)
         echo = line + '\r\r\n'
         ok = lambda body='': self.out(echo + (f'\r\n{body}\r\n' if body else '') + '\r\nOK\r\n')
+        cmd = line[3:]
+        if line.startswith('AT+SIGNINAT='):
+            pw = cmd.split('=', 1)[1]
+            if self.logged: self.hidden['LOGINPW'] = pw; return ok()
+            if pw == self.hidden['LOGINPW']: self.logged = True; return ok()
+            return self.out(echo + '\r\n+CME ERROR: 73\r\n\r\nERROR\r\n')
+        if self.run['SAFEATEN'] == 'ON' and not self.logged: return self.out(echo + '\r\n+CME ERROR: 73\r\n\r\nERROR\r\n')
         if line == 'AT': return ok()
         if not line.startswith('AT+'): return self.out(echo + '\r\nERROR\r\n')
-        cmd = line[3:]
         if cmd == 'ENTM': ok(); self.at = False; return
         if cmd == 'S': ok(); return self.reboot(True)
         if cmd == 'Z': ok(); return self.reboot(False)
-        info = {'CSQ': '+CSQ: 23,99', 'SYSINFO': '+SYSINFO:' + (self.net[1] if self.net[0] is None else f'{self.net[0]},{self.net[1]}'), 'IMEI': '+IMEI:864333040712457',
+        if cmd == 'CLEAR': ok(); self.clears += 1; self.saved = dict(DEFAULTS); self.hidden = dict(HIDDEN); return self.reboot(False)
+        info = {'CSQ': '+CSQ: 23,99', 'SYSINFO': '+SYSINFO:' + (self.net[1] if self.net[0] is None else f'{self.net[0]},{self.net[1]}'), 'IMEI': '+IMEI:' + self.imei,
                 'ICCID': '+ICCID:89840480001234567890', 'CNUM': '+CNUM: "","84961234567",129', 'VER': '+VER:V1.1.01.000000.0000',
                 'CIP': '+CIP:10.1.167.22', 'CCLK': '+CCLK:"26/12/06,10:15:00+28"'}
         name = cmd.rstrip('?')
@@ -68,7 +90,7 @@ class Modem:
 
     def feed(self, d):
         with self.lock:
-            if self.dead or time.time() < self.down_until: return
+            if self.dead or time.time() < self.down_until or not self.fmt_ok(): return
             if self.at:
                 self.buf += d
                 while b'\r\n' in self.buf and self.at:
@@ -134,11 +156,21 @@ class Modem:
         srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); srv.bind(('127.0.0.1', port)); srv.listen(2)
 
         def client(c):
-            self.conn = c
+            self.conn = c; self.fmt = None; head = b''; first = True
             while True:
                 try: d = c.recv(512)
                 except OSError: break
                 if not d: break
+                if first:                      # SIM_RS485_FMT=1: dòng FF FE "FMT <baud> <N|E|O>" LF ở đầu kết nối
+                    head += d
+                    if head[:2] == b'\xff\xfe'[:len(head[:2])] and b'\n' not in head: continue
+                    first = False
+                    if head[:2] == b'\xff\xfe':
+                        line, d = head.split(b'\n', 1)
+                        _, b, p = line[2:].decode().split()
+                        self.fmt = (int(b), p)
+                    else: d = head
+                    if not d: continue
                 self.feed(d)
 
         def accept():

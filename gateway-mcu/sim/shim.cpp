@@ -170,6 +170,7 @@ bool Preferences::remove(const char* key) { return DeleteFileA(dataPath((std::st
 void HardwareSerial::begin(unsigned long baud, uint32_t mode, int, int) {
   end();
   const char* tcp = getenv("SIM_RS485_TCP");
+  baud_ = baud; mode_ = mode;
   if (tcp && *tcp) { tcpTarget_ = tcp; tcpOpen(); printf("[sim] RS485 = TCP %s (%lu baud, khung RTU thô)\n", tcp, baud); return; }
   const char* com = getenv("SIM_COM");
   if (!com || !*com) return;
@@ -195,6 +196,11 @@ bool HardwareSerial::tcpOpen() {
   fd_set w; FD_ZERO(&w); FD_SET(s, &w); timeval tv = {0, 300000}; int err = 0, len = sizeof err;
   if (select(0, nullptr, &w, nullptr, &tv) <= 0 || (getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&err, &len), err)) { closesocket(s); return false; }
   int one = 1; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (char*)&one, sizeof one);
+  const char* fmt = getenv("SIM_RS485_FMT");
+  if (fmt && *fmt == '1') {   // dòng "FF FE 'FMT <baud> <N|E|O>' LF" — chỉ modem giả hiểu; tắt mặc định (esp32_field_sim.py không biết dòng này)
+    char h[48]; const int n = snprintf(h, sizeof h, "\xff\xfe" "FMT %lu %c\n", baud_, mode_ == SERIAL_8E1 ? 'E' : mode_ == SERIAL_8O1 ? 'O' : 'N');
+    if (n > 0) { u_long bl = 0; ioctlsocket(s, FIONBIO, &bl); send(s, h, n, 0); bl = 1; ioctlsocket(s, FIONBIO, &bl); }
+  }
   s_ = s; return true;
 }
 void HardwareSerial::end() {

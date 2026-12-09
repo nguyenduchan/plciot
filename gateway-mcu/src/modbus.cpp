@@ -13,6 +13,7 @@ NetworkClient s_tcp;
 String s_tcpHost; int s_tcpPort = 0;
 uint16_t s_tid = 0;
 int s_baud = 0; String s_parity;
+uint32_t s_modemMode = 0;     // khung UART đang đặt cho modem (task modem dò cả parity khi modem lạ)
 bool s_modemUart = false;      // UART đang đặt cho modem 4G (đổi dưới BusLock + s_uartMx)
 SemaphoreHandle_t s_uartMx = xSemaphoreCreateRecursiveMutex();   // khoá LÁ cho Serial1 khi modem dùng: đọc tin không phải chờ BusLock (Modbus TCP chậm)
 struct UartLock {
@@ -148,7 +149,7 @@ void modbusReconfigure() {
   const BusLock b; const Lock l; const UartLock u;
   if (modemEnabled()) {
     // đã ở chế độ modem: không đụng (task modem có thể đang dò tốc độ khác)
-    if (!s_modemUart) { uartStart(mbaud, SERIAL_8N1, true); s_parity = ""; logf("RS485: dành cho modem 4G, %d baud 8-N-1", mbaud); }
+    if (!s_modemUart) { uartStart(mbaud, SERIAL_8N1, true); s_modemMode = SERIAL_8N1; s_parity = ""; logf("RS485: dành cho modem 4G, %d baud 8-N-1", mbaud); }
     return;
   }
   if (s_modemUart) { Serial1.end(); s_modemUart = false; s_baud = 0; s_parity = ""; }
@@ -162,10 +163,10 @@ void modbusReconfigure() {
 }
 
 namespace { volatile uint32_t s_uartErrors = 0; volatile int s_uartLast = 0; }
-bool rs485ModemOpen(int baud) {
+bool rs485ModemOpen(int baud, uint32_t mode) {
   const BusLock b; const UartLock u;
   if (!modemEnabled()) { return false; }
-  if (!s_modemUart || baud != s_baud) { uartStart(baud, SERIAL_8N1, true); s_parity = ""; }
+  if (!s_modemUart || baud != s_baud || mode != s_modemMode) { uartStart(baud, mode, true); s_modemMode = mode; s_parity = ""; }
 #ifndef GW_SIM
   Serial1.setRxFIFOFull(kModemRxFifo);
   // Chạy trên uart_event_task (stack chỉ 2 KB): CHỈ ghi nhận, KHÔNG gọi logf — tràn stack đè heap, board crash ở task bất kỳ về sau.

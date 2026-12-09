@@ -228,7 +228,7 @@ bool mbRead(const Field& f, int addr, int count, uint16_t* out, String& err);
 bool mbWrite(const Field& f, int addr, const uint16_t* words, int count, String& err);
 
 // Modem 4G chiếm cổng RS485: modbusReconfigure đặt UART cho modem, giao dịch Modbus RTU ngoài bị từ chối ("modem_owns_rs485").
-bool rs485ModemOpen(int baud);                   // đặt UART 8-N-1 theo baud (false = modem đã tắt)
+bool rs485ModemOpen(int baud, uint32_t mode = SERIAL_8N1);   // đặt UART theo baud + khung (8-N-1 / 8-E-1 / 8-O-1); false = modem đã tắt
 size_t rs485ModemRead(uint8_t* buf, size_t max); // đọc những byte đang chờ (không chặn)
 bool rs485ModemWrite(const uint8_t* p, size_t n);
 uint32_t rs485ModemErrors();                     // lỗi UART (tràn, sai khung) từ lúc khởi động
@@ -254,7 +254,7 @@ bool cloudVia4g();                               // cloud.cpp: đường ra serv
 void modemLinkResult(bool ok);                   // thread cloud: nối cloud qua 4G được / hỏng
 String modemPut(JsonObjectConst in);             // main: lưu cài đặt {Enabled,Baud,Apn,User,Pass,Auth,CheckHours}; "" = ok
 bool modemRaw(const String& list);   // bản dev: dò lệnh AT qua cáp USB
-String modemRun(const String& op);               // xếp một việc: apply | info | restart | balance | data | promo; "" = ok
+String modemRun(const String& op);               // xếp một việc: apply | reset (khôi phục gốc + cấu hình chuẩn) | info | restart | balance | data | promo; "" = ok
 String modemSimReport();                         // JSON {q:"sim",auto:1,tx,rx,days,info}: báo hằng ngày lên server (webapp Quản lý 4G đọc)
 bool modemAtRemote(const String& id, JsonArrayConst cmds, String& err);   // sys modem_at (server ký): xếp loạt lệnh AT chỉ đọc cho task modem
 bool modemSmsRemote(const String& id, const String& to, const String& text, String& err);   // sys modem_sms (server ký): SMS tới đầu số nhà mạng 3 chữ số

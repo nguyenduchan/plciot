@@ -7,7 +7,7 @@ Chỉ chứng minh firmware làm đúng theo tài liệu hãng — KHÔNG chứn
 """
 import json, os, shutil, socket, ssl, subprocess, sys, tempfile, time, urllib.request, urllib.error
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dr502_sim import Modem
+from dr502_sim import DEFAULTS, Modem
 
 sys.stdout.reconfigure(encoding="utf-8")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -33,7 +33,7 @@ with open(os.path.join(data, 'tpl.json'), 'w', encoding='utf-8') as fh:
                'test': ['t'], 'fields': [{'key': 't', 'label': 'Nhiệt độ', 'fc': 4, 'addr': 1, 'type': 'Int16', 'order': 'AB', 'scale': 10, 'unit': '°C',
                                           'access': 'r', 'kind': 'gauge', 'show': True}]}]}, fh)
 env = dict(os.environ, SIM_DATA=data, SIM_API_PORT=str(API), SIM_HTTP_PORT=str(HTTP), SIM_MBS_PORT='5504', SIM_RS485_TCP=f'127.0.0.1:{RS}',
-           SIM_WINDOW_SEC='600', SIM_RPC_TEST='1')
+           SIM_WINDOW_SEC='600', SIM_RPC_TEST='1', SIM_RS485_FMT='1')
 CTX = ssl.create_default_context(); CTX.check_hostname = False; CTX.verify_mode = ssl.CERT_NONE
 proc = log = None
 
@@ -112,12 +112,22 @@ try:
     ok(req('POST', '/api/m/remove', {'Child': child})[1].get('Ok'), 'xoá thiết bị RS485')
     time.sleep(2); modem.stray = b''
 
+    # modem có sẵn cài đặt lạ: khung 9600 8-E-1, khoá cấu hình (mật khẩu mặc định), chế độ HTTPD, nhịp tim ra cổng nối tiếp, máy chủ dự phòng,
+    # MQTT (chỉ phần mềm hãng đặt được, không có lệnh AT) → board dò ra khung, đăng nhập, khôi phục gốc rồi đặt cấu hình chuẩn
+    for k, v in {'UART': '9600,8,1,EVEN,RS485', 'SAFEATEN': 'ON', 'WKMOD': 'HTTPD', 'HEARTTP': 'COM', 'SOCKABKEN': 'ON'}.items(): modem.saved[k] = modem.run[k] = v
+    modem.uart = modem.saved['UART']; modem.hidden['MQTTEN'] = 'ON'
     st, j = put({**base, 'User': 'u1', 'Pass': 'bimat', 'Auth': 1})
     ok(j.get('Ok'), 'bật modem')
-    m = until(lambda x: not x['Busy'] and x.get('Info'), 40, 'apply')
+    m = until(lambda x: not x['Busy'] and x.get('Info'), 180, 'apply')
     s = modem.saved
     ok(s['WKMOD'] == 'NET' and s['APN'] == 'v-internet,u1,bimat,1' and s['SOCKAEN'] == 'OFF' and s['NATEN'] == 'OFF' and s['RSTIM'] == '0' and modem.saves == 1,
        f'cấu hình xuống modem và lưu một lần: {s["APN"]}, saves={modem.saves}, err={m.get("Err")}')
+    ok(modem.clears == 1 and modem.hidden['MQTTEN'] == 'OFF', f'modem lạ (9600 8-E-1, khoá mật khẩu mặc định) → dò ra, đăng nhập, khôi phục gốc: clears={modem.clears}')
+    ok(s['UART'] == '115200,8,1,NONE,RS485' and s['SAFEATEN'] == 'OFF' and s['HEARTEN'] == 'OFF' and s['SOCKABKEN'] == 'OFF' and s['CACHEN'] == 'OFF'
+       and s['UARTFT'] == '10' and s['REGEN'] == 'OFF', f'cấu hình chuẩn: {s["UART"]} SAFEATEN={s["SAFEATEN"]} HEARTEN={s["HEARTEN"]} UARTFT={s["UARTFT"]}')
+    ok(s['CMDPW'] != 'usr.cn#' and len(s['CMDPW']) == 10 and s['CMDPW'] not in json.dumps(m), 'mật khẩu lệnh AT riêng của board (không phải usr.cn#), không hiện ra trang')
+    ok(m.get('Info', {}).get('Std') is True, 'trang hiện "Cấu hình chuẩn: đã đặt"')
+    modem.stray = b''
     i = m.get('Info', {})
     ok(i.get('Lte') and i.get('Csq') == 23 and i.get('Dbm') == -67 and i.get('Number') == '84961234567' and i.get('Iccid') == '89840480001234567890'
        and i.get('Imei') == '864333040712457' and i.get('Ip') == '10.1.167.22' and i.get('Apn') == 'v-internet', f'đọc thông tin SIM: {i}')
@@ -144,8 +154,9 @@ try:
     m = run('promo')
     p = {x['Id']: x for x in m['Queries']}['promo']
     ok(p.get('Err') and not p.get('Text') and modem.saved['WKMOD'] == 'NET', f'tổng đài không trả lời → báo lỗi, vẫn về chế độ mạng: {p.get("Err")}')
+    n0 = modem.lines.count('AT+CLEAR')
     st, j = req('POST', '/api/m/modem/run', {'Op': 'AT+CLEAR'})
-    ok(st == 409 and 'AT+CLEAR' not in modem.lines, 'không gửi được lệnh tuỳ ý')
+    ok(st == 409 and modem.lines.count('AT+CLEAR') == n0, 'không gửi được lệnh tuỳ ý')
 
     modem.net = (None, 'LTE')
     m = run('info')
@@ -160,7 +171,31 @@ try:
     modem.net = (4, 'LTE')
     m = until(lambda x: not x['Busy'] and x.get('Info', {}).get('Lte') and x.get('NonLte') == 0, 40, 'về LTE')
     ok(m.get('NonLte') == 0 and m['Info']['Lte'], 'về lại 4G → xoá bộ đếm')
-    ok(not any(k in x for x in modem.lines for k in ('CUSD', 'CNMP', 'CLEAR')), 'không dùng lệnh ngoài tài liệu / không xoá modem')
+    ok(not any(k in x for x in modem.lines for k in ('CUSD', 'CNMP')), 'không dùng lệnh ngoài tài liệu')
+    ok(modem.lines.count('AT+CLEAR') == 1, 'chỉ khôi phục gốc một lần (lần đầu gặp modem)')
+
+    # thay modem khác (IMEI khác) đang có cài đặt lạ → board tự khôi phục gốc + cấu hình lại
+    c0 = modem.clears; modem.imei = '864333040799999'
+    modem.saved['HEARTEN'] = modem.run['HEARTEN'] = 'ON'
+    run('info')
+    m = until(lambda x: modem.clears > c0 and not x['Busy'] and x.get('Info', {}).get('Std'), 120, 'đổi modem')
+    ok(modem.clears == c0 + 1 and modem.saved['HEARTEN'] == 'OFF' and m['Info'].get('Imei') == modem.imei, f'thay modem khác → khôi phục gốc + cấu hình lại: clears={modem.clears}')
+    c0 = modem.clears
+    m = run('reset', 120)
+    ok(modem.clears == c0 + 1 and not m.get('Err') and m.get('Clears', 0) >= 1, f'nút Khôi phục gốc modem: {m.get("Err")}')
+    # modem khoá cấu hình bằng mật khẩu riêng → báo rõ cách gỡ (nút Reload)
+    modem.saved['SAFEATEN'] = modem.run['SAFEATEN'] = 'ON'; modem.hidden['LOGINPW'] = 'khac'
+    m = run('reset', 120)
+    ok('Reload' in m.get('Err', '') and modem.clears == c0 + 1, f'khoá mật khẩu riêng → không khôi phục gốc được, báo nút Reload: {m.get("Err")}')
+    modem.saved['SAFEATEN'] = modem.run['SAFEATEN'] = 'OFF'; modem.hidden['LOGINPW'] = 'usr_cn'
+    m = run('apply', 120)
+    ok(not m.get('Err') and m.get('Info', {}).get('Std'), 'gỡ khoá → cấu hình lại được')
+    # nút Reload trên modem (khôi phục gốc bằng tay, cùng IMEI): mật khẩu lệnh về usr.cn# → board nhận ra, đặt lại cấu hình chuẩn (không cần AT+CLEAR)
+    c0 = modem.clears; modem.saved = dict(DEFAULTS); modem.reboot(False); modem.down_until = 0
+    run('info')
+    m = until(lambda x: modem.saved['HEARTEN'] == 'OFF' and modem.saved['CMDPW'] != 'usr.cn#' and not x['Busy'], 90, 'sau nút Reload')
+    ok(modem.saved['HEARTEN'] == 'OFF' and modem.saved['NATEN'] == 'OFF' and modem.clears == c0, 'bấm nút Reload trên modem → board tự cấu hình lại')
+    modem.stray = b''
 
     modem.dead = True
     m = run('info')
@@ -174,13 +209,14 @@ try:
     ok(st == 403 and st2 == 403, 'từ xa (GatewayAdmin): không đổi được cài đặt modem, không gửi tin được')
     ok(req('GET', '/api/m/state', token='sai')[0] == 401, 'không có phiên → 401')
 
-    saves = modem.saves
+    saves = modem.saves; clr = modem.lines.count('AT+CLEAR')
     proc.kill(); proc.wait(); log.close(); time.sleep(1)
     start('sim2.log')
     open(os.path.join(data, 'boot.txt'), 'w').close(); time.sleep(1.5)
     TOKEN = req('POST', '/api/m/login', {'Name': 'Anh Tư'}, token='')[1].get('Token', '')
     m = until(lambda x: not x['Busy'] and x.get('Info'), 40, 'sau khởi động lại')
     ok(m.get('Enabled') and m.get('Info', {}).get('Lte') and modem.saves == saves, 'board khởi động lại: giữ cài đặt, đọc lại SIM, không ghi lại flash modem')
+    ok(modem.lines.count('AT+CLEAR') == clr, 'board khởi động lại: nhớ modem đã chuẩn, không khôi phục gốc lại')
     # board mất điện giữa lúc hỏi số dư: modem còn ở chế độ SMS → khởi động lại phải đưa về mạng
     modem.saved['WKMOD'] = modem.run['WKMOD'] = 'SMS'
     proc.kill(); proc.wait(); log.close(); time.sleep(1)

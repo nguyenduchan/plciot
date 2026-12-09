@@ -336,5 +336,12 @@ const uint32_t kModemFrameStallMs = 8000;     // khung đang nhận mà dây im 
 const int kModemHttpTries = 4;               // HTTPS qua 4G: thử lại khi socket B đang nối lại
 const uint32_t kModemHttpRetryMs = 4000, kModemHttpWaitMs = 20000;
 const int kModemLinkFailMax = 6;             // nối cloud qua 4G hỏng liên tiếp → khởi động lại modem
+// Đưa modem có sẵn cài đặt BẤT KỲ về cấu hình chuẩn (docs/MODEM-4G.md mục "Cấu hình chuẩn")
+constexpr std::array<int, 11> kModemScanBauds = {115200, 9600, 19200, 38400, 57600, 4800, 2400, 1200, 230400, 460800, 921600};   // AT+UART: 1200–921600, parity NONE/ODD/EVEN, 8 bit dữ liệu
+const char* const kModemLoginDefault = "usr_cn";     // AT+SIGNINAT mặc định hãng (modem bật khoá cấu hình AT+SAFEATEN)
+const size_t kModemCmdPwLen = 10;            // AT+CMDPW tối đa 10 ký tự: thay mật khẩu công khai "usr.cn#" của lệnh AT gửi qua SMS / mạng / dòng dữ liệu
+const int kModemStdVersion = 1;              // tăng khi cấu hình chuẩn có mục mới chỉ khôi phục gốc mới xoá được → modem đã nhận cũng khôi phục gốc lại một lần
+const uint32_t kModemFullScanGapMs = 30UL * 60 * 1000;   // tự dò mọi tốc độ × parity tối đa 30 phút một lần (bấm Lưu / Khôi phục gốc thì dò ngay)
+const uint32_t kModemClearWaitMs = 1500;     // sau AT+CLEAR: chờ rồi hỏi modem còn ở chế độ lệnh không (không rõ modem có tự khởi động lại)
 const int kRouteDirectFailMax = 3;           // chế độ dự phòng: Wi-Fi/dây nối cloud hỏng ngần này lần → chuyển 4G
 const uint32_t kRouteRetryDirectMs = 10UL * 60 * 1000;   // …và sau ngần này thử lại Wi-Fi/dây

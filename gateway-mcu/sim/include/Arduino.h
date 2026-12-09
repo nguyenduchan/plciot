@@ -197,6 +197,7 @@ class HardwareSerial {
  private:
   HANDLE h_ = INVALID_HANDLE_VALUE;
   SOCKET s_ = INVALID_SOCKET; std::string tcpTarget_;   // SIM_RS485_TCP=host:cổng: bus RS485 giả (khung RTU thô qua TCP, nối tools/esp32_field_sim.py)
+  unsigned long baud_ = 0; uint32_t mode_ = 0;   // SIM_RS485_FMT=1: báo khung UART cho đầu kia ở đầu mỗi kết nối (tools/dr502_sim.py giả modem lệch tốc độ / parity)
   bool tcpOpen();
   uint8_t buf_[512]; int len_ = 0, pos_ = 0;
 };
