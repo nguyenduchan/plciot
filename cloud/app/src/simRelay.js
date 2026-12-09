@@ -18,7 +18,6 @@ const KEEP = 20;                  // kết quả giữ lại cho mỗi gateway
 const BODY_MAX = 8 * 1024;        // một kết quả / kho JSON
 const SEND_GAP_MS = 20_000;       // hai lệnh cho cùng gateway cách nhau tối thiểu (SMS có thể tính cước)
 const lastSend = new Map();
-const CHECK_GAP_MS = Number(process.env.SIM_CHECK_GAP_MS) || 3 * 3_600_000;   // kiểm tra data qua SMS: cách nhau tối thiểu 3 giờ (mỗi lần board mất 4G ~1–2 phút)
 const CHECK_SMS = { to: '191', text: 'KTTK' };
 
 // Lệnh 4G chỉ gửi MỘT lần thì mất khi board đang rớt mạng đúng lúc đó (đọc modem lại làm đứt đường 4G; 4G chập chờn): giữ lệnh chờ,
@@ -134,15 +133,12 @@ export function mountSimRelay(app, { db, requireAuth }) {
     res.json({ ok: true, id });
   }
 
-  // Kiểm tra data thủ công: CHỈ một tin KTTK tới 191, cách nhau tối thiểu CHECK_GAP_MS. Board mất 4G ~1–2 phút khi làm việc này.
+  // Kiểm tra data thủ công: CHỈ một tin KTTK tới 191, người dùng bấm tuỳ ý (chỉ chặn bấm đúp trong SEND_GAP_MS). Board mất 4G ~1–2 phút khi làm việc này.
   app.post('/api/v1/sim/check', requireAuth, limit, (req, res) => {
     const g = own(req, req.body?.gw);
     if (!g) return out(res, 403, { error: 'forbidden_gateway' });
     if (!isMcu(g)) return out(res, 400, { error: 'not_mcu' });
-    const last = db.prepare('SELECT ts FROM sim_check WHERE site = ? AND device = ?').get(g.site, g.device);
-    const next = Math.max(last?.ts || 0, lastSend.get(`${g.site}/${g.device}`) || 0) + CHECK_GAP_MS;
-    if (Date.now() < next) return out(res, 429, { error: 'too_soon', retryAfterSec: Math.ceil((next - Date.now()) / 1000), nextAt: next });
-    return dispatch(req, res, g, 'modem_sms', { ...CHECK_SMS }, CHECK_GAP_MS);
+    return dispatch(req, res, g, 'modem_sms', { ...CHECK_SMS });
   });
 
   app.get('/api/v1/sim/check', requireAuth, limit, (req, res) => {
@@ -150,8 +146,7 @@ export function mountSimRelay(app, { db, requireAuth }) {
     if (!g) return out(res, 403, { error: 'forbidden_gateway' });
     const r = db.prepare('SELECT ts, reply, days FROM sim_check WHERE site = ? AND device = ?').get(g.site, g.device);
     let days = []; try { days = JSON.parse(r?.days || '[]'); } catch { /* */ }
-    const next = Math.max(r?.ts || 0, lastSend.get(`${g.site}/${g.device}`) || 0) + CHECK_GAP_MS;
-    res.json({ last: r ? { ts: r.ts, reply: r.reply, days } : null, nextAt: next, gapMs: CHECK_GAP_MS });
+    res.json({ last: r ? { ts: r.ts, reply: r.reply, days } : null });
   });
 
   app.get('/api/v1/sim/results', requireAuth, limit, (req, res) => {

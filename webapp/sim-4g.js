@@ -183,11 +183,8 @@
   }
   function checkHtml(gw, chk, results) {
     const e = checkEstimate(chk, results);
-    const wait = chk?.nextAt ? chk.nextAt - Date.now() : 0;
-    const hhmm = chk?.nextAt ? new Date(chk.nextAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' }) : '';
-    const hrs = Math.round((chk?.gapMs || 10_800_000) / 3_600_000);
-    const btn = `<div class="btns"><button type="button" class="fit primary" data-check="${esc(gw)}"${wait > 0 || checking.has(gw) ? ' disabled' : ''}>${checking.has(gw) ? 'Đang kiểm tra…' : 'Kiểm tra data với nhà mạng'}</button></div>
-      <p class="muted" style="font-size:12px;margin:0">${wait > 0 && !checking.has(gw) ? `Có thể kiểm tra lại sau ${esc(hhmm)}. ` : ''}Gateway mất kết nối 4G khoảng 1–2 phút khi kiểm tra; cách nhau tối thiểu ${hrs} giờ. Gateway không tự kiểm tra.</p>`;
+    const btn = `<div class="btns"><button type="button" class="fit primary" data-check="${esc(gw)}"${checking.has(gw) ? " disabled" : ""}>${checking.has(gw) ? "Đang kiểm tra…" : "Kiểm tra data với nhà mạng"}</button></div>
+      <p class="muted" style="font-size:12px;margin:0">Gateway mất kết nối 4G khoảng 1–2 phút khi kiểm tra. Gateway không tự kiểm tra: số này chỉ cập nhật khi bạn bấm.</p>`;
     if (!e) return `<div class="sim-topup"><b>Data còn lại theo nhà mạng</b><p class="muted" style="margin:6px 0">Chưa kiểm tra lần nào.</p>${btn}</div>`;
     const val = e.remain == null ? '—' : e.stale ? mb(e.remain) : mb(e.est);
     const note = e.remain == null ? 'không đọc được số trong tin nhắn' : e.stale ? `số cũ của ngày ${esc(dmy(dayStr(dayOfTs(e.ts))))} — gói ngày đã hết hạn lúc 00h00, kiểm tra lại` : `ước lượng: nhà mạng báo ${mb(e.remain)} lúc ${esc(when(e.ts))}, trừ ${mb(e.since)} board đếm từ đó`;
@@ -304,7 +301,7 @@
       if (!await window.IosUI.confirm('Kiểm tra data với nhà mạng bằng tin nhắn.\n\nGateway sẽ MẤT KẾT NỐI 4G khoảng 1–2 phút: trong lúc đó không giám sát, không điều khiển từ xa được, và có thể bị báo mất kết nối. Chỉ làm khi không có việc quan trọng. Tiếp tục?')) return;
       const since = state.get(gw)?.chk?.last?.ts || 0;
       const r = await api('POST', '/api/v1/sim/check', { gw });
-      if (!r.ok) { const mins = Math.ceil((r.body.retryAfterSec || 0) / 60); return msg(r.body.error === 'too_soon' ? `Mới kiểm tra gần đây, chờ thêm khoảng ${mins} phút.` : S.errText(r.body.error), true); }
+      if (!r.ok) return msg(r.body.error === "too_soon" ? "Vừa gửi yêu cầu, chờ khoảng 20 giây rồi bấm lại." : S.errText(r.body.error), true);
       checking.add(gw); msg('Đã gửi yêu cầu — chờ gateway nối lại và trả lời (1–3 phút).'); draw();
       const until = Date.now() + 5 * 60_000;
       (async function wait() {
