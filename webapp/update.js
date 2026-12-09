@@ -12,6 +12,16 @@
   const $ = (id) => document.getElementById(id);
   let pending = null, touched = false, hiddenAt = 0;
 
+  /** Lưu màn đang mở (tab dưới cùng, vị trí cuộn, các mục đang mở) rồi mới tải lại: app.js khôi phục ở lần dựng kế (showDash). Tab con của Cài đặt đã nhớ riêng (setTab). */
+  function saveView() {
+    try {
+      const open = [...document.querySelectorAll('details[open][id], .set-fold.open[id]')].map((d) => d.id);
+      sessionStorage.setItem('viewRestore', JSON.stringify({
+        t: Date.now(), tab: document.querySelector('nav button.on')?.dataset.tab || '', y: Math.round(window.scrollY || 0), open,
+      }));
+    } catch { /* bộ nhớ phiên bị chặn: mở lại ở màn mặc định */ }
+  }
+  const applyNow = () => { saveView(); pending.apply(); };
   const busy = () => !!document.activeElement?.matches?.('input,textarea,select,[contenteditable="true"]') || !!document.querySelector(BUSY);
   const say = (text) => { const m = $('app-update-msg'); if (m) m.textContent = text; };
 
@@ -21,7 +31,7 @@
     box.id = 'update-bar';
     box.setAttribute('role', 'status');
     box.innerHTML = '<span><b>Có bản mới</b><small>Bấm để dùng ngay, mất vài giây.</small></span><button type="button" class="go">Cập nhật</button><button type="button" class="later" aria-label="Để sau">✕</button>';
-    box.querySelector('.go').addEventListener('click', () => pending.apply());
+    box.querySelector('.go').addEventListener('click', applyNow);
     box.querySelector('.later').addEventListener('click', () => box.remove());
     document.body.appendChild(box);
   }
@@ -43,7 +53,7 @@
     if (document.hidden) { hiddenAt = Date.now(); return; }
     const away = hiddenAt && Date.now() - hiddenAt >= AWAY_MS;
     hiddenAt = 0;
-    if (pending && away && !busy()) setTimeout(() => pending.apply(), 0);   // sau trình xử lý khoá của session.js
+    if (pending && away && !busy()) setTimeout(applyNow, 0);   // sau trình xử lý khoá của session.js
   });
 
   document.addEventListener('DOMContentLoaded', () => {
@@ -54,7 +64,7 @@
     const v = $('app-version');
     if (v) v.textContent = version ? `Bản đang dùng: ${String(version).slice(0, 8)}` : '';
     btn.addEventListener('click', async () => {
-      if (pending) { pending.apply(); return; }
+      if (pending) { applyNow(); return; }
       btn.disabled = true; say('Đang kiểm tra…');
       const r = await window.AppUpdate?.check();
       btn.disabled = false;

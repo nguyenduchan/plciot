@@ -815,7 +815,28 @@ applyRole(LS.get('session', null)?.role);
 // MQTT (số liệu trực tiếp) KHÔNG được chờ IndexedDB/đồng bộ lịch sử: trên icon Màn hình chính iPhone (bộ nhớ trống, IndexedDB chậm/lỗi) bước này có thể treo
 // và khi đó webapp mãi mãi "Mất kết nối". Nối ngay; lịch sử mở song song, lỗi chỉ ghi cảnh báo.
 let dashShown = false;
-const showDash = () => { if (dashShown) return; dashShown = true; try { showTab('dash'); } catch (e) { console.warn('showTab', e); } window.IosUI?.ready?.('app'); };
+/** Vừa tải lại vì bấm "Cập nhật" (update.js đã lưu màn đang mở): mở lại đúng tab, các mục đang mở và vị trí cuộn thay vì về Tổng quan. */
+function takeViewRestore() {
+  try {
+    const st = JSON.parse(sessionStorage.getItem('viewRestore') || 'null');
+    sessionStorage.removeItem('viewRestore');
+    if (st && Date.now() - st.t < 120_000 && tabs.includes(st.tab) && !(simpleUi() && ['ctrl', 'conv', 'rep'].includes(st.tab))) return st;
+  } catch { /* */ }
+  return null;
+}
+const showDash = () => {
+  if (dashShown) return; dashShown = true;
+  const back = takeViewRestore();
+  try { showTab(back ? back.tab : 'dash'); } catch (e) { console.warn('showTab', e); }
+  if (back) {
+    for (const id of back.open || []) {
+      const el = document.getElementById(id);
+      if (el?.tagName === 'DETAILS') el.open = true; else if (el?.classList.contains('set-fold')) window.SettingsTabs?.expand?.(id);
+    }
+    const y = back.y | 0; [0, 300, 900].forEach((ms) => setTimeout(() => window.scrollTo(0, y), ms));   // nội dung vẽ dần: cuộn lại sau khi dựng xong
+  }
+  window.IosUI?.ready?.('app');
+};
 alignSiteDevFromSession()
   .catch((e) => console.warn('align', e))
   .then(() => {
