@@ -118,9 +118,11 @@ const uint32_t kStackLan = 12 * 1024, kStackCloud = 12 * 1024, kStackPoll = 8192
 // MQTT
 const uint32_t kMqttConnectMs = 5000;        // nối TCP tới broker = SO_SNDTIMEO/RCVTIMEO của socket
 const uint32_t kMqttHandshakeSec = 8;        // bắt tay TLS
+const uint32_t kMqttHandshake4gSec = 12;     // bắt tay TLS qua 4G (dưới hạn watchdog mềm 15 s của task cloud)
 const uint16_t kMqttSocketSec = 12;          // PubSubClient: chờ phần còn lại của một gói (đường 4G có lúc ngưng vài giây)
 const uint32_t kMqttStallMs = 11000;         // đứng giữa gói ngần này → đóng kết nối TRƯỚC khi PubSubClient bỏ dở
-const uint16_t kMqttKeepAliveSec = 30;
+const uint16_t kMqttKeepAliveSec = 60;       // broker ngắt sau 1,5× = 90 s im lặng (4G có lúc ngưng/đọng gói hàng chục giây; ping thưa cũng đỡ tốn dữ liệu 4G)
+const uint32_t kTxPassMaxMs = 2000;          // một lượt txService gửi tối đa ngần này rồi nhường — để s_mqtt.loop() kịp gửi PINGREQ qua đường 4G chậm
 const uint32_t kMqttLockMs = 3000;           // task khác chờ khoá MQTT để gửi tối đa ngần này rồi bỏ qua
 const uint32_t kMqttGoingDownLockMs = 2000;  // báo "rebooting" trước khi khởi động lại
 const uint32_t kMqttBackoffMinMs = 2000, kMqttBackoffMaxMs = 30000;   // nối lại: 2 s, gấp đôi mỗi lần, tối đa 30 s (mỗi lần ngẫu nhiên ±50%)
@@ -322,6 +324,7 @@ const uint32_t kModemBridgeIdleMs = 2;
 const uint32_t kModemPackMs = 10;            // AT+UARTFT: gói dữ liệu nối tiếp sau ngần này im lặng
 const uint32_t kModemSockRetrySec = 10;      // AT+SOCKRSTIM (tối thiểu của modem)
 const uint32_t kModemLinkWaitMs = 30000;     // chờ socket A nối tới server
+const uint32_t kModemLinkLeadMs = 6000;      // mở đường 4G chỉ khi còn ≤ ngần này tới lượt nối cloud (modem nối socket mất ~4 s; để rảnh lâu bị đóng)
 const uint16_t kModemApiPort = 18884;        // cầu nội bộ cho HTTPS (socket B)
 const uint8_t kModemSockA = 0x61, kModemSockB = 0x62;   // mã socket của giao thức phân phối
 const size_t kModemFrameOverhead = 8;        // đầu gói 3 + dài 2 + socket + cờ + tổng
@@ -343,5 +346,6 @@ const size_t kModemCmdPwLen = 10;            // AT+CMDPW tối đa 10 ký tự: 
 const int kModemStdVersion = 1;              // tăng khi cấu hình chuẩn có mục mới chỉ khôi phục gốc mới xoá được → modem đã nhận cũng khôi phục gốc lại một lần
 const uint32_t kModemFullScanGapMs = 30UL * 60 * 1000;   // tự dò mọi tốc độ × parity tối đa 30 phút một lần (bấm Lưu / Khôi phục gốc thì dò ngay)
 const uint32_t kModemClearWaitMs = 1500;     // sau AT+CLEAR: chờ rồi hỏi modem còn ở chế độ lệnh không (không rõ modem có tự khởi động lại)
-const int kRouteDirectFailMax = 3;           // chế độ dự phòng: Wi-Fi/dây nối cloud hỏng ngần này lần → chuyển 4G
-const uint32_t kRouteRetryDirectMs = 10UL * 60 * 1000;   // …và sau ngần này thử lại Wi-Fi/dây
+const int kRouteFailMax = 3;                 // một đường nối cloud hỏng ngần này lần liên tiếp → tạm bỏ, sang đường kế trong thứ tự ưu tiên
+const uint32_t kRouteRetryMs = 10UL * 60 * 1000;         // …và sau ngần này thử lại đường đó MỘT lần (hỏng nữa thì bỏ tiếp)
+const uint32_t kRouteStableMs = 10000;       // dây / Wi-Fi vừa lên phải ổn định ngần này mới chuyển sang (tránh chập chờn)

@@ -95,6 +95,18 @@ IPAddress netIp() {
   return IPAddress(0, 0, 0, 0);   // dây rút và chưa có Wi-Fi: chưa có mạng
 }
 bool netEthUp() { return ethUp(); }
+bool netWifiUp() { return wifiUp(); }
+/// Kết nối trực tiếp của hệ điều hành (MQTT / HTTPS) đi theo đường mặc định: đặt theo thứ tự ưu tiên người cài đặt chọn. Chỉ đặt khi đường đó đang có mạng.
+void netPreferChannel(char ch) {
+#ifndef GW_SIM
+  static char s_cur = 0;
+  if (ch == s_cur) { return; }
+  if (ch == 'd' && ethUp()) { ETH.setDefault(); s_cur = ch; logf("Mạng: đường mặc định = dây"); }
+  else if (ch == 'w' && wifiUp()) { WiFi.STA.setDefault(); s_cur = ch; logf("Mạng: đường mặc định = Wi-Fi"); }
+#else
+  (void)ch;
+#endif
+}
 bool netUp() { return netIp() != IPAddress(0, 0, 0, 0); }
 bool netUplink() {
 #ifndef GW_SIM

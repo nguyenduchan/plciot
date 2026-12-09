@@ -242,7 +242,10 @@ void modemForget();                              // xoá dữ liệu chủ
 bool modemEnabled();
 int modemBaud();
 // Đường dữ liệu 4G: modem là ống TCP trong suốt tới broker; board nối TLS vào cầu 127.0.0.1:modemLinkPort().
-int modemDataMode();                             // 0 không · 1 dự phòng · 2 luôn qua 4G
+int modemDataMode();                             // 0 không dùng 4G · 1 4G cùng đường khác · 2 chỉ 4G (dẫn xuất từ modemRoute)
+String modemRoute();                             // thứ tự ưu tiên đường nối cloud: d dây · w Wi-Fi · g 4G (vd "dwg"); không có modem thì không có 'g'
+bool netWifiUp();                                // Wi-Fi (STA) đã có IP
+void netPreferChannel(char ch);                  // đặt đường mặc định của hệ điều hành cho kết nối trực tiếp: 'd' dây · 'w' Wi-Fi
 void modemLinkWant(bool on);                     // thread cloud: có cần đường dữ liệu lúc này không
 bool modemLinkReady();
 uint16_t modemLinkPort();                        // socket A (MQTT)

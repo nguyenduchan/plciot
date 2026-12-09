@@ -4,8 +4,8 @@
  * Server chỉ chuyển tiếp (cloud/app/src/simRelay.js): webapp quyết định gửi lệnh AT / SMS gì, đọc kết quả, tính data đã dùng, gói cước và cảnh báo.
  *   - Data đã dùng = byte board đếm theo NGÀY (gói báo hằng ngày hoặc khi bấm Kiểm tra) × TCP_OVERHEAD, hiệu chỉnh được theo số nhà mạng báo.
  *   - Gói cước (hạn mức, chu kỳ, giá, hạn dùng) do chủ trạm nhập, lưu ở kho JSON của gateway trên server.
- *   - Tin trả lời của nhà mạng (SMS 191) hiển thị nguyên văn: nhà mạng không có API.
- * Nhiệm vụ nằm trong TASKS bên dưới (nhà mạng hiện: Viettel); board chỉ là công cụ chung (modem_at chỉ đọc, modem_sms tới đầu số 3 chữ số).
+ *   - Nội dung tin nhắn của nhà mạng (SMS 191) KHÔNG hiển thị trên webapp; chỉ hiển thị thông tin lấy từ lệnh AT (tín hiệu, SIM, IP) và bộ đếm byte của board.
+ * Nhiệm vụ nằm trong TASKS bên dưới; board chỉ là công cụ chung (modem_at chỉ đọc).
  */
 (function () {
   const S = window.Security; if (!S) return;
@@ -22,11 +22,13 @@
   const DAY = 86_400_000;
   const OVERHEAD = 1.1;            // board chỉ đếm byte trong luồng TLS: cộng ~10% tiêu đề TCP/IP + modem
   const TASKS = {
-    status: { title: 'Kiểm tra tín hiệu & SIM', at: ['AT+CSQ', 'AT+SYSINFO', 'AT+ICCID', 'AT+CNUM', 'AT+CIP'], wait: '10–60 giây', ms: 4 * 60_000 },
-    balance: { title: 'Hỏi số dư (TK)', sms: { to: '191', text: 'TK' }, wait: '1–3 phút', ms: 8 * 60_000 },
-    data: { title: 'Hỏi dung lượng data (KTTK)', sms: { to: '191', text: 'KTTK' }, wait: '1–3 phút', ms: 8 * 60_000 },
-    promo: { title: 'Hỏi khuyến mãi (KMKM)', sms: { to: '191', text: 'KMKM' }, wait: '1–3 phút', ms: 8 * 60_000 },
-  };
+    // MỖI nút = MỘT lệnh AT (đọc modem làm đứt đường 4G tạm thời: gộp nhiều lệnh thì phải chờ lâu); kết quả các lần bấm được gộp lại ở phần thông tin SIM
+    csq: { title: 'Đọc sóng', at: ['AT+CSQ'], wait: '10–40 giây', ms: 4 * 60_000 },
+    sysinfo: { title: 'Đọc loại mạng', at: ['AT+SYSINFO'], wait: '10–40 giây', ms: 4 * 60_000 },
+    iccid: { title: 'Đọc số SIM (ICCID)', at: ['AT+ICCID'], wait: '10–40 giây', ms: 4 * 60_000 },
+    cnum: { title: 'Đọc số thuê bao', at: ['AT+CNUM'], wait: '10–40 giây', ms: 4 * 60_000 },
+    cip: { title: 'Đọc địa chỉ IP 4G', at: ['AT+CIP'], wait: '10–40 giây', ms: 4 * 60_000 },
+  };   // chỉ lệnh AT: nội dung tin nhắn nhà mạng (SMS) không hiển thị trên webapp
 
   const css = document.createElement('style');
   css.textContent = `
@@ -38,7 +40,6 @@
     .sim-grid div{border:1px solid var(--line,#444);border-radius:10px;padding:8px}.sim-grid b{display:block;font-size:18px}.sim-grid small{opacity:.7}
     .sim-days{display:flex;align-items:flex-end;gap:2px;height:46px;margin:8px 0 2px}.sim-days i{flex:1;background:#3b82f6;border-radius:2px 2px 0 0;min-height:2px}
     .sim-warn{border:1px solid #f59e0b;border-radius:10px;padding:8px;margin:8px 0;color:#d97706}.sim-warn.bad{border-color:#e5484d;color:#e5484d}
-    .sim-sms{border:1px solid var(--line,#444);border-radius:10px;padding:8px;margin:6px 0;white-space:pre-wrap;font-size:13px}
     .sim-card .btns{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
     .sim-card form label{display:block;font-size:13px;margin:6px 0 2px;opacity:.8}.sim-card form input{width:100%;box-sizing:border-box}`;
   document.head.appendChild(css);
@@ -115,7 +116,7 @@
   let pollT = 0;
 
   function signal(i) {
-    if (!i) return '<span class="muted">Chưa có thông tin SIM — bấm “Kiểm tra tín hiệu & SIM”.</span>';
+    if (!i) return '<span class="muted">Chưa có thông tin SIM — bấm các nút “Đọc …” bên dưới.</span>';
     const bars = i.csq == null ? '' : i.csq >= 20 ? 'tốt' : i.csq >= 12 ? 'khá' : i.csq >= 5 ? 'yếu' : 'rất yếu';
     return `<div class="sim-grid">
       <div><small>Mạng</small><b>${esc(i.net || '—')}</b><small>${i.lte === false ? 'không phải 4G' : ''}</small></div>
@@ -124,8 +125,38 @@
     </div><div class="muted" style="font-size:12px">Cập nhật ${esc(when(i.ts))}</div>`;
   }
 
+  /** TÓM TẮT đầu trang: đã dùng / tổng, còn lại, ngày thứ mấy của chu kỳ, hạn gói — từ gói cước chủ trạm nhập + byte board đếm.
+   *  Webapp KHÔNG hiển thị nội dung tin nhắn (SMS) của nhà mạng: chỉ dữ liệu từ lệnh AT và bộ đếm của board. */
+  function summaryHtml(results, u, plan) {
+    const cy = cycleOf(plan?.cycleDay || 1);
+    const cycleDays = Math.max(1, cy.end - cy.start); const dayN = Math.min(cycleDays, Math.max(1, cy.today - cy.start + 1)); const daysLeft = Math.max(0, cy.end - cy.today);
+    const quota = plan?.quotaMb > 0 ? plan.quotaMb * 1048576 : 0;
+    let used = u ? u.used : null; let src = u ? 'ước tính từ byte board đếm' : '';
+    if (u?.calibrated) { src = 'đã hiệu chỉnh theo số nhà mạng báo'; }
+    const pct = quota && used != null ? Math.min(100, Math.round((used * 100) / quota)) : null;
+    const left = quota && used != null ? Math.max(0, quota - used) : null;
+    const cls = pct == null ? '' : pct >= 100 ? 'bad' : pct >= 80 ? 'warn' : '';
+    const dayPct = Math.round((dayN * 100) / cycleDays);
+    const boot = latest(results, (b) => (b.tx != null || b.rx != null) && b);
+    let head;
+    if (pct != null) head = `<div class="sim-row"><b style="font-size:20px">${mb(used)} / ${mb(quota)}</b><span>đã dùng ${pct}%</span></div><div class="sim-bar ${cls}"><i style="width:${pct}%"></i></div>`;
+    else if (used != null) head = `<div class="sim-row"><b style="font-size:20px">Đã dùng ${mb(used)}</b><span>trong chu kỳ này</span></div><div class="sim-warn" style="color:inherit;border-color:var(--line,#555)">Nhập “Hạn mức data” ở mục <b>Gói cước &amp; hiệu chỉnh</b> để xem đã dùng bao nhiêu % / còn lại bao nhiêu.</div>`;
+    else head = `<div class="sim-warn" style="color:inherit;border-color:var(--line,#555)">Chưa có số liệu data. Bấm một nút <b>Đọc …</b> bên dưới để lấy ngay; board cũng tự báo mỗi ngày.</div>`;
+    const exp = plan?.expiresOn ? Math.ceil((Date.parse(`${plan.expiresOn}T00:00:00+07:00`) - Date.now()) / DAY) : null;
+    return `<div class="sim-sum">${head}
+      <div class="sim-grid">
+        <div><small>Còn lại</small><b>${left == null ? '—' : mb(left)}</b><small>${esc(src)}</small></div>
+        <div><small>Ngày trong chu kỳ</small><b>${dayN} / ${cycleDays}</b><small>còn ${daysLeft} ngày (hết ${esc(dmy(dayStr(cy.end - 1)))})</small></div>
+        <div><small>Chu kỳ hiện tại</small><b style="font-size:15px">${esc(dmy(dayStr(cy.start)))} → ${esc(dmy(dayStr(cy.end - 1)))}</b><small>${plan?.cycleDay ? `bắt đầu ngày ${esc(plan.cycleDay)} hằng tháng` : 'theo tháng dương lịch (chưa chọn ngày)'}</small></div>
+        <div><small>Hạn gói / SIM</small><b style="font-size:15px">${plan?.expiresOn ? esc(dmy(plan.expiresOn)) : '—'}</b><small>${exp == null ? 'chưa nhập' : exp < 0 ? 'đã hết hạn' : `còn ${exp} ngày`}</small></div>
+      </div>
+      <div class="sim-bar" title="Tiến độ chu kỳ"><i style="width:${dayPct}%;background:#8b5cf6"></i></div>
+      <div class="muted" style="font-size:12px">Thanh tím: tiến độ thời gian của chu kỳ (${dayPct}%).${boot ? ` Từ lúc board khởi động: ↑ ${mb(boot.v.tx || 0)} ↓ ${mb(boot.v.rx || 0)}.` : ''}</div>
+    </div>`;
+  }
+
   function usageHtml(u, plan) {
-    if (!u) return '<p class="muted">Chưa có số liệu data: board gửi bộ đếm mỗi ngày một lần, hoặc bấm “Kiểm tra tín hiệu & SIM” để lấy ngay.</p>';
+    if (!u) return '<p class="muted">Chưa có số liệu data: board gửi bộ đếm mỗi ngày một lần, hoặc bấm một nút “Đọc …” để lấy ngay.</p>';
     const pct = u.pct == null ? null : Math.min(100, u.pct);
     const cls = u.pct == null ? '' : u.pct >= 100 ? 'bad' : u.pct >= 80 ? 'warn' : '';
     const max = Math.max(1, ...u.days.map((x) => x.b));
@@ -145,19 +176,9 @@
       <div class="muted" style="font-size:12px">${u.calibrated ? 'Đã hiệu chỉnh theo số nhà mạng báo.' : `Ước tính từ byte board đếm (+${Math.round((OVERHEAD - 1) * 100)}% tiêu đề mạng); nhập số nhà mạng báo ở mục Gói cước để chính xác hơn.`} Số liệu tới ${esc(when(u.ts))}.</div>`;
   }
 
-  function smsHtml(results) {
-    const out = [];
-    for (const k of ['balance', 'data', 'promo']) {
-      const t = TASKS[k]; const hit = latest(results, (b) => b.sms && b.sms.text === t.sms.text && b.sms.to === t.sms.to && b.sms);
-      if (!hit) continue;
-      out.push(`<div class="sim-sms"><b>${esc(t.title)}</b> <span class="muted">· ${esc(when(hit.ts))}</span><br>${hit.v.reply ? esc(hit.v.reply) : `<span style="color:var(--bad,#e5484d)">${esc(hit.v.err || 'Không có trả lời')}</span>`}</div>`);
-    }
-    return out.join('') || '<p class="muted">Chưa hỏi nhà mạng. Tin trả lời (số dư, dung lượng, khuyến mãi) sẽ hiện nguyên văn ở đây.</p>';
-  }
-
   function planForm(gw, plan, u) {
     const p = plan || {};
-    return `<details style="margin-top:8px"><summary>Gói cước &amp; hiệu chỉnh</summary>
+    return `<details style="margin-top:8px"${p.quotaMb ? '' : ' open'}><summary>Gói cước &amp; hiệu chỉnh${p.quotaMb ? '' : ' — nhập hạn mức để xem % đã dùng'}</summary>
       <form data-plan="${esc(gw)}">
         <label>Nhà mạng</label><input name="carrier" maxlength="30" value="${esc(p.carrier || 'Viettel')}">
         <label>Tên gói</label><input name="planName" maxlength="60" value="${esc(p.planName || '')}">
@@ -172,7 +193,7 @@
         <label>Nhà mạng báo đã dùng trong chu kỳ này (MB) — hiệu chỉnh số ước tính${u ? ` (hiện ${Math.round(u.used / 1048576)} MB)` : ''}</label>
         <input name="usedMb" type="number" min="0" step="any" inputmode="decimal" required>
         <div class="btns"><button type="submit" class="fit">Hiệu chỉnh</button></div>
-        <p class="muted" style="font-size:12px;margin:0">Xem số này trong ứng dụng của nhà mạng hoặc tin trả lời “Hỏi dung lượng” ở trên.</p>
+        <p class="muted" style="font-size:12px;margin:0">Xem số này trong ứng dụng của nhà mạng.</p>
       </form>
       <p class="muted" style="font-size:12px">Nạp tiền / gia hạn gói: dùng ứng dụng hoặc điểm giao dịch của nhà mạng. Hệ thống chỉ theo dõi, không nạp tiền hộ.</p>
     </details>`;
@@ -181,14 +202,14 @@
   function card(gw) {
     const s = state.get(gw); const store = s.store || {}; const u = usageOf(s.results, store.plan, store.calib);
     const job = jobs.get(gw);
-    const btns = Object.entries(TASKS).map(([k, t]) => `<button type="button" class="fit${k === 'status' ? ' primary' : ''}" data-task="${k}" data-gw="${esc(gw)}"${job ? ' disabled' : ''}>${esc(t.title)}</button>`).join('');
+    const btns = Object.entries(TASKS).map(([k, t]) => `<button type="button" class="fit${k === 'csq' ? ' primary' : ''}" data-task="${k}" data-gw="${esc(gw)}"${job ? ' disabled' : ''}>${esc(t.title)}</button>`).join('');
     return `<div class="sim-card" data-sim="${esc(gw)}">
       <div><b>${esc(s.name || gw.split('/')[1])}</b> <span class="muted">· ID ${esc(gw.split('/')[1])}${store.plan?.planName ? ` · ${esc(store.plan.carrier || '')} ${esc(store.plan.planName)}` : ''}</span></div>
-      ${usageHtml(u, store.plan)}
+      ${summaryHtml(s.results, u, store.plan)}
+      ${u ? `<details style="margin-top:8px"><summary>Chi tiết data theo ngày &amp; dự báo</summary>${usageHtml(u, store.plan)}</details>` : ''}
       ${signal(simInfo(s.results))}
       ${job ? `<div class="sim-warn" style="color:inherit;border-color:var(--line,#555)">⟳ Đang chờ board: ${esc(TASKS[job.kind].title)} (${esc(TASKS[job.kind].wait)}). Gateway tạm mất kết nối 4G trong lúc đọc modem rồi tự nối lại.</div>` : ''}
       <div class="btns">${btns}</div>
-      ${smsHtml(s.results)}
       ${planForm(gw, store.plan, u)}
     </div>`;
   }
@@ -243,12 +264,10 @@
   body.addEventListener('click', async (e) => {
     const b = e.target.closest('button[data-task]'); if (!b) return;
     const gw = b.dataset.gw; const k = b.dataset.task; const t = TASKS[k];
-    const ask = t.sms
-      ? `${t.title}: board gửi tin “${t.sms.text}” tới ${t.sms.to}.\n\nGateway tạm mất kết nối 4G khoảng ${t.wait} rồi tự nối lại. Nhà mạng có thể tính cước tin nhắn. Tiếp tục?`
-      : `${t.title}: đọc modem (${t.wait}).\n\nGateway tạm mất kết nối 4G vài chục giây rồi tự nối lại. Tiếp tục?`;
+    const ask = `${t.title}: đọc modem (${t.wait}).\n\nGateway tạm mất kết nối 4G vài chục giây rồi tự nối lại. Tiếp tục?`;
     if (!await window.IosUI.confirm(ask)) return;
     b.disabled = true;
-    const r = await api('POST', '/api/v1/sim/send', t.sms ? { gw, sms: t.sms } : { gw, cmds: t.at });
+    const r = await api('POST', '/api/v1/sim/send', { gw, cmds: t.at });
     if (!r.ok) { b.disabled = false; return msg(r.body.error === 'too_soon' ? `Chờ ${r.body.retryAfterSec || 20} giây rồi thử lại.` : S.errText(r.body.error), true); }
     jobs.set(gw, { id: r.body.id, kind: k, until: Date.now() + t.ms });
     msg(`Đã gửi lệnh “${t.title}” — chờ board trả lời (${t.wait}).`);
@@ -267,7 +286,7 @@
       if (!Number.isFinite(usedMb) || usedMb < 0) return msg('Nhập số MB hợp lệ.', true);
       const s = state.get(gw); const plan = s.store?.plan; const cy = cycleOf(plan?.cycleDay || 1);
       const m = latest(s.results, (b) => Array.isArray(b.days) && b.days);
-      if (!m) return msg('Chưa có số liệu từ board — bấm “Kiểm tra tín hiệu & SIM” trước.', true);
+      if (!m) return msg('Chưa có số liệu từ board — bấm một nút “Đọc …” trước.', true);
       const counted = m.v.filter((x) => x[0] >= cy.start).reduce((a, x) => a + x[1], 0);
       if (await saveStore(gw, { calib: { cycleStart: cy.start, usedBytes: Math.round(usedMb * 1048576), counted, at: Date.now() } })) { msg('Đã hiệu chỉnh.'); draw(); }
     }

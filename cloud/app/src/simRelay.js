@@ -19,6 +19,15 @@ const BODY_MAX = 8 * 1024;        // một kết quả / kho JSON
 const SEND_GAP_MS = 20_000;       // hai lệnh cho cùng gateway cách nhau tối thiểu (SMS có thể tính cước)
 const lastSend = new Map();
 
+// Lệnh 4G chỉ gửi MỘT lần thì mất khi board đang rớt mạng đúng lúc đó (đọc modem lại làm đứt đường 4G; 4G chập chờn): giữ lệnh chờ,
+// phát lại cùng id (ký lại, ts mới) mỗi RESEND_EVERY_MS tới khi board trả lời (ack / kết quả) hoặc quá RESEND_MAX_MS.
+// Board nhớ id đã làm (doneAck) → chỉ trả lại ack cũ, không đọc modem / gửi SMS hai lần. RESEND_MAX_MS < 5 phút (hạn nhớ id của board).
+const RESEND_EVERY_MS = 10_000;
+const RESEND_MAX_MS = 4 * 60_000;
+const pending = new Map();   // `${site}/${device}` → { id, sys, extra, until }
+let resendTimer = null;
+const clearPending = (site, device, id) => { const k = `${site}/${device}`; if (id && pending.get(k)?.id === id) pending.delete(k); };
+
 export function initSimTables(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS sim_result (
@@ -45,6 +54,7 @@ function save(db, dev, id, bodyObj, now) {
 export function simIngest(db, dev, q, now = Date.now()) {
   const id = typeof q.id === 'string' && q.id.length <= 40 ? q.id : '';
   const { q: _q, ...rest } = q;
+  clearPending(dev.site, dev.device, id);
   save(db, dev, id, rest, now);
 }
 
@@ -52,7 +62,9 @@ export function simIngest(db, dev, q, now = Date.now()) {
 export function simNoteAck(db, dev, buf, now = Date.now()) {
   let a; try { a = JSON.parse(Buffer.from(buf).toString('utf8')); } catch { return; }
   const id = String(a?.id || '');
-  if (!id.startsWith('sm-') || a.ok !== false) return;
+  if (!id.startsWith('sm-')) return;
+  if (a.err !== 'replayed_cmd') clearPending(dev.site, dev.device, id);   // board đã nhận (ok) hoặc từ chối: ngừng phát lại
+  if (a.ok !== false) return;
   if (a.err === 'replayed_cmd') return;   // bản sao của lệnh đang chạy (gói phát lại khi board nối lại): kết quả thật sẽ về qua fwq, đừng ghi đè bằng lỗi
   save(db, dev, id, { err: String(a.err || 'rejected').slice(0, 60) }, now);
 }
@@ -87,6 +99,18 @@ export function mountSimRelay(app, { db, requireAuth }) {
     if (lastSend.size > 5000) lastSend.clear();
     const id = `sm-${crypto.randomBytes(6).toString('hex')}`;
     notifyGateway(db, g.site, g.device, sys, { id, ...extra });
+    pending.set(key, { id, sys, extra, until: now + RESEND_MAX_MS });
+    if (!resendTimer) {
+      resendTimer = setInterval(() => {
+        const t = Date.now();
+        for (const [k, p] of [...pending]) {
+          if (t >= p.until) { pending.delete(k); continue; }
+          const [site, device] = k.split('/');
+          notifyGateway(db, site, device, p.sys, { id: p.id, ...p.extra });
+        }
+      }, RESEND_EVERY_MS);
+      resendTimer.unref?.();
+    }
     audit(db, 'sim_send', { userId: req.user.id, ip: clientIp(req), detail: `${key} ${sys} ${sys === 'modem_sms' ? `${extra.text} → ${extra.to}` : extra.cmds.join(' ')}` });
     res.json({ ok: true, id });
   });

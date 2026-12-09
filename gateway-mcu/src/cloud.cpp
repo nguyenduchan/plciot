@@ -172,10 +172,11 @@ bool txWrite(const String& topic, const TxMsg& m) {
 }
 
 /// Một hàng đợi (đang giữ cả hai khoá). false = không gửi được (đứt) → dừng, không để hàng dưới chen lên.
-bool txSend(const String& b, TxQueue& t) {
+bool txSend(const String& b, TxQueue& t, uint32_t passStart) {
   size_t flying = 0, sent = 0;
   for (auto it = t.q.begin(); it != t.q.end() && sent < t.perPass;) {
     if (!s_mqtt.connected()) { return false; }
+    if (millis() - passStart >= kTxPassMaxMs) { return true; }   // hết ngân sách thời gian: nhường lượt (còn lại gửi ở lượt sau, loop() gửi PINGREQ)
     if (it->reliable && it->sent && millis() - it->at < kRelAckMs) { flying++; ++it; continue; }
     if (it->reliable && flying >= t.inflight) { return true; }
     if (it->sent) { it->dup = true; logf("Chưa được xác nhận sau %u s — gửi lại %s", static_cast<unsigned>(kRelAckMs / 1000), it->kind.c_str()); }
@@ -206,7 +207,8 @@ void txService() {
         break;
       }
     }
-    for (TxQueue* t : s_txQueues) { if (!txSend(b, *t)) { break; } }
+    const uint32_t passStart = millis();
+    for (TxQueue* t : s_txQueues) { if (!txSend(b, *t, passStart)) { break; } }
     xSemaphoreGiveRecursive(s_outMx);
   }
   if (backfillDone) { actRun("gửi bù: xong gói", [] { backfillAck(); }); }
@@ -912,24 +914,50 @@ void refreshApply(JsonDocument& k) {
 /// Mỗi bước có hạn và báo sống giữa các bước: DNS ≤ 4 s · TCP ≤ 5 s · bắt tay TLS ≤ 8 s · bắt tay WebSocket ≤ 5 s ·
 /// mỗi lần gửi/nhận ≤ 5 s (SO_SNDTIMEO/RCVTIMEO = hạn nối) — không bước nào chạm hạn watchdog 15 s của task cloud.
 /// Cấu hình còn của bản MQTTS cũ (chưa có địa chỉ WSS) → hỏi server qua HTTPS trước (refreshApply ghi địa chỉ WSS).
-int s_directFails = 0;
-uint32_t s_retryDirectAt = 0;
+// ĐƯỜNG NỐI CLOUD theo THỨ TỰ ƯU TIÊN do người cài đặt chọn (modemRoute: d dây · w Wi-Fi · g 4G; "g" = chỉ 4G, "w" = chỉ Wi-Fi, "dwg" = dây → Wi-Fi → 4G).
+// Đi đường đầu tiên trong thứ tự đang có mạng và chưa hỏng; nối cloud hỏng kRouteFailMax lần liên tiếp thì tạm bỏ đường đó kRouteRetryMs
+// (rồi thử lại đúng MỘT lần) và sang đường kế — board luôn online khi còn một đường trong danh sách có Internet. Chỉ một đường thì không bỏ.
+// Đường dây / Wi-Fi vừa lên phải ổn định kRouteStableMs mới được chuyển sang (tránh chập chờn).
+char s_ch = 0;                          // đường đang dùng: 'd' · 'w' · 'g'
+int s_chFails[3] = {0, 0, 0};
+uint32_t s_chRetryAt[3] = {0, 0, 0}, s_chUpAt[3] = {0, 0, 0};
+int chIdx(char c) { return c == 'd' ? 0 : c == 'w' ? 1 : 2; }
+bool chUp(char c) { return c == 'd' ? netEthUp() : c == 'w' ? netWifiUp() : true; }   // 4G: có modem là coi như sẵn sàng (nối được hay không do lần nối cloud quyết định)
 
-/// Có đi đường 4G không: chế độ "luôn 4G", hoặc "dự phòng" khi Wi-Fi/dây không có hay nối cloud hỏng liên tiếp.
+char pickChannel() {
+  String r = modemRoute();
+  if (r.length() == 0U) { r = "dw"; }
+  const uint32_t now = millis();
+  for (size_t i = 0; i < r.length(); i++) {   // theo dõi thời điểm dây / Wi-Fi vừa lên
+    const int k = chIdx(r[i]);
+    if (!chUp(r[i])) { s_chUpAt[k] = 0; } else if (s_chUpAt[k] == 0U) { s_chUpAt[k] = now != 0U ? now : 1U; }
+  }
+  char fallback = 0;
+  for (size_t i = 0; i < r.length(); i++) {
+    const char c = r[i]; const int k = chIdx(c);
+    if (!chUp(c)) { continue; }
+    if (fallback == 0) { fallback = c; }
+    if (c != s_ch && c != 'g' && now - s_chUpAt[k] < kRouteStableMs) { continue; }
+    if (s_chFails[k] >= kRouteFailMax) {
+      if (static_cast<int32_t>(now - s_chRetryAt[k]) < 0) { continue; }
+      s_chFails[k] = kRouteFailMax - 1;   // hết hạn chờ: thử lại MỘT lần, hỏng nữa thì bỏ tiếp
+    }
+    return c;
+  }
+  return fallback != 0 ? fallback : r[0];   // đường nào cũng hỏng / chưa lên: ở lại đường đầu danh sách (đường nào hết hỏng thì lên lại)
+}
+/// Có đi đường 4G không (kèm đặt đường mặc định của hệ điều hành cho dây / Wi-Fi).
 bool want4g() {
-  const int mode = modemDataMode();
-  if (mode == 0) { return false; }
-  if (mode == 2 || !netUplink()) { return true; }
-  if (s_directFails < kRouteDirectFailMax) { return false; }
-  if (static_cast<int32_t>(millis() - s_retryDirectAt) < 0) { return true; }
-  s_directFails = kRouteDirectFailMax - 1;   // thử lại Wi-Fi/dây MỘT lần: vẫn hỏng thì về 4G ngay
-  return false;
+  const char c = pickChannel();
+  if (c != s_ch) { logf("Cloud: đường nối %s → %s", s_ch ? (s_ch == 'd' ? "dây" : s_ch == 'w' ? "Wi-Fi" : "4G") : "—", c == 'd' ? "dây" : c == 'w' ? "Wi-Fi" : "4G"); s_ch = c; }
+  if (c != 'g') { netPreferChannel(c); }
+  return c == 'g';
 }
 void noteConnect(bool ok) {
-  if (s_via4g) { modemLinkResult(ok); return; }
-  if (ok) { s_directFails = 0; return; }
-  if (modemDataMode() != 1) { return; }
-  if (++s_directFails >= kRouteDirectFailMax) { s_retryDirectAt = millis() + kRouteRetryDirectMs; }
+  if (s_via4g) { modemLinkResult(ok); }
+  const int k = chIdx(s_ch);
+  if (ok) { s_chFails[k] = 0; return; }
+  if (++s_chFails[k] >= kRouteFailMax) { s_chRetryAt[k] = millis() + kRouteRetryMs; if (s_chRetryAt[k] == 0U) { s_chRetryAt[k] = 1U; } }
 }
 
 /// KÊNH board đang dùng để gửi dữ liệu: bản tin riêng <base>/link ("4g" | "wifi" | "eth", retain). Chỉ vài chục byte, gửi khi vừa nối và
@@ -967,7 +995,7 @@ bool connectMqtt() {
   const String key = connKey();
   const MqLock l;
   s_ws.stop();
-  s_tls.setHandshakeTimeout(kMqttHandshakeSec);
+  s_tls.setHandshakeTimeout(s_via4g ? kMqttHandshake4gSec : kMqttHandshakeSec);   // 4G: chuỗi chứng chỉ đi qua RS485 + modem — 8 s thường chưa đủ (log: hỏng -1 đúng ~8 s)
   // Thời gian chờ nối TCP: mặc định của thư viện 30 s → mất internet thì MỖI lần thử nối chặn task 30 s. Hạn này cũng là
   // SO_SNDTIMEO/RCVTIMEO của socket (mỗi lần gửi/nhận sau đó ≤ 5 s).
   String werr;
@@ -1127,9 +1155,12 @@ void cloudLoop() {
   bool cloudOn = false, want = false;
   { const Lock l; cloudOn = g_cfg.cloudOn(); want = cloudOn && mqttIdOk(g_cfg.mqttId) && g_cfg.cloudHost.length() && !leaseActive(); }   // chế độ gateway: PC là đường báo duy nhất
   s_wanted = want;
-  modemLinkWant(s_via4g && cloudOn && !leaseActive());   // kể cả board chưa đăng ký: đăng ký / gắn tài khoản qua HTTPS cũng đi 4G
+  // Mở đường 4G đúng lúc sắp nối: modem nối socket tới server ngay khi đường mở, mà board còn chờ ngẫu nhiên (chống bão nối lại) tới 30 s —
+  // socket rảnh quá ~10 s bị phía server / nhà mạng đóng → gói đầu (ClientHello) báo "mã 10", bắt tay TLS hỏng, rớt thêm một vòng nữa.
+  const bool joinSoon = modemLinkReady() || s_state == St::Connected || static_cast<int32_t>(s_nextTry - millis()) <= static_cast<int32_t>(kModemLinkLeadMs);
+  modemLinkWant(s_via4g && cloudOn && !leaseActive() && joinSoon);   // kể cả board chưa đăng ký: đăng ký / gắn tài khoản qua HTTPS cũng đi 4G
   // hotspot cài đặt (192.168.4.1) không phải đường ra Internet: nối thử chỉ sinh lỗi DNS
-  want = want && (s_via4g ? modemLinkReady() : netUplink());
+  want = want && (s_via4g ? modemLinkReady() : chUp(s_ch));   // đường đã chọn (dây / Wi-Fi) phải đang có mạng; "chỉ Wi-Fi" mà Wi-Fi mất thì không đi đường dây
   if (s_restart) {
     s_restart = false;
     const MqLock l;

@@ -30,7 +30,8 @@ struct Settings {
   int baud = kModemDefaultBaud;
   String apn = kModemDefaultApn, user, pass;
   int auth = 0, checkHours = 0;
-  int data = 0;             // đường dữ liệu lên server: 0 không · 1 dự phòng (mất Wi-Fi/dây) · 2 luôn qua 4G
+  int data = 0;             // dẫn xuất từ route: 0 không dùng 4G · 1 4G cùng các đường khác · 2 chỉ 4G (code cũ chỉ cần biết có dùng đường dữ liệu 4G không)
+  String route = "dw";      // thứ tự ưu tiên đường nối cloud do người cài đặt chọn: d = dây, w = Wi-Fi, g = 4G ("g" = chỉ 4G; "dwg" = dây → Wi-Fi → 4G)
 };
 struct Info {
   String imei, iccid, number, version, ip, netName, sysinfo, simSwitch, apn, workMode, time;
@@ -491,6 +492,63 @@ String cleanText(const String& in) {
   return out;
 }
 
+/// Tin SMS trả về dạng UTF-16 (modem cho ký tự có dấu thành 2 byte; chữ ASCII là 00 xx hoặc xx 00): đổi sang UTF-8. Không phải UTF-16 thì trả nguyên.
+String utf16ToUtf8IfNeeded(const String& raw) {
+  const unsigned n = raw.length();
+  unsigned evenZero = 0, oddZero = 0;
+  for (unsigned i = 0; i < n; i++) { if (raw[i] == 0) { (i % 2U == 0U ? evenZero : oddZero)++; } }
+  const bool be = evenZero * 4U >= n && evenZero > oddZero, le = oddZero * 4U >= n && oddZero > evenZero;
+  if (!be && !le) { return raw; }
+  String out;
+  for (unsigned i = 0; i + 1U < n; i += 2U) {
+    const uint8_t a = static_cast<uint8_t>(raw[i]), b = static_cast<uint8_t>(raw[i + 1U]);
+    uint32_t cp = be ? (static_cast<uint32_t>(a) << 8U) | b : (static_cast<uint32_t>(b) << 8U) | a;
+    if (cp >= 0xD800U && cp < 0xDC00U && i + 3U < n) {   // cặp thay thế (ký tự ngoài BMP)
+      const uint8_t c = static_cast<uint8_t>(raw[i + 2U]), d = static_cast<uint8_t>(raw[i + 3U]);
+      const uint32_t lo = be ? (static_cast<uint32_t>(c) << 8U) | d : (static_cast<uint32_t>(d) << 8U) | c;
+      if (lo >= 0xDC00U && lo < 0xE000U) { cp = 0x10000U + ((cp - 0xD800U) << 10U) + (lo - 0xDC00U); i += 2U; }
+    }
+    if (cp < 0x80U) { out += static_cast<char>(cp); }
+    else if (cp < 0x800U) { out += static_cast<char>(0xC0U | (cp >> 6U)); out += static_cast<char>(0x80U | (cp & 0x3FU)); }
+    else if (cp < 0x10000U) { out += static_cast<char>(0xE0U | (cp >> 12U)); out += static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)); out += static_cast<char>(0x80U | (cp & 0x3FU)); }
+    else { out += static_cast<char>(0xF0U | (cp >> 18U)); out += static_cast<char>(0x80U | ((cp >> 12U) & 0x3FU)); out += static_cast<char>(0x80U | ((cp >> 6U) & 0x3FU)); out += static_cast<char>(0x80U | (cp & 0x3FU)); }
+  }
+  return out;
+}
+
+/// UTF-8 hợp lệ hết chưa (byte ≥ 0x80 đi đúng thành chuỗi UTF-8)?
+bool validUtf8(const String& s) {
+  const unsigned n = s.length();
+  for (unsigned i = 0; i < n;) {
+    const uint8_t c = static_cast<uint8_t>(s[i]);
+    if (c < 0x80) { i++; continue; }
+    const unsigned len = (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
+    if (len == 0 || i + len > n) { return false; }
+    for (unsigned k = 1; k < len; k++) { if ((static_cast<uint8_t>(s[i + k]) & 0xC0) != 0x80) { return false; } }
+    i += len;
+  }
+  return true;
+}
+/// Modem (hãng Trung Quốc) đổi tin SMS sang GBK: chữ Việt có trong GB2312 (à á è é ê ì í ò ó ù ú ü — hàng pinyin 0xA8A1–0xA8BA) về lại được;
+/// chữ không có trong GBK (ạ ả ă â đ ư ơ ...) đã mất ngay trong modem → "?" (không khôi phục được).
+String gbkToUtf8(const String& raw) {
+  static const char* const kPinyin[] = {"ā", "á", "ǎ", "à", "ē", "é", "ě", "è", "ī", "í", "ǐ", "ì", "ō", "ó", "ǒ", "ò", "ū", "ú", "ǔ", "ù", "ǖ", "ǘ", "ǚ", "ǜ", "ü", "ê"};
+  String out;
+  const unsigned n = raw.length();
+  for (unsigned i = 0; i < n;) {
+    const uint8_t c = static_cast<uint8_t>(raw[i]);
+    if (c < 0x80) {
+      if (c == 0x25 && i + 1U < n && static_cast<uint8_t>(raw[i + 1U]) >= 0xA1) { out += '?'; i += 2U; continue; }   // "%" + byte cao: chữ thay thế modem tạo ra
+      out += static_cast<char>(c); i++; continue;
+    }
+    if (i + 1U >= n) { out += '?'; break; }
+    const uint8_t d = static_cast<uint8_t>(raw[i + 1U]);
+    if (c == 0xA8 && d >= 0xA1 && d <= 0xBA) { out += kPinyin[d - 0xA1]; } else { out += '?'; }
+    i += 2U;
+  }
+  return out;
+}
+
 /// Đang ở chế độ lệnh (chế độ SMS): chờ modem vào được 4G rồi mới gửi tin.
 bool waitLte() {
   const uint32_t t0 = millis();
@@ -520,13 +578,19 @@ String smsExchange(const char* to, const char* text, String& reply) {
   std::array<uint8_t, 64> buf{};
   while (millis() - t0 < kModemSmsReplyMs) {
     const size_t n = rs485ModemRead(buf.data(), buf.size());
-    for (size_t i = 0; i < n; i++) { if (buf[i] != 0 && got.length() < kModemRxMax) { got += static_cast<char>(buf[i]); } }
+    for (size_t i = 0; i < n; i++) { if (got.length() < kModemRxMax) { got += static_cast<char>(buf[i]); } }   // giữ cả byte 0: tin UTF-16 cần
     if (n > 0) { last = millis(); }
     else if (got.length() && millis() - last >= kModemSmsQuietMs) { break; }   // đủ im lặng: hết tin (tin dài có thể tới thành nhiều phần)
     wdtFeed(WD_MODEM);
     if (n == 0) { delay(kModemPollMs); }
   }
-  reply = cleanText(got);
+  { String hex; for (unsigned i = 0; i < got.length() && i < 48U; i++) { char h[4]; (void)snprintf(h, sizeof(h), "%02X ", static_cast<uint8_t>(got[i])); hex += h; }
+    logf("Modem: tin trả lời %u byte, đầu: %s", static_cast<unsigned>(got.length()), hex.c_str()); }
+  String txt = utf16ToUtf8IfNeeded(got);
+  String noNul;   // không phải UTF-16: bỏ byte 0 lẻ loi như trước
+  for (unsigned i = 0; i < txt.length(); i++) { if (txt[i] != 0) { noNul += txt[i]; } }
+  if (!validUtf8(noNul)) { noNul = gbkToUtf8(noNul); }   // modem trả GBK
+  reply = cleanText(noNul);
   return reply.length() ? String("") : String("Không nhận được tin trả lời (kiểm tra SIM còn hạn, modem gửi được SMS trên 4G).");
 }
 
@@ -626,8 +690,7 @@ void doAtRemote() {
       const JsonArray o = r.add<JsonArray>(); o.add(c); o.add(t);
       wdtFeed(WD_MODEM);
     }
-    readAll();   // làm mới thông tin SIM / sóng trong trạng thái cục bộ
-    exitAt();
+    exitAt();    // KHÔNG đọc lại toàn bộ thông tin SIM ở đây: mỗi nút webapp = một lệnh, chờ càng ngắn càng tốt
     setErr("");
   }
   addMeter(d, true);
@@ -963,6 +1026,17 @@ bool charsOk(const String& s, size_t maxLen, const char* extra) {
   for (const char c : s) { if (!isalnum(static_cast<unsigned char>(c)) && (c == 0 || strchr(extra, c) == nullptr)) { return false; } }
   return true;
 }
+bool routeOk(const String& r) {
+  if (r.length() < 1U || r.length() > 3U) { return false; }
+  for (size_t i = 0; i < r.length(); i++) {
+    const char ch = r[i];
+    if (ch != 'd' && ch != 'w' && ch != 'g') { return false; }
+    if (r.indexOf(ch, i + 1U) >= 0) { return false; }   // mỗi đường một lần
+  }
+  return true;
+}
+int dataOfRoute(const String& r) { return r.indexOf('g') < 0 ? 0 : (r == "g" ? 2 : 1); }
+String routeOfData(int d) { return d == 2 ? String("g") : d == 1 ? String("dwg") : String("dw"); }   // cài đặt cũ (trước khi có thứ tự ưu tiên)
 /// Giá trị đi thẳng vào dòng lệnh AT: cấm dấu phẩy, khoảng trắng, xuống dòng (chèn lệnh khác).
 String validate(const Settings& c) {
   bool bok = false; for (const int b : kModemBauds) { bok = bok || b == c.baud; }
@@ -970,14 +1044,17 @@ String validate(const Settings& c) {
   if (!c.apn.length() || !charsOk(c.apn, kModemApnMax, ".-_")) { return "APN chỉ gồm chữ, số, '.', '-', '_' (tối đa 50 ký tự)."; }
   if (!charsOk(c.user, kModemApnMax, ".-_@#!$%&*") || !charsOk(c.pass, kModemApnMax, ".-_@#!$%&*")) { return "Tài khoản / mật khẩu APN không được có dấu phẩy hay khoảng trắng (tối đa 50 ký tự)."; }
   if (c.auth < 0 || c.auth > 2) { return "Kiểu xác thực APN phải là 0, 1 hoặc 2."; }
-  if (c.data < 0 || c.data > 2) { return "Đường dữ liệu phải là 0 (không), 1 (dự phòng) hoặc 2 (luôn 4G)."; }
+  if (!routeOk(c.route)) { return "Thứ tự đường mạng chỉ gồm d (dây), w (Wi-Fi), g (4G), mỗi đường một lần."; }
   if (c.checkHours != 0 && (c.checkHours < kModemCheckHoursMin || c.checkHours > kModemCheckHoursMax)) { return "Tự kiểm tra số dư: 0 (tắt) hoặc từ 6 đến 720 giờ."; }
   return "";
 }
 Settings fromJson(JsonObjectConst j, const Settings& def) {
   Settings c = def;
   c.enabled = j["Enabled"] | def.enabled; c.baud = j["Baud"] | def.baud; c.auth = j["Auth"] | def.auth; c.checkHours = j["CheckHours"] | def.checkHours;
-  c.data = j["Data"] | def.data;
+  if (j["Route"].is<const char*>()) { c.route = j["Route"].as<const char*>(); c.route.toLowerCase(); }
+  else if (j["Data"].is<int>()) { c.route = routeOfData(j["Data"].as<int>()); }   // client cũ chỉ gửi Data 0/1/2
+  else if (!def.route.length()) { c.route = routeOfData(def.data); }
+  c.data = dataOfRoute(c.route);
   if (j["Apn"].is<const char*>()) { c.apn = j["Apn"].as<const char*>(); c.apn.trim(); }
   if (j["User"].is<const char*>()) { c.user = j["User"].as<const char*>(); c.user.trim(); }
   if (j["Pass"].is<const char*>()) { c.pass = j["Pass"].as<const char*>(); }   // không gửi = giữ mật khẩu đang có
@@ -985,7 +1062,7 @@ Settings fromJson(JsonObjectConst j, const Settings& def) {
 }
 bool save(const Settings& c) {
   JsonDocument d;
-  d["Enabled"] = c.enabled; d["Baud"] = c.baud; d["Apn"] = c.apn; d["User"] = c.user; d["Pass"] = c.pass; d["Auth"] = c.auth; d["CheckHours"] = c.checkHours; d["Data"] = c.data;
+  d["Enabled"] = c.enabled; d["Baud"] = c.baud; d["Apn"] = c.apn; d["User"] = c.user; d["Pass"] = c.pass; d["Auth"] = c.auth; d["CheckHours"] = c.checkHours; d["Data"] = c.data; d["Route"] = c.route;
   File f = LittleFS.open("/modem.tmp", "w");
   if (!f) { return false; }
   const size_t n = serializeJson(d, f); f.close();
@@ -1028,6 +1105,11 @@ int modemBaud() { return settings().baud; }
 int modemDataMode() {
   if (!s_enabled || s_probeOnly) { return 0; }
   return settings().data;
+}
+String modemRoute() {
+  String r = settings().route;
+  if (!s_enabled || s_probeOnly) { r.replace("g", ""); }   // không có modem thì bỏ 4G khỏi thứ tự
+  return r;
 }
 void modemLinkWant(bool on) { s_linkWanted = on; }
 bool modemLinkReady() { return s_linkReady; }
@@ -1159,7 +1241,7 @@ void modemStatus(JsonObject out) {
   const uint32_t now = millis();
   out["Enabled"] = c.enabled; out["Baud"] = c.baud; out["Apn"] = c.apn; out["User"] = c.user; out["HasPass"] = c.pass.length() > 0;
   out["Auth"] = c.auth; out["CheckHours"] = c.checkHours; out["SmsNumber"] = kModemSmsNumber;
-  out["Data"] = c.data; out["Linked"] = static_cast<bool>(s_linkReady);
+  out["Data"] = c.data; out["Route"] = c.route; out["Linked"] = static_cast<bool>(s_linkReady);
   out["TxBytes"] = static_cast<uint32_t>(s_txBytes); out["RxBytes"] = static_cast<uint32_t>(s_rxBytes); out["BadFrames"] = static_cast<uint32_t>(s_badFrames);
   out["Injected"] = static_cast<uint32_t>(s_lossN); out["Skipped"] = static_cast<uint32_t>(s_skipped); out["Resent"] = static_cast<uint32_t>(s_resent); out["UartErr"] = rs485ModemErrors();
   out["Busy"] = s_st.busy || s_st.pending >= 0; out["Op"] = s_st.op; out["Step"] = s_st.step; out["Err"] = s_st.err;

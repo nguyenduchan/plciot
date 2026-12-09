@@ -591,11 +591,17 @@ const MRoute kRoutes[] = {
 };
 }  // namespace
 
-bool mobileEnabled() { return secretGet("m_off").length() == 0; }
+namespace { volatile int s_mobileOn = -1; }   // -1 = chưa đọc NVS. Đệm lại: đọc NVS mỗi giây làm tràn log "nvs_get_str len fail: m_off NOT_FOUND"
+
+bool mobileEnabled() {
+  if (s_mobileOn < 0) { s_mobileOn = secretGet("m_off").length() == 0 ? 1 : 0; }
+  return s_mobileOn == 1;
+}
 
 void mobileSetEnabled(bool on, const String& by) {
   if (on == mobileEnabled()) { return; }
   secretSet("m_off", on ? "" : (by.length() ? by : String("?")));
+  s_mobileOn = on ? 1 : 0;
   if (!on) { s_tech.clear(); }
   logf(on ? "Bật trang cài đặt điện thoại (%s)" : "Tắt trang cài đặt điện thoại — chạy thật (%s)", by.c_str());
   evLog(on ? "mobile_on" : "mobile_off", String(on ? "Bật" : "Tắt") + " trang cài đặt điện thoại (" + by + ")", on);

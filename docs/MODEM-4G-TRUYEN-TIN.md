@@ -225,7 +225,9 @@ Mất gói được xử lý theo từng mức: khung hỏng trên dây (mã `04
 | Nối cloud qua 4G hỏng 6 lần liền | khởi động lại modem (cách nhau ≥ 10 phút) |
 | Mất kết nối MQTT | lùi dần ±50 % ngẫu nhiên; mất kết nối chờ 0–30 s, khởi động chờ 0–15 s (chống bão nối lại) |
 
-Chế độ chọn đường (`Data` trong `/api/m/modem`): `0` không, `1` dự phòng, `2` luôn qua 4G (MQTT và HTTPS đều đi modem; Wi-Fi/dây vẫn dùng cho LAN).
+**Thứ tự ưu tiên đường nối cloud** (`Route` trong `/api/m/modem`, người cài đặt chọn ở trang `/m`): chuỗi gồm `d` (dây), `w` (Wi-Fi), `g` (4G), mỗi đường một lần; `g` = chỉ 4G, `w` = chỉ Wi-Fi, `dwg` = dây → Wi-Fi → 4G. Board đi đường đầu tiên trong thứ tự đang có mạng; nối cloud hỏng 3 lần liên tiếp thì bỏ đường đó 10 phút (rồi thử lại đúng một lần) và sang đường kế — chỉ còn một đường thì không bỏ. Dây / Wi-Fi vừa lên phải ổn định 10 s mới chuyển sang. Đường 4G chỉ mở khi sắp tới lượt nối (modem nối socket tới server ngay khi mở, để rảnh quá ~10 s bị đóng). Đi 4G thì MQTT và HTTPS đều qua modem; Wi-Fi/dây vẫn dùng cho LAN. Cài đặt cũ chỉ có `Data` được đổi tự động: `0` → `dw`, `1` → `dwg`, `2` → `g` (`Data` còn lại là giá trị dẫn xuất: 0 không có `g`, 2 chỉ `g`, 1 còn lại).
+
+**Lệnh từ webapp (Cài đặt → Mạng 4G):** server giữ lệnh `modem_at` / `modem_sms` và phát lại cùng `id` (ký lại, `ts` mới) mỗi 10 s tới 4 phút cho đến khi nhận ack hoặc kết quả (`simRelay.js`) — board đang rớt mạng đúng lúc bấm vẫn nhận được lệnh; board nhớ id đã làm nên không đọc modem / gửi SMS hai lần. Tin SMS trả lời có chữ Việt bị modem đổi sang GBK nên các chữ như ạ ợ ư mất từ modem; số liệu vẫn đúng.
 
 ---
 
