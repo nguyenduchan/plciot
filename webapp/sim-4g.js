@@ -167,6 +167,36 @@
       <div class="muted" style="font-size:12px">${u.calibrated ? 'Đã hiệu chỉnh theo số nhà mạng báo.' : `Ước tính từ byte board đếm (+${Math.round((OVERHEAD - 1) * 100)}% tiêu đề mạng); nhập số nhà mạng báo ở mục Gói cước để chính xác hơn.`} Số liệu tới ${esc(when(u.ts))}.</div>`;
   }
 
+  /** DATA CÒN LẠI THEO NHÀ MẠNG (ước lượng): lấy số trong tin trả lời KTTK lần kiểm tra gần nhất rồi trừ byte board đếm từ lúc đó.
+   *  Gói ngày hết lúc 00h00 → sang ngày mới số cũ không còn đúng. Board KHÔNG tự hỏi SMS (đứt 4G 1–2 phút): chỉ khi người dùng bấm. */
+  const dayOfTs = (t) => Math.floor((t + 7 * 3_600_000) / DAY);
+  function checkEstimate(chk, results) {
+    const last = chk?.last; if (!last) return null;
+    const m = /(\d+(?:[.,]\d+)?)\s*(GB|MB|KB)/i.exec(last.reply || '');
+    if (!m) return { ts: last.ts, reply: last.reply, remain: null };
+    const remain = Number(m[1].replace(',', '.')) * { GB: 1073741824, MB: 1048576, KB: 1024 }[m[2].toUpperCase()];
+    const d0 = dayOfTs(last.ts);
+    const sum = (days) => (Array.isArray(days) ? days : []).filter((e) => Array.isArray(e) && e[0] >= d0).reduce((s, e) => s + e[1], 0);
+    const nowDays = latest(results, (b) => Array.isArray(b.days) && b.days);
+    const since = Math.max(0, (nowDays ? sum(nowDays.v) : 0) - sum(last.days)) * OVERHEAD;
+    return { ts: last.ts, reply: last.reply, remain, est: Math.max(0, remain - since), since, stale: dayOfTs(Date.now()) !== d0 };
+  }
+  function checkHtml(gw, chk, results) {
+    const e = checkEstimate(chk, results);
+    const wait = chk?.nextAt ? chk.nextAt - Date.now() : 0;
+    const hhmm = chk?.nextAt ? new Date(chk.nextAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' }) : '';
+    const hrs = Math.round((chk?.gapMs || 10_800_000) / 3_600_000);
+    const btn = `<div class="btns"><button type="button" class="fit primary" data-check="${esc(gw)}"${wait > 0 || checking.has(gw) ? ' disabled' : ''}>${checking.has(gw) ? 'Đang kiểm tra…' : 'Kiểm tra data với nhà mạng'}</button></div>
+      <p class="muted" style="font-size:12px;margin:0">${wait > 0 && !checking.has(gw) ? `Có thể kiểm tra lại sau ${esc(hhmm)}. ` : ''}Gateway mất kết nối 4G khoảng 1–2 phút khi kiểm tra; cách nhau tối thiểu ${hrs} giờ. Gateway không tự kiểm tra.</p>`;
+    if (!e) return `<div class="sim-topup"><b>Data còn lại theo nhà mạng</b><p class="muted" style="margin:6px 0">Chưa kiểm tra lần nào.</p>${btn}</div>`;
+    const val = e.remain == null ? '—' : e.stale ? mb(e.remain) : mb(e.est);
+    const note = e.remain == null ? 'không đọc được số trong tin nhắn' : e.stale ? `số cũ của ngày ${esc(dmy(dayStr(dayOfTs(e.ts))))} — gói ngày đã hết hạn lúc 00h00, kiểm tra lại` : `ước lượng: nhà mạng báo ${mb(e.remain)} lúc ${esc(when(e.ts))}, trừ ${mb(e.since)} board đếm từ đó`;
+    return `<div class="sim-topup"><b>Data còn lại theo nhà mạng (ước lượng)</b>
+      <div class="sim-row"><b style="font-size:20px">${val}</b><span>${note}</span></div>
+      <details style="margin:6px 0"><summary>Tin nhắn nhà mạng (nguyên văn)</summary><pre style="white-space:pre-wrap;font-size:12px;margin:6px 0">${esc(e.reply)}</pre></details>${btn}</div>`;
+  }
+  const checking = new Set();
+
   const vnd = (n) => `${Number(n).toLocaleString('vi-VN')} đ`;
   const phoneFmt = (s) => String(s || '').replace(/^(\d{4})(\d{3})(\d+)$/, '$1 $2 $3');
 
@@ -224,6 +254,7 @@
     return `<div class="sim-card" data-sim="${esc(gw)}">
       <div><b>${esc(s.name || gw.split('/')[1])}</b> <span class="muted">· ID ${esc(gw.split('/')[1])}${store.plan?.planName ? ` · ${esc(store.plan.carrier || '')} ${esc(store.plan.planName)}` : ''}</span></div>
       ${summaryHtml(s.results, u, store.plan)}
+      ${checkHtml(gw, s.chk, s.results)}
       ${topupHtml(gw, store.plan, simInfo(s.results))}
       ${u ? `<details style="margin-top:8px"><summary>Chi tiết data theo ngày &amp; dự báo</summary>${usageHtml(u, store.plan)}</details>` : ''}
       ${signal(simInfo(s.results))}
@@ -238,8 +269,10 @@
   }
 
   async function loadOne(gw) {
-    const [r, st] = await Promise.all([api('GET', `/api/v1/sim/results?gw=${encodeURIComponent(gw)}`), api('GET', `/api/v1/sim/store?gw=${encodeURIComponent(gw)}`)]);
+    const q = encodeURIComponent(gw);
+    const [r, st, ck] = await Promise.all([api('GET', `/api/v1/sim/results?gw=${q}`), api('GET', `/api/v1/sim/store?gw=${q}`), api('GET', `/api/v1/sim/check?gw=${q}`)]);
     const cur = state.get(gw) || {};
+    if (ck.ok) cur.chk = ck.body;
     if (r.ok) { cur.results = r.body.results || []; cur.mcu = r.body.mcu; }
     if (st.ok) cur.store = st.body.data || {};
     state.set(gw, cur);
@@ -265,6 +298,23 @@
   }
 
   body.addEventListener('click', async (e) => {
+    const cb = e.target.closest('button[data-check]');
+    if (cb) {
+      const gw = cb.dataset.check;
+      if (!await window.IosUI.confirm('Kiểm tra data với nhà mạng bằng tin nhắn.\n\nGateway sẽ MẤT KẾT NỐI 4G khoảng 1–2 phút: trong lúc đó không giám sát, không điều khiển từ xa được, và có thể bị báo mất kết nối. Chỉ làm khi không có việc quan trọng. Tiếp tục?')) return;
+      const since = state.get(gw)?.chk?.last?.ts || 0;
+      const r = await api('POST', '/api/v1/sim/check', { gw });
+      if (!r.ok) { const mins = Math.ceil((r.body.retryAfterSec || 0) / 60); return msg(r.body.error === 'too_soon' ? `Mới kiểm tra gần đây, chờ thêm khoảng ${mins} phút.` : S.errText(r.body.error), true); }
+      checking.add(gw); msg('Đã gửi yêu cầu — chờ gateway nối lại và trả lời (1–3 phút).'); draw();
+      const until = Date.now() + 5 * 60_000;
+      (async function wait() {
+        await loadOne(gw);
+        const got = (state.get(gw)?.chk?.last?.ts || 0) > since;
+        if (got || Date.now() > until) { checking.delete(gw); msg(got ? 'Đã nhận trả lời của nhà mạng.' : 'Chưa nhận được trả lời (gateway chưa nối lại hoặc nhà mạng chưa phản hồi).', !got); draw(); return; }
+        setTimeout(wait, 4000);
+      })();
+      return;
+    }
     const a = e.target.closest('a[data-copy]'); if (!a) return;
     e.preventDefault();
     try { await navigator.clipboard.writeText(a.dataset.copy); msg('Đã sao chép số điện thoại.'); } catch { msg(`Số điện thoại: ${a.dataset.copy}`); }

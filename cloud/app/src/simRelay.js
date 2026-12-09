@@ -18,6 +18,8 @@ const KEEP = 20;                  // kết quả giữ lại cho mỗi gateway
 const BODY_MAX = 8 * 1024;        // một kết quả / kho JSON
 const SEND_GAP_MS = 20_000;       // hai lệnh cho cùng gateway cách nhau tối thiểu (SMS có thể tính cước)
 const lastSend = new Map();
+const CHECK_GAP_MS = Number(process.env.SIM_CHECK_GAP_MS) || 3 * 3_600_000;   // kiểm tra data qua SMS: cách nhau tối thiểu 3 giờ (mỗi lần board mất 4G ~1–2 phút)
+const CHECK_SMS = { to: '191', text: 'KTTK' };
 
 // Lệnh 4G chỉ gửi MỘT lần thì mất khi board đang rớt mạng đúng lúc đó (đọc modem lại làm đứt đường 4G; 4G chập chờn): giữ lệnh chờ,
 // phát lại cùng id (ký lại, ts mới) mỗi RESEND_EVERY_MS tới khi board trả lời (ack / kết quả) hoặc quá RESEND_MAX_MS.
@@ -39,6 +41,10 @@ export function initSimTables(db) {
       site TEXT NOT NULL, device TEXT NOT NULL, body TEXT NOT NULL, updated_at INTEGER NOT NULL,
       PRIMARY KEY (site, device)
     );
+    CREATE TABLE IF NOT EXISTS sim_check (
+      site TEXT NOT NULL, device TEXT NOT NULL, ts INTEGER NOT NULL, reply TEXT NOT NULL, days TEXT,
+      PRIMARY KEY (site, device)
+    );
   `);
 }
 
@@ -55,6 +61,10 @@ export function simIngest(db, dev, q, now = Date.now()) {
   const id = typeof q.id === 'string' && q.id.length <= 40 ? q.id : '';
   const { q: _q, ...rest } = q;
   clearPending(dev.site, dev.device, id);
+  if (q.sms && typeof q.sms.reply === 'string' && q.sms.text === CHECK_SMS.text) {   // trả lời KTTK: giữ bản mới nhất riêng (kết quả chung bị đẩy ra sau 20 lần board báo)
+    db.prepare(`INSERT INTO sim_check (site, device, ts, reply, days) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(site, device) DO UPDATE SET ts = excluded.ts, reply = excluded.reply, days = excluded.days`).run(dev.site, dev.device, now, q.sms.reply.slice(0, 600), JSON.stringify(Array.isArray(q.days) ? q.days.slice(-16) : []));
+  }
   save(db, dev, id, rest, now);
 }
 
@@ -95,8 +105,14 @@ export function mountSimRelay(app, { db, requireAuth }) {
       if (!/^\d{3}$/.test(String(sms.to)) || !/^[A-Za-z0-9 ]{1,24}$/.test(String(sms.text))) return out(res, 400, { error: 'bad_sms' });
       sys = 'modem_sms'; extra = { to: String(sms.to), text: String(sms.text) };
     } else return out(res, 400, { error: 'bad_request' });
+    return dispatch(req, res, g, sys, extra);
+  });
+
+  /** Gửi lệnh modem cho board (chờ phát lại tới khi board nhận). */
+  function dispatch(req, res, g, sys, extra, gapMs = SEND_GAP_MS) {
+    const key = `${g.site}/${g.device}`;
     const now = Date.now();
-    const wait = (lastSend.get(key) || 0) + SEND_GAP_MS - now;
+    const wait = (lastSend.get(key) || 0) + gapMs - now;
     if (wait > 0) return out(res, 429, { error: 'too_soon', retryAfterSec: Math.ceil(wait / 1000) });
     lastSend.set(key, now);
     if (lastSend.size > 5000) lastSend.clear();
@@ -116,6 +132,26 @@ export function mountSimRelay(app, { db, requireAuth }) {
     }
     audit(db, 'sim_send', { userId: req.user.id, ip: clientIp(req), detail: `${key} ${sys} ${sys === 'modem_sms' ? `${extra.text} → ${extra.to}` : extra.cmds.join(' ')}` });
     res.json({ ok: true, id });
+  }
+
+  // Kiểm tra data thủ công: CHỈ một tin KTTK tới 191, cách nhau tối thiểu CHECK_GAP_MS. Board mất 4G ~1–2 phút khi làm việc này.
+  app.post('/api/v1/sim/check', requireAuth, limit, (req, res) => {
+    const g = own(req, req.body?.gw);
+    if (!g) return out(res, 403, { error: 'forbidden_gateway' });
+    if (!isMcu(g)) return out(res, 400, { error: 'not_mcu' });
+    const last = db.prepare('SELECT ts FROM sim_check WHERE site = ? AND device = ?').get(g.site, g.device);
+    const next = Math.max(last?.ts || 0, lastSend.get(`${g.site}/${g.device}`) || 0) + CHECK_GAP_MS;
+    if (Date.now() < next) return out(res, 429, { error: 'too_soon', retryAfterSec: Math.ceil((next - Date.now()) / 1000), nextAt: next });
+    return dispatch(req, res, g, 'modem_sms', { ...CHECK_SMS }, CHECK_GAP_MS);
+  });
+
+  app.get('/api/v1/sim/check', requireAuth, limit, (req, res) => {
+    const g = own(req, req.query.gw);
+    if (!g) return out(res, 403, { error: 'forbidden_gateway' });
+    const r = db.prepare('SELECT ts, reply, days FROM sim_check WHERE site = ? AND device = ?').get(g.site, g.device);
+    let days = []; try { days = JSON.parse(r?.days || '[]'); } catch { /* */ }
+    const next = Math.max(r?.ts || 0, lastSend.get(`${g.site}/${g.device}`) || 0) + CHECK_GAP_MS;
+    res.json({ last: r ? { ts: r.ts, reply: r.reply, days } : null, nextAt: next, gapMs: CHECK_GAP_MS });
   });
 
   app.get('/api/v1/sim/results', requireAuth, limit, (req, res) => {

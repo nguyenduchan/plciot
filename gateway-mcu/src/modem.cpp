@@ -79,7 +79,7 @@ bool s_offFormat = false;                // lần vào chế độ lệnh gần 
 bool s_fullScanned = false;
 uint32_t s_lastFullScan = 0;
 volatile bool s_probeOnly = false;       // bản dev: chỉ mượn cổng để dò lệnh AT — không tự cấu hình / kiểm tra
-uint32_t s_nextCheck = 0, s_nextAuto = 0, s_nextRestartOk = 0, s_restartGap = kModemRestartGapMs;
+uint32_t s_nextCheck = 0, s_nextRestartOk = 0, s_restartGap = kModemRestartGapMs;
 String s_appliedTarget;                  // "host,port" đã đặt vào socket của modem
 // đường dữ liệu: thread cloud đặt yêu cầu / báo kết quả, task modem làm cầu
 volatile bool s_linkWanted = false, s_linkReady = false;
@@ -742,7 +742,7 @@ bool linkShouldRun() {
   if (!s_linkWanted || g_locked || s_probeOnly || !s_applied) { return false; }
   const MLock l;
   if (!s_st.cfg.enabled || !s_st.cfg.data || s_st.pending >= 0) { return false; }
-  return s_st.cfg.checkHours <= 0 || static_cast<int32_t>(millis() - s_nextAuto) < 0;
+  return true;   // không còn lịch tự kiểm tra qua SMS chen vào đường dữ liệu
 }
 
 /// Mở cầu: chỉ đọc sóng + loại mạng (đổi theo phiên). IMEI, ICCID, IP… giữ lần đọc đầy đủ gần nhất (readAll sau khi cấu hình, khởi động
@@ -989,10 +989,7 @@ int takeOp() {
   if (s_probeOnly && s_st.pending != OpRaw) { return -1; }
   const uint32_t now = millis();
   int op = s_st.pending; s_st.pending = -1;
-  if (op < 0 && s_st.cfg.checkHours > 0 && s_applied && static_cast<int32_t>(now - s_nextAuto) >= 0) {
-    s_nextAuto = now + static_cast<uint32_t>(s_st.cfg.checkHours) * 3600000UL;
-    op = OpAuto;
-  }
+  // Không tự hỏi nhà mạng qua SMS (quyết định 2026-12-09): SMS làm đứt 4G 1–2 phút, có thể trúng lúc có sự kiện quan trọng. Chỉ khi người dùng yêu cầu (modem_sms).
   if (op < 0 && static_cast<int32_t>(now - s_nextCheck) >= 0) { op = s_applied ? OpInfo : OpApply; }
   if (op >= 0) { s_st.busy = true; }
   return op;
@@ -1087,7 +1084,6 @@ void modemBegin() {
 
 void modemStart() {
   s_nextCheck = millis() + kModemStartMs;
-  s_nextAuto = millis() + kModemFirstAutoMs;
   xTaskCreatePinnedToCore(modemTask, "modem", kStackModem, nullptr, 1, nullptr, 0);
 }
 
