@@ -40,7 +40,7 @@
     const [d, l] = await Promise.all([api('GET', '/api/v1/ui/dashboard'), api('GET', '/api/gateway/lost')]);
     if (!d.ok) { body.textContent = ''; return msg(S.errText(d.body.error), true); }
     const reports = l.ok ? l.body.reports || [] : [];
-    const gws = (d.body.gateways || []).filter((g) => g.site && g.device && !g.shared);   // gateway được chia sẻ: chỉ chủ báo mất được
+    const gws = (d.body.gateways || []).filter((g) => g.site && g.device && !g.shared && inScope(g));   // gateway được chia sẻ: chỉ chủ báo mất được
     if (!gws.length) { body.innerHTML = '<span class="muted">Chưa có gateway nào.</span>'; return; }
     body.innerHTML = gws.map((g) => {
       const key = `${g.site}/${g.device}`;
@@ -71,4 +71,5 @@
     }));
   }
   sec.addEventListener('toggle', () => { if (sec.open) load().catch((e) => msg(String(e.message || e), true)); });
+  document.addEventListener('plc-gw-scope', () => { if (sec.open) load().catch((e) => msg(String(e.message || e), true)); });
 }());

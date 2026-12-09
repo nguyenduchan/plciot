@@ -153,7 +153,7 @@
     const g = await api('GET', '/api/v1/remote-support');
     if (!g.ok) { body.textContent = ''; return msg(S.errText(g.body.error), true); }
     keepNames(g.body.gateways);
-    const rs = await Promise.all((g.body.gateways || []).map((x) => fetchLogic(`${x.site}/${x.device}`)));
+    const rs = await Promise.all((g.body.gateways || []).filter(inScope).map((x) => fetchLogic(`${x.site}/${x.device}`)));
     const html = (await Promise.all(rs.filter((r) => r.ok).map(async (r) => {
       const sc = await api('GET', `/api/v1/gateway-script?gw=${encodeURIComponent(`${r.body.site}/${r.body.device}`)}`);
       return card(r.body, sc.ok ? sc.body : null);
@@ -200,6 +200,7 @@
     }));
   }
   sec?.addEventListener('toggle', () => { if (sec.open) loadSection(); });
+  document.addEventListener('plc-gw-scope', () => { if (sec?.open) loadSection(); });
 
   // ------------------------------------------------------------------ hộp hẹn giờ (nút ⏰) — GIỐNG BÁO THỨC ĐIỆN THOẠI
   // Danh sách: mỗi mốc = giờ lớn + "Lặp lại …" + CÔNG TẮC bật/tắt (gạt là lưu ngay, như báo thức). Chạm vào mốc → màn sửa: giờ bật,

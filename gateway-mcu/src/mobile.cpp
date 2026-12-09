@@ -232,6 +232,7 @@ void hState() {
       const JsonObject x = fs.add<JsonObject>();
       x["Field"] = f; const String t = m["Title"] | ""; x["Label"] = t.length() ? t : f; x["Unit"] = String(m["Unit"] | ""); x["Access"] = String(p["Access"] | "ReadWrite");
       x["Kind"] = String(m["Kind"] | "auto"); x["On"] = String(m["OnText"] | ""); x["Off"] = String(m["OffText"] | "");
+      if (String(p["Params"]["ron"] | "") == "0" && String(p["Params"]["von"] | "") == "1") { x["Nc"] = true; }   // đọc đảo (tiếp điểm thường đóng)
       if (!p["Min"].isNull()) { x["Min"] = p["Min"]; }
       if (!p["Max"].isNull()) { x["Max"] = p["Max"]; }
       const String key = c + "." + f; if (!vo[key].isNull()) { x["Value"] = vo[key]; }
@@ -389,7 +390,7 @@ void hDio() {
   JsonDocument d; if (!body(d)) { return; }
   if (!revOk(d)) { return; }
   const String kind = d["Kind"] | ""; String title = d["Title"] | ""; const String icon = d["Icon"] | ""; String child = d["Child"] | "";
-  const int ch = d["Ch"] | 0; const int fb = d["Fb"] | 0;
+  const int ch = d["Ch"] | 0; const int fb = d["Fb"] | 0; const bool nc = d["Nc"] | false;   // Nc: tiếp điểm thường đóng (NC) — DI đọc đảo (hở mạch = có tín hiệu)
   title.trim(); if (title.length() > 40) { title = title.substring(0, 40); }
   if ((kind != "do" && kind != "di") || ch < 1 || ch > 8 || fb < 0 || fb > 8 || (kind == "di" && fb)) { fail("bad_request", "Chọn kênh 1–8."); return; }
   if (!title.length()) { title = (kind == "do" ? "DO" : "DI") + String(ch); }
@@ -407,11 +408,11 @@ void hDio() {
   const JsonObject cfg = nd["Config"];
   ensureRtu(cfg);
   JsonArray pack = cfg["Pack"].as<JsonArray>();
-  const auto add = [&](const String& field, int addr, const String& acc, const String& mkind, const String& label, const String& on, const String& off) {
+  const auto add = [&](const String& field, int addr, const String& acc, const String& mkind, const String& label, const String& on, const String& off, bool inv = false) {
     const JsonObject p = pack.add<JsonObject>();
     p["Child"] = child; p["Field"] = field; p["MqttKey"] = ""; p["Address"] = addr; p["Scale"] = 1; p["Protocol"] = "ModbusRtu";
     p["Access"] = acc; p["DataType"] = "UInt16"; p["WordSwap"] = false; p["Enabled"] = true; p["Min"] = 0; p["Max"] = 1;
-    p["Params"].to<JsonObject>()["unit"] = "0";
+    { const JsonObject pm = p["Params"].to<JsonObject>(); pm["unit"] = "0"; if (inv) { pm["von"] = "1"; pm["voff"] = "0"; pm["ron"] = "0"; } }   // NC: đọc 0 (tiếp điểm đóng) = "không có tín hiệu"
     JsonObject m = nd["Fields"][child + "." + field].to<JsonObject>();
     m["Kind"] = mkind; m["Unit"] = ""; m["Title"] = label; m["Min"] = 0; m["Max"] = 1;
     if (on.length()) { m["OnText"] = on; }
@@ -420,11 +421,11 @@ void hDio() {
   };
   if (kind == "do") {
     const JsonObject m = add("on", wantDo, "ReadWrite", "toggle", title, String(d["On"] | "Bật"), String(d["Off"] | "Tắt"));
-    if (fb) { add("fb", wantDi, "Read", "number", "Phản hồi DI" + String(fb), "", ""); m["Feedback"] = "fb"; }
-  } else { add("in", wantDi, "Read", "number", title, "", ""); }
+    if (fb) { add("fb", wantDi, "Read", "number", "Phản hồi DI" + String(fb), "", "", nc); m["Feedback"] = "fb"; }
+  } else { add("in", wantDi, "Read", "number", title, "", "", nc); }
   const JsonObject dm = nd["Devices"][child].to<JsonObject>();
   dm["Title"] = title; dm["Template"] = icon.length() ? icon : String(kind == "do" ? "do" : "di"); dm["Icon"] = ""; dm["Color"] = "";
-  if (!commit(nd, String(kind == "do" ? "DO" : "DI") + String(ch) + " = \"" + title + "\"" + (fb ? " (phản hồi DI" + String(fb) + ")" : String("")))) { return; }
+  if (!commit(nd, String(kind == "do" ? "DO" : "DI") + String(ch) + " = \"" + title + "\"" + (fb ? " (phản hồi DI" + String(fb) + (nc ? ", NC" : ", NO") + ")" : String("")) + (kind == "di" && nc ? " (NC)" : String("")))) { return; }
   JsonDocument o; o["Ok"] = true; o["Child"] = child; sendDoc(o);
 }
 
@@ -554,6 +555,49 @@ void hAccountPoll() {
   o["Status"] = "done"; o["User"] = String(r["user"] | ""); o["Msg"] = msg; sendDoc(o);
 }
 
+// ---------------------------------------------------------------- Wi-Fi hotspot (chỉ tại chỗ: đổi mạng có thể làm đứt đường nối của chính trang này)
+void hWifiScan() { JsonDocument o; deserializeJson(o, wifiScanJson()); sendDoc(o); }
+void hWifiGet() { JsonDocument o; deserializeJson(o, wifiStatusJson()); o["Ok"] = true; sendDoc(o); }
+void hWifiPut() {
+  JsonDocument d; if (!body(d)) { return; }
+  const String ssid = d["Ssid"] | ""; const String pass = d["Password"] | ""; String e;
+  if (ssid.length() > 32 || (pass.length() && (pass.length() < 8 || pass.length() > 63))) { fail("bad_request", "Tên Wi-Fi tối đa 32 ký tự; mật khẩu 8–63 ký tự."); return; }
+  if (!wifiConnect(ssid, pass, e)) {
+    fail(e, e == "wifi_not_found" ? "Không thấy mạng này (sai tên hoặc ngoài tầm sóng)." : e == "wifi_auth_failed" ? "Sai mật khẩu Wi-Fi." :
+         e == "wifi_timeout" ? "Nối quá lâu không được — kiểm tra hotspot đã bật và đúng mật khẩu." : "Không nối được Wi-Fi (" + e + ").");
+    return;
+  }
+  logf("%s đặt Wi-Fi: %s", s_who.c_str(), ssid.length() ? ssid.c_str() : "(quên mạng)");
+  JsonDocument o; deserializeJson(o, wifiStatusJson()); o["Ok"] = true; sendDoc(o);
+}
+
+
+/// Gắn board vào tài khoản bằng MÃ GHÉP (8 số, dùng một lần) do chủ tài khoản tạo trên webapp (đã qua OTP / Face ID). Wi-Fi cài đặt của board là Wi-Fi
+/// MỞ nên KHÔNG gõ mật khẩu ở đây. Board đổi mã lấy token đăng ký ngắn hạn (HTTPS) rồi tự ký register như cũ. Mã không lưu, không ghi nhật ký.
+void hAccountLogin() {
+  JsonDocument d; if (!body(d)) { return; }
+  String code = d["Code"] | ""; code.replace(" ", ""); code.replace("-", "");
+  if (code.length() != 8) { fail("bad_request", "Nhập đủ mã ghép 8 chữ số."); return; }
+  for (size_t i = 0; i < code.length(); i++) { if (code[i] < '0' || code[i] > '9') { fail("bad_request", "Mã ghép chỉ gồm chữ số."); return; } }
+  if (!netUp() && !cloudVia4g()) { fail("offline", "Board chưa có internet — nối Wi-Fi hotspot ở tab Wi-Fi (hoặc cắm dây / 4G) rồi thử lại."); return; }
+  String resp; const int st = httpsPostOnCloud("/api/v1/gateway/login/code", "{\"code\":\"" + code + "\"}", resp);
+  code = "";
+  JsonDocument r; deserializeJson(r, resp);
+  if (st != 200 || String(r["status"] | "") != "approved") {
+    const String e = r["error"] | "";
+    fail(e.length() ? e : String("server"), e == "invalid_code" ? "Mã sai, đã dùng hoặc hết hạn (10 phút) — tạo mã mới trên webapp." :
+         st == 429 ? "Thử quá nhanh — chờ một phút rồi nhập lại." : st < 0 ? "Board không nối được server (" + httpsLastError() + ")." : "Server báo lỗi: " + (e.length() ? e : String(st)));
+    return;
+  }
+  JsonDocument loginDoc; loginDoc["Token"] = String(r["token"] | ""); loginDoc["Uid"] = r["uid"] | 0LL; loginDoc["User"] = String(r["user"] | "");
+  String lj, msg; serializeJson(loginDoc, lj);
+  const bool ok = cloudAction("register", "", lj, msg);
+  evLog("tech_register", s_who + " gắn board vào tài khoản \"" + String(r["user"] | "") + "\" (mã ghép): " + msg, false);
+  if (!ok) { fail("register", msg); return; }
+  g_rev++;
+  JsonDocument o; o["Ok"] = true; o["Status"] = "done"; o["User"] = String(r["user"] | ""); o["Msg"] = msg; sendDoc(o);
+}
+
 /// KTV bấm "Chạy bình thường": KẾT THÚC PHIÊN CÀI ĐẶT — cấu hình đã áp ngay từ lúc lưu; bật lại vòng đọc nếu đang dừng, đóng cửa sổ BOOT, huỷ mọi
 /// phiên KTV → Wi-Fi cài đặt tự tắt sau vài giây (mobileApWanted = false). KHÔNG khoá trang: lần sau nhấn BOOT là vào lại cài đặt.
 /// (Khoá hẳn trang điện thoại — BOOT cũng không mở — chỉ khi chủ trạm/admin chủ động tắt: PUT /api/mobile {Enabled:false}, GatewayAdmin ⏻.)
@@ -586,7 +630,8 @@ const MRoute kRoutes[] = {
   {"POST", "/api/m/device", hDevice, true}, {"POST", "/api/m/remove", hRemove, true}, {"POST", "/api/m/dio", hDio, true},
   {"POST", "/api/m/probe", hProbe, true}, {"POST", "/api/m/write", hWrite, false}, {"POST", "/api/m/do", hDo, false},
   {"POST", "/api/m/finish", hFinish, false}, {"POST", "/api/m/logout", hLogout, false},
-  {"POST", "/api/m/account/start", hAccountStart, false}, {"POST", "/api/m/account/poll", hAccountPoll, false},
+  {"GET", "/api/m/wifi/scan", hWifiScan, false}, {"GET", "/api/m/wifi", hWifiGet, false}, {"PUT", "/api/m/wifi", hWifiPut, false},
+  {"POST", "/api/m/account/start", hAccountStart, false}, {"POST", "/api/m/account/poll", hAccountPoll, false}, {"POST", "/api/m/account/login", hAccountLogin, false},
   {"PUT", "/api/m/modem", hModem, false}, {"POST", "/api/m/modem/run", hModemRun, false},   // modem 4G: chỉ tại chỗ (gửi tin nhắn, chiếm RS485)
 };
 }  // namespace
@@ -651,9 +696,13 @@ bool mobileHandle(const HttpRequest& q, HttpResponse& r) {
     for (auto& rt : kRoutes) {
       if (q.path != rt.path || q.method != rt.method) { continue; }
       if (!rt.remote) { fail("remote_route_blocked", "Chỉ làm được tại chỗ.", 403); return true; }
-      // xem trạng thái luôn được; sửa / đọc thử chỉ khi đang lắp đặt (trang cài đặt hiện trường bật)
-      if (!mobileEnabled() && !(q.method == "GET")) { fail("mobile_off", "Board đang chạy thật (cài đặt hiện trường đã tắt) — bật lại trước khi sửa.", 403); return true; }
-      s_who = "GatewayAdmin (" + rpc + ")";
+      // Chủ gateway (webapp → server ký, nhãn "owner:<tên>"): thêm / sửa / xoá thiết bị RS485, cổng RS485, danh mục, đọc thử — KHÔNG cần nhấn BOOT
+      // (chỉ khai báo việc đọc, không đóng cắt gì). Mọi route khác (dio, modem, ghi…) vẫn chỉ khi cửa sổ cài đặt đang bật / tại chỗ.
+      const bool owner = rpc.startsWith("owner:");
+      const bool ownerOk = owner && (q.path == "/api/m/device" || q.path == "/api/m/remove" || q.path == "/api/m/port" || q.path == "/api/m/catalog" || q.path == "/api/m/probe" || q.path == "/api/m/dio");
+      if (owner && !ownerOk && q.method != "GET") { fail("remote_route_blocked", "Chủ trạm chỉ thêm / sửa thiết bị RS485 từ xa.", 403); return true; }
+      if (!mobileEnabled() && !(q.method == "GET") && !ownerOk) { fail("mobile_off", "Board đang chạy thật (cài đặt hiện trường đã tắt) — bật lại trước khi sửa.", 403); return true; }
+      s_who = owner ? "Chủ trạm (" + rpc.substring(6) + ")" : "GatewayAdmin (" + rpc + ")";
       rt.fn(); return true;
     }
     fail("not_found", "not_found", 404); return true;

@@ -95,7 +95,7 @@
     if (!quiet) body.innerHTML = '<span class="muted">Đang tải…</span>';
     const g = await S.getShared('/api/v1/remote-support');
     if (!g.ok) { body.textContent = ''; return msg(S.errText(g.body.error), true); }
-    const gws = g.body.gateways || [];
+    const gws = (g.body.gateways || []).filter(inScope);
     for (const x of gws) names.set(`${x.site}/${x.device}`, x.name || '');
     if (!gws.length) { body.innerHTML = '<span class="muted">Chưa có gateway nào.</span>'; return; }
     const hs = await Promise.all(gws.map((x) => S.getShared(`/api/v1/system-history?gw=${encodeURIComponent(`${x.site}/${x.device}`)}`)));
@@ -128,5 +128,6 @@ Các đầu ra (bơm, van…) được TẮT, board khởi động lại khoản
     }));
   }
   sec.addEventListener('toggle', () => { if (sec.open) load(); });
+  document.addEventListener('plc-gw-scope', () => { if (sec.open) load(); });
   document.addEventListener('ota-progress-ended', () => { if (sec.open) setTimeout(() => load(true), 2500); });
 })();

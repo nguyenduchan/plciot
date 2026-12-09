@@ -1059,3 +1059,46 @@ html .dw:not(.ctlw) .k .wic{margin-right:0}
 .dev-card.unreg .help { margin: 6px 0 10px; font-size: 13px; }
 @media (prefers-color-scheme: dark) { .lic-tag.free { color: #93c5fd; } .lic-tag.unreg { color: #fca5a5; } }
 @media (max-width: 420px) { .lic-tag { white-space: normal; } }
+
+/* Cài đặt riêng từng gateway: thanh ⚙ + cửa sổ */
+.gw-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; min-width: 0; }
+.gw-bar[hidden] { display: none; }
+.gw-bar-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.gw-cog { min-height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: inherit; font: inherit; cursor: pointer; flex: none; }
+.gw-head .gw-cog { margin-left: auto; }
+.gw-modal { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.5); display: flex; align-items: flex-end; justify-content: center; }
+.gw-modal-box { width: 100%; max-width: 720px; max-height: 92vh; display: flex; flex-direction: column; background: var(--bg, #111); color: var(--fg, inherit); border-radius: 18px 18px 0 0; overflow: hidden; }
+.gw-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.gw-modal-head b { font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gw-modal-body { overflow-y: auto; padding: 12px; display: grid; gap: 12px; align-content: start; -webkit-overflow-scrolling: touch; }
+.gw-modal-body > .panel, .gw-m-sects > .panel { margin: 0 !important; }
+.gw-m-sects { display: grid; gap: 12px; }
+@media (min-width: 800px) { .gw-modal { align-items: center; } .gw-modal-box { border-radius: 18px; } }
+.gw-m-page-host, .gw-m-page { display: grid; gap: 12px; }
+.gw-m-page > .panel, .gw-m-sects > .panel { margin: 0 !important; }
+.gw-pick { display: grid; gap: 4px; font-size: 13px; }
+.gw-pick select { width: 100%; min-height: 40px; }
+.gw-sub { overflow-x: auto; flex-wrap: nowrap; }
+.gw-sub button { flex: 0 0 auto; white-space: nowrap; }
+.gw-pane > details.sec > summary { display: none; }
+.gw-pane > details.sec { border: 0; padding: 0; background: none; }
+.gw-m-page > details.sec { padding: 4px 14px 10px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); }
+.gw-m-page > details.sec > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.gw-m-page .gw-sec-body > #sim-sec { margin: 0; padding: 0; }
+
+/* Thêm thiết bị RS485 vào board Waveshare (board-add.js) */
+.ba-box { max-width: 560px; max-height: 92vh; overflow-y: auto; display: grid; gap: 10px; align-content: start; }
+.ba-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ba-head h3 { margin: 0; }
+.ba-note { min-height: 0; font-size: 14px; } .ba-note:empty { display: none; } .ba-note.bad, .ba-err, .ba-probe.bad { color: var(--bad, #c33); }
+.ba-probe.ok { color: var(--ok, #16a34a); }
+.ba-card { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 6px; background: var(--card); }
+.ba-card > summary { cursor: pointer; font-weight: 600; min-height: 36px; display: flex; align-items: center; }
+.ba-card .row, .ba-box .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.ba-tpl { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; cursor: pointer; margin-top: 6px; }
+.ba-tpl.sel { border-color: var(--acc, #2563eb); box-shadow: inset 0 0 0 1px var(--acc, #2563eb); }
+.ba-step { display: flex; gap: 8px; } .ba-step input { flex: 1; text-align: center; } .ba-step button { min-width: 44px; }
+.ba-box label { display: grid; gap: 4px; font-size: 13px; } .ba-box label.chk { display: flex; gap: 8px; align-items: center; font-size: 15px; }
+.ba-box .big { width: 100%; min-height: 48px; }
+.ba-ch { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); } .ba-ch b { width: 40px; } .ba-ch span { flex: 1; }
+.ba-box button.sel { border-color: var(--acc, #2563eb); box-shadow: inset 0 0 0 1px var(--acc, #2563eb); }

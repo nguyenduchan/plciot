@@ -17,7 +17,7 @@
     body.innerHTML = '<span class="muted">Đang tải…</span>';
     const r = await api('GET', '/api/v1/remote-support');
     if (!r.ok) { body.textContent = ''; return msg(S.errText(r.body.error), true); }
-    const gws = r.body.gateways || [];
+    const gws = (r.body.gateways || []).filter(inScope);
     if (!gws.length) { body.innerHTML = '<span class="muted">Chưa có gateway nào.</span>'; return; }
     body.innerHTML = gws.map((g) => `<label class="row" style="justify-content:space-between;gap:8px;border-top:1px solid var(--line,#333);padding:8px 0;cursor:pointer">
         <span><b>${esc(g.name || g.device)}</b><span class="muted" style="display:block">ID ${esc(g.device)} · ${g.allowed ? 'Đang cho phép hỗ trợ từ xa' : 'Không cho phép'}</span></span>
@@ -35,4 +35,5 @@
     }));
   }
   sec.addEventListener('toggle', () => { if (sec.open) load(); });
+  document.addEventListener('plc-gw-scope', () => { if (sec.open) load(); });
 })();

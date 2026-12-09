@@ -233,7 +233,7 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
     if (!dev?.mqtt_id) return bad(res, 404, 'gateway_not_found');
     if (!consentOf(dev.site, dev.device)) return bad(res, 403, 'radmin_not_allowed');
     const cl = db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(dev.site, dev.device);
-    const r = await callGateway(dev.mqtt_id, { method, path, body, label: req.radmin.label, mcu: String(cl?.version || '').startsWith('mcu') });
+    const r = await callGateway(dev.mqtt_id, { method, path, body, label: String(req.radmin.label).replace(/^owner:/i, "adm-owner:"), mcu: String(cl?.version || '').startsWith('mcu') });
     if (method !== 'GET' || path === '/api/config') {
       audit(db, 'radmin_rpc', { ip: clientIp(req), detail: `${req.radmin.label} ${method} ${path} ${dev.site}/${dev.device} → ${r.status}`.slice(0, 500) });
     }
@@ -261,6 +261,28 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
       .run(site, device, on ? 1 : 0, u.id, Date.now());
     audit(db, on ? 'radmin_consent_on' : 'radmin_consent_off', { userId: u.id, ip: clientIp(req), detail: `${site}/${device}` });
     res.json({ ok: true, allowed: on });
+  });
+
+  // ---- Chủ gateway thêm thiết bị RS485 vào board Waveshare từ webapp (giống trang /m khi nhấn BOOT): chỉ các route cài đặt thiết bị,
+  // chỉ chủ (không phải người được chia sẻ), chỉ board Waveshare. Board vẫn tự từ chối khi cửa sổ cài đặt (BOOT) chưa mở.
+  const OWNER_M = new Set(['GET /api/m/state', 'POST /api/m/catalog', 'PUT /api/m/port', 'POST /api/m/device', 'POST /api/m/remove', 'POST /api/m/probe', 'POST /api/m/dio']);
+  const OWNER_M_READ = new Set(['GET /api/m/state', 'POST /api/m/catalog', 'POST /api/m/probe']);
+  app.post('/api/v1/gateway/m', limit, requireAuth, async (req, res) => {
+    const site = String(req.body?.site || ''), device = String(req.body?.device || '');
+    const method = String(req.body?.method || '').toUpperCase(), path = String(req.body?.path || '');
+    if (!OWNER_M.has(`${method} ${path}`)) return bad(res, 403, 'route_blocked');
+    const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    if (!u || !owns(u, site, device)) return bad(res, 403, 'not_owner');
+    const dev = db.prepare('SELECT mqtt_id FROM devices WHERE site = ? AND device = ?').get(site, device);
+    if (!dev?.mqtt_id) return bad(res, 404, 'gateway_not_found');
+    const cl = db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(site, device);
+    if (!String(cl?.version || '').startsWith('mcu')) return bad(res, 400, 'not_mcu');
+    const body = req.body?.body == null ? '' : (typeof req.body.body === 'string' ? req.body.body : JSON.stringify(req.body.body));
+    const r = await callGateway(dev.mqtt_id, { method, path, body, label: `owner:${u.username}`, mcu: true });
+    if (!OWNER_M_READ.has(`${method} ${path}`)) {
+      audit(db, 'owner_board_cfg', { userId: u.id, ip: clientIp(req), detail: `${method} ${path} ${site}/${device} → ${r.status}`.slice(0, 500) });
+    }
+    res.json({ status: r.status, body: r.body });
   });
 
   return { requireAdminKey, requireAdminAny, writeGuard, limit, consentOf, owns };

@@ -89,7 +89,7 @@
         <div class="pcq-how">
           <ol>
             <li>Mở ứng dụng trên điện thoại, đã đăng nhập.</li>
-            <li>Vào <b>Thiết bị → Thêm</b> hoặc <b>Cài đặt → Máy tính đã đăng nhập</b>, quét mã QR này.</li>
+            <li>Quét mã QR này bằng <b>camera điện thoại</b> (mở liên kết), hoặc vào <b>biểu tượng người dùng → Máy tính đã đăng nhập</b>.</li>
             <li>Nhập <b>4 số</b> dưới đây vào điện thoại rồi bấm <b>Cho phép</b>.</li>
           </ol>
           <div class="pcq-pin">Số xác nhận <b id="pcq-pin">••••</b></div>

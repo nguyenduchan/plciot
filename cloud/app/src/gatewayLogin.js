@@ -208,6 +208,22 @@ export function mountGatewayLogin(app, { db, requireAuth, jwtSecret, publicUrl }
     res.json({ status: 'approved', token, expiresIn: REG_TOKEN_SEC, user: user.username, uid: user.id });
   });
 
+  // Board Waveshare (trang cài đặt khi nhấn BOOT, gateway-mcu/src/mobile.cpp): Wi-Fi cài đặt của board là Wi-Fi MỞ nên KHÔNG gõ mật khẩu ở đó.
+  // Chủ tài khoản tạo MÃ GHÉP dùng một lần trên webapp (connect-code: đã qua cổng OTP / Face ID, hết hạn nhanh), gõ vào trang của board;
+  // board đổi mã lấy token đăng ký ngắn hạn. Mã dùng một lần, chống dò (cùng giới hạn như login/password), tài khoản quản trị không dùng được.
+  app.post('/api/v1/gateway/login/code', pwLimit, pwNet, (req, res) => {
+    const code = normalizeUserCode(req.body?.code);
+    if (!code) return res.status(400).json({ error: 'code_required' });
+    const row = db.prepare("SELECT id, user_id FROM gateway_logins WHERE user_code = ? AND kind = 'code' AND status = 'approved' AND expires_at > ?").get(code, Date.now());
+    const user = row ? db.prepare('SELECT id, username, token_version, disabled FROM users WHERE id = ?').get(row.user_id) : null;
+    if (!user || user.disabled || isDashboardAdmin(user)) return res.status(401).json({ error: 'invalid_code' });
+    // đổi trạng thái nguyên tử: mã chỉ dùng được MỘT lần
+    if (!db.prepare("UPDATE gateway_logins SET status = 'used' WHERE id = ? AND status = 'approved'").run(row.id).changes) return res.status(401).json({ error: 'invalid_code' });
+    const token = signToken({ uid: user.id, tv: user.token_version | 0, scope: 'gateway_register' }, jwtSecret, REG_TOKEN_SEC);
+    audit(db, 'gateway_board_code', { userId: user.id, ip: clientIp(req) });
+    res.json({ status: 'approved', token, expiresIn: REG_TOKEN_SEC, user: user.username, uid: user.id });
+  });
+
   // Đăng ký gateway: token `gateway_register` (từ duyệt trình duyệt) + chữ ký khoá riêng của gateway
   app.post('/api/v1/gateway/register', regLimit, async (req, res) => {
     try { await registerHandler(req, res); } catch (e) { console.error('gateway register', e.message); if (!res.headersSent) res.status(500).json({ error: 'register_failed' }); }

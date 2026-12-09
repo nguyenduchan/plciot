@@ -322,7 +322,7 @@ function onStatus(s) {
 function onHist(o) { S.hist = o; S.histTs = Date.now(); render(); }
 
 /* ------------------------------------------------------------- UI */
-const tabs = ['dash', 'conv', 'ctrl', 'rep', 'set'];
+const tabs = ['dash', 'conv', 'ctrl', 'rep', 'gwset', 'set'];
 /** simple = điện thoại: widget + báo cáo; pro = SCADA (I/O, băng tải). */
 function applyUi() {
   document.body.classList.toggle('ui-simple', simpleUi());
@@ -340,6 +340,8 @@ function showTab(t) {
     if (b.dataset.tab === t) $('#title').textContent = b.querySelector('span').textContent;
   });
   render();
+  if (t === 'set') $('#title').textContent = 'Tài khoản';   // không có nút ở thanh dưới: mở từ biểu tượng người dùng
+  if (t === 'gwset') window.DevicesUi?.render?.();   // cài đặt gateway chỉ vẽ khi tab hiện
   window.DevicesUi?.catchUp?.();   // lưới thiết bị không vẽ khi tab ẩn: vừa hiện lại thì vẽ ngay số liệu mới nhất
 }
 /* Thanh cảnh báo cố định (mọi tab): cảnh báo đang hoạt động > mất liên lạc > bình thường. Chưa "Đã nhận" thì nhấp nháy. */
@@ -719,6 +721,7 @@ async function showStorage() {
 }
 
 document.querySelectorAll('nav button').forEach((b) => b.onclick = () => showTab(b.dataset.tab));
+$('#user-set-open')?.addEventListener('click', () => showTab('set'));
 $('#uiMode').value = cfg.uiMode;
 $('#uiMode').onchange = () => { cfg.uiMode = $('#uiMode').value; LS.set('cfg', cfg); location.reload(); }; // tải lại để dựng đúng bố cục và biểu đồ của kiểu mới
 applyUi();

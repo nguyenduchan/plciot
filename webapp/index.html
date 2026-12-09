@@ -16,11 +16,11 @@
 <link rel="apple-touch-icon" href="icon-180.png?v=3">
 <link rel="stylesheet" href="vendor/uPlot.min.css">
 <link rel="stylesheet" href="vendor/gridstack.min.css">
-<link rel="stylesheet" href="style.css?v=20261208gw">
+<link rel="stylesheet" href="style.css?v=20261209ba2">
 <link rel="stylesheet" href="ios-app.css?v=20261205warn">
 <link rel="stylesheet" href="ios-ui.css?v=20261203splash">
 <link rel="stylesheet" href="pc.css?v=20261207e">
-<script src="inapp.js?v=20261205a"></script>
+<script src="inapp.js?v=20261209cog5"></script>
 <script src="theme.js?v=20261203t"></script>
 <div id="notif-view" class="chat-view" hidden role="dialog" aria-label="Thông báo">
   <div class="chat-head"><b>Thông báo</b><button type="button" class="fit" id="notif-close" aria-label="Đóng thông báo">✕</button></div>
@@ -64,7 +64,7 @@
 <script src="update.js?v=20261209a"></script>
 <script src="security/boot.js"></script>
 <script src="no-zoom.js?v=1"></script>
-<script src="ios-app.js?v=20261203z" defer></script>
+<script src="ios-app.js?v=20261209cog5" defer></script>
 </head>
 <body class="ui-simple">
 <!-- Màn đợi (như màn khởi động app iPhone): che giao diện chưa có dữ liệu; ios-ui.js gỡ khi trang chính và danh sách thiết bị sẵn sàng -->
@@ -82,13 +82,13 @@
     <button data-tab="conv"><svg viewBox="0 0 24 24"><rect x="2" y="12" width="20" height="6" rx="3"/><circle cx="6" cy="15" r="1"/><circle cx="18" cy="15" r="1"/><rect x="6" y="6" width="5" height="5" rx="1"/><rect x="13" y="7" width="4" height="4" rx="1"/></svg><span>Băng tải</span></button>
     <button data-tab="ctrl"><svg viewBox="0 0 24 24"><path d="M5 4v16M12 4v16M19 4v16"/><circle cx="5" cy="9" r="2" class="f"/><circle cx="12" cy="15" r="2" class="f"/><circle cx="19" cy="8" r="2" class="f"/></svg><span>Điều khiển</span></button>
     <button data-tab="rep"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Báo cáo</span></button>
-    <button data-tab="set"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span>Cài đặt</span></button>
+    <button data-tab="gwset"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span>Cài đặt</span></button>
   </nav>
 
   <div class="content">
     <header>
       <h1 id="title">Tổng quan</h1>
-      <span class="hdr-r"><button type="button" id="notif-open" class="chat-fab nt-btn" aria-label="Thông báo" title="Thông báo" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 7 2 7H4s2-2 2-7M10 20a2 2 0 0 0 4 0"/></svg><span id="notif-badge" class="nt-badge" hidden></span></button><button type="button" id="chat-open" class="chat-fab" aria-label="Chat hỗ trợ / nâng cấp gói" title="Chat với quản trị viên" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.8-.8L3 20.5l1.5-4.4A8.2 8.2 0 0 1 3 11.5 8.7 8.7 0 0 1 12 3a8.7 8.7 0 0 1 9 8.5z"/></svg></button><span id="pill" class="pill off">■ Mất kết nối</span></span>
+      <span class="hdr-r"><button type="button" id="user-set-open" class="chat-fab" aria-label="Cài đặt tài khoản" title="Cài đặt tài khoản"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></button><button type="button" id="notif-open" class="chat-fab nt-btn" aria-label="Thông báo" title="Thông báo" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 7 2 7H4s2-2 2-7M10 20a2 2 0 0 0 4 0"/></svg><span id="notif-badge" class="nt-badge" hidden></span></button><button type="button" id="chat-open" class="chat-fab" aria-label="Chat hỗ trợ / nâng cấp gói" title="Chat với quản trị viên" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.8-.8L3 20.5l1.5-4.4A8.2 8.2 0 0 1 3 11.5 8.7 8.7 0 0 1 12 3a8.7 8.7 0 0 1 9 8.5z"/></svg></button><span id="pill" class="pill off">■ Mất kết nối</span></span>
     </header>
     <div id="alarm-bar" class="alarm-bar comm" role="status" aria-live="polite"><span class="ab-i" aria-hidden="true">■</span><span class="ab-t">Đang kết nối…</span></div>
 
@@ -100,7 +100,7 @@
         <div class="panel span phone-flush" id="dev-panel">
           <div class="dev-head">
             <h2>Thiết bị</h2>
-            <button type="button" id="dev-add" class="primary dev-add-btn" aria-label="Thêm thiết bị bằng mã QR"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM20 14v.01M14 20v.01M17 20h4v-3"/></svg><span>Thêm</span></button>
+            <button type="button" id="dev-add" class="primary dev-add-btn" aria-label="Thêm thiết bị RS485 vào board Waveshare"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM20 14v.01M14 20v.01M17 20h4v-3"/></svg><span>Thêm</span></button>
           </div>
           <div id="dev-grid" class="dev-grid"></div>
         </div>
@@ -173,20 +173,20 @@
         <div class="grid-stack" id="dgrid"></div>
       </section>
 
+      <section id="tab-gwset" class="tab" hidden>
+        <div class="panel form"><h2>Cài đặt gateway</h2>
+          <p class="muted">Chọn gateway để chỉnh thông tin, logic, cập nhật, hỗ trợ từ xa, Mạng 4G, báo mất, gỡ gateway. Cài đặt tài khoản: biểu tượng người dùng ở góc trên bên phải.</p>
+          <div id="gw-set-list" class="gw-set-list"></div></div>
+        <div id="gwset-body" class="gw-m-page-host"></div>
+      </section>
+
       <section id="tab-set" class="tab" hidden>
         <div class="set-tabs" role="tablist" aria-label="Cài đặt">
           <button type="button" role="tab" data-sub="acct" class="on">Thông tin tài khoản</button>
-          <button type="button" role="tab" data-sub="gw">Gateway</button>
-          <button type="button" role="tab" data-sub="net">Mạng 4G</button>
           <button type="button" role="tab" data-sub="ui">Giao diện</button>
           <button type="button" role="tab" data-sub="plan">Gói dịch vụ</button>
         </div>
-        <div class="set-pane" data-pane="gw" hidden>
-        <div class="panel form" id="gw-set">
-          <h2>Gateway của bạn</h2>
-          <p class="muted">Đổi tên hiển thị, gỡ gateway (kể cả gateway chưa có thiết bị). Màn hình Thiết bị chỉ để giám sát, điều khiển và hẹn giờ.</p>
-          <div id="gw-set-list" class="gw-set-list"></div>
-        </div>
+        <div id="gw-stash" hidden>
         <div class="panel form" id="gw-cfg" style="margin-top:12px">
           <h2>Cài đặt gateway</h2>
           <details class="sec" id="gl-sec">
@@ -214,9 +214,8 @@
             <p class="muted" id="lost-msg"></p>
           </details>
         </div>
-        </div>
-        <div class="set-pane" data-pane="net" hidden>
-          <div id="sim-sec">
+        <div id="sim-sec" class="panel form" style="margin-top:12px">
+          <h2>Mạng 4G</h2>
             <p class="muted">Chỉ cho gateway Waveshare dùng modem 4G (Wi-Fi / dây không giới hạn data nên không cần quản lý). Kết quả lần gần nhất hiện sẵn; bấm nút để lấy số liệu mới.</p>
             <div id="sim-body" class="muted"></div>
             <p class="muted" id="sim-msg"></p>
@@ -394,80 +393,6 @@
 </div>
 <div id="toast"></div>
 
-<div id="dev-modal" class="ctl-modal" hidden>
-  <div class="ctl-box">
-    <h3>Nhập mã thiết bị</h3>
-    <p class="muted">Dán chuỗi mã QR trên tem, hoặc quét lại bằng camera. Giao diện thiết bị sẽ tự dựng.</p>
-    <div class="row">
-      <button type="button" id="dev-scan" class="fit">Quét bằng camera</button>
-      <button type="button" id="dev-cap" class="fit">Chụp ảnh QR</button>
-      <button type="button" id="dev-pick" class="fit">Chọn ảnh QR</button>
-      <input type="file" id="dev-file" accept="image/*" hidden>
-      <input type="file" id="dev-cap-file" accept="image/*" capture="environment" hidden>
-    </div>
-    <label>Mã QR<textarea id="dev-qr" rows="4" placeholder="Hoặc dán chuỗi QR từ tem thiết bị"></textarea></label>
-    <div class="row">
-      <button type="button" id="dev-add-go" class="primary">Thêm</button>
-      <button type="button" id="dev-modal-close" class="fit">Huỷ</button>
-    </div>
-  </div>
-</div>
-
-<!-- Màn quét QR toàn màn hình (kiểu VCB Digibank) -->
-<div id="qr-res" class="qr-res" hidden role="alertdialog" aria-live="assertive" aria-labelledby="qr-res-title">
-  <div class="qr-res-card">
-    <div id="qr-res-icon" class="qr-res-icon" aria-hidden="true"></div>
-    <h2 id="qr-res-title"></h2>
-    <p id="qr-res-reason" class="qr-res-reason"></p>
-    <p id="qr-res-hint" class="qr-res-hint"></p>
-    <p id="qr-res-code" class="qr-res-code"></p>
-    <div class="qr-res-actions">
-      <button type="button" id="qr-res-retry" class="primary">Thử lại</button>
-      <button type="button" id="qr-res-close">Đóng</button>
-    </div>
-  </div>
-</div>
-<div id="qs" class="qs" hidden role="dialog" aria-label="Quét mã QR">
-  <video id="qs-video" playsinline muted></video>
-  <div class="qs-top">
-    <button type="button" id="qs-back" class="qs-icon" aria-label="Quay lại"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
-    <div class="qs-title">Quét mã QR</div>
-    <button type="button" id="qs-torch" class="qs-icon" aria-label="Bật đèn flash" hidden><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></button>
-  </div>
-  <div class="qs-head">
-    <div class="qs-brand">Thêm thiết bị</div>
-    <p>Quét mã QR trên tem để thêm thiết bị vào hệ thống giám sát và điều khiển</p>
-  </div>
-  <div class="qs-frame" aria-hidden="true"><b></b></div>
-  <p class="qs-hint" id="qs-hint">Đưa mã QR vào trong khung để quét</p>
-  <div class="qs-note">Thiết bị mới sẽ hiện ngay ở màn hình <u>Thiết bị</u> sau khi thêm</div>
-  <div class="qs-bottom">
-    <button type="button" id="qs-gallery" class="qs-act"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h-8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="m4 17 5-5 4 4 2-2 5 5"/><path d="M18 8V2m0 0-3 3m3-3 3 3"/></svg>Chọn ảnh<br>mã QR</button>
-    <button type="button" id="qs-mine" class="qs-act"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 17.5h7M17.5 14v7"/></svg>Mã QR<br>của tôi</button>
-    <button type="button" id="qs-manual" class="qs-act"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>Nhập mã<br>thủ công</button>
-  </div>
-</div>
-
-<!-- Mã QR của tôi: hiện đúng mã QR đã nạp -->
-<div id="mq" class="mq" hidden role="dialog" aria-label="Mã QR của tôi">
-  <div class="mq-top">
-    <button type="button" id="mq-back" class="qs-icon" aria-label="Quay lại"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
-    <div class="qs-title">Mã QR của tôi</div>
-  </div>
-  <div class="mq-card">
-    <div class="mq-name" id="mq-name"></div>
-    <div class="mq-sub" id="mq-sub"></div>
-    <div class="mq-img"><canvas id="mq-canvas"></canvas></div>
-    <div class="mq-empty" id="mq-empty" hidden>Chưa có mã QR nào được nạp trên máy này.<br>Hãy quét tem thiết bị để thêm.</div>
-    <div class="mq-dots" id="mq-dots"></div>
-  </div>
-  <div class="mq-actions">
-    <button type="button" id="mq-copy" class="mq-act"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>Sao chép mã</button>
-    <button type="button" id="mq-save" class="mq-act"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg>Lưu ảnh</button>
-  </div>
-  <p class="mq-warn">Mã này là chìa khoá thêm thiết bị — đừng gửi cho người lạ.</p>
-</div>
-
 <script src="vendor/uPlot.iife.min.js"></script>
 <script src="vendor/qrcode-generator.js"></script>
 <script src="vendor/qr-canvas.js"></script>
@@ -478,7 +403,7 @@
 <script src="security/device-proof.js"></script>
 <script src="security/debug-trace.js"></script>
 <script src="security/security-client.js"></script>
-<script src="auth-app.js?v=20261203ui"></script>
+<script src="auth-app.js?v=20261209cog5"></script>
 <script src="control.js?v=20261125u"></script>
 <script src="site.js?v=20261203ui"></script>
 <script src="push.js"></script>
@@ -498,21 +423,23 @@
 <script src="account-contact.js?v=20261208a"></script>
 <script src="plan-ranges.js?v=20261208w"></script>
 <script src="plan.js?v=20261208w"></script>
-<script src="settings-tabs.js?v=20261209b"></script>
+<script src="settings-tabs.js?v=20261209cog"></script>
 <script src="export-data.js?v=20261118a"></script>
 <script src="viewing.js?v=20261125b"></script>
 <script src="sol-multi.js?v=8"></script>
 <script src="pc-approve.js?v=20261206a"></script>
 <script src="pc.js?v=20261207b"></script>
-<script src="devices.js?v=20261209link"></script>
-<script src="lost.js?v=20261204share"></script>
-<script src="remote-support.js?v=20261208u"></script>
+<script src="devices.js?v=20261210noqr"></script>
+<script src="board-add.js?v=9"></script>
+<script src="gw-scope.js?v=1"></script>
+<script src="lost.js?v=20261209cog"></script>
+<script src="remote-support.js?v=20261209cog"></script>
 <script src="ota-progress.js?v=20261209b"></script>
-<script src="system-history.js?v=20261209ota2"></script>
-<script src="sim-4g.js?v=20261209n"></script>
-<script src="gateway-logic.js?v=20261208m"></script>
+<script src="system-history.js?v=20261209cog"></script>
+<script src="sim-4g.js?v=20261209cog"></script>
+<script src="gateway-logic.js?v=20261209cog"></script>
 <script src="pending-updates.js?v=20261209ota4"></script>
-<script src="app.js?v=20261209view"></script>
+<script src="app.js?v=20261209cog5"></script>
 <script src="security/account.js"></script>
 <script src="back-nav.js?v=5"></script>
 </body>

@@ -583,7 +583,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   /* ------------------------------------------------------------------ tab theo ngành + Thiết bị + Cảnh báo */
   const MINE = {};
   const mkTab = (id, html) => { const s = document.createElement('section'); s.id = 'tab-' + id; s.className = 'tab ind-tab'; s.hidden = true; s.innerHTML = html; main.appendChild(s); MINE[id] = s; return s; };
-  const setBtn = nav.querySelector('button[data-tab="set"]');
+  const setBtn = nav.querySelector('button[data-tab="gwset"]');   // tab thêm của giải pháp nằm trước Cài đặt (ngoài cùng bên phải)
   const btns = {};
   const mkBtn = (id, label, icon) => {
     const b = document.createElement('button');

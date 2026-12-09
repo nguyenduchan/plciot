@@ -280,7 +280,7 @@
     if (!quiet) body.innerHTML = '<span class="muted">Đang tải…</span>';
     const g = await S.getShared('/api/v1/remote-support');
     if (!g.ok) { body.textContent = ''; return msg(S.errText(g.body.error), true); }
-    const gws = g.body.gateways || [];
+    const gws = (g.body.gateways || []).filter(inScope);
     for (const x of gws) { const k = `${x.site}/${x.device}`; state.set(k, { ...(state.get(k) || {}), name: x.name || '', results: state.get(k)?.results || [], store: state.get(k)?.store || {}, mcu: false }); }
     await Promise.all(gws.filter((x) => !x.shared).map((x) => loadOne(`${x.site}/${x.device}`)));
     for (const k of [...state.keys()]) if (!gws.some((x) => `${x.site}/${x.device}` === k && !x.shared)) state.delete(k);
@@ -340,6 +340,6 @@
   });
 
   // tab "Mạng 4G": mở là hiện ngay kết quả đã lưu (không phải bấm gì); nút chỉ để lấy số liệu mới
-  document.addEventListener('plc-net-tab', () => load(state.size > 0));
-  if (!sec.closest('.set-pane')?.hidden) load();
+  document.addEventListener('plc-gw-scope', () => { state.clear(); load(); });
+
 })();

@@ -567,86 +567,122 @@
     lastGwSig = sig;
     document.dispatchEvent(new CustomEvent('plc-gw-active', { detail: { gw: g, all: gwList() } }));
   }
-  /** Form ngay trong dòng gateway: tên đầy đủ, chức năng, địa chỉ nơi lắp (nhập tay, không lấy GPS). */
-  function editGwInfo(host, btn) {
-    const key = { site: btn.dataset.site, device: btn.dataset.device };
-    const g = gwList().find((x) => x.site === key.site && x.device === key.device) || key;
-    host.querySelector('.gw-form')?.remove();
-    const form = document.createElement('form'); form.className = 'gw-form';
-    const field = (label, name, value, max, hint) => `<label>${label}<input name="${name}" maxlength="${max}" value="${esc(value || '')}" placeholder="${esc(hint)}" autocomplete="off"></label>`;
-    form.innerHTML = `${field('Tên đầy đủ', 'name', g.name, 80, 'VD: Trạm bơm số 2 – HTX Tân Phú')}
-      ${field('Chức năng', 'purpose', g.purpose, 200, 'VD: điều khiển 2 bơm tưới, đo mực nước bể')}
-      ${field('Địa chỉ nơi lắp', 'address', g.address, 200, 'VD: ấp 3, xã Tân Phú, huyện …, tỉnh …')}
-      <small class="muted">Để phân biệt trạm và hỗ trợ kỹ thuật; người được chia sẻ gateway và quản trị viên xem được. Không lấy GPS. Không cần ghi họ tên, số điện thoại.</small>
-      <div class="gw-set-act"><button type="submit" class="fit primary">Lưu</button><button type="button" class="fit gw-form-x">Huỷ</button></div>`;
-    btn.closest('.gw-set-row').appendChild(form);
-    const close = () => { form.remove(); host.__h = ''; renderGwSettings(); };
-    form.querySelector('.gw-form-x').onclick = close;
-    form.onsubmit = async (e) => {
-      e.preventDefault();
-      const submit = form.querySelector('[type=submit]'); submit.disabled = true;
-      const body = Object.fromEntries(new FormData(form));
-      const r = await api('PUT', `/api/gateways/${encodeURIComponent(key.site)}/${encodeURIComponent(key.device)}/info`, body);
-      submit.disabled = false;
-      if (!r.ok) return toast(`Không lưu được. ${window.ErrText(r.data?.error, r.status)}`, true);
-      toast('Đã lưu thông tin gateway.');
-      form.remove(); host.__h = '';
-      lastSig = '';   // tên nằm trong tiêu đề nhóm + tab: buộc dựng lại
-      await load();
-    };
-    form.querySelector('input').focus();
-  }
   /**
-   * Cài đặt → Gateway: MỌI gateway của tài khoản (kể cả chưa có thiết bị — trước đây không có chỗ gỡ) với ✎ Sửa thông tin (tên, chức năng, địa chỉ) / Gỡ gateway.
-   * Màn hình Thiết bị chỉ giám sát, điều khiển, hẹn giờ.
+   * Tab Cài đặt (thanh dưới cùng) = cài đặt RIÊNG TỪNG GATEWAY, vẽ thẳng trong trang (không cửa sổ / nút phụ): chọn gateway rồi
+   * thông tin (tên, chức năng, địa chỉ), cài đặt tại chỗ, logic, cập nhật, hỗ trợ từ xa, Mạng 4G, báo mất, gỡ gateway.
+   * Cài đặt tài khoản ở biểu tượng người dùng góc trên bên phải (tab ẩn `set`).
+   * Các khung logic / cập nhật / hỗ trợ từ xa / 4G / báo mất do module riêng vẽ theo id; ở đây chỉ chuyển khung vào trang
+   * và báo `plc-gw-scope` (window.GwScope = "site/device") để chúng chỉ hiện đúng gateway này.
    */
-  function renderGwSettings() {
-    const host = $('#gw-set-list'); if (!host) return;
-    if (host.querySelector('.gw-form')) return;   // đang nhập: không vẽ đè (số liệu đến làm vẽ lại liên tục)
-    const l = gwList();
-    const count = (g) => (dashboard?.devices || []).filter((d) => d.gw && d.gw.site === g.site && d.gw.device === g.device);
-    const html = l.length ? l.map((g) => {
-      const devs = count(g), nw = devs.reduce((n, d) => n + d.widgets.length, 0);
-      // địa chỉ board trong mạng nội bộ (board tự báo — trình duyệt không quét LAN được): điện thoại cùng mạng mở thẳng trang cài đặt tại chỗ
-      // đang cài đặt tại chỗ (ai đó đã nhấn BOOT trên board / KTV đăng nhập): chủ trạm kết thúc từ xa → board về chạy bình thường
-      const active = g.lan?.active ? `<small class="gw-setup">🔧 Đang cài đặt tại chỗ (đã nhấn BOOT trên board · Wi-Fi cài đặt đang bật)</small>
-        <button type="button" class="fit gw-setup-end" data-site="${esc(g.site)}" data-device="${esc(g.device)}">⏹ Kết thúc cài đặt</button>` : '';
-      const lan = g.lan && (g.lan.wifi || g.lan.eth) ? g.lan : null;
-      const lanIp = lan ? (lan.wifi || lan.eth) : '';
-      const lanHtml = lan ? `<small class="gw-lan">Trong mạng nội bộ: ${[lan.wifi ? `Wi-Fi ${esc(lan.wifi)}` : '', lan.eth ? `dây ${esc(lan.eth)}` : ''].filter(Boolean).join(' · ')}</small>
-        <a class="fit gw-local" href="https://${esc(lanIp)}/m" target="_blank" rel="noopener" title="Điện thoại phải cùng mạng với board; đăng nhập cần nhấn BOOT trên board. Hoặc nhấn BOOT rồi bắt Wi-Fi PLCIOT-… của board.">📱 Mở cài đặt tại chỗ</a>` : '';
-      const about = `${g.purpose ? `<small class="gw-about">${esc(g.purpose)}</small>` : ''}${g.address ? `<small class="gw-about">📍 ${esc(g.address)}</small>` : g.shared ? '' : '<small class="gw-missing">Chưa có địa chỉ nơi lắp — bấm Sửa thông tin để tránh nhầm trạm.</small>'}`;
-      return `<div class="gw-set-row"><div class="gw-title"><b>${esc(g.name || g.device)}</b>${about}<small>ID ${esc(g.device)} · ${esc(g.site)} · ${devs.length ? `${devs.length} thiết bị · ${nw} widget` : 'chưa có thiết bị'}${gwState[g.base] === 'online' && linkName(g.base) ? ` · đang trực tuyến qua ${linkName(g.base)}` : ''}${g.shared ? ' · được chia sẻ, chỉ xem' : ''}</small>${active}${lanHtml}</div>
-        <div class="gw-set-act">${g.shared ? '' : `<button type="button" class="fit gw-ren" data-site="${esc(g.site)}" data-device="${esc(g.device)}" title="Tên, chức năng, địa chỉ nơi lắp (ID không đổi)">✎ Sửa thông tin</button>`}
-        <button type="button" class="fit danger gw-rm" data-site="${esc(g.site)}" data-device="${esc(g.device)}" data-n="${devs.length}" data-shared="${g.shared ? 1 : 0}" title="Gỡ cả gateway khỏi tài khoản">Gỡ gateway</button></div></div>`;
-    }).join('') : '<p class="muted">Chưa có gateway. Bấm <b>+ Thêm</b> ở màn hình Thiết bị để quét QR trên tem.</p>';
-    if (host.__h === html) return;   // gọi mỗi lần vẽ (telemetry): không đổi thì không đụng DOM
-    host.__h = html; host.innerHTML = html;
-    host.querySelectorAll('.gw-setup-end').forEach((b) => {
-      b.onclick = async () => {
-        b.disabled = true;
-        const r = await api('POST', '/api/v1/gateway/setup-end', { gw: `${b.dataset.site}/${b.dataset.device}` });
+  let mountedGw = '';
+  function closeGwModal() {
+    const stash = $('#gw-stash');
+    const cfg = document.getElementById('gw-cfg');
+    ['gl-sec', 'sh-sec', 'rs-sec', 'lost-sec'].forEach((id) => { const n = document.getElementById(id); if (n && cfg) { n.open = false; cfg.appendChild(n); } });
+    const sim = document.getElementById('sim-sec'); if (sim && stash) stash.appendChild(sim);
+    const host = $('#gwset-body'); if (host) host.innerHTML = '';
+    mountedGw = ''; window.GwScope = null;
+  }
+  function openGwModal(key) {
+    const g = gwList().find((x) => x.key === key); if (!g) return;
+    closeGwModal();
+    const devs = (dashboard?.devices || []).filter((d) => d.gw && d.gw.site === g.site && d.gw.device === g.device);
+    const nw = devs.reduce((n, d) => n + d.widgets.length, 0);
+    const m = document.createElement('div'); m.className = 'gw-m-page';
+    // Các mục xếp từ trên xuống, mỗi mục mở rộng / thu hẹp (details); dữ liệu của mục chỉ tải khi mở (module nghe sự kiện toggle)
+    const mk = (title, open) => {
+      const d = document.createElement('details'); d.className = 'sec gw-sec'; d.open = Boolean(open);
+      d.innerHTML = `<summary>${title}</summary><div class="gw-sec-body"></div>`;
+      m.appendChild(d); return d.querySelector('.gw-sec-body');
+    };
+    mk('Thông tin', true).innerHTML = '<div class="gw-m-info"></div>';
+    const info = m.querySelector('.gw-m-info');
+    const lan = g.lan && (g.lan.wifi || g.lan.eth) ? g.lan : null;
+    const lanIp = lan ? (lan.wifi || lan.eth) : '';
+    const view = () => {
+      const g2 = gwList().find((x) => x.key === key) || g;
+      info.innerHTML = `
+        <div class="gw-title"><b>${esc(g2.name || g2.device)}</b>
+          ${g2.purpose ? `<small class="gw-about">${esc(g2.purpose)}</small>` : ''}
+          ${g2.address ? `<small class="gw-about">📍 ${esc(g2.address)}</small>` : g2.shared ? '' : '<small class="gw-missing">Chưa có địa chỉ nơi lắp — bấm Sửa thông tin để tránh nhầm trạm.</small>'}
+          <small>ID ${esc(g2.device)} · ${esc(g2.site)} · ${devs.length ? `${devs.length} thiết bị · ${nw} widget` : 'chưa có thiết bị'}${gwState[g2.base] === 'online' && linkName(g2.base) ? ` · đang trực tuyến qua ${linkName(g2.base)}` : ''}${g2.shared ? ' · được chia sẻ, chỉ xem' : ''}</small>
+          ${g2.lan?.active ? '<small class="gw-setup">🔧 Đang cài đặt tại chỗ (đã nhấn BOOT trên board · Wi-Fi cài đặt đang bật)</small>' : ''}
+          ${lan ? `<small class="gw-lan">Trong mạng nội bộ: ${[lan.wifi ? `Wi-Fi ${esc(lan.wifi)}` : '', lan.eth ? `dây ${esc(lan.eth)}` : ''].filter(Boolean).join(' · ')}</small>` : ''}</div>
+        <div class="gw-set-act">
+          ${g2.shared ? '' : '<button type="button" class="fit gw-ren" title="Tên, chức năng, địa chỉ nơi lắp (ID không đổi)">✎ Sửa thông tin</button>'}
+          ${g2.lan?.active ? '<button type="button" class="fit gw-setup-end">⏹ Kết thúc cài đặt</button>' : ''}
+          ${lan ? `<a class="fit gw-local" href="https://${esc(lanIp)}/m" target="_blank" rel="noopener" title="Điện thoại phải cùng mạng với board; đăng nhập cần nhấn BOOT trên board. Hoặc nhấn BOOT rồi bắt Wi-Fi PLCIOT-… của board.">📱 Mở cài đặt tại chỗ</a>` : ''}</div>`;
+      info.querySelector('.gw-ren')?.addEventListener('click', () => editInfo(g2));
+      info.querySelector('.gw-setup-end')?.addEventListener('click', async (e) => {
+        const b = e.currentTarget; b.disabled = true;
+        const r = await api('POST', '/api/v1/gateway/setup-end', { gw: key });
         b.disabled = false;
         if (!r.ok) return toast(`Không kết thúc được cài đặt. ${window.ErrText(r.data?.error, r.status)}`, true);
         toast('Đã gửi lệnh — board kết thúc cài đặt, về chạy bình thường (Wi-Fi cài đặt tắt).');
-        setTimeout(() => load().catch(() => {}), 4000);
+        setTimeout(() => load().then(view).catch(() => {}), 4000);
+      });
+    };
+    const editInfo = (g2) => {
+      const field = (label, name, value, max, hint) => `<label>${label}<input name="${name}" maxlength="${max}" value="${esc(value || '')}" placeholder="${esc(hint)}" autocomplete="off"></label>`;
+      info.innerHTML = `<h2>Sửa thông tin</h2><form class="gw-form">
+        ${field('Tên đầy đủ', 'name', g2.name, 80, 'VD: Trạm bơm số 2 – HTX Tân Phú')}
+        ${field('Chức năng', 'purpose', g2.purpose, 200, 'VD: điều khiển 2 bơm tưới, đo mực nước bể')}
+        ${field('Địa chỉ nơi lắp', 'address', g2.address, 200, 'VD: ấp 3, xã Tân Phú, huyện …, tỉnh …')}
+        <small class="muted">Để phân biệt trạm và hỗ trợ kỹ thuật; người được chia sẻ gateway và quản trị viên xem được. Không lấy GPS. Không cần ghi họ tên, số điện thoại.</small>
+        <div class="gw-set-act"><button type="submit" class="fit primary">Lưu</button><button type="button" class="fit gw-form-x">Huỷ</button></div></form>`;
+      const form = info.querySelector('form');
+      form.querySelector('.gw-form-x').onclick = view;
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        const submit = form.querySelector('[type=submit]'); submit.disabled = true;
+        const r = await api('PUT', `/api/gateways/${encodeURIComponent(g2.site)}/${encodeURIComponent(g2.device)}/info`, Object.fromEntries(new FormData(form)));
+        submit.disabled = false;
+        if (!r.ok) return toast(`Không lưu được. ${window.ErrText(r.data?.error, r.status)}`, true);
+        toast('Đã lưu thông tin gateway.');
+        lastSig = ''; await load();
+        view();
       };
-    });
-    host.querySelectorAll('.gw-ren').forEach((b) => {
-      b.onclick = () => editGwInfo(host, b);
-    });
-    host.querySelectorAll('.gw-rm').forEach((b) => {
-      b.onclick = async () => {
-        const name = `${gwName({ site: b.dataset.site, device: b.dataset.device })} (${b.dataset.device})`;
-        const n = Number(b.dataset.n) || 0;
-        if (!await window.IosUI.confirm(b.dataset.shared === '1' ? `Gỡ gateway được chia sẻ ${name}?\nBạn cũng thôi nhận cảnh báo của nó. Muốn xem lại thì chủ phải mời lại.` : `Gỡ gateway ${name} khỏi tài khoản?\n${n ? `Toàn bộ ${n} thiết bị của gateway này sẽ bị gỡ cùng lúc (không gỡ lẻ từng thiết bị). ` : 'Gateway này chưa có thiết bị. '}Thêm lại bằng cách quét QR.`)) return;
-        b.disabled = true;
-        const r = await api('DELETE', `/api/gateways/${encodeURIComponent(b.dataset.site)}/${encodeURIComponent(b.dataset.device)}`);
-        if (!r.ok) { b.disabled = false; return toast(`Không gỡ được gateway. ${window.ErrText(r.data?.error, r.status)}`, true); }
-        toast(`Đã gỡ gateway ${name}.`);
-        await load();
-      };
-    });
+      form.querySelector('input').focus();
+    };
+    view();
+    const moved = (id) => { const n = document.getElementById(id); if (n) m.appendChild(n); };
+    moved('gl-sec'); moved('sh-sec'); moved('rs-sec');
+    const simSec = document.getElementById('sim-sec');
+    if (simSec) { simSec.classList.remove('panel'); simSec.style.marginTop = '0'; simSec.querySelector('h2')?.remove(); mk('Mạng 4G', false).appendChild(simSec); }
+    moved('lost-sec');
+    mk('Gỡ gateway', false).innerHTML = `<p class="muted">${g.shared ? 'Gateway được chia sẻ: gỡ khỏi tài khoản của bạn, bạn cũng thôi nhận cảnh báo của nó.' : 'Gỡ cả gateway khỏi tài khoản (kể cả gateway chưa có thiết bị). Thêm lại bằng cách quét QR.'}</p>
+          <div class="row"><button type="button" class="fit danger gw-rm">Gỡ gateway</button></div>`;
+    m.querySelector('.gw-rm').onclick = async () => {
+      const name = `${g.name || g.device} (${g.device})`;
+      const n = devs.length;
+      if (!await window.IosUI.confirm(g.shared ? `Gỡ gateway được chia sẻ ${name}?\nBạn cũng thôi nhận cảnh báo của nó. Muốn xem lại thì chủ phải mời lại.` : `Gỡ gateway ${name} khỏi tài khoản?\n${n ? `Toàn bộ ${n} thiết bị của gateway này sẽ bị gỡ cùng lúc (không gỡ lẻ từng thiết bị). ` : 'Gateway này chưa có thiết bị. '}Thêm lại bằng cách quét QR.`)) return;
+      const r = await api('DELETE', `/api/gateways/${encodeURIComponent(g.site)}/${encodeURIComponent(g.device)}`);
+      if (!r.ok) return toast(`Không gỡ được gateway. ${window.ErrText(r.data?.error, r.status)}`, true);
+      toast(`Đã gỡ gateway ${name}.`);
+      closeGwModal(); await load();
+    };
+    $('#gwset-body').appendChild(m); mountedGw = key;
+    window.GwScope = key;
+    document.dispatchEvent(new CustomEvent('plc-gw-scope', { detail: { key } }));
+  }
+  window.GwSettings = { open: openGwModal, close: closeGwModal };
+  /** Tab Cài đặt: ô chọn gateway + nội dung cài đặt của gateway đó (vẽ khi tab đang hiện; telemetry vẽ lại không đụng tới trang). */
+  function renderGwSettings() {
+    const host = $('#gw-set-list'); const tab = $('#tab-gwset');
+    if (!host || !tab || tab.hidden) return;
+    const l = gwList();
+    if (!l.length) {
+      if (mountedGw) closeGwModal();
+      host.__h = ''; host.innerHTML = '<p class="muted">Chưa có gateway. Gắn gateway: nhấn BOOT trên board, mở trang cài đặt của board → tab <b>Tài khoản</b> và nhập mã ghép (tạo ở biểu tượng người dùng → Kết nối gateway).</p>';
+      return;
+    }
+    const want = l.some((g) => g.key === mountedGw) ? mountedGw : (currentGw()?.key || l[0].key);
+    const html = `<label class="gw-pick">Gateway<select>${l.map((g) => `<option value="${esc(g.key)}"${g.key === want ? ' selected' : ''}>${esc(g.name || g.device)} · ${esc(g.device)}${g.shared ? ' (chia sẻ)' : ''}</option>`).join('')}</select></label>`;
+    if (host.__h !== html) {
+      host.__h = html; host.innerHTML = html;
+      host.querySelector('select').onchange = (e) => openGwModal(e.target.value);
+    }
+    if (mountedGw !== want) openGwModal(want);
   }
   function render() { clearTimeout(renderQ); renderQ = 0; renderGrid(); renderGwLine(); renderGwTabs(); renderGwSettings(); announceGw(); syncActive(); }
   // Telemetry nhiều gateway đến dồn (mỗi gói một lần vẽ): gộp lại tối đa ~6 lần/giây. App ở nền / lưới không hiện (tab khác)
@@ -688,7 +724,7 @@
     }
     if (!dashboard?.devices?.length) {
       noCtl();
-      host.innerHTML = `<div class="dev-empty muted">Chưa có thiết bị.<br>Bấm <b>+ Thêm</b>, dán hoặc quét QR trên tem để thêm thiết bị.</div>`;
+      host.innerHTML = `<div class="dev-empty muted">Chưa có thiết bị.<br>Bấm <b>+ Thêm</b> để thêm thiết bị RS485 vào board.</div>`;
       lastSig = '';
       return;
     }
@@ -726,7 +762,7 @@
 
   /** Dựng thẻ thiết bị vào một khung và gắn sự kiện (lưới thiết bị và mục "Điều khiển" của giao diện mẫu dùng chung). */
   function paint(host, order, byId, banner) {
-    // Nhóm theo gateway: mỗi nhóm có tiêu đề (chỉ thông tin). Đổi tên / gỡ gateway nằm ở Cài đặt → Gateway (renderGwSettings)
+    // Nhóm theo gateway: mỗi nhóm có tiêu đề (chỉ thông tin). Cài đặt riêng từng gateway: nút ⚙ (openGwModal)
     const groups = [];
     for (const id of order) {
       const d = byId[id]; if (!d) continue;
@@ -918,335 +954,9 @@
 
   const TYPE_VI = { env: 'Môi trường', pump: 'Bơm', switch: 'Công tắc', relay: 'Rơ-le', energy: 'Điện năng', tank: 'Bồn chứa', motor: 'Động cơ', conveyor: 'Băng tải', sensor: 'Cảm biến', valve: 'Van', light: 'Đèn', fan: 'Quạt', di: 'Đầu vào số', do: 'Đầu ra số', inverter: 'Inverter', battery: 'Pin lưu trữ', 'grid-meter': 'Công tơ' };
 
-  // ---- Mã QR của tôi: lưu chính mã QR đã nạp (trên máy này) và hiển thị lại ----------------------
-  function qrInfo(qr) {
-    try {
-      const b = qr.replace(/-/g, '+').replace(/_/g, '/');
-      const j = JSON.parse(decodeURIComponent(escape(atob(b + '='.repeat((4 - (b.length % 4)) % 4)))));
-      return { site: j.site || '', device: j.device || '' };
-    } catch { return { site: '', device: '' }; }
-  }
-  function myQrs() { const v = LS.get('myQrs', []); return Array.isArray(v) ? v : []; }
-  function rememberQr(qr) {
-    const i = qrInfo(qr);
-    const list = myQrs().filter((x) => x.qr !== qr);
-    list.unshift({ qr, site: i.site, device: i.device, at: Date.now() });
-    LS.set('myQrs', list.slice(0, 20));
-  }
-  let mqIdx = 0;
-  function renderMyQr() {
-    const list = myQrs();
-    mqIdx = Math.min(Math.max(mqIdx, 0), Math.max(0, list.length - 1));
-    const cur = list[mqIdx];
-    $('#mq-empty').hidden = Boolean(cur);
-    $('#mq-canvas').parentElement.hidden = !cur;
-    $('#mq-copy').disabled = $('#mq-save').disabled = !cur;
-    $('#mq-name').textContent = cur ? (cur.device || 'Thiết bị') : '';
-    $('#mq-sub').textContent = cur ? (cur.site ? `Nhà máy ${cur.site}` : '') : '';
-    $('#mq-dots').innerHTML = list.length > 1 ? list.map((_, i) => `<i class="${i === mqIdx ? 'on' : ''}" data-i="${i}"></i>`).join('') : '';
-    if (cur && window.QRCode) window.QRCode.toCanvas($('#mq-canvas'), cur.qr, { width: 300, margin: 2, errorCorrectionLevel: 'M' });
-  }
-  function openMyQr() {
-    stopCamera();
-    const m = $('#dev-modal'); if (m) m.hidden = true;
-    mqIdx = 0; renderMyQr(); $('#mq').hidden = false;
-  }
-  function closeMyQr() { $('#mq').hidden = true; }
-  async function copyMyQr() {
-    const cur = myQrs()[mqIdx]; if (!cur) return;
-    try { await navigator.clipboard.writeText(cur.qr); toast('Đã sao chép mã QR. Dán vào ô "Nhập mã thủ công" để thêm thiết bị.'); } catch { toast('Không sao chép được vì trình duyệt không cho phép. Hãy dùng "Lưu ảnh" thay thế.', true); }
-  }
-  function saveMyQr() {
-    const cur = myQrs()[mqIdx]; if (!cur) return;
-    const a = document.createElement('a');
-    a.href = $('#mq-canvas').toDataURL('image/png'); a.download = `qr-${cur.device || 'thiet-bi'}.png`;
-    document.body.appendChild(a); a.click(); a.remove();
-  }
+  /** Nút "Thêm thiết bị": mở form thêm thiết bị RS485 nối vào board Waveshare (board-add.js). Không còn thêm bằng mã QR. */
+  function openModal() { window.BoardAdd?.open(currentGw()?.key || ''); }
 
-  /** manual=true: hiện ô nhập mã/chọn ảnh. Mặc định "+ Thêm" mở thẳng màn quét camera. */
-  function openModal(manual) {
-    if (manual !== true) return toggleCamera();
-    const m = $('#dev-modal');
-    if (!m) return;
-    m.hidden = false;
-    $('#dev-qr')?.focus();
-  }
-  function closeModal() {
-    stopCamera();
-    const m = $('#dev-modal');
-    if (m) m.hidden = true;
-  }
-
-  // ---- Đọc QR từ ảnh / camera ------------------------------------------------------------
-  // Dùng BarcodeDetector (Chrome/Edge/Android). Nếu có thêm vendor/jsQR.js (tuỳ chọn) thì dùng làm dự phòng cho Safari/Firefox.
-  let camStream = null; let camTimer = null;
-
-  async function loadJsQr() {
-    if (window.jsQR) return window.jsQR;
-    await new Promise((ok) => {
-      const s = document.createElement('script');
-      s.src = 'vendor/jsQR.js'; s.onload = ok; s.onerror = ok;
-      document.head.appendChild(s);
-    });
-    return window.jsQR || null;
-  }
-
-  /** source: ImageBitmap | HTMLVideoElement | HTMLImageElement → chuỗi QR hoặc null. */
-  async function decodeQr(source) {
-    if ('BarcodeDetector' in window) {
-      try {
-        const det = new window.BarcodeDetector({ formats: ['qr_code'] });
-        const r = await det.detect(source);
-        if (r[0]?.rawValue) return r[0].rawValue;
-        return null;
-      } catch { /* thử jsQR */ }
-    }
-    const jsqr = await loadJsQr();
-    if (!jsqr) throw new Error('no_decoder');
-    const w = source.videoWidth || source.width; const h = source.videoHeight || source.height;
-    if (!w || !h) return null;
-    const c = document.createElement('canvas'); c.width = w; c.height = h;
-    const ctx = c.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(source, 0, 0, w, h);
-    const img = ctx.getImageData(0, 0, w, h);
-    return jsqr(img.data, w, h)?.data || null;
-  }
-
-  function gotQr(text) {
-    const ta = $('#dev-qr');
-    if (ta) ta.value = text.trim();
-    submitQr();
-  }
-
-  async function pickImage(file) {
-    if (!file) return;
-    try {
-      const bmp = await createImageBitmap(file);
-      const text = await decodeQr(bmp);
-      if (bmp.close) bmp.close();
-      if (!text) return toast('Không tìm thấy mã QR trong ảnh. Hãy chọn ảnh rõ nét, thấy đủ cả mã, không bị cắt hoặc mờ.', true);
-      stopCamera();
-      gotQr(text);
-    } catch (e) {
-      toast(e.message === 'no_decoder' ? 'Trình duyệt này chưa hỗ trợ đọc QR từ ảnh. Hãy dùng "Nhập mã thủ công" và dán chuỗi QR.' : 'Không mở được ảnh này. Hãy chọn ảnh định dạng PNG hoặc JPG.', true);
-    }
-  }
-
-  // Màn quét toàn màn hình (#qs): camera sau, khung quét, đèn flash, ảnh trong máy, nhập mã tay.
-  let torchOn = false;
-
-  function stopCamera() {
-    if (camTimer) { clearInterval(camTimer); camTimer = null; }
-    if (camStream) { camStream.getTracks().forEach((t) => t.stop()); camStream = null; }
-    torchOn = false;
-    const v = $('#qs-video'); if (v) v.srcObject = null;
-    const box = $('#qs'); if (box) box.hidden = true;
-  }
-
-  // Nhận diện trình duyệt + hệ điều hành để hướng dẫn ĐÚNG chỗ bật quyền camera (iPhone: Chrome/Firefox/Edge là app riêng, quyền nằm ở Cài đặt của iPhone)
-  function browserInfo() {
-    const ua = navigator.userAgent || '';
-    const ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
-    const inApp = /Zalo|FBAN|FBAV|FB_IAB|Messenger|Instagram|Line\/|MicroMessenger|TikTok|Telegram/i.test(ua);
-    let name = 'Safari';
-    if (/CriOS/i.test(ua)) name = 'Chrome';
-    else if (/FxiOS/i.test(ua)) name = 'Firefox';
-    else if (/EdgiOS|EdgA|Edg\//i.test(ua)) name = 'Edge';
-    else if (/OPiOS|OPR\//i.test(ua)) name = 'Opera';
-    else if (/SamsungBrowser/i.test(ua)) name = 'Samsung Internet';
-    else if (/Firefox/i.test(ua)) name = 'Firefox';
-    else if (/Chrome/i.test(ua)) name = 'Chrome';
-    else if (!ios) name = 'trình duyệt';
-    return { ios, inApp, name };
-  }
-
-  /** Các bước bật quyền camera theo đúng trình duyệt đang dùng. */
-  function camSteps() {
-    const { ios, inApp, name } = browserInfo();
-    if (inApp) return ['Bấm nút <b>⋯</b> hoặc <b>⋮</b> ở góc màn hình', 'Chọn <b>Mở bằng trình duyệt</b> (Chrome hoặc Safari)', 'Mở lại trang này rồi bấm <b>Quét bằng camera</b>'];
-    if (ios && name === 'Safari') return ['Bấm biểu tượng <b>aA</b> bên trái thanh địa chỉ Safari', 'Chọn <b>Cài đặt trang web</b> (Website Settings)', 'Mục <b>Camera</b> → chọn <b>Cho phép</b>', 'Quay lại và bấm <b>Thử lại</b>'];
-    if (ios) return [`Mở ứng dụng <b>Cài đặt</b> của iPhone (biểu tượng bánh răng)`, `Kéo xuống tìm <b>${name}</b> và bấm vào`, 'Bật công tắc <b>Camera</b>', `Quay lại ${name}, tải lại trang rồi bấm <b>Thử lại</b>`];
-    if (name === 'Firefox') return ['Bấm biểu tượng <b>ổ khoá 🔒</b> bên trái thanh địa chỉ', 'Chọn <b>Quyền</b> → <b>Camera</b> → <b>Cho phép</b>', 'Quay lại và bấm <b>Thử lại</b>'];
-    return [`Bấm biểu tượng <b>ổ khoá 🔒</b> (hoặc ⚙) bên trái thanh địa chỉ ${name}`, 'Chọn <b>Quyền</b> (Permissions)', 'Mục <b>Camera</b> → chọn <b>Cho phép</b>', 'Nếu không thấy: <b>Cài đặt</b> điện thoại → <b>Ứng dụng</b> → trình duyệt → <b>Quyền</b> → <b>Camera</b>', 'Quay lại và bấm <b>Thử lại</b>'];
-  }
-
-  function camHelp(err) {
-    const { inApp, name, ios } = browserInfo();
-    const e = err?.name || '';
-    if (inApp) return 'Trình duyệt trong ứng dụng (Zalo/Messenger…) không cho dùng camera. Hãy mở link này bằng Chrome hoặc Safari, hoặc bấm "Chụp ảnh QR".';
-    if (e === 'NotAllowedError' || e === 'SecurityError') {
-      return ios && name !== 'Safari'
-        ? `Camera đang bị chặn cho ${name}. Mở Cài đặt iPhone → ${name} → bật Camera, hoặc bấm "Chụp ảnh QR".`
-        : `Camera đang bị chặn cho trang này trên ${name}. Bấm "Cách bật quyền camera" bên dưới hoặc "Chụp ảnh QR".`;
-    }
-    if (e === 'NotFoundError' || e === 'OverconstrainedError') return 'Không tìm thấy camera trên thiết bị này. Hãy bấm "Chụp ảnh QR" hoặc nhập mã thủ công.';
-    if (e === 'NotReadableError' || e === 'AbortError') return 'Camera đang được ứng dụng khác dùng. Đóng ứng dụng đó rồi thử lại, hoặc bấm "Chụp ảnh QR".';
-    return 'Không mở được camera' + (e ? ` (${e})` : '') + '. Hãy bấm "Chụp ảnh QR" (dùng ứng dụng camera của máy) hoặc nhập mã thủ công.';
-  }
-
-  // Trình duyệt KHÔNG cho trang web mở thẳng màn hình cài đặt của Chrome/Safari (chặn vì bảo mật) → hiện hướng dẫn từng bước
-  // đúng loại máy kèm nút "Thử lại" và "Chụp ảnh QR" (không cần quyền camera)
-  function showCamHelp(err) {
-    document.getElementById('cam-help')?.remove();
-    const steps = camSteps();
-    const { name } = browserInfo();
-    const el = document.createElement('div');
-    el.id = 'cam-help'; el.className = 'cam-help';
-    el.innerHTML = `<div class="sheet" role="dialog" aria-label="Bật quyền camera">
-      <h3>Bật quyền camera cho ${name}</h3>
-      <p class="note">Trình duyệt không cho trang web tự mở phần cài đặt, nên làm theo ${steps.length} bước:</p>
-      <ol>${steps.map((s) => `<li>${s}</li>`).join('')}</ol>
-      <div class="row"><button type="button" class="primary" id="ch-retry">Thử lại</button><button type="button" class="fit" id="ch-cap">Chụp ảnh QR</button><button type="button" class="fit" id="ch-close">Đóng</button></div>
-    </div>`;
-    document.body.appendChild(el);
-    el.addEventListener('click', (e) => { if (e.target === el) el.remove(); });
-    el.querySelector('#ch-close').onclick = () => el.remove();
-    el.querySelector('#ch-retry').onclick = () => { el.remove(); toggleCamera(); };
-    el.querySelector('#ch-cap').onclick = () => { el.remove(); document.getElementById('dev-cap-file')?.click(); };
-  }
-
-  async function toggleCamera() {
-    if (camStream) return stopCamera();
-    if (!navigator.mediaDevices?.getUserMedia) {
-      toast('Trình duyệt hoặc thiết bị này không dùng được camera (cần mở bằng HTTPS). Hãy chọn ảnh QR hoặc nhập mã thủ công.', true);
-      return openModal(true);
-    }
-    try {
-      // QR tem dài (~240 ký tự) khá dày: xin khung 720p để jsQR đọc được khi QR nhỏ trong khung
-      camStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: false,
-      });
-    } catch (e1) {
-      // Bị từ chối quyền thì thử lại vô ích; lỗi khác (ràng buộc độ phân giải, không có camera sau) thì xin camera bất kỳ
-      if (e1?.name === 'NotAllowedError' || e1?.name === 'SecurityError') { toast(camHelp(e1), true); showCamHelp(e1); return openModal(true); }
-      try { camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false }); }
-      catch (e2) { toast(camHelp(e2), true); return openModal(true); }
-    }
-    const m = $('#dev-modal'); if (m) m.hidden = true;
-    const v = $('#qs-video');
-    v.srcObject = camStream;
-    $('#qs').hidden = false;
-    await v.play().catch(() => {});
-    const caps = camStream.getVideoTracks()[0]?.getCapabilities?.() || {};
-    $('#qs-torch').hidden = !caps.torch;
-    let busy = false;
-    camTimer = setInterval(async () => {
-      if (busy || !camStream) return;
-      busy = true;
-      try {
-        const text = await decodeQr(v);
-        if (text) { stopCamera(); gotQr(text); }
-      } catch (e) {
-        if (e.message === 'no_decoder') {
-          stopCamera();
-          toast('Trình duyệt này chưa hỗ trợ quét QR bằng camera. Hãy chọn ảnh QR hoặc nhập mã thủ công.', true);
-          openModal(true);
-        }
-      } finally { busy = false; }
-    }, 250);
-  }
-
-  async function toggleTorch() {
-    const t = camStream?.getVideoTracks()[0]; if (!t) return;
-    torchOn = !torchOn;
-    try { await t.applyConstraints({ advanced: [{ torch: torchOn }] }); } catch { torchOn = false; }
-    $('#qs-torch').setAttribute('aria-label', torchOn ? 'Tắt đèn flash' : 'Bật đèn flash');
-  }
-
-  // Lý do thất bại viết cho người dùng phổ thông (bảng dùng chung ở errors.js): chuyện gì xảy ra + nên làm gì.
-  function explainAddError(r) {
-    const s = session();
-    if (!s?.token ) {
-      return {
-        ok: false, title: 'Không thêm được thiết bị', code: 'unauthorized',
-        reason: 'Bạn chưa đăng nhập nên chưa thể thêm thiết bị.',
-        hint: 'Đăng xuất, đăng nhập bằng tài khoản thật rồi thêm lại.',
-      };
-    }
-    const i = window.ErrInfo(r.data?.error, r.status);
-    return { ok: false, title: 'Không thêm được thiết bị', ...i };
-  }
-
-  /** Hộp kết quả giữa màn hình: giữ đến khi người dùng bấm, không tự tắt như toast. */
-  function showResult({ ok, title, reason, hint = '', code = '' }) {
-    const box = $('#qr-res'); if (!box) return toast(`${title}. ${reason}`, !ok);
-    box.className = `qr-res ${ok ? 'ok' : 'bad'}`;
-    $('#qr-res-icon').textContent = ok ? '✓' : '✕';
-    $('#qr-res-title').textContent = title;
-    $('#qr-res-reason').textContent = reason;
-    $('#qr-res-hint').textContent = hint;
-    $('#qr-res-code').textContent = !ok && code ? `Mã lỗi: ${code}` : '';
-    $('#qr-res-retry').hidden = ok;
-    $('#qr-res-close').textContent = ok ? 'Xong' : 'Đóng';
-    box.hidden = false;
-    $(ok ? '#qr-res-close' : '#qr-res-retry')?.focus();
-  }
-
-  /** Admin quét QR: hiện đúng giao diện user sẽ thấy, chỉ xem (không điều khiển, không lưu vào tài khoản). */
-  function showReview(rv) {
-    showResult({
-      ok: true,
-      title: 'Xem thử (admin) — chưa gắn vào tài khoản',
-      reason: `${rv.label || `${rv.site}/${rv.device}`} · ${rv.devices.length} thiết bị${rv.claimed ? ' · tem đã có chủ' : ''}.`,
-      hint: 'Tài khoản admin chỉ xem giao diện, không trở thành chủ gateway. User thường quét QR này để dùng thật.',
-    });
-    const card = document.querySelector('#qr-res .qr-res-card');
-    card.querySelector('.qr-prev')?.remove();
-    const prev = document.createElement('div');
-    prev.className = 'qr-prev';
-    prev.innerHTML = rv.devices.map((d) => cardHtml(d, true)).join('') || '<p class="muted">Gateway chưa khai thiết bị con nào.</p>';
-    card.insertBefore(prev, card.querySelector('.qr-res-actions'));
-    $('#qr-res-close')?.addEventListener('click', () => prev.remove(), { once: true });
-  }
-
-  function hideResult(retry) {
-    const box = $('#qr-res'); if (box) box.hidden = true;
-    if (retry) openModal(true);
-  }
-
-  async function submitQr() {
-    // QR in trên tem / hiện ở gateway là link login.html?claim=… → lấy phần claim (chuỗi thô vẫn dùng được)
-    let qr = ($('#dev-qr')?.value || '').trim();
-    // QR đăng nhập máy tính (hiện trên màn PC): chuyển sang hộp xác nhận, không phải mã thiết bị
-    if (window.PcApprove?.fromText(qr)) { stopCamera(); closeModal(); if ($('#dev-qr')) $('#dev-qr').value = ''; return; }
-    const m = /[?&#]claim=([^&#\s]+)/.exec(qr);
-    if (m) { try { qr = decodeURIComponent(m[1]); } catch { qr = m[1]; } }
-    if (!qr) return toast('Chưa có mã QR. Hãy dán chuỗi mã in trên tem hoặc do quản trị viên cấp vào ô trống.', true);
-    const btn = $('#dev-add-go');
-    if (btn) btn.disabled = true;
-    try {
-      let r;
-      try {
-        r = await api('POST', '/api/devices', { qr });
-      } catch {
-        return showResult(explainAddError({ ok: false, data: { error: 'network' } }));
-      }
-      if (!r.ok) return showResult(explainAddError(r));
-      if (r.data.review) {   // tài khoản admin: chỉ xem thử, không gắn thiết bị / không thành chủ gateway
-        closeModal();
-        if ($('#dev-qr')) $('#dev-qr').value = '';
-        return showReview(r.data);
-      }
-      rememberQr(qr);
-      closeModal();
-      if ($('#dev-qr')) $('#dev-qr').value = '';
-      const added = r.data.added || [];
-      const fresh = added.filter((a) => !a.already);
-      const names = (fresh.length ? fresh : added).map((a) => TYPE_VI[a.type] || a.childId).join(', ');
-      showResult(fresh.length
-        ? { ok: true, title: 'Thêm thiết bị thành công', reason: `Đã thêm ${fresh.length} thiết bị: ${names}.`, hint: 'Dữ liệu sẽ hiện ngay ở màn hình Thiết bị.' }
-        : { ok: true, title: 'Thiết bị đã có sẵn', reason: added.length ? `Tài khoản của bạn đã có: ${names}.` : 'Không có thay đổi nào.', hint: 'Bạn không cần thêm lại.' });
-      if (r.data.dashboard) {
-        dashboard = r.data.dashboard;
-        render();
-      } else await load();
-      // Đồng bộ site/dev cfg nếu server đổi gateway
-      if (window.applySiteFromDevices) await window.applySiteFromDevices(r.data.site, r.data.gateway);
-    } finally {
-      if (btn) btn.disabled = false;
-    }
-  }
 
   /** MQTT: monitor từ d.*; conveyor legacy r[] vẫn đọc được. Type/UI từ dashboard server. */
   function onTelemetry(payload, base) {
@@ -1331,38 +1041,6 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     $('#dev-add')?.addEventListener('click', openModal);
-    $('#dev-modal-close')?.addEventListener('click', closeModal);
-    $('#dev-add-go')?.addEventListener('click', submitQr);
-    $('#dev-scan')?.addEventListener('click', toggleCamera);
-    $('#qr-res-retry')?.addEventListener('click', () => hideResult(true));
-    $('#qr-res-close')?.addEventListener('click', () => hideResult(false));
-    $('#qs-back')?.addEventListener('click', stopCamera);
-    $('#qs-torch')?.addEventListener('click', toggleTorch);
-    $('#qs-gallery')?.addEventListener('click', () => $('#dev-file')?.click());
-    $('#qs-mine')?.addEventListener('click', openMyQr);
-    $('#mq-back')?.addEventListener('click', closeMyQr);
-    $('#mq-copy')?.addEventListener('click', copyMyQr);
-    $('#mq-save')?.addEventListener('click', saveMyQr);
-    $('#mq-dots')?.addEventListener('click', (e) => { const i = e.target.dataset?.i; if (i != null) { mqIdx = +i; renderMyQr(); } });
-    $('#qs-manual')?.addEventListener('click', () => { stopCamera(); openModal(true); });
-    $('#dev-pick')?.addEventListener('click', () => $('#dev-file')?.click());
-    // "Chụp ảnh QR": mở app camera của máy (không cần cấp quyền camera cho trang web) rồi đọc QR từ ảnh vừa chụp
-    $('#dev-cap')?.addEventListener('click', () => $('#dev-cap-file')?.click());
-    $('#dev-cap-file')?.addEventListener('change', (e) => { pickImage(e.target.files?.[0]); e.target.value = ''; });
-    $('#dev-file')?.addEventListener('change', (e) => { pickImage(e.target.files?.[0]); e.target.value = ''; });
-    $('#dev-modal')?.addEventListener('click', (e) => { if (e.target.id === 'dev-modal') closeModal(); });
-    // Laptop: dán ảnh (Ctrl+V) hoặc kéo-thả ảnh QR vào màn quét / khung nhập mã
-    const scanOpen = () => !$('#qs')?.hidden || !$('#dev-modal')?.hidden;
-    const imgOf = (dt) => [...(dt?.files || [])].find((f) => f.type.startsWith('image/'));
-    document.addEventListener('paste', (e) => {
-      const f = scanOpen() && imgOf(e.clipboardData);
-      if (f) { e.preventDefault(); pickImage(f); }
-    });
-    document.addEventListener('dragover', (e) => { if (scanOpen()) e.preventDefault(); });
-    document.addEventListener('drop', (e) => {
-      const f = scanOpen() && imgOf(e.dataTransfer);
-      if (f) { e.preventDefault(); pickImage(f); }
-    });
     load();
   });
 }());

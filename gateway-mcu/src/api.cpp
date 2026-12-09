@@ -522,7 +522,8 @@ bool blockingRoute(const HttpRequest& q) {
     {"GET", "/api/wifi/scan"}, {"PUT", "/api/wifi"},        // quét ~4 s / nối thử ≤ 12 s
     {"POST", "/api/cloud"},                                 // đăng ký / enroll qua HTTPS
     {"POST", "/api/write"},                                 // ghi field RS485/TCP (chờ thiết bị)
-    {"POST", "/api/m/catalog"}, {"POST", "/api/m/account/start"}, {"POST", "/api/m/account/poll"},   // HTTPS tới server
+    {"POST", "/api/m/catalog"}, {"POST", "/api/m/account/start"}, {"POST", "/api/m/account/poll"}, {"POST", "/api/m/account/login"},   // HTTPS tới server
+    {"GET", "/api/m/wifi/scan"}, {"PUT", "/api/m/wifi"},   // quét ~4 s / nối thử ≤ 12 s
     {"POST", "/api/m/probe"}, {"POST", "/api/m/write"},     // đọc / ghi thử RS485
     {"POST", "/sim/rpc"},                                   // bản giả lập: như gói rpc (tự chọn main / thread như apiRpc)
   };
