@@ -26,18 +26,78 @@ export function gatewayBinds(db, site, device) {
 export const solutionSlots = (solution) => (solutionUi(solution)?.spec?.metrics || []).filter((m) => !m.expr)
   .map((m) => ({ id: m.id, label: m.label || m.id, unit: m.unit || '', keys: (m.keys || [m.id]).map((k) => String(Array.isArray(k) ? k[0] : k)) }));
 
+/**
+ * ITEM của giao diện mẫu chia theo THIẾT BỊ MẪU (spec.demo) cho chủ gateway gắn phần cứng: mọi chỉ số đọc trực tiếp + field thô của khối
+ * thang máy / bản đồ. Item không thiết bị mẫu nào gửi → xếp vào thiết bị mẫu đầu tiên (không bỏ sót item nào).
+ */
+export function solutionPositions(solution) {
+  const spec = solutionUi(solution)?.spec;
+  if (!spec) return [];
+  const slots = solutionSlots(solution);
+  const blocks = [...(spec.overview || []), ...(spec.tabs || []).flatMap((t) => t.blocks || [])];
+  const addRaw = (id, label) => { if (!slots.some((s) => s.keys.includes(id))) slots.push({ id, label, unit: '', keys: [id] }); };
+  for (const b of blocks) {
+    if (b.type === 'elevator') { addRaw(b.floor || 'floor', 'Tầng hiện tại'); addRaw(b.door || 'door', 'Cửa mở'); addRaw(b.load || 'load', 'Tải (%)'); addRaw(b.fault || 'fault', 'Lỗi'); }
+    if (b.type === 'map') { addRaw(b.lat || 'lat', 'Vĩ độ'); addRaw(b.lon || 'lon', 'Kinh độ'); }
+  }
+  let demo = Object.entries(spec.demo?.devices || {});
+  if (!demo.length) demo = [['d1', { title: 'Thiết bị', f: {} }]];
+  const has = (d, s) => { const keys = new Set(Object.keys(d.f || {}).map((k) => k.toLowerCase())); return s.keys.some((k) => keys.has(k.toLowerCase())); };
+  const orphans = slots.filter((s) => !demo.some(([, d]) => has(d, s)));
+  return demo.map(([id, d], i) => ({ id, title: d.title || id, slots: [...slots.filter((s) => has(d, s)), ...(i === 0 ? orphans : [])].map((s) => ({ id: s.id, label: s.label, unit: s.unit })) }))
+    .filter((p) => p.slots.length);
+}
+
+/** Giao diện chọn được cho một gateway (không kể "Cơ bản"). */
+export const solutionChoices = () => (shellDirCtx ? listSolutions(shellDirCtx, 'webapp').filter((s) => s.id !== BASIC).map((s) => ({ id: s.id, title: s.title })) : []);
+
+/** Các "thiết_bị.field" gateway đang khai (từ cấu hình gateway gửi lên). */
+export function gatewayFields(db, site, device) {
+  const out = [];
+  try {
+    const row = db.prepare('SELECT devices FROM gateway_configs WHERE site = ? AND device = ? ORDER BY updated_at DESC LIMIT 1').get(site, device);
+    for (const c of row ? JSON.parse(row.devices) : []) {
+      for (const f of c.fields || []) out.push({ ref: `${c.id}.${f.key}`, device: c.name || c.id, label: f.lbl || f.key, control: Boolean(f.writable) && f.widget === 'switch' });
+    }
+  } catch { /* gateway chưa gửi cấu hình */ }
+  return out;
+}
+
+const REF_RE = /^[A-Za-z0-9_-]{1,48}\.[A-Za-z0-9_]{1,32}$/;
+
+/** Chủ gateway lưu bảng gắn theo thiết bị mẫu (thay toàn bộ). Chỉ kiểm dạng của field: kênh DI/DO vừa tạo chưa kịp có trong cấu hình đã gửi lên. */
+export function setOwnerBinds(db, site, device, solution, binds) {
+  if (!solution) return { error: 'no_solution', status: 409 };
+  if (!binds || typeof binds !== 'object' || Array.isArray(binds)) return { error: 'invalid_binds', status: 400 };
+  const keys = new Set(solutionPositions(solution).flatMap((p) => p.slots.map((s) => `${p.id}/${s.id}`)));
+  const clean = {};
+  for (const [key, ref] of Object.entries(binds)) {
+    if (ref === '' || ref == null) continue;
+    if (!keys.has(key) || typeof ref !== 'string' || !REF_RE.test(ref)) return { error: 'invalid_binds', status: 400 };
+    clean[key] = ref;
+  }
+  migrateGatewaySolutions(db);
+  db.prepare('INSERT INTO gateway_solutions (site, device, solution, binds) VALUES (?, ?, ?, ?) ON CONFLICT(site, device) DO UPDATE SET binds = excluded.binds')
+    .run(site, device, solution, JSON.stringify(clean));
+  return { ok: true, binds: clean };
+}
+
 /** `fields` = các "thiết_bị.field" gateway đang khai. Vị trí hoặc field lạ → lỗi; giá trị rỗng = bỏ gắn (nhận theo tên field như cũ). */
-export function setGatewayBinds(db, site, device, binds, fields) {
+export function setGatewayBinds(db, site, device, binds, fields, base) {
   const solution = gatewaySolution(db, site, device);
   if (!solution) return { error: 'no_solution', status: 409 };
   if (!binds || typeof binds !== 'object' || Array.isArray(binds)) return { error: 'invalid_binds', status: 400 };
-  const slots = new Set(solutionSlots(solution).map((s) => s.id)), known = new Set(fields), clean = {};
+  const slots = new Set([...solutionSlots(solution).map((s) => s.id), ...solutionPositions(solution).flatMap((p) => p.slots.map((s) => `${p.id}/${s.id}`))]);
+  const known = new Set(fields), clean = {}, before = gatewayBinds(db, site, device);
+  // `base` = bảng người sửa đã thấy: chủ trạm vừa đổi trên webapp thì không ghi đè, tải lại rồi làm
+  const canon = (o) => JSON.stringify(Object.entries(o || {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  if (base !== undefined && canon(base) !== canon(before)) return { error: 'binds_changed', status: 409 };
   for (const [slot, ref] of Object.entries(binds)) {
     if (ref === '' || ref == null) continue;
-    if (!slots.has(slot) || !known.has(ref)) return { error: 'invalid_binds', status: 400 };
+    if (!slots.has(slot) || !(known.has(ref) || Object.values(before).includes(ref))) return { error: 'invalid_binds', status: 400 };
     clean[slot] = ref;
   }
-  const json = JSON.stringify(clean), changed = json !== JSON.stringify(gatewayBinds(db, site, device));
+  const json = JSON.stringify(clean), changed = json !== JSON.stringify(before);
   if (changed) db.prepare('UPDATE gateway_solutions SET binds = ? WHERE site = ? AND device = ?').run(json, site, device);
   return { ok: true, binds: clean, changed };
 }

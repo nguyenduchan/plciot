@@ -32,6 +32,18 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     const dot = String(ref).indexOf('.');
     if (M[id] && !M[id].expr && dot > 0) M[id].bind = { child: ref.slice(0, dot), field: ref.slice(dot + 1), key: ref.slice(dot + 1).toLowerCase() };
   }
+  // Chủ gateway gắn theo TỪNG THIẾT BỊ MẪU ("<thiết bị mẫu>/<item>" → "thiết_bị.field", sol-bind.js): số liệu thật được chép vào thiết bị mẫu
+  // đó nên khối theo thiết bị (thẻ, bồn, dây chuyền, mặt bằng, thang, bản đồ) vẫn đúng. Item không phải chỉ số (floor, lat…) giữ nguyên tên.
+  const FEED = new Map();            // "thiết_bị.field" (field chữ thường) → [{ pos, key }]
+  for (const [slot, ref] of Object.entries((opts && opts.binds) || {})) {
+    const cut = slot.indexOf('/'), dot = String(ref).indexOf('.');
+    if (cut < 1 || dot < 1) continue;
+    const pos = slot.slice(0, cut), id = slot.slice(cut + 1), from = `${ref.slice(0, dot)}.${ref.slice(dot + 1).toLowerCase()}`;
+    if (M[id]) { M[id].fed = true; delete M[id].bind; }
+    if (!FEED.has(from)) FEED.set(from, []);
+    // chỉ số: ghi "@<chỉ số>" cho chính nó + tên field mẫu (khối thang máy / bản đồ đọc thẳng theo tên field)
+    FEED.get(from).push({ pos, keys: M[id] ? [`@${id}`, String([].concat((M[id].keys || [id])[0])[0]).toLowerCase()] : [id.toLowerCase()] });
+  }
   const keyList = (m) => (m.keys || [m.id]).map((k) => (Array.isArray(k) ? [k[0].toLowerCase(), k[1]] : [String(k).toLowerCase(), 1]));
   const devs = new Map();            // childId → { v: {field: giá trị}, ts }
   let lastTs = 0;
@@ -52,12 +64,13 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   };
   const own = (rec, m) => {
     if (m.expr) return calc(m, (x) => own(rec, x), (k) => num(rec.v[k]));
+    if (m.fed) return num(rec.v[`@${m.id}`]);
     if (m.bind) return devs.get(m.bind.child) === rec ? num(rec.v[m.bind.key]) : null;
     for (const [k, mul] of keyList(m)) { const n = num(rec.v[k]); if (n != null) return n * mul; } return null;
   };
   // Khối liệt kê THEO THIẾT BỊ chỉ gồm thiết bị có field GẮN vào khối đó (tên field trùng khoá chỉ số) — thiết bị khác của gateway
   // (vd. động cơ phụ trong giải pháp thủy sản) không chen vào danh sách ao, nó hiện thành widget riêng ở khung thiết bị
-  const hasAny = (id, ms) => { const r = devs.get(id); return !!r && ms.some((m) => m && (m.expr || m.bind ? own(r, m) != null : keyList(m).some(([k]) => k in r.v))); };
+  const hasAny = (id, ms) => { const r = devs.get(id); return !!r && ms.some((m) => m && (m.expr || m.bind || m.fed ? own(r, m) != null : keyList(m).some(([k]) => k in r.v))); };
   const idsFor = (b, ms) => [...devs.keys()].filter((id) => (!b.only || b.only.includes(id)) && (!ms.filter(Boolean).length || hasAny(id, ms)));
   function value(m, recs) {
     if (m.expr) return calc(m, (x) => value(x, recs), (k) => { let v = null; for (const r of recs) { const n = num(r.v[k]); if (n != null) v = n; } return v; });
@@ -468,18 +481,22 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     nav.insertBefore(b, setBtn); btns[id] = b;
     b.onclick = () => showMine(id);
   };
-  mkTab('devs', '<div class="panel"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Thiết bị</h2><button id="dv-add" class="primary fit">＋ Thêm thiết bị</button></div><div id="dv-sum" class="ik-grid c3"></div><div id="dv-list" class="dv-list"></div><div id="dv-req"></div></div>');
+  mkTab('devs', '<div class="panel"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Thiết bị</h2><button id="dv-add" class="primary fit">＋ Thêm thiết bị</button></div><div id="dv-sum" class="ik-grid c3"></div><div id="sol-slot"></div><div id="dv-list" class="dv-list"></div><div id="dv-req"></div></div>');
   mkBtn('devs', 'Thiết bị', 'device');
   mkTab('alm', '<div class="panel"><h2>Cảnh báo</h2><div id="alm-act"></div><h3 class="ib-sub">Nhật ký (phiên này)</h3><div id="alm-log"></div></div>');
   mkBtn('alm', 'Cảnh báo', 'bell');
   drawBadge(); announce();
   $('#dv-add').onclick = () => { if (window.DevicesUi?.openModal) window.DevicesUi.openModal(); };
+  if (!HL) document.dispatchEvent(new Event('plc-sol-dom'));   // sol-bind.js đặt khung "Giao diện mẫu" vào #sol-slot
+  /** Nút ⚙ trên thẻ thiết bị (devices.js nghe .dev-set → board-add.js mở phần sửa); gateway được chia sẻ thì không có. */
+  const editBtn = (d) => (d?.gw && !(window.DevicesUi?.getDashboard?.()?.gateways || []).some((g) => g.shared && g.site === d.gw.site && g.device === d.gw.device)
+    ? `<button type="button" class="dev-set" data-set="${esc(d.childId)}" data-set-gw="${esc(`${d.gw.site}/${d.gw.device}`)}" title="Sửa thiết bị" aria-label="Sửa thiết bị ${esc(d.title || d.childId)}">⚙</button>` : '');
 
   const LABEL = {}; for (const m of Object.values(M)) for (const [k] of keyList(m)) LABEL[k] = m;
   function drawDevices() {
     const listed = new Map();
     for (const d of (window.DevicesUi?.getDashboard?.()?.devices || [])) if (!GW || d.gw?.base === GW) listed.set(d.childId, d);
-    const ids = new Set([...listed.keys(), ...devs.keys()]), now = Date.now();
+    const ids = new Set([...listed.keys(), ...[...devs.keys()].filter((id) => !devs.get(id).fed)]), now = Date.now();   // thiết bị mẫu được cấp số liệu không phải thiết bị thật
     let online = 0, bad = 0;
     const rows = [...ids].map((id) => {
       const rec = devs.get(id), meta = listed.get(id), v = rec?.v || {};
@@ -492,11 +509,11 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
         return `<div class="ik ${m ? level(m, n) : ''}"><span>${esc(m?.label || k)}</span><b>${esc(m ? stateText(m, n) : fmt(n))}</b> ${m ? unitOf(m) : ''}</div>`;
       }).join('');
       return `<div class="dv${faults || lvBad ? ' bad' : ''}"><div class="dv-h"><span class="dv-i">${devIcon(meta, id)}</span><div><b>${esc(meta?.title || titleOf(id))}</b><small><code>${esc(id)}</code></small></div>`
-        + `<span class="dv-s ${faults || lvBad ? 'bad' : on ? 'on' : 'off'}">${faults || lvBad ? '▲ Cảnh báo' : on ? '● Trực tuyến' : '■ Chưa có dữ liệu'}</span></div>${items ? `<div class="ik-grid">${items}</div>` : ''}</div>`;
+        + `<span class="dv-s ${faults || lvBad ? 'bad' : on ? 'on' : 'off'}">${faults || lvBad ? '▲ Cảnh báo' : on ? '● Trực tuyến' : '■ Chưa có dữ liệu'}</span>${editBtn(meta)}</div>${items ? `<div class="ik-grid">${items}</div>` : ''}</div>`;
     });
     $('#dv-sum').innerHTML = `<div class="ik"><span>Thiết bị</span><b>${ids.size}</b></div><div class="ik ok"><span>Trực tuyến</span><b>${online}</b></div><div class="ik ${bad ? 'bad' : ''}"><span>Cảnh báo</span><b>${bad}</b></div>`;
-    $('#dv-req').innerHTML = reqList();
-    $('#dv-list').innerHTML = rows.join('') || '<p class="muted">Chưa có thiết bị. Bấm “＋ Thêm thiết bị” rồi quét mã QR trên tem của gateway.</p>';
+    $('#dv-req').innerHTML = $('#sol-slot')?.firstChild ? '' : reqList();   // đã có khung gắn phần cứng thì không cần liệt kê tên field
+    $('#dv-list').innerHTML = rows.join('') || '<p class="muted">Chưa có thiết bị. Bấm “＋ Thêm thiết bị” để thêm thiết bị RS485 / DI-DO vào board.</p>';
   }
   function drawAlarms() {
     $('#alm-act').innerHTML = bAlarms();
@@ -534,7 +551,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   const solLabel = S.short || S.heading || S.title || '';
   // Field đã có ô trong sơ đồ (tên trùng khoá của chỉ số đọc trực tiếp) → khung thiết bị không lặp lại thành widget (giống GatewayApp)
   if (!HL) {
-    window.__indKeys = new Set(Object.values(M).filter((m) => !m.expr && !m.bind).flatMap((m) => keyList(m).map(([k]) => k)));
+    window.__indKeys = new Set(Object.values(M).filter((m) => !m.expr && !m.bind && !m.fed).flatMap((m) => keyList(m).map(([k]) => k)));
     window.__indCtl = card.querySelector('#ind-ctl');   // devices.js vẽ các thẻ điều khiển của gateway vào đây
     document.dispatchEvent(new Event('plc-ind-keys'));
   }
@@ -553,6 +570,12 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
       const rec = devs.get(id) || { v: {}, ts: 0 };
       for (const [k, v] of Object.entries(o)) rec.v[k.toLowerCase()] = v;
       rec.ts = now; devs.set(id, rec);
+      for (const [k, v] of Object.entries(o)) {
+        for (const t of FEED.get(`${id}.${k.toLowerCase()}`) || []) {
+          const to = devs.get(t.pos) || { v: {}, ts: 0, fed: true };
+          for (const key of t.keys) to.v[key] = v; to.ts = now; devs.set(t.pos, to);
+        }
+      }
     }
     lastTs = now;
   }
@@ -594,6 +617,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     hidden.forEach((e) => { e.style.display = ''; });
     if (dashSpan) { window.__indDashLabel = null; dashSpan.textContent = dashOrig; }
     if (!HL) { window.__indKeys = null; window.__indCtl = null; document.dispatchEvent(new Event('plc-ind-keys')); }
+    if (!HL) document.dispatchEvent(new Event('plc-sol-dom'));   // tab Thiết bị của giao diện đã gỡ: khung về lại chỗ cũ
     if (!HL) delete document.documentElement.dataset.ind;
     document.dispatchEvent(new CustomEvent('plc-ind-unseen', { detail: { base: GW, n: ST.unseen } }));
   }

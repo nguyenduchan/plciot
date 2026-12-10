@@ -2,7 +2,7 @@
  * API vận hành: gói subscribe, thiết bị IoT, thống kê DB.
  * Chỉ admin; ghi cần reauth (caller gắn middleware).
  */
-import { cleanSolution, setGatewaySolution, gatewaySolution, allGatewaySolutions, solutionUi, gatewayBinds, solutionSlots, setGatewayBinds } from './gatewaySolution.js';
+import { cleanSolution, setGatewaySolution, gatewaySolution, allGatewaySolutions, solutionUi, gatewayBinds, solutionSlots, setGatewayBinds, gatewayFields, solutionPositions, solutionChoices } from './gatewaySolution.js';
 import { pushToUser } from './webPush.js';
 import { isKnownSolution, solutionMeta } from './solutions.js';
 
@@ -729,21 +729,12 @@ export function mountAdminOps(app, {
   });
 
   /* Gắn thiết bị của gateway vào vị trí của giao diện mẫu — chỉ đổi cách hiển thị, xác nhận như khi đổi kiểu giao diện. */
-  const gwFieldList = (site, device) => {
-    const out = [];
-    try {
-      const row = db.prepare('SELECT devices FROM gateway_configs WHERE site = ? AND device = ? ORDER BY updated_at DESC LIMIT 1').get(site, device);
-      for (const c of row ? JSON.parse(row.devices) : []) {
-        for (const f of c.fields || []) out.push({ ref: `${c.id}.${f.key}`, device: c.name || c.id, label: f.lbl || f.key, control: Boolean(f.writable) && f.widget === 'switch' });
-      }
-    } catch { /* gateway chưa gửi cấu hình */ }
-    return out;
-  };
+  const gwFieldList = (site, device) => gatewayFields(db, site, device);
 
   app.get('/api/admin/hardware/:site/:device/binds', ...gate, (req, res) => {
     const { site, device } = req.params;
     const solution = gatewaySolution(db, site, device);
-    res.json({ solution, slots: solution ? solutionSlots(solution) : [], fields: gwFieldList(site, device), binds: gatewayBinds(db, site, device) });
+    res.json({ solution, title: solutionUi(solution)?.title || '', solutions: solutionChoices(), slots: solution ? solutionSlots(solution) : [], positions: solution ? solutionPositions(solution) : [], fields: gwFieldList(site, device), binds: gatewayBinds(db, site, device) });
   });
 
   app.put('/api/admin/hardware/:site/:device/binds', ...writeGate, (req, res) => {
@@ -752,7 +743,7 @@ export function mountAdminOps(app, {
     if (!hw0) return res.status(404).json({ error: 'not_found' });
     const expect = hw0.claimedUsername || hw0.label || `${site}/${device}`;
     if (String(req.body?.confirm ?? '').trim().toLowerCase() !== String(expect).trim().toLowerCase()) return res.status(409).json({ error: 'confirm_mismatch', expect });
-    const r = setGatewayBinds(db, site, device, req.body?.binds, gwFieldList(site, device).map((f) => f.ref));
+    const r = setGatewayBinds(db, site, device, req.body?.binds, gwFieldList(site, device).map((f) => f.ref), req.body?.base);
     if (r.error) return res.status(r.status).json({ error: r.error });
     if (r.changed) {
       audit(db, 'gateway_binds_set', { userId: req.user?.id, ip: clientIp(req), detail: `${site}/${device} → ${JSON.stringify(r.binds)}`.slice(0, 500) });
@@ -765,7 +756,7 @@ export function mountAdminOps(app, {
     const site = req.params.site;
     const device = req.params.device;
     let uiMeta = req.body?.uiMeta ?? req.body?.ui_meta;
-    // Giải pháp (kiểu UI) của gateway: CHỈ admin đặt/đổi. Gắn chặt với bộ thiết bị + field cần có nên đổi phải khai báo lại thiết bị.
+    // Giải pháp (kiểu UI) của gateway: admin hoặc chủ gateway (PUT /api/v1/gateway/solution) đặt/đổi. Gắn chặt với bộ thiết bị + field cần có nên đổi phải khai báo lại thiết bị.
     let solutionResult = null;
     if (req.body && 'solution' in req.body) {
       const want = solutionParam(req.body.solution);

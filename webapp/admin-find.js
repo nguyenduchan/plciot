@@ -44,9 +44,8 @@
     </article>`;
   }
 
-  function gwCard(g, o) {
+  function gwCard(g) {
     const kids = g.children.length ? g.children.map((c) => `<span class="fd-chip" title="${c.fields} field">${E(c.name || c.id)}</span>`).join('') : '<span class="muted">chưa có setting</span>';
-    const sols = (o.gatewaySolutions || o.solutions || []);
     return `<article class="fd-card" data-kind="gw" data-site="${E(g.site)}" data-device="${E(g.device)}">
       <header class="fd-sum" tabindex="0" role="button" aria-expanded="false"><span class="fd-caret">▸</span><b>${E(g.name || g.label || `${g.site}/${g.device}`)}</b> ${g.claimed ? '<span class="tag">đã gắn</span>' : '<span class="tag viewer">chưa gắn</span>'}${g.activated ? ' <span class="tag">đã kích hoạt</span>' : ''}
         <small>${g.address ? `📍 ${E(g.address)} · ` : ''}${g.ownerFullName ? `${E(g.ownerFullName)} · ` : ''}<code>${E(g.site)}/${E(g.device)}</code>${g.claimedUsername ? ` · ${E(g.claimedUsername)}` : ''} · ${E(g.solutionTitle || 'Cơ bản')}</small></header>
@@ -56,9 +55,8 @@
         <label>Tên trên tem<input data-f="label" value="${E(g.label)}" maxlength="80" autocomplete="off"></label>
         <label>Ghi chú<input data-f="note" value="${E(g.note)}" maxlength="200" autocomplete="off"></label>
         <label>Profile<input data-f="profile" value="${E(g.profile)}" list="fd-profiles" autocapitalize="off" autocomplete="off"></label>
-        <label title="Chỉ chọn cách hiển thị; lệnh điều khiển do chủ gateway gửi">Kiểu giao diện<select data-sol><option value="">Cơ bản</option>${sols.filter((x) => x.id !== 'basic').map((x) => `<option value="${E(x.id)}"${x.id === g.solution ? ' selected' : ''}>${E(x.title)}</option>`).join('')}</select></label>
       </div>
-      ${g.solution ? '<details class="fd-binds"><summary>Gắn thiết bị vào giao diện mẫu</summary><div class="fd-bind-body"><span class="muted">Đang tải…</span></div></details>' : ''}
+      <div class="fd-sol"></div>
       <div class="fd-ro"><span class="muted">ID máy</span> ${g.activatedHw ? `<code>${E(g.activatedHw)}</code>` : '—'} · <span class="muted">ID MQTT</span> ${g.mqttId ? `<code>${E(g.mqttId)}</code>${g.mqttStatus && g.mqttStatus !== 'active' ? ` (${E(g.mqttStatus)})` : ''}` : '—'}
         · <span class="muted">Setting</span> ${g.config ? `rev ${g.config.rev}: ${g.config.devices} thiết bị, ${g.config.fields} field` : 'chưa có'}</div>
       <div class="fd-gws"><span class="muted">Thiết bị con:</span> ${kids}</div>
@@ -144,15 +142,6 @@
     const ui = { ...window.IosUI, confirm: (t) => window.IosUI.confirm(`${t}\n\n${id0}`) };
     if (name === 'save') { await (card.dataset.kind === 'user' ? saveUser(card) : saveGw(card)); return 'saved'; }
     if (name === 'qr') { await core().showQr(await core().api(gwUrl(card, '/qr'))); return 'keep'; }
-    if (name === 'binds') {
-      const g = gwOf(card); const who = g.claimedUsername || g.label || `${g.site}/${g.device}`;
-      const picks = [...card.querySelectorAll('select[data-bind]')].filter((x) => x.value);
-      const list = picks.map((x) => `  ${x.closest('label').firstChild.textContent} ← ${x.value}`).join('\n') || '  (bỏ hết, nhận theo tên field)';
-      const typed = await window.IosUI.prompt(`GẮN THIẾT BỊ vào giao diện của:\n\n  Tài khoản: ${who}\n  Gateway: ${g.site}/${g.device}\n\n${list}\n\nChỉ đổi cách hiển thị. Chủ gateway sẽ được báo.\n\nGõ lại "${who}" để xác nhận:`);
-      if (typed === null) return 'keep';
-      await core().api(gwUrl(card, '/binds'), 'PUT', { binds: Object.fromEntries(picks.map((x) => [x.dataset.bind, x.value])), confirm: typed });
-      return 'Đã lưu gắn thiết bị.';
-    }
     if (card.dataset.kind === 'user') {
       const u = data.users.find((x) => String(x.id) === card.dataset.id);
       if (name === 'logout') { if (!await ui.confirm(`Đăng xuất ${u.username} khỏi mọi thiết bị?`)) return 'keep'; await core().api(`/api/admin/users/${u.id}`, 'PATCH', { revokeSessions: true }); return 'Đã đăng xuất mọi máy.'; }
@@ -188,6 +177,31 @@
     if (who && card.classList.contains('open')) { card.who = who; body.classList.remove('wait'); if (d.kind === 'gw') gwTabs(card); }
     return undefined;
   }
+  /* ---------- giao diện mẫu + gắn thiết bị: CÙNG màn với webapp của chủ gateway (sol-bind.js SolPanel); quản trị phải gõ lại tên chủ khi ghi ---------- */
+  function solPanel(card) {
+    const g = gwOf(card); const who = g.claimedUsername || g.label || `${g.site}/${g.device}`;
+    const ask = (what) => window.IosUI.prompt(`${what}\n\n  Tài khoản: ${who}\n  Gateway: ${g.site}/${g.device}\n\n${window.AdminWho.line(card.who)}\n\nChỉ đổi cách hiển thị (không điều khiển được thiết bị). Chủ gateway sẽ được báo.\n\nGõ lại "${who}" để xác nhận:`);
+    window.SolPanel.mount(card.querySelector('.fd-sol'), {
+      get: () => core().api(gwUrl(card, '/binds')),
+      setSolution: async (solution, d) => {
+        const title = d.solutions.find((x) => x.id === solution)?.title || 'Cơ bản';
+        const bound = Object.keys(d.binds).length;
+        const typed = await ask(`ĐẶT KIỂU GIAO DIỆN "${title}"${bound ? ` (bỏ ${bound} mục đã gắn)` : ''}`);
+        if (typed === null) return false;
+        await core().api(gwUrl(card), 'PATCH', { solution, confirm: typed });
+        status(card, 'Đã đổi kiểu giao diện.');
+        return true;
+      },
+      setBinds: async (binds, base) => {
+        const typed = await ask('GẮN THIẾT BỊ vào giao diện');
+        if (typed === null) return false;
+        await core().api(gwUrl(card, '/binds'), 'PUT', { binds, base, confirm: typed });
+        status(card, 'Đã lưu gắn thiết bị.');
+        return true;
+      },
+    });
+  }
+
   /* ---------- tab của một gateway (chỉ dựng sau khi đã hiện thẻ nhận diện) ---------- */
   const el = (tag, text, cls) => { const n = document.createElement(tag); if (text != null) n.textContent = text; if (cls) n.className = cls; return n; };
   const frame = (src, title) => { const f = el('iframe'); f.src = src; f.title = title; f.className = 'fd-frame'; return f; };
@@ -195,7 +209,7 @@
     const body = card.querySelector('.fd-body'); const host = card.querySelector('.fd-who');
     const { site, device } = card.dataset; const key = encodeURIComponent(`${site}/${device}`);
     const mcu = card.who.kind === 'mcu';
-    const tabs = [['info', 'Thông tin & sửa'], ['plan', 'Gói cước'], mcu && ['board', 'Cài đặt board'], ['logic', 'Logic'], mcu && ['fw', 'Firmware'], ['lock', card.who.locked ? 'Mở khoá' : 'Khoá']].filter(Boolean);
+    const tabs = [['info', 'Thông tin & sửa'], ['plan', 'Gói cước'], mcu && ['board', 'Cài đặt board'], ['logic', 'Logic'], mcu && ['fw', 'Firmware'], ['net', 'Kết nối'], ['lock', card.who.locked ? 'Mở khoá' : 'Khoá']].filter(Boolean);
     const bar = el('div', null, 'fd-tabs'); bar.setAttribute('role', 'tablist');
     const panes = el('div', null, 'fd-pane');
     const made = {};
@@ -207,6 +221,7 @@
       },
       board(box) { box.appendChild(frame(`admin-board.html?embed=1&gw=${key}`, 'Cài đặt board')); },
       logic(box) { box.appendChild(frame(`admin-logic.html?embed=1&gw=${key}`, 'Logic offline')); },
+      net(box) { dropsPane(box, site, device); },
       fw(box) { box.appendChild(frame(`admin-ota.html?embed=1&gw=${key}`, 'Firmware')); },
       lock(box) { lockPane(box, card, async () => { const d = await refresh(); if (d) { box.textContent = ''; build.lock(box); bar.querySelector('[data-t="lock"]').textContent = d.locked ? 'Mở khoá' : 'Khoá'; } }); },
     };
@@ -219,6 +234,33 @@
     for (const [t, label] of tabs) { const b = el('button', label); b.type = 'button'; b.dataset.t = t; b.setAttribute('role', 'tab'); b.addEventListener('click', () => { show(t); bar.scrollIntoView({ block: 'nearest' }); }); bar.appendChild(b); }
     host.after(bar, panes);
     show('info');
+    solPanel(card);
+  }
+
+  /** Tab Kết nối: lý do rớt do board báo khi nối lại (firmware có fwq q:"dc") + các lần server thấy mất kết nối (mọi gateway). docs/KEEPALIVE.md */
+  async function dropsPane(box, site, device) {
+    const when = (ms) => (ms ? new Date(ms).toLocaleString('vi-VN', { hour12: false }) : '—');
+    const secs = (s) => (s == null ? '—' : s < 120 ? `${Math.round(s)} s` : s < 7200 ? `${Math.round(s / 60)} phút` : `${Math.round(s / 3600)} giờ`);
+    const note = el('p', 'Đang tải…', 'help'); box.appendChild(note);
+    let d;
+    try { d = await core().api(`/api/admin/gateway-drops?site=${encodeURIComponent(site)}&device=${encodeURIComponent(device)}`); }
+    catch (e) { note.textContent = e.message; note.classList.add('bad'); return; }
+    note.textContent = 'Board báo lý do khi nối lại được (firmware từ bản có báo lý do rớt). "Im trước khi đứt" lâu (gần 100 s) = có chặng đóng đường im → xem docs/KEEPALIVE.md.';
+    const table = (head, rows) => {
+      const t = el('table', null, 'fd-drops'); const tr = el('tr'); head.forEach((h) => tr.appendChild(el('th', h))); t.appendChild(tr);
+      for (const r of rows) { const row = el('tr'); r.forEach((v) => row.appendChild(el('td', v == null || v === '' ? '—' : String(v)))); t.appendChild(row); }
+      const wrap = el('div', null, 'fd-scroll'); wrap.appendChild(t); return wrap;
+    };
+    box.appendChild(el('h4', 'Board báo lý do'));
+    if (!d.drops.length) box.appendChild(el('p', 'Chưa có báo cáo nào (board chưa chạy firmware có báo lý do, hoặc chưa rớt lần nào).', 'help'));
+    else box.appendChild(table(['Lúc đứt', 'Mất', 'Lý do', 'Chi tiết', 'Đã nối', 'Im trước khi đứt', 'Nối hỏng', 'Đường'],
+      d.drops.map((r) => [when(r.downAt || r.at), r.cause === 'boot' ? `${secs(r.offMs / 1000)} từ lúc bật` : secs(r.offMs / 1000), r.label,
+        r.detail, r.cause === 'boot' ? '' : secs(r.upS), r.rxIdleS == null ? '' : `nhận ${secs(r.rxIdleS)} · gửi ${secs(r.txIdleS)}`,
+        r.tries ? `${r.tries} lần${r.lastErr ? ` — ${r.lastErr}` : ''}` : '', r.via])));
+    box.appendChild(el('h4', 'Server thấy mất kết nối'));
+    if (!d.offline.length) box.appendChild(el('p', 'Không có lần nào gần đây.', 'help'));
+    else box.appendChild(table(['Lúc', 'Kéo dài', 'Cảnh báo'], d.offline.map((r) => [when(r.at), r.reason === 'back_online' && r.closedAt ? secs((r.closedAt - r.at) / 1000) : r.state === 'open' ? 'đang mất' : 'quá ngưỡng báo',
+      r.state === 'done' ? 'đã gửi' : r.state === 'open' ? 'đang chờ' : 'không gửi (có lại sớm)'])));
   }
 
   /** Khoá / mở khoá đúng máy đang gắn với gateway này (theo mã phần cứng — hwBlock.js). */
@@ -268,34 +310,7 @@
       } catch (er) { status(card, er.message, true); } finally { b.disabled = false; }
     });
     res.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList?.contains('fd-sum')) { e.preventDefault(); const card = e.target.closest('.fd-card'); toggle(card, !card.classList.contains('open')); } });
-    // gắn thiết bị vào giao diện mẫu: tải khi mở mục ('toggle' của details không nổi bọt nên bắt ở pha capture)
-    res.addEventListener('toggle', async (e) => {
-      const box = e.target.closest?.('details.fd-binds'); if (!box || !box.open) return;
-      const card = box.closest('.fd-card'); const body = $('.fd-bind-body', box);
-      try {
-        const r = await core().api(gwUrl(card, '/binds'));
-        if (!r.fields.length) { body.innerHTML = '<span class="muted">Gateway chưa gửi danh sách thiết bị.</span>'; return; }
-        const opt = (s) => r.fields.map((f) => `<option value="${E(f.ref)}"${r.binds[s.id] === f.ref ? ' selected' : ''}>${E(f.device)} — ${E(f.label)}${f.control ? ' (bật/tắt)' : ''} · ${E(f.ref)}</option>`).join('');
-        body.innerHTML = `<p class="muted">Chọn thiết bị cho từng vị trí. “Tự nhận” = lấy field trùng tên mẫu. Nút điều khiển luôn nằm ở mục “Điều khiển” của giao diện, không cần gắn.</p>
-          <div class="fd-grid">${r.slots.map((s) => `<label title="Tên field mẫu: ${E(s.keys.join(', '))}">${E(s.label)}${s.unit ? ` (${E(s.unit)})` : ''}<select data-bind="${E(s.id)}"><option value="">Tự nhận</option>${opt(s)}</select></label>`).join('')}</div>
-          <button type="button" data-act="binds" class="fit">Lưu gắn thiết bị</button>`;
-      } catch (er) { body.textContent = er.message; }
-    }, true);
     // đổi kiểu giao diện: phải gõ lại tên tài khoản chủ gateway để xác nhận (chống chọn nhầm)
-    res.addEventListener('change', async (e) => {
-      const sel = e.target.closest('select[data-sol]'); if (!sel) return;
-      const card = sel.closest('.fd-card'); const g = gwOf(card); const want = sel.value;
-      const title = (data.options.gatewaySolutions || data.options.solutions || []).find((x) => x.id === want)?.title || 'Cơ bản';
-      const who = g.claimedUsername || g.label || `${g.site}/${g.device}`;
-      const typed = await window.IosUI.prompt(`ĐẶT KIỂU GIAO DIỆN "${title}" cho:\n\n  Tài khoản: ${who}\n  Gateway: ${g.site}/${g.device}\n  Hiện tại: ${g.solutionTitle || 'Cơ bản'}\n\nChỉ đổi cách hiển thị (không điều khiển được thiết bị). Chủ gateway sẽ được báo.\n\nGõ lại "${who}" để xác nhận:`);
-      if (typed === null) { sel.value = g.solution || ''; return; }
-      try {
-        const r = await core().api(gwUrl(card), 'PATCH', { solution: want, confirm: typed });
-        const need = r?.solutionResult?.required || [];
-        if (need.length) await window.IosUI.alert(`Đã đặt "${title}".\nGateway cần khai báo các field sau:\n${need.map((n) => `• ${n.fields.join(' / ')} → ${n.label}`).join('\n')}\n\n${r.solutionResult.why || ''}`);
-        await reopen(card, 'Đã đổi kiểu giao diện.');
-      } catch (er) { sel.value = g.solution || ''; status(card, er.message, true); }
-    });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind); else bind();
 

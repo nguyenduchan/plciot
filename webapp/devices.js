@@ -359,7 +359,7 @@
     const st = devState(d);
     const icon = window.PlcIcons ? `<span class="dev-ic" aria-hidden="true">${window.PlcIcons.device(iconFor(d), { on: st.on, speed: st.spin })}</span>` : '';
     return `<article class="dev-card${window.PlcIcons?.category ? ` cat-${window.PlcIcons.category(iconFor(d))}` : ''}${d.color ? ` acc-${esc(d.color)}` : ''}${readonly ? ' readonly' : ''}${st.on ? '' : ' is-off'}" data-id="${esc(d.id)}" data-child="${esc(d.childId)}" data-type="${esc(d.type)}">
-      <header>${icon}<h3>${esc(d.title)}</h3>${typeTag(d)}${licTag(d)}
+      <header>${icon}<h3>${esc(d.title)}</h3>${typeTag(d)}${licTag(d)}${!readonly && d.gw && !sharedGw(d.gw) ? `<button type="button" class="dev-set" data-set="${esc(d.childId)}" data-set-gw="${esc(`${d.gw.site}/${d.gw.device}`)}" title="Cài đặt thiết bị" aria-label="Cài đặt thiết bị ${esc(d.title)}">⚙</button>` : ''}
       </header>
       <div class="dev-widgets">${d.widgets.map((w) => widgetHtml(d, w)).join('')}</div>
     </article>`;
@@ -1041,6 +1041,7 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     $('#dev-add')?.addEventListener('click', openModal);
+    document.addEventListener('click', (e) => { const b = e.target.closest?.('.dev-set'); if (b) window.BoardAdd?.open(b.dataset.setGw, b.dataset.set); });   // uỷ quyền: thẻ được vá / dựng lại liên tục
     load();
   });
 }());

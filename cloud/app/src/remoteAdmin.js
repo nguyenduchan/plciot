@@ -26,6 +26,8 @@ import zlib from 'node:zlib';
 import { audit, rateLimit, clientIp } from '@plciot/security';
 import { publishSigned } from './controlPublisher.js';
 import { signRpc } from './cmdSign.js';
+import { gatewaySolution, gatewayBinds, gatewayFields, setOwnerBinds, solutionPositions, solutionUi, solutionChoices, setGatewaySolution } from './gatewaySolution.js';
+import { defaultSolution } from './solutions.js';
 
 const SKEW_MS = 60_000;
 const NONCE_TTL_MS = 10 * 60_000;
@@ -283,6 +285,36 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
       audit(db, 'owner_board_cfg', { userId: u.id, ip: clientIp(req), detail: `${method} ${path} ${site}/${device} → ${r.status}`.slice(0, 500) });
     }
     res.json({ status: r.status, body: r.body });
+  });
+
+  // ---- Chủ gateway gắn phần cứng thật vào các item của giao diện mẫu (webapp sol-bind.js). Chỉ đổi cách hiển thị.
+  const solutionOf = (site, device) => gatewaySolution(db, site, device) || (defaultSolution() === 'basic' ? '' : defaultSolution());
+  const ownerGw = (req, res, src) => {
+    const site = String(src?.site || ''), device = String(src?.device || '');
+    const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    if (!u || !owns(u, site, device)) { bad(res, 403, 'not_owner'); return null; }
+    return { site, device, u };
+  };
+  app.get('/api/v1/gateway/binds', limit, requireAuth, (req, res) => {
+    const g = ownerGw(req, res, req.query); if (!g) return;
+    const solution = solutionOf(g.site, g.device);
+    res.json({ solution, title: solutionUi(solution)?.title || '', solutions: solutionChoices(), positions: solution ? solutionPositions(solution) : [], fields: gatewayFields(db, g.site, g.device), binds: gatewayBinds(db, g.site, g.device) });
+  });
+  app.put('/api/v1/gateway/solution', limit, requireAuth, (req, res) => {
+    const g = ownerGw(req, res, req.body); if (!g) return;
+    const want = String(req.body?.solution || '');
+    if (want && !solutionChoices().some((s) => s.id === want)) return bad(res, 400, 'invalid_solution');
+    const r = setGatewaySolution(db, g.site, g.device, want);
+    if (r.error) return bad(res, r.status, r.error);
+    if (r.changed) audit(db, 'gateway_solution_owner', { userId: g.u.id, ip: clientIp(req), detail: `${g.site}/${g.device} → ${want || 'basic'}` });
+    res.json(r);
+  });
+  app.put('/api/v1/gateway/binds', limit, requireAuth, (req, res) => {
+    const g = ownerGw(req, res, req.body); if (!g) return;
+    const r = setOwnerBinds(db, g.site, g.device, solutionOf(g.site, g.device), req.body?.binds);
+    if (r.error) return bad(res, r.status, r.error);
+    audit(db, 'gateway_binds_owner', { userId: g.u.id, ip: clientIp(req), detail: `${g.site}/${g.device} → ${JSON.stringify(r.binds)}`.slice(0, 500) });
+    res.json(r);
   });
 
   return { requireAdminKey, requireAdminAny, writeGuard, limit, consentOf, owns };
