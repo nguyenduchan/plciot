@@ -9,6 +9,7 @@ import { gatewaysOfUser } from './mqttIds.js';
 import { queryLastEvent } from './historyStore.js';
 import { devicesOfHw, normHw, isHwBlocked } from './hwBlock.js';
 import { gatewayPlan, gatewayTags } from './tagPlans.js';
+import { recentDrops } from './gatewayDrops.js';
 
 /** Có số liệu trong 5 phút gần nhất = đang trực tuyến (cùng mốc với trang Logic offline). */
 export const ONLINE_MS = 5 * 60_000;
@@ -84,5 +85,14 @@ export function mountAdminIdentity(app, { db, adminOnly, profileOf }) {
       shared: Boolean(g.shared), values: undefined,
     }));
     return res.json({ profile: profileOf(u), gateways });
+  });
+
+  // Tab "Kết nối" của thẻ gateway: lý do rớt do board báo (gateway_drops) + các lần server thấy mất kết nối (alert_events, kể cả board cũ chưa báo lý do)
+  app.get('/api/admin/gateway-drops', ...adminOnly, (req, res) => {
+    const site = String(req.query.site || ''), device = String(req.query.device || '');
+    if (!gatewayIdentity(db, site, device)) return res.status(404).json({ error: 'gateway_not_found' });
+    const offline = safe(() => db.prepare(`SELECT created_at AS at, closed_at AS closedAt, state, reason FROM alert_events
+        WHERE site = ? AND device = ? AND source = 'status' AND key = 'offline' ORDER BY id DESC LIMIT 30`).all(site, device), []);
+    return res.json({ drops: safe(() => recentDrops(db, site, device, 50), []), offline });
   });
 }

@@ -27,6 +27,7 @@ export const VIEWS = {
   shares: V('Chia sẻ gateway', 'gateway_shares', [c('site'), c('device'), c('user_id', 'num'), c('owner_id', 'num'), c('created_at', 'time')], 'created_at'),
   blocked: V('Khoá thiết bị mất trộm', 'blocked_hw', [c('hw'), c('reason'), c('blocked_by'), c('blocked_at', 'time')], 'blocked_at'),
   alerts: V('Cảnh báo', 'alert_events', [c('id', 'num'), c('site'), c('device'), c('source'), c('key'), c('level'), c('text'), c('station'), c('state'), c('reason'), c('urgent', 'bool'), c('created_at', 'time'), c('closed_at', 'time')], 'id'),
+  drops: V('Rớt kết nối (board báo)', 'gateway_drops', [c('id', 'num'), c('site'), c('device'), c('cause'), c('detail'), c('off_ms', 'num'), c('up_s', 'num'), c('rx_idle_s', 'num'), c('tx_idle_s', 'num'), c('tries', 'num'), c('last_err'), c('via'), c('fw'), c('down_at', 'time'), c('at', 'time')], 'id'),
   templates: V('Thư viện thiết bị mẫu', 'device_templates', [c('id'), c('kind'), c('rev', 'num'), c('deleted', 'bool'), c('updated_by'), c('updated_at', 'time')], 'updated_at'),
   audit: V('Nhật ký (audit)', 'audit_log', [c('id', 'num'), c('ts', 'time'), c('user_id', 'num'), c('event'), c('ip'), c('detail')], 'id'),
   events: V('Sự kiện MQTT (đã lưu)', 'mqtt_events', [c('id', 'num'), c('ts', 'time'), c('site'), c('device'), c('kind'), c('src'), c('payload', 'text', 'substr(payload, 1, 160)')], 'id'),

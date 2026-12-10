@@ -40,13 +40,30 @@ const STATUS_TEXT = {
   fault: 'Gateway báo lỗi',
 };
 
-export function evaluateStatusAlert(db, { site, device, text, now = Date.now() }) {
-  const msg = STATUS_TEXT[String(text).trim()];
+/**
+ * "offline" CHỜ OFFLINE_DELAY_MS rồi mới đẩy, có lại trước đó thì thôi (docs/KEEPALIVE.md): 30 ngày đo được 258 lần rớt, nửa số dưới 8 s,
+ * 95% dưới ~65 s — board nối lại sau 0–30 s chờ ngẫu nhiên + mở đường 4G + bắt tay TLS (~50 s xấu nhất, thêm một lần thử hỏng ~75 s).
+ * 90 s bỏ ~95% báo giả mà mất kết nối thật chỉ báo trễ 90 s (Telegram / app vẫn theo ngưỡng 5 phút chủ trạm đặt — alertCalls.js).
+ */
+const OFFLINE_DELAY_MS = Number(process.env.PUSH_OFFLINE_DELAY_SEC ?? 90) * 1000;
+const offlineWait = new Map();   // site/device → timer đang chờ báo offline
+
+export function evaluateStatusAlert(db, { site, device, text, now = Date.now(), offlineDelayMs = OFFLINE_DELAY_MS }) {
+  const s = String(text).trim(), g = `${site}/${device}`;
+  if (s !== 'offline' && offlineWait.has(g)) { clearTimeout(offlineWait.get(g)); offlineWait.delete(g); }   // có lại / đổi trạng thái: bỏ báo đang chờ
+  const msg = STATUS_TEXT[s];
   if (!msg) return false;
-  const k = `${site}/${device}/status/${String(text).trim()}`;
-  if (!cooled(k, now)) return false;
-  pushToGatewayUsers(db, site, device, { t: pushTitle('normal', 'Hệ thống'), b: `${site}/${device}: ${msg}`, tag: `${site}/${device}/status`, url: '/' })
-    .catch((e) => console.error('push status', e.message));
+  const send = (at) => {
+    if (!cooled(`${g}/status/${s}`, at)) return false;
+    pushToGatewayUsers(db, site, device, { t: pushTitle('normal', 'Hệ thống'), b: `${g}: ${msg}`, tag: `${g}/status`, url: '/' })
+      .catch((e) => console.error('push status', e.message));
+    return true;
+  };
+  if (s !== 'offline' || offlineDelayMs <= 0) return send(now);
+  if (offlineWait.has(g)) return false;
+  const timer = setTimeout(() => { offlineWait.delete(g); send(now + offlineDelayMs); }, offlineDelayMs);
+  timer.unref?.();
+  offlineWait.set(g, timer);
   return true;
 }
 
@@ -74,4 +91,4 @@ export function watchTransientStatus(db, { site, device, text, now = Date.now(),
   return true;
 }
 
-export function resetAlertState() { lastSent.clear(); transient.clear(); }
+export function resetAlertState() { lastSent.clear(); transient.clear(); for (const t of offlineWait.values()) clearTimeout(t); offlineWait.clear(); }

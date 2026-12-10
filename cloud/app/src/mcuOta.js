@@ -20,6 +20,7 @@ import { withSchema, isValidMqttId } from './contract.js';
 import { recordGatewayClient } from './gatewayUpdate.js';
 import { publishSigned } from './controlPublisher.js';
 import { simIngest } from './simRelay.js';
+import { dropIngest } from './gatewayDrops.js';
 import crypto from 'node:crypto';
 
 export const OTA_WINDOW_SEC = 15 * 60;
@@ -150,6 +151,8 @@ export async function onFwRequest(db, mqttId, buf, { publish = publishSigned, re
   }
   // Quản lý 4G: kết quả lệnh modem_at / modem_sms hoặc báo hằng ngày — lưu nguyên văn cho webapp (simRelay.js)
   if (q?.q === 'sim') return simIngest(db, dev, q);
+  // lý do rớt kết nối lần trước (board báo ngay khi nối lại) — chỉ để chẩn đoán, admin xem ở thẻ gateway (gatewayDrops.js)
+  if (q?.q === 'dc') return dropIngest(db, dev, q);
   // board báo phiên bản ngay khi nối MQTT (không phải chờ lượt hỏi cấu hình HTTPS) → webapp biết bản mới đã chạy
   if (q?.q === 'ver') {
     const v = String(q.v || '');

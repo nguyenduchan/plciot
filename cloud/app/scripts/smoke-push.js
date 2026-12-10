@@ -48,10 +48,16 @@ await new Promise((r) => setTimeout(r, 50));
 ok(sent.length > 0 && sent.every((s) => s.ep.includes('/send/')) && /vượt ngưỡng cao/.test(sent[0].p.b), 'push gửi tới thiết bị của user siteA');
 ok(!sent.some((s) => s.ep.includes('mozilla')), 'user siteB không nhận cảnh báo của siteA');
 const n0 = sent.length;
-ok(al.evaluateStatusAlert(db, { site: 'siteA', device: 'gw1', text: 'offline', now: t0 + 1e6 }) === true, 'mất kết nối: báo');
-ok(al.evaluateStatusAlert(db, { site: 'siteA', device: 'gw1', text: 'online', now: t0 + 2e6 }) === false, 'online: không báo');
-await new Promise((r) => setTimeout(r, 50));
-ok(sent.length > n0, 'push trạng thái đã gửi');
+// rớt ngắn (có lại trước hạn chờ): không báo
+ok(al.evaluateStatusAlert(db, { site: 'siteA', device: 'gw1', text: 'offline', now: t0 + 1e6, offlineDelayMs: 60 }) === true, 'mất kết nối: hẹn báo');
+ok(al.evaluateStatusAlert(db, { site: 'siteA', device: 'gw1', text: 'online', now: t0 + 1e6 + 10 }) === false, 'online: không báo');
+await new Promise((r) => setTimeout(r, 120));
+ok(sent.length === n0, 'rớt ngắn rồi có lại: không đẩy thông báo');
+// mất lâu hơn hạn chờ: báo đúng một lần
+ok(al.evaluateStatusAlert(db, { site: 'siteA', device: 'gw1', text: 'offline', now: t0 + 2e6, offlineDelayMs: 30 }) === true, 'mất kết nối: hẹn báo (lần 2)');
+ok(al.evaluateStatusAlert(db, { site: 'siteA', device: 'gw1', text: 'offline', now: t0 + 2e6 + 5, offlineDelayMs: 30 }) === false, 'offline lặp: không hẹn thêm');
+await new Promise((r) => setTimeout(r, 120));
+ok(sent.length > n0, 'mất quá hạn chờ: push trạng thái đã gửi');
 
 // --- đăng ký chết bị xoá
 dead = db.prepare('SELECT endpoint FROM push_subs WHERE user_id=? LIMIT 1').get(u1.id).endpoint;
