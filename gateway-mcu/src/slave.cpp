@@ -15,14 +15,14 @@
 namespace {
 /// Ghi từ PC giữ lease: unit 0 (I/O trên board, đổi trạng thái DO) → chạy trên MAIN qua hàng đợi tác vụ (lần lượt với lệnh webapp, logic…);
 /// unit ≠ 0 (cầu sang RS485) → giao dịch chờ thiết bị ở thread này.
-bool slaveWrite(const Field& f, int a, const uint16_t* w, int c, String& e, int unit) {
+MbErr slaveWrite(const Field& f, int a, Span<const uint16_t> w, int unit) {
   if (unit == 0) {
-    bool ok = false;
-    if (!actRun("Modbus TCP slave: ghi I/O", [&] { ok = mbWrite(f, a, w, c, e); })) { e = "busy"; return false; }
-    return ok;
+    MbErr r = MbErr::DoUnavailable;
+    if (!actRun("Modbus TCP slave: ghi I/O", [&] { r = mbWrite(f, a, w); })) { return MbErr::DoUnavailable; }   // main bận → Slave Device Failure
+    return r;
   }
   const BusLock b;
-  return mbWrite(f, a, w, c, e);
+  return mbWrite(f, a, w);
 }
 NetworkServer s_srv(MBS_PORT);
 bool s_started = false, s_wasActive = false;
@@ -30,16 +30,17 @@ uint32_t s_until = 0; bool s_has = false; IPAddress s_holder;
 NetworkClient s_cli;
 uint8_t s_buf[300]; size_t s_n = 0; uint32_t s_lastRx = 0;
 
-uint8_t exCode(const String& e) {
-  if (e == "illegal_address") { return 2; }
-  if (e == "illegal_value" || e == "bad_range") { return 3; }
-  if (e == "timeout" || e == "short_frame" || e == "bad_crc" || e == "wrong_unit" || e == "bad_frame" || e == "connect_failed") { return 0x0B;   // thiết bị sau board không trả lời
+uint8_t exCode(MbErr e) {
+  switch (e) {
+    case MbErr::IllegalAddress: return 2;
+    case MbErr::IllegalValue: case MbErr::BadRange: return 3;
+    case MbErr::Timeout: case MbErr::ShortFrame: case MbErr::BadCrc: case MbErr::WrongUnit: case MbErr::BadFrame: case MbErr::ConnectFailed:
+      return 0x0B;   // thiết bị sau board không trả lời
+    case MbErr::NoRtu: return 0x0A;
+    case MbErr::TooFast: return 6;   // Slave Device Busy: DO vừa đổi trạng thái, chưa đủ thời gian tối thiểu
+    case MbErr::SafeMode:            // Slave Device Failure: board đang ở chế độ an toàn (khởi động lại liên tục)
+    default: return 4;
   }
-  if (e == "no_rtu_connection") { return 0x0A; }
-  if (e == "toggle_too_fast") { return 6; }
-  if (e == "safe_mode") { return 4;   // Slave Device Failure: board đang ở chế độ an toàn (khởi động lại liên tục)   // Slave Device Busy: DO vừa đổi trạng thái, chưa đủ thời gian tối thiểu
-  }
-  return 4;
 }
 
 Field target(uint8_t unit) { Field f; f.proto = Proto::ModbusRtu; f.unit = unit; return f; }   // unit 0 → I/O board (localIo), còn lại ra RS485
@@ -49,22 +50,24 @@ size_t handle(uint8_t unit, const uint8_t* q, size_t qn, uint8_t* r) {
   const auto fail = [&](uint8_t code) { r[0] = q[0] | 0x80; r[1] = code; return static_cast<size_t>(2); };
   const uint8_t fc = q[0];
   const Field f = target(unit);
-  String e;
+  MbErr e = MbErr::Ok;
   if (fc == 3 || fc == 4) {
     if (qn < 5) { return fail(3); }
     const int a = (q[1] << 8) | q[2]; const int c = (q[3] << 8) | q[4];
     if (c < 1 || c > 125) { return fail(3); }
-    uint16_t w[125];
-    { const BusLockIf b(unit != 0); if (!mbRead(f, a, c, w, e)) { return fail(exCode(e)); } }
+    std::array<uint16_t, 125> w{};
+    { const BusLockIf b(unit != 0); e = mbRead(f, a, c, w); }
+    if (e != MbErr::Ok) { return fail(exCode(e)); }
     r[0] = fc; r[1] = lo8(static_cast<uint32_t>(c * 2));
-    for (int i = 0; i < c; i++) { r[2 + i * 2] = hi8(w[i]); r[3 + i * 2] = lo8(w[i]); }
+    for (int i = 0; i < c; i++) { r[2 + i * 2] = hi8(idx(w, i)); r[3 + i * 2] = lo8(idx(w, i)); }
     return 2u + static_cast<size_t>(c) * 2u;
   }
   if (fc == 6) {
     if (qn < 5) { return fail(3); }
     if (g_locked) { return fail(4); }
     const int a = (q[1] << 8) | q[2]; const uint16_t v = (q[3] << 8) | q[4];
-    if (!slaveWrite(f, a, &v, 1, e, unit)) { return fail(exCode(e)); }
+    e = slaveWrite(f, a, Span<const uint16_t>(&v, 1), unit);
+    if (e != MbErr::Ok) { return fail(exCode(e)); }
     // flawfinder: ignore — kích thước nguồn/đích đã kiểm (xem điều kiện ngay trước) / chép đúng sizeof kiểu số
     memcpy(r, q, 5); logf("Modbus TCP: ghi Unit %d D%d = %u", unit, a, v); return 5;
   }
@@ -73,8 +76,9 @@ size_t handle(uint8_t unit, const uint8_t* q, size_t qn, uint8_t* r) {
     const int a = (q[1] << 8) | q[2]; const int c = (q[3] << 8) | q[4];
     if (c < 1 || c > 123 || q[5] != c * 2 || qn < 6u + static_cast<size_t>(c) * 2u) { return fail(3); }
     if (g_locked) { return fail(4); }
-    uint16_t w[123]; for (int i = 0; i < c; i++) { w[i] = (q[6 + i * 2] << 8) | q[7 + i * 2]; }
-    if (!slaveWrite(f, a, w, c, e, unit)) { return fail(exCode(e)); }
+    std::array<uint16_t, 123> w{}; for (int i = 0; i < c; i++) { idx(w, i) = static_cast<uint16_t>((q[6 + i * 2] << 8) | q[7 + i * 2]); }
+    e = slaveWrite(f, a, Span<const uint16_t>(w.data(), static_cast<size_t>(c)), unit);
+    if (e != MbErr::Ok) { return fail(exCode(e)); }
     // flawfinder: ignore — kích thước nguồn/đích đã kiểm (xem điều kiện ngay trước) / chép đúng sizeof kiểu số
     memcpy(r, q, 5); logf("Modbus TCP: ghi Unit %d D%d..%d", unit, a, a + c - 1); return 5;
   }
@@ -89,16 +93,17 @@ size_t handle(uint8_t unit, const uint8_t* q, size_t qn, uint8_t* r) {
       if (raw != 0xFF00 && raw != 0x0000) { return fail(3); }
       if (a < 0 || a > 7) { return fail(2); }
       const uint16_t v = raw ? 1 : 0;
-      if (!slaveWrite(f, 20 + a, &v, 1, e, unit)) { return fail(exCode(e)); }
+      e = slaveWrite(f, 20 + a, Span<const uint16_t>(&v, 1), unit);
+      if (e != MbErr::Ok) { return fail(exCode(e)); }
       // flawfinder: ignore — kích thước nguồn/đích đã kiểm (xem điều kiện ngay trước) / chép đúng sizeof kiểu số
       memcpy(r, q, 5); logf("Modbus TCP: coil DO%d = %u", a + 1, v); return 5;
     }
     const int c = (q[3] << 8) | q[4];
     if (c < 1 || c > 8) { return fail(3); }
     if (a < 0 || a + c > 8) { return fail(2); }
-    uint16_t w[1];
-    if (!mbRead(f, fc == 1 ? 1 : 0, 1, w, e)) { return fail(exCode(e));   // nhánh này chỉ cho unit 0 (I/O board): không qua bus RS485   // D1 = DO gộp, D0 = DI gộp
-    }
+    std::array<uint16_t, 1> w{};
+    e = mbRead(f, fc == 1 ? 1 : 0, 1, w);   // nhánh này chỉ cho unit 0 (I/O board): không qua bus RS485 — D1 = DO gộp, D0 = DI gộp
+    if (e != MbErr::Ok) { return fail(exCode(e)); }
     r[0] = fc; r[1] = 1; r[2] = lo8((static_cast<uint32_t>(w[0]) >> a) & ((1u << c) - 1u));
     return 3;
   }

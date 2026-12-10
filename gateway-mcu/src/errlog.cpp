@@ -40,10 +40,13 @@ const char* kErrOld = "/errors.old";
 
 uint32_t fnv(const char* s) { uint32_t h = 2166136261u; for (; *s; ++s) { h = (h ^ static_cast<uint8_t>(*s)) * 16777619u; } return h; }
 
+/// Khoá của nhật ký lỗi: chờ có hạn kErrLockMs, KHÔNG lấy được thì người gọi bỏ việc (ok == false) — không dùng lockTake/lockStuck vì
+/// lockStuck lại ghi vào chính nhật ký này (vòng lặp).
 struct MxLock {
-  explicit MxLock(SemaphoreHandle_t m) : m_(m) { xSemaphoreTakeRecursive(m_, portMAX_DELAY); }
-  ~MxLock() { xSemaphoreGiveRecursive(m_); }
+  explicit MxLock(SemaphoreHandle_t m) : ok(xSemaphoreTakeRecursive(m, pdMS_TO_TICKS(kErrLockMs)) == pdTRUE), m_(m) {}
+  ~MxLock() { if (ok) { xSemaphoreGiveRecursive(m_); } }
   MxLock(const MxLock&) = delete; MxLock& operator=(const MxLock&) = delete; MxLock(MxLock&&) = delete; MxLock& operator=(MxLock&&) = delete;
+  const bool ok;
  private:
   SemaphoreHandle_t m_;
 };
@@ -51,6 +54,7 @@ struct MxLock {
 void record(const char* text) {
   const uint32_t h = fnv(text);
   const MxLock l(s_mx);
+  if (!l.ok) { return; }   // khoá kẹt: bỏ dòng này (không treo người gọi)
   for (size_t i = 0; i < s_pending; i++) { Slot& s = s_ring[i]; if (s.hash == h) { s.n++; return; } }   // lặp trong cùng đợt chờ ghi
   if (s_pending >= s_ring.size()) { s_lost++; return; }
   Slot& s = s_ring[s_pending++];
@@ -76,19 +80,21 @@ void logErr(const char* fmt, ...) {   // NOLINT(cert-dcl50-cpp): như logf — �
   record(buf);
 }
 
-bool errLogPending() { const MxLock l(s_mx); return s_pending > 0 || s_lost > 0; }
+bool errLogPending() { const MxLock l(s_mx); return l.ok && (s_pending > 0 || s_lost > 0); }
 
 void errLogFlush() {
   std::array<Slot, kErrRamSlots> take{};   // chép ra rồi nhả khoá: thread khác ghi lỗi không phải chờ flash
   size_t n = 0; uint32_t lost = 0;
   {
     const MxLock l(s_mx);
+    if (!l.ok) { return; }
     n = s_pending; lost = s_lost;
     for (size_t i = 0; i < n; i++) { take[i] = s_ring[i]; }
     s_pending = 0; s_lost = 0;
   }
   if (!n && !lost) { return; }
   const MxLock f(s_fileMx);
+  if (!f.ok) { return; }
   File out = LittleFS.open(kErr, "a");
   if (!out) { return; }
   const uint32_t now = millis();
@@ -112,9 +118,11 @@ void errLogFlush() {
 String errRecent(int n) {
   errLogFlush();   // gồm cả lỗi còn trong RAM
   const MxLock f(s_fileMx);
+  if (!f.ok) { return "[]"; }
   std::vector<String> lines;
   for (const char* p : {kErrOld, kErr}) {
     File fl = LittleFS.open(p, "r"); if (!fl) { continue; }
+    // analyze-ok(R3): đọc tệp nhật ký trên flash — kích thước có hạn (2 × 16 KB), không chờ ngoại vi
     while (fl.available()) { String s = fl.readStringUntil('\n'); s.trim(); if (s.length()) { lines.push_back(s); if (static_cast<int>(lines.size()) > n) { lines.erase(lines.begin()); } } }
     fl.close();
   }
@@ -139,10 +147,11 @@ void errBootCheck() {
       if (w < 0) { break; }
       pos += static_cast<size_t>(w);
     }
-    // flawfinder: ignore — bộ đệm cố định 9 byte, chỉ ghi qua snprintf(…, sizeof)
-    char elf[9] = {};
-    // flawfinder: ignore — chép 8 ký tự đầu của mã ELF (chuỗi hex có kết thúc 0)
-    (void)snprintf(elf, sizeof elf, "%s", reinterpret_cast<const char*>(s.app_elf_sha256));
+    // 8 ký tự đầu của mã ELF: chép CÓ GIỚI HẠN tường minh (cắt là có chủ đích — snprintf cắt ngầm bị -Wformat-truncation báo)
+    std::array<char, 9> elfBuf{};
+    const char* sha = reinterpret_cast<const char*>(s.app_elf_sha256);
+    for (size_t i = 0; i + 1 < elfBuf.size() && i < sizeof s.app_elf_sha256 && sha[i] != '\0'; i++) { elfBuf[i] = sha[i]; }
+    const char* elf = elfBuf.data();
     logErr("CRASH task \"%s\" PC 0x%08x cause %u vaddr 0x%08x%s · backtrace%s · elf %s",
            s.exc_task, static_cast<unsigned>(s.exc_pc), static_cast<unsigned>(s.ex_info.exc_cause), static_cast<unsigned>(s.ex_info.exc_vaddr),
            s.exc_bt_info.corrupted ? " (backtrace hỏng)" : "", bt, elf);

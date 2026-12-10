@@ -88,7 +88,7 @@ Mọi số cố định (chân, cổng, URL server, timeout, chu kỳ, giới h�
 
 | Điểm | Lý do / kế hoạch |
 |---|---|
-| **Cấp phát động sau khởi tạo** (`String`, `std::vector`, `std::map`, `JsonDocument`, `std::function`) | Ngoài nhịp điều khiển (mục 5a — đã 0 cấp phát): API JSON / MQTT / cấu hình xây trên các kiểu này; thay bằng ETL / bộ nhớ tĩnh là viết lại firmware. Giảm thiểu: JSON lớn cấp phát ở PSRAM 8 MB (`PsramAlloc`); watchdog RAM trong (`wdt:mem`, khởi động lại có kiểm soát khi thiếu RAM liên tục 60 s); test rò bộ nhớ (`stability_test.py leak`). |
+| **Cấp phát động sau khởi tạo** (`String`, `std::vector`, `std::map`, `JsonDocument`, `std::function`) | Ngoài nhịp điều khiển và chu kỳ đọc (mục 5a, §7 — đã 0 cấp phát): API JSON / MQTT / telemetry / cấu hình xây trên các kiểu này; thay bằng ETL / bộ nhớ tĩnh là viết lại firmware. Giảm thiểu: JSON lớn cấp phát ở PSRAM 8 MB (`PsramAlloc`); watchdog RAM trong (`wdt:mem`, khởi động lại có kiểm soát khi thiếu RAM liên tục 60 s); test rò bộ nhớ (`stability_test.py leak`). |
 | **`std::shared_ptr` thay mọi con trỏ thô** | Không áp dụng máy móc. Con trỏ **sở hữu** dùng `std::unique_ptr` (một chủ — không cần đếm tham chiếu, không tốn khối điều khiển); `std::shared_ptr` chỉ dùng khi thật sự chia sẻ sở hữu giữa thread (tác vụ trong hàng đợi main: `std::shared_ptr<Job>`). Con trỏ **không sở hữu** (callback C API, phần tử tra cứu) giữ thô + kiểm null — bọc vào `shared_ptr` sẽ sai ngữ nghĩa (giải phóng thứ mình không sở hữu). |
 | cppcheck `useStlAlgorithm` | Gợi ý style (thay vòng lặp bằng `std::any_of`…), không phải lỗi. |
 | cppcheck `badBitmaskCheck` | Báo nhầm với toán tử `\|` (giá trị mặc định) của ArduinoJson. |
@@ -98,3 +98,39 @@ Mọi số cố định (chân, cổng, URL server, timeout, chu kỳ, giới h�
 | cpplint `runtime/references` | Quy tắc Google cũ cấm tham số ra kiểu tham chiếu — trái C++ Core Guidelines / AUTOSAR (ưu tiên tham chiếu hơn con trỏ). |
 | `// NOLINT(...)` có lý do tại chỗ | `cert-dcl50-cpp` (logf variadic, có `format(printf)`), `misc-const-correctness` (chữ ký callback do esp_http_client / PubSubClient quy định), `misc-no-recursion` (đường `/sim/rpc` chỉ ở bản giả lập), `misc-use-internal-linkage` (ghi đè hàm yếu của framework), `performance-no-int-to-ptr` (id thread ở bản giả lập), `cppcoreguidelines-pro-type-const-cast` (`Update.write` thiếu `const`), `cppcoreguidelines-no-malloc` (bộ cấp phát PSRAM của ArduinoJson; `heapmon.cpp` thay `operator new` để đếm), `bugprone-reserved-identifier` (`__wrap_malloc` — tên do linker quy định). |
 | MISRA C++ đầy đủ | Bộ kiểm MISRA C++:2023 đầy đủ chỉ có ở công cụ thương mại; dự án áp phần kiểm được bằng g++ + clang-tidy (mục 1). Addon MISRA của Cppcheck là MISRA **C** 2012 — không dùng cho mã C++. |
+
+## 7. Soft AUTOSAR — bốn nhóm quy tắc cốt lõi + tách lớp phần cứng
+
+Tập con tinh gọn của AUTOSAR C++14 cho gateway chạy 24/7 trong tủ điện: không theo đủ hơn 340 quy tắc của ngành ô tô, chỉ siết bốn nhóm dưới đây, kiểm bằng công cụ miễn phí (g++, clang-tidy, Cppcheck) và đo trên board (`GET /api/state` → `Diag`). Rà ngày 10/12/2026.
+
+| Nhóm | Áp dụng trong firmware | Kiểm bằng | Trạng thái |
+|---|---|---|---|
+| **1. Bộ nhớ tĩnh** — không cấp phát trong vòng lặp chu kỳ | Nhịp điều khiển `ioTick()`: bộ đệm dùng lại (§5a). Chu kỳ đọc RS485 / Modbus TCP (`engine.cpp`): **kế hoạch đọc** (ô giá trị, nhóm thanh ghi, chỉ mục key) dựng lại CHỈ khi cấu hình đổi (`g_packGen`), mỗi chu kỳ chỉ ghi số vào ô có sẵn; lỗi Modbus là mã `MbErr` (không `String`); lỗi lặp lại chỉ ghi nhật ký khi đổi / mỗi `kMbErrLogMs`. Hàng đợi main là **vòng đệm cố định** `kActQueueMax` ô (không `std::deque`); việc lặp theo chu kỳ dùng `ActJob` dựng một lần (`actRunJob`). Bộ đệm khung Modbus trên stack (`kMbFrameMax`). Main chốt kết quả (`applyCycle` → `cloudOnNewData`) KHÔNG dựng JSON: chỉ đánh dấu có telemetry mới (thread cloud dựng lúc gửi); cảnh báo ngưỡng so số với số theo danh sách dựng sẵn khi cấu hình đổi (`alert.cpp`); gói gửi bù chỉ dựng khi đang offline và tới mốc lưu (`backfillDue`). Chuỗi chỉ được dựng ở đường SỰ KIỆN (phát cảnh báo, NE43, lỗi đọc mới). | `Diag.CtlHeap.HeapAllocsLast` = 0 · `Diag.Poll.Heap` = 0 (thread poll một chu kỳ) · `Diag.Poll.ApplyHeap` = 0 (main chốt kết quả + cảnh báo ngưỡng) · test `ctlheap` + `pollheap` của `sim/stability_test.py` | Đạt cho mọi việc lặp theo chu kỳ (điều khiển, đọc, chốt, cảnh báo). **Ngoài phạm vi, có chủ đích (§6):** thread cloud (MQTT / HTTPS — dựng telemetry lúc gửi, lệnh, cấu hình) và API LAN vẫn dùng `String` / `JsonDocument`; JSON lớn ở PSRAM, watchdog RAM canh. |
+| **2. An toàn kiểu + con trỏ** | Không con trỏ trần sở hữu bộ nhớ (`std::unique_ptr`; `new` chỉ trong `heapmon.cpp` và bộ cấp phát PSRAM, có NOLINT kèm lý do). Bộ đệm truyền bằng `Span<T>` (gw.h, tương đương `std::span`): API RS485 / Modbus nhận `Span`, bên nhận kiểm `size()` trước khi ghi. Không ép kiểu C. Khung Modbus TCP ngắn hơn 2 byte bị từ chối (trước đây đọc `resp[0]` chưa ghi). | `-Wold-style-cast -Wconversion -Wsign-conversion` · clang-tidy `cppcoreguidelines-pro-type-cstyle-cast`, `-owning-memory`, `-no-malloc` | Đạt (API cũ dạng `(T*, n)` ngoài RS485/Modbus đổi dần khi sửa tới). |
+| **3. Tắt tính năng nặng** | `-fno-exceptions -fno-rtti` cho `src/` (framework đã `-fno-rtti`); lỗi cấp phát → abort → khởi động lại có kiểm soát. | `build_src_flags`, `analyze.ps1` | Đạt. |
+| **4. Lỗi tường minh, bắt buộc kiểm** | Kiểu `[[nodiscard]]`: `MbErr` (mọi giao dịch Modbus / RS485), `DoWhy` (mọi đề nghị ghi DO). Hàm `[[nodiscard]]`: `rs485ModemOpen/Read/Write`, `DoBatch::commit`, `engineWrite`, `actRun` / `actPost` / `actRunJob` (false = tác vụ KHÔNG chạy). Mỗi chỗ gọi xử lý riêng: ghi UART / TCP hỏng → `TxFailed`; ghi khung xuống modem hỏng → đóng phiên, lỗi tại chỗ; chống phát lại của cài đặt từ xa chưa kiểm được → trả 503, không làm. | `-Werror=unused-result` (build lỗi ngay khi bỏ qua) · clang-tidy `bugprone-unused-return-value` | Đạt. |
+| **Tách lớp phần cứng** | Lớp ứng dụng (`offline.cpp`, `script.cpp`, `engine.cpp`, `cloud.cpp`, `alert.cpp`, `backfill.cpp`) không gọi `Serial1`, `Wire`, GPIO, TCA9554: chỉ qua `ioDo()` / `DoBatch` / `mbRead` / `mbWrite` / `rs485Modem*` (§5a). | rà bằng grep khi thêm module | Đạt. |
+
+## 8. Chống treo + crash: công cụ miễn phí và chốt chặn trong code
+
+Rà ngày 10/12/2026 theo quy trình bốn giai đoạn (viết code → kiểm thử trên PC → chạy trên mạch → vận hành thực địa). Chỉ dùng công cụ miễn phí cho cả mục đích thương mại.
+
+| Giai đoạn | Công cụ / kỹ thuật | Trong dự án | Bắt được |
+|---|---|---|---|
+| Build | **Clang Thread Safety Analysis** (clang-tidy `-Wthread-safety`, check `clang-diagnostic-thread-safety*`) | Macro `GW_GUARDED_BY` / `GW_REQUIRES` / `GW_ACQUIRE` (gw.h, rỗng với GCC). Đã chú thích: hàng đợi main (`s_ring`, `s_head`, `s_count` ← `QLock`), hàng gửi MQTT (`s_qControl/Monitor/Bulk`, `s_txId`, `s_backfillWait` ← `OutLock`), lý do rớt của modem (← `MLock`), chỉ mục giá trị engine (`s_index` ← `Lock`). Khoá là mutex đệ quy (`reentrant_capability`). | đọc/ghi dữ liệu dùng chung mà quên khoá |
+| Build | **Cppcheck** `--check-level=exhaustive` + addon `threadsafety` (kèm WinLibs) | `analyze.ps1` | vòng lặp không thoát, biến tĩnh dùng chung, hàm MT-unsafe, truy cập ngoài biên |
+| Build | **GCC `-fanalyzer`** (WinLibs GCC 16) | `analyze.ps1` | null, use-after-free, double-free, rò tài nguyên |
+| Build | **Clang Static Analyzer** (`clang-analyzer-*`) | `.clang-tidy` | lỗi theo nhánh rẽ (giá trị rác, null) |
+| PC | Bản giả lập + `sim/stability_test.py` | `hang` (treo có chủ đích → watchdog → phục hồi), `blocking`, `slowloris`, `concurrent`, `leak`, `ctlheap` / `pollheap` | treo task, rò bộ nhớ, cấp phát trong vòng chu kỳ |
+| Mạch thật | Cờ FreeRTOS / ESP-IDF đã bật sẵn trong framework (`sdkconfig`) | tràn stack (`CHECK_STACKOVERFLOW_CANARY` + `WATCHPOINT_END_OF_STACK`), mutex trả sai chủ (`CHECK_MUTEX_GIVEN_BY_OWNER`), `configASSERT` (`OPTIMIZATION_ASSERTIONS_ENABLE`), `HEAP_POISONING_LIGHT`, stack protector (`-fstack-protector`), watchdog ngắt 300 ms, Task WDT panic, brownout, core dump vào flash | crash có backtrace (errlog + core dump, §5a) |
+| Thực địa | Watchdog mềm từng task (`wdt.cpp`, hạn ≤ 15 s, ghi tên task) + Task WDT cứng 10 s (main) | có từ trước | task treo → tự khởi động lại có tên task |
+| Thực địa | **Khoá chờ CÓ HẠN** — không còn `portMAX_DELAY` | `lockTake(m, tên, hạn)` (gw.h): quá hạn → `lockStuck` ghi errlog tên khoá + task chờ + task đang giữ, rồi panic có core dump. Hạn: `kLockMaxMs` 12 s (khoá giữ ngắn), `kBusLockMaxMs` 30 s, `kMqLockMaxMs` 30 s, `kOtaLockMaxMs` 90 s. Khoá nhật ký lỗi chờ `kErrLockMs` rồi bỏ dòng (không treo người gọi). | khoá chết, task giữ khoá bị treo |
+| Thực địa | **Vòng lặp có giới hạn** | xả byte cũ RS485 / Modbus TCP: tối đa `kMbFrameMax` byte; xả UART modem: tối đa `kModemDrainMaxMs` (trước đây báo sống watchdog ngay trong vòng → modem phát liên tục thì treo mà watchdog không bắt); cổng USB cấu hình: `kSerialCfgMaxBytes` mỗi lượt | ngoại vi đơ / phát liên tục |
+
+**Không dùng (và lý do):**
+- **Meta Infer (RacerD):** không có bản Windows; bản giả lập dùng Win32. Cần CI Linux + chuyển phần giả lập sang POSIX.
+- **ThreadSanitizer:** không hỗ trợ Windows / MinGW. Cùng lý do trên.
+- **Percepio Tracealyzer:** phần mềm thương mại.
+- **SEGGER SystemView:** cần giấy phép khi dùng thương mại, và cần J-Link/RTT.
+
+Thay thế cho hai công cụ cuối: chẩn đoán `Diag.Tasks` (lượt dài nhất, stack còn lại từng task), watchdog mềm có tên task, core dump.

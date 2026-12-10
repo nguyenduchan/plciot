@@ -10,7 +10,14 @@
 #                                 misc-use-anonymous-namespace / misc-use-internal-linkage (M3-3-1, M7-3-x), misc-no-recursion (A7-5-2),
 #                                 modernize-use-nullptr (A4-10-1), modernize-use-override (A10-3-1), modernize-use-using (A7-1-6),
 #                                 hicpp-multiway-paths-covered (M6-4-6)
+#                                 cppcoreguidelines-pro-type-cstyle-cast (A5-2-2 — cùng -Wold-style-cast của build)
+#   Soft AUTOSAR (docs/CODING-STANDARD-MCU.md §7): lỗi tường minh = kiểu/hàm [[nodiscard]] + -Werror=unused-result (clang báo
+#                                 clang-diagnostic-unused-result), bugprone-unused-return-value (trong bugprone-*)
+#   Treo / tranh chấp (§8)        clang-diagnostic-thread-safety* (Clang Thread Safety Analysis — chú thích GW_GUARDED_BY / GW_REQUIRES
+#                                 trong gw.h; analyze.ps1 truyền -Wthread-safety)
 #   Lỗi hay gặp                   bugprone-*, performance-*
+#   Nhiều task                    concurrency-mt-unsafe (hàm libc không an toàn đa luồng)
+#   Chép nhầm / khai báo          misc-redundant-expression, misc-definitions-in-headers, modernize-use-nodiscard
 # Tắt có lý do:
 #   bugprone-easily-swappable-parameters  — gợi ý thiết kế API, không phải lỗi
 #   bugprone-signed-bitwise               — báo cả uint8_t/uint16_t bị nâng lên int (C++ tự nâng); MISRA/AUTOSAR M5-0-21 xét KIỂU GỐC
@@ -34,6 +41,8 @@ Checks: >
   cppcoreguidelines-owning-memory,
   cppcoreguidelines-avoid-goto,
   cppcoreguidelines-narrowing-conversions,
+  cppcoreguidelines-pro-type-cstyle-cast,
+  clang-diagnostic-thread-safety*,
   misc-const-correctness,
   misc-use-anonymous-namespace,
   misc-use-internal-linkage,
@@ -42,9 +51,14 @@ Checks: >
   modernize-use-override,
   modernize-use-using,
   hicpp-multiway-paths-covered,
-  performance-*
+  performance-*,
+  concurrency-mt-unsafe,
+  misc-redundant-expression,
+  misc-definitions-in-headers,
+  modernize-use-nodiscard
 WarningsAsErrors: '*'
-HeaderFilterRegex: '.*src.(gw|consts|https)\.h'
+# MỌI header của dự án (thêm header mới vào đây, không thì phát hiện trong nó bị lọc mất). mobile_page.h là trang web nhúng.
+HeaderFilterRegex: '.*src.(gw|consts|https|ws|tunnel_frame|wifi_rejoin|fwkey|script_host)\.h'
 CheckOptions:
   misc-const-correctness.AnalyzeValues: true
   misc-const-correctness.AnalyzeReferences: true

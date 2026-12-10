@@ -28,6 +28,7 @@ Cfg g_cfg;
 int g_rev = 0;
 SemaphoreHandle_t g_lock = xSemaphoreCreateRecursiveMutex();
 SemaphoreHandle_t g_bus = xSemaphoreCreateRecursiveMutex();
+Cap g_lockCap;   // chỉ cho phân tích tĩnh (gw.h)
 
 bool g_locked = false;
 String g_lockReason;
@@ -193,6 +194,7 @@ void storeApply() {
     n.pack.push_back(f);
   }
   g_cfg = n;
+  g_packGen++;   // vòng đọc dựng lại kế hoạch đọc (engine.cpp) — chỉ lúc cấu hình đổi mới cấp phát
   // DO của board (Unit 0: D20..D27 từng kênh, D1 = cả 8) → thời gian tối thiểu giữa hai lần đổi trạng thái theo từng kênh
   uint32_t mins[8] = {0};
   for (const auto& f : n.pack) {

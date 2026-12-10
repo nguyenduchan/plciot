@@ -14,7 +14,7 @@ struct HttpResponse {
   int code = 500; String type = "application/json; charset=utf-8", body = "{\"ok\":false,\"err\":\"no_response\"}";
   void json(int c, const String& b) { code = c; type = "application/json; charset=utf-8"; body = b; }
   void html(const String& b) { code = 200; type = "text/html; charset=utf-8"; body = b; }
-  String serialize() const;
+  [[nodiscard]] String serialize() const;
 };
 
 class HttpServer {
@@ -28,7 +28,7 @@ class HttpServer {
   bool begin();
   /// Nhận tối đa một kết nối (không chặn khi không có ai), đọc yêu cầu, gọi route, trả lời, đóng.
   bool handle(const std::function<void(const HttpRequest&, HttpResponse&)>& route);   // true = đã phục vụ một kết nối
-  int port() const { return port_; }
+  [[nodiscard]] int port() const { return port_; }
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;   // sở hữu duy nhất; tạo ở begin()

@@ -16,7 +16,7 @@ std::vector<String> s_queue;
 String s_busy;                                   // tên task "dns" đang hỏi
 SemaphoreHandle_t s_mx = nullptr;
 TaskHandle_t s_task = nullptr;
-struct DLock { DLock() { xSemaphoreTakeRecursive(s_mx, portMAX_DELAY); } ~DLock() { xSemaphoreGiveRecursive(s_mx); }  DLock(const DLock&) = delete; DLock& operator=(const DLock&) = delete; DLock(DLock&&) = delete; DLock& operator=(DLock&&) = delete; };   // chỉ giữ vài µs
+struct DLock { DLock() { lockTake(s_mx, "dns"); } ~DLock() { xSemaphoreGiveRecursive(s_mx); }  DLock(const DLock&) = delete; DLock& operator=(const DLock&) = delete; DLock(DLock&&) = delete; DLock& operator=(DLock&&) = delete; };   // chỉ giữ vài µs
 // lwIP: ≤ 7 s / máy chủ DNS × tối đa 3 máy chủ (CONFIG_LWIP_DNS_MAX_SERVERS) = 21 s. Task "dns" là nơi DUY NHẤT được phép chặn lâu hơn
 // kMaxBlockMs — đó là phần chặn đã chuyển khỏi các task chính; quá hạn này mới là lwIP treo thật.
 

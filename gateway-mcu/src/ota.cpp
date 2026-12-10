@@ -15,7 +15,7 @@
 //   ota     còn CẬP NHẬT ĐƯỢC: có phân vùng OTA kế tiếp, cổng HTTPS LAN đã mở (GatewayApp nạp qua LAN), và — khi trước đó cloud
 //           đang nối — tải được thông tin firmware từ server qua HTTPS (đường board tự tải bản mới). Bản mới làm hỏng đường cập nhật
 //           sẽ bị bỏ, vì nếu xác nhận nó thì không còn cách nào nạp bản sửa từ xa.
-//   io      I/O trên board trả lời (TCA9554 — DO) và vòng đọc thiết bị chạy (engineSeq tăng).
+//   io      I/O trên board trả lời (TCA9554 — DO) và vòng đọc thiết bị chạy (engineLoops tăng — kể cả board chưa cấu hình thiết bị).
 // Bản đã quay về đọc NVS "why" để báo lý do (cảnh báo về điện thoại chủ trạm).
 // QUAY VỀ LÀM TRONG ỨNG DỤNG, không phụ thuộc bootloader (bootloader dựng sẵn của Arduino không chắc bật rollback — thử trên board
 // thật: ảnh mới ở trạng thái NEW chứ không phải PENDING_VERIFY): bản mới nhận ra mình qua NVS "try"; đếm số lần khởi động khi chưa
@@ -70,11 +70,11 @@ struct Job { bool on = false; size_t total = 0, got = 0; String ver, sha, sig, s
 // Hai task có thể cài firmware: "lan" (PC đẩy qua LAN) và "cloud" (tải từ server / MQTT). Khoá cho từng thao tác + chặn bản thứ hai khi một
 // bản đang chạy dở (còn dữ liệu trong 30 s gần đây) — trước đây bản sau âm thầm huỷ bản trước rồi hai nguồn ghi xen vào cùng phân vùng.
 SemaphoreHandle_t s_jobMx = xSemaphoreCreateRecursiveMutex();
-struct JobLock { JobLock() { xSemaphoreTakeRecursive(s_jobMx, portMAX_DELAY); } ~JobLock() { xSemaphoreGiveRecursive(s_jobMx); }  JobLock(const JobLock&) = delete; JobLock& operator=(const JobLock&) = delete; JobLock(JobLock&&) = delete; JobLock& operator=(JobLock&&) = delete; };
+struct JobLock { JobLock() { lockTake(s_jobMx, "ota", kOtaLockMaxMs); } ~JobLock() { xSemaphoreGiveRecursive(s_jobMx); }  JobLock(const JobLock&) = delete; JobLock& operator=(const JobLock&) = delete; JobLock(JobLock&&) = delete; JobLock& operator=(JobLock&&) = delete; };
 
 std::vector<String> s_alerts;    // cảnh báo bảo mật chờ gửi lên cloud
 SemaphoreHandle_t s_evMx = xSemaphoreCreateRecursiveMutex();
-struct EvLock { EvLock() { xSemaphoreTakeRecursive(s_evMx, portMAX_DELAY); } ~EvLock() { xSemaphoreGiveRecursive(s_evMx); }  EvLock(const EvLock&) = delete; EvLock& operator=(const EvLock&) = delete; EvLock(EvLock&&) = delete; EvLock& operator=(EvLock&&) = delete; };
+struct EvLock { EvLock() { lockTake(s_evMx, "otaev"); } ~EvLock() { xSemaphoreGiveRecursive(s_evMx); }  EvLock(const EvLock&) = delete; EvLock& operator=(const EvLock&) = delete; EvLock(EvLock&&) = delete; EvLock& operator=(EvLock&&) = delete; };
 
 bool windowOpen() { return s_until && static_cast<int32_t>(s_until - millis()) > 0; }
 bool enrolled() { return g_cfg.cmdKey.length() > 0; }   // đã gắn tài khoản cloud → phải có chủ duyệt
@@ -112,6 +112,7 @@ String evRecent(int n) {
   std::vector<String> lines;
   for (const char* p : {kEvOld, kEv}) {
     File f = LittleFS.open(p, "r"); if (!f) { continue; }
+    // analyze-ok(R3): đọc tệp trên flash — kích thước có hạn, không chờ ngoại vi
     while (f.available()) { String s = f.readStringUntil('\n'); s.trim(); if (s.length()) { lines.push_back(s); if (static_cast<int>(lines.size()) > n) { lines.erase(lines.begin()); } } }
     f.close();
   }
@@ -477,7 +478,7 @@ namespace {
 uint32_t otaGiveUpMs() {
 #ifdef GW_SIM
   // flawfinder: ignore — CHỈ bản giả lập (GW_SIM) — cấu hình thử nghiệm, không có trên board
-  const char* e = getenv("SIM_OTA_GIVEUP_MS");
+  const char* e = getenv("SIM_OTA_GIVEUP_MS");   // NOLINT(concurrency-mt-unsafe): chỉ bản giả lập (GW_SIM), không biên dịch vào board
   const int32_t v = e != nullptr ? static_cast<int32_t>(String(e).toInt()) : 0;
   if (v > 0) { return static_cast<uint32_t>(v); }
 #endif
@@ -529,7 +530,7 @@ void otaBegin() {
     evLog("ota_rollback", "Firmware " + tried + " lỗi khi chạy (" + (why.length() ? why : String("treo / khởi động lại")) + ") — đã TỰ QUAY VỀ bản " + String(FW_VERSION), true);
     nvs().remove("try"); nvs().remove("from"); nvs().remove("by"); nvs().remove("why"); nvs().remove("net"); nvs().remove("boots");
   } else if (s_pending) {
-    s_from = from; s_byPrev = std::move(by); s_netBefore = net.length() ? net.toInt() : -1; s_seq0 = engineSeq();
+    s_from = from; s_byPrev = std::move(by); s_netBefore = net.length() ? net.toInt() : -1; s_seq0 = engineLoops();
     logf("Firmware %s mới cài (từ %s) — kiểm tra sức khoẻ (mạng như trước: %d, còn cập nhật được, I/O) trong %u s, không đạt thì quay về bản cũ",
          FW_VERSION, from.c_str(), s_netBefore, static_cast<unsigned>(otaGiveUpMs() / 1000));
   } else if (tried.length()) {
@@ -565,7 +566,7 @@ void healthCheck() {
   }
   s_chkOta = part && (apiStarted() || !netUp()) && (need != 2 || s_srvOk);   // cppcheck-suppress knownConditionTrueFalse ; part luôn đúng ở bản giả lập (không có phân vùng OTA), thật thì kiểm
   // I/O + vòng đọc
-  s_chkIo = ioDoOk() && (!g_running || g_locked || engineSeq() - s_seq0 >= 3);
+  s_chkIo = ioDoOk() && (!g_running || g_locked || engineLoops() - s_seq0 >= 3);
   s_chkWhy = !s_chkNet ? (need == 2 ? "không nối lại được cloud" : "không có mạng (IP)")
            : !s_chkOta ? (!part ? "không có phân vùng OTA để cập nhật tiếp" : !(apiStarted() || !netUp()) ? "cổng cài đặt LAN (HTTPS) không mở" : "không tải được thông tin firmware từ server (HTTPS)")
            : !s_chkIo ? (!ioDoOk() ? "I/O trên board (DO) không trả lời" : "vòng đọc thiết bị không chạy")

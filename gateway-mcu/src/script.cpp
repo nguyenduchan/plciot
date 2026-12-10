@@ -41,7 +41,7 @@ struct Cmd { bool pending = false; String src; String err; };
 SemaphoreHandle_t s_smx = xSemaphoreCreateRecursiveMutex();   // trạng thái chia sẻ; KHÔNG giữ khi gọi hàm lấy Lock / IoLock
 SemaphoreHandle_t s_putMx = xSemaphoreCreateRecursiveMutex(); // một lần nạp mỗi lúc
 struct SLock {
-  SLock() { xSemaphoreTakeRecursive(s_smx, portMAX_DELAY); }
+  SLock() { lockTake(s_smx, "script"); }
   ~SLock() { xSemaphoreGiveRecursive(s_smx); }
   SLock(const SLock&) = delete; SLock& operator=(const SLock&) = delete; SLock(SLock&&) = delete; SLock& operator=(SLock&&) = delete;
 };
@@ -222,7 +222,11 @@ String load(const String& src) {
 }
 
 void task(void*) {
+  // watchdog mềm riêng cho task script (trước đây KHÔNG có): máy ảo Berry tự ngắt loop() chạy quá lâu, nhưng task kẹt ngoài máy ảo
+  // (chờ khoá, mã gốc) thì chỉ watchdog mới bắt được. Nạp script ≤ kScriptLoadMs < hạn này.
+  wdtArm(WD_SCRIPT, kScriptTickMs + kMaxBlockMs);
   for (;;) {
+    wdtFeed(WD_SCRIPT);
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(kScriptTickMs));
     bool put = false; String src;
     { const SLock l; put = s_cmd.pending; if (put) { src = s_cmd.src; } }

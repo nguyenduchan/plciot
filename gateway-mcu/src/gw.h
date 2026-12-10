@@ -14,9 +14,56 @@
 #include <Arduino.h>
 #include "consts.h"          // MỌI thông số cố định (timeout, giới hạn, cổng, chân…)
 #include <ArduinoJson.h>
+#include <array>
 #include <vector>
 #include <map>
+#include <memory>
 #include <functional>
+
+// CLANG THREAD SAFETY ANALYSIS (docs/CODING-STANDARD-MCU.md §8): chú thích khoá nào bảo vệ dữ liệu nào — clang-tidy (analyze.ps1,
+// -Wthread-safety) báo mọi chỗ đọc/ghi dữ liệu đó mà không giữ khoá. GCC bỏ qua (macro rỗng). Khoá của firmware là mutex ĐỆ QUY
+// (reentrant_capability: lấy lồng không bị báo).
+#if defined(__clang__)
+#define GW_TSA(x) __attribute__((x))
+#else
+#define GW_TSA(x)
+#endif
+#define GW_CAPABILITY(n) GW_TSA(capability(n))
+#define GW_SCOPED_CAPABILITY GW_TSA(scoped_lockable)
+#define GW_GUARDED_BY(c) GW_TSA(guarded_by(c))
+#define GW_REQUIRES(...) GW_TSA(requires_capability(__VA_ARGS__))
+#define GW_ACQUIRE(...) GW_TSA(acquire_capability(__VA_ARGS__))
+#define GW_RELEASE(...) GW_TSA(release_capability(__VA_ARGS__))
+/// Đại diện một mutex FreeRTOS cho phân tích (SemaphoreHandle_t là con trỏ C, không gắn thuộc tính được). Rỗng, 1 byte.
+struct GW_CAPABILITY("mutex") GW_TSA(reentrant_capability) Cap {};
+
+/// Khung nhìn (con trỏ + số phần tử) KHÔNG sở hữu — thay cặp (T*, n) ở API bộ đệm (Soft AUTOSAR: không truyền con trỏ trần không kèm
+/// kích thước; tương đương std::span của C++20, viết lại vì phân tích tĩnh chạy C++17). Người nhận kiểm size() trước khi ghi.
+template <class T> class Span {
+ public:
+  constexpr Span() = default;
+  constexpr Span(T* p, size_t n) : p_(n ? p : nullptr), n_(p ? n : 0) {}
+  // Chuyển đổi NGẦM có chủ đích (như std::span): mảng / std::array / Span<T> → Span<const T> truyền thẳng vào API — 4 dòng dưới.
+  // cppcheck-suppress noExplicitConstructor
+  template <size_t N> constexpr Span(T (&a)[N]) : p_(a), n_(N) {}   // NOLINT(google-explicit-constructor,hicpp-explicit-conversions): như std::span
+  // cppcheck-suppress noExplicitConstructor
+  template <class U, size_t N> constexpr Span(std::array<U, N>& a) : p_(a.data()), n_(N) {}   // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
+  // cppcheck-suppress noExplicitConstructor
+  template <class U, size_t N> constexpr Span(const std::array<U, N>& a) : p_(a.data()), n_(N) {}   // NOLINT(google-explicit-constructor,hicpp-explicit-conversions)
+  // cppcheck-suppress noExplicitConstructor
+  template <class U> constexpr Span(const Span<U>& o) : p_(o.data()), n_(o.size()) {}   // NOLINT(google-explicit-constructor,hicpp-explicit-conversions): Span<T> → Span<const T>
+  [[nodiscard]] constexpr T* data() const { return p_; }
+  [[nodiscard]] constexpr size_t size() const { return n_; }
+  [[nodiscard]] constexpr bool empty() const { return n_ == 0; }
+  constexpr T& operator[](size_t i) const { return p_[i]; }
+  [[nodiscard]] constexpr T* begin() const { return p_; }
+  [[nodiscard]] constexpr T* end() const { return p_ + n_; }
+  [[nodiscard]] constexpr Span first(size_t n) const { return Span(p_, n < n_ ? n : n_); }
+  [[nodiscard]] constexpr Span from(size_t off) const { return off < n_ ? Span(p_ + off, n_ - off) : Span(); }
+ private:
+  T* p_ = nullptr;
+  size_t n_ = 0;
+};
 struct HttpRequest; struct HttpResponse;   // https.h
 
 #ifndef FW_VERSION
@@ -38,7 +85,7 @@ struct Field {
   // DẢI HỢP LỆ của cảm biến (NAMUR NE43, Params.vmin/vmax — đơn vị kỹ thuật sau Scale): đọc ra ngoài dải = cảm biến hỏng / đứt dây
   // (vd 4–20 mA thang 0–10 bar: vmin = -0.15 ≈ 3.76 mA, vmax = 10.6 ≈ 21 mA) → coi như MẤT SỐ LIỆU: logic về trạng thái an toàn.
   bool hasVmin = false, hasVmax = false; double vmin = 0, vmax = 0;
-  bool validValue(double v) const { return !(hasVmin && v < vmin) && !(hasVmax && v > vmax); }
+  [[nodiscard]] bool validValue(double v) const { return !(hasVmin && v < vmin) && !(hasVmax && v > vmax); }
   Proto proto = Proto::None; Access access = Access::ReadWrite; DType type = DType::UInt16;
   bool swap = false, enabled = true; int unit = 1;
   uint32_t minToggleMs = 0;          // đầu ra số: ms tối thiểu giữa hai lần ĐỔI trạng thái (PackMap.MinToggleMs), 0 = không giới hạn
@@ -50,9 +97,9 @@ struct Field {
   int raddr = -1;                    // Params.raddr: ĐỌC trạng thái ở thanh ghi khác (vd biến tần: ghi lệnh 2000H, đọc trạng thái 2100H); -1 = đọc tại addr
   bool vmap = false;                 // Params.von/voff: nút bật/tắt ghi số thô riêng (vd GD20: chạy = 1, dừng = 5) thay cho 1/0
   uint16_t von = 1, voff = 0, ron = 1;   // ron (Params.ron, mặc định = von): giá trị đọc được nghĩa là "đang bật" → báo 1, khác → 0
-  int rdAddr() const { return raddr >= 0 ? raddr : addr; }
-  int words() const { return type == DType::Float64 ? 4 : (type == DType::UInt32 || type == DType::Int32 || type == DType::Float32) ? 2 : 1; }
-  bool localIo() const { return proto == Proto::ModbusRtu && unit == 0; }
+  [[nodiscard]] int rdAddr() const { return raddr >= 0 ? raddr : addr; }
+  [[nodiscard]] int words() const { return type == DType::Float64 ? 4 : (type == DType::UInt32 || type == DType::Int32 || type == DType::Float32) ? 2 : 1; }
+  [[nodiscard]] bool localIo() const { return proto == Proto::ModbusRtu && unit == 0; }
 };
 
 struct Conn { bool has = false; String host; int port = 0; String parity = "Even"; int diFilterMs = 20; };   // diFilterMs: lọc rung DI của board (tuỳ chọn "difilter" của kết nối Modbus RTU, 0 = tắt)
@@ -70,32 +117,39 @@ struct Cfg {
   int retentionDays = 1, histIntervalSec = 10;   // gửi bù dữ liệu offline: thời hạn lưu của gói cloud, chu kỳ một mẫu
   Conn rtu, tcp;
   std::vector<Field> pack;
-  bool cloudOn() const { return mobile != "Off"; }
-  bool remoteControl() const { return mobile == "Control"; }
+  [[nodiscard]] bool cloudOn() const { return mobile != "Off"; }
+  [[nodiscard]] bool remoteControl() const { return mobile == "Control"; }
 };
 
 // ---------------------------------------------------------------- store.cpp: cấu hình (LittleFS) + bí mật (NVS)
 extern Cfg g_cfg;
 extern JsonDocument g_raw;            // ApiConfig đúng như admin gửi (để trả lại nguyên vẹn, kể cả trường board không dùng)
 extern int g_rev;                     // tăng mỗi lần cấu hình đổi: admin thấy đổi thì tải lại
+extern uint32_t g_packGen;            // tăng mỗi lần storeApply thay g_cfg (giữ Lock): vòng đọc thấy đổi thì dựng lại kế hoạch đọc
+/// Khoá chờ CÓ HẠN (thay portMAX_DELAY): quá maxMs → lockStuck (errlog tên khoá + task đang giữ, rồi panic có core dump — wdt.cpp).
+[[noreturn]] void lockStuck(const char* name, SemaphoreHandle_t m, uint32_t maxMs);
+inline void lockTake(SemaphoreHandle_t m, const char* name, uint32_t maxMs = kLockMaxMs) {
+  if (xSemaphoreTakeRecursive(m, pdMS_TO_TICKS(maxMs)) != pdTRUE) { lockStuck(name, m, maxMs); }
+}
 extern SemaphoreHandle_t g_lock;      // khoá chung: cấu hình + giá trị + bus
-struct Lock {
-  Lock() { xSemaphoreTakeRecursive(g_lock, portMAX_DELAY); }
-  ~Lock() { xSemaphoreGiveRecursive(g_lock); }
+extern Cap g_lockCap;                 // g_lock cho Clang Thread Safety Analysis
+struct GW_SCOPED_CAPABILITY Lock {
+  Lock() GW_ACQUIRE(g_lockCap) { lockTake(g_lock, "cfg"); }
+  ~Lock() GW_RELEASE() { xSemaphoreGiveRecursive(g_lock); }
   Lock(const Lock&) = delete; Lock& operator=(const Lock&) = delete; Lock(Lock&&) = delete; Lock& operator=(Lock&&) = delete;   // sao chép = nhả mutex hai lần
 };
 // Khoá bus (RS485/TCP tới PLC): giữ trong lúc trao đổi với thiết bị chậm, KHÔNG giữ g_lock lúc đó (API trạng thái không bị treo).
 // Thứ tự luôn là BusLock trước rồi mới Lock.
 extern SemaphoreHandle_t g_bus;
 struct BusLock {
-  BusLock() { xSemaphoreTakeRecursive(g_bus, portMAX_DELAY); }
+  BusLock() { lockTake(g_bus, "bus", kBusLockMaxMs); }
   ~BusLock() { xSemaphoreGiveRecursive(g_bus); }
   BusLock(const BusLock&) = delete; BusLock& operator=(const BusLock&) = delete; BusLock(BusLock&&) = delete; BusLock& operator=(BusLock&&) = delete;
 };
 /// BusLock chỉ khi cần (on = false: không khoá). I/O trên board (Unit 0) KHÔNG đi qua bus RS485/TCP → không chờ PLC chậm, dùng IoLock.
 struct BusLockIf {
   bool on;
-  explicit BusLockIf(bool o) : on(o) { if (on) { xSemaphoreTakeRecursive(g_bus, portMAX_DELAY); } }
+  explicit BusLockIf(bool o) : on(o) { if (on) { lockTake(g_bus, "bus", kBusLockMaxMs); } }
   ~BusLockIf() { if (on) { xSemaphoreGiveRecursive(g_bus); } }
   BusLockIf(const BusLockIf&) = delete; BusLockIf& operator=(const BusLockIf&) = delete; BusLockIf(BusLockIf&&) = delete; BusLockIf& operator=(BusLockIf&&) = delete;
 };
@@ -103,7 +157,7 @@ struct BusLockIf {
 // Có thể lấy khi đang giữ BusLock/Lock; ngược lại KHÔNG lấy BusLock/Lock khi đang giữ IoLock.
 extern SemaphoreHandle_t g_io;
 struct IoLock {
-  IoLock() { xSemaphoreTakeRecursive(g_io, portMAX_DELAY); }
+  IoLock() { lockTake(g_io, "io"); }
   ~IoLock() { xSemaphoreGiveRecursive(g_io); }
   IoLock(const IoLock&) = delete; IoLock& operator=(const IoLock&) = delete; IoLock(IoLock&&) = delete; IoLock& operator=(IoLock&&) = delete;
 };
@@ -187,16 +241,17 @@ uint32_t ioDoStateMs(int ch);                    // DO ch đã ở trạng thái
 // ---- GHI DO: MỌI đường ghi (lệnh cloud / LAN / Modbus slave, chương trình logic, hẹn giờ, script, xung) đi qua đây.
 // Trọng tài chung: chế độ an toàn → thời gian tối thiểu bật/tắt → điều kiện + liên động (offlineGuard). Lệnh TẮT chỉ bị thời gian tối thiểu.
 // Ai nhường ai (script nhường hẹn giờ / tay, khoá, lease…) vẫn do nguồn gọi quyết trước khi đề nghị.
-enum class DoWhy : uint8_t { Ok, SafeMode, TooFast, Need, Interlock, Unavailable, Busy };
+// [[nodiscard]] trên kiểu: MỌI hàm trả DoWhy buộc người gọi xét kết quả (Soft AUTOSAR — lỗi tường minh, docs/CODING-STANDARD-MCU.md §7)
+enum class [[nodiscard]] DoWhy : uint8_t { Ok, SafeMode, TooFast, Need, Interlock, Unavailable, Busy };
 const char* doWhyCode(DoWhy w);                  // "" | safe_mode | wait | need | interlock | unavailable | busy
 /// Gom đề nghị từng chân rồi ghi TCA9554 MỘT lần; giữ IoLock suốt vòng đời. Liên động tính cả các chân đã nhận trước đó trong đợt.
 class DoBatch {
  public:
   DoBatch();
-  uint8_t from() const { return from_; }
-  uint8_t to() const { return to_; }
+  [[nodiscard]] uint8_t from() const { return from_; }
+  [[nodiscard]] uint8_t to() const { return to_; }
   DoWhy request(int ch, bool on, String& why);   // ch 0..7; why chỉ điền khi Need / Interlock
-  bool commit();                                 // false = không ghi được (to() trở về from())
+  [[nodiscard]] bool commit();                   // false = không ghi được (to() trở về from())
  private:
   IoLock lock_;
   uint8_t from_, to_;
@@ -224,13 +279,21 @@ void ioTick();                                   // main, mỗi kIoTickMs: kiể
 // ---------------------------------------------------------------- modbus.cpp
 void modbusBegin();
 void modbusReconfigure();                        // sau khi cấu hình đổi (baud/parity/host)
-bool mbRead(const Field& f, int addr, int count, uint16_t* out, String& err);
-bool mbWrite(const Field& f, int addr, const uint16_t* words, int count, String& err);
+/// Kết quả giao dịch Modbus / RS485: mã TƯỜNG MINH, không cấp phát (trước là String err — mỗi lần thiết bị mất kết nối lại cấp phát).
+/// [[nodiscard]] trên kiểu: bỏ qua kết quả = lỗi biên dịch (-Werror=unused-result). Tên mã (mbErrCode) giữ đúng chuỗi cũ của API / JSON.
+enum class [[nodiscard]] MbErr : uint8_t {
+  Ok, Timeout, ShortFrame, WrongUnit, BadCrc, BadFrame, BadRange, NoRtu, NoTcp, ConnectFailed, ModemOwnsBus, Unsupported,
+  IllegalFunction, IllegalAddress, IllegalValue, SlaveFailure, Exception, TxFailed, SafeMode, TooFast, LogicNeed, LogicInterlock, DoUnavailable,
+};
+const char* mbErrCode(MbErr e);                  // "" | timeout | short_frame | … | toggle_too_fast | logic_need | do_unavailable
+/// Đọc count thanh ghi vào out (out.size() ≥ count, không thì BadRange) · ghi words (1..123 thanh ghi).
+MbErr mbRead(const Field& f, int addr, int count, Span<uint16_t> out);
+MbErr mbWrite(const Field& f, int addr, Span<const uint16_t> words);
 
 // Modem 4G chiếm cổng RS485: modbusReconfigure đặt UART cho modem, giao dịch Modbus RTU ngoài bị từ chối ("modem_owns_rs485").
-bool rs485ModemOpen(int baud, uint32_t mode = SERIAL_8N1);   // đặt UART theo baud + khung (8-N-1 / 8-E-1 / 8-O-1); false = modem đã tắt
-size_t rs485ModemRead(uint8_t* buf, size_t max); // đọc những byte đang chờ (không chặn)
-bool rs485ModemWrite(const uint8_t* p, size_t n);
+[[nodiscard]] bool rs485ModemOpen(int baud, uint32_t mode = SERIAL_8N1);   // đặt UART theo baud + khung (8-N-1 / 8-E-1 / 8-O-1); false = modem đã tắt
+[[nodiscard]] size_t rs485ModemRead(Span<uint8_t> buf);   // đọc những byte đang chờ (không chặn), trả số byte
+[[nodiscard]] bool rs485ModemWrite(Span<const uint8_t> p); // false = không ghi đủ (modem tắt / UART không phải của modem)
 uint32_t rs485ModemErrors();                     // lỗi UART (tràn, sai khung) từ lúc khởi động
 int rs485ModemLastError();                       // mã lỗi UART gần nhất (hardwareSerial_error_t)
 
@@ -251,6 +314,7 @@ bool modemLinkReady();
 uint16_t modemLinkPort();                        // socket A (MQTT)
 uint16_t modemApiPort();
 bool modemTakeLocalFault();                      // phiên vừa đứt do mất byte tại chỗ (nối lại nhanh được)
+String modemTakeFault();                         // lý do đứt phía modem gần nhất (RS485 mất byte, modem không gửi được, đóng đường 4G) rồi xoá; "" = không có
 void modemDevLoss(int txPct, int rxPct);       // bản dev: thử chống mất gói                         // socket B (HTTPS tới modemApiHost())
 String modemApiHost();
 bool cloudVia4g();                               // cloud.cpp: đường ra server hiện là modem 4G
@@ -284,21 +348,26 @@ String engineStatus();                           // bản sao g_status (giữ Lo
 void engineBegin();
 void engineRestart();                            // cấu hình đổi: bỏ giá trị cũ, đọc lại ngay
 /// "" = ok, còn lại mã lỗi (read_only, value_out_of_range, logic_need…). byLogic = lệnh do chương trình logic (offline.cpp) quyết định.
-String engineWrite(const String& child, const String& key, double v, bool byWire, bool byLogic = false);
+[[nodiscard]] String engineWrite(const String& child, const String& key, double v, bool byWire, bool byLogic = false);
 void engineValues(JsonObject out);               // "child.field" → số (cho GET /api/state)
 String engineTelemetry();                        // {"schema":2,"d":{child:{khoá:số}}}; rỗng = chưa có giá trị
 std::vector<String> engineTelemetryParts(size_t budget = 3800);   // gói để gửi: 1 gói chung, vượt budget thì tách theo thiết bị (part/parts)
 void engineAges(JsonObject out);                 // "child.field" → ms từ lần đọc được gần nhất (field chưa đọc được lần nào: không có)
 int32_t engineAgeMs(const String& key);
 void engineSensorFaults(JsonArray out);          // cảm biến đang ngoài dải hợp lệ (NE43): [{Key, Value, Since}] — chẩn đoán
+bool engineHasValues();                          // vòng đọc gần nhất có ít nhất một giá trị (telemetry không rỗng)
+bool engineLatest(const String& key, double& v); // giá trị vòng đọc gần nhất, KỂ CẢ ngoài dải NE43 (đúng như telemetry gửi đi)
 bool engineValue(const String& key, double& v);  // giá trị mới nhất "child.field" (false = vòng đọc gần nhất không có)          // -1 = chưa từng đọc được (logic dùng: tuổi quá lớn → coi như mất cảm biến)
 bool engineBad(const String& key);               // giá trị đang ngoài dải hợp lệ (NE43)
 uint32_t engineSeq();
+[[nodiscard]] uint32_t engineLoops();              // vòng đọc đã chạy xong (tăng cả khi chưa cấu hình thiết bị nào) — "thread đọc còn sống"
+void engineDiag(JsonObject out);                 // vòng đọc: số chu kỳ, số cấp phát heap của thread poll lần cuối / lớn nhất (phải 0 khi ổn định)
 void engineProbe(const std::vector<Field>& fs, std::vector<double>& out, std::vector<String>& errs);   // đọc thử (không đụng giá trị đang chạy)                            // tăng mỗi chu kỳ đọc xong
 
 // ---------------------------------------------------------------- alert.cpp: cảnh báo ngưỡng tính tại gateway (AlertEngine.cs)
-void alertEvaluate(const String& telemetry, std::vector<String>& fired);
+void alertEvaluate(std::vector<String>& fired);    // main, mỗi chu kỳ đọc: so giá trị vừa đọc với ngưỡng (không cấp phát trừ khi phát cảnh báo)
 // ---------------------------------------------------------------- backfill.cpp: dữ liệu lúc mất cloud → gửi bù khi nối lại (LocalHistoryDb.cs)
+bool backfillDue(bool cloudOk);                  // đang offline và tới mốc ghi (không cấp phát): chỉ khi đó mới dựng gói cho backfillRecord
 void backfillRecord(const std::vector<String>& parts, bool cloudOk);   // gọi mỗi chu kỳ đọc (các phần của engineTelemetryParts); tự lấy mẫu theo LocalHistoryIntervalSec
 bool backfillNext(String& payload);                           // gói bù kế tiếp {"schema":2,"bf":1,"ts":…,"d":…}; false = hết
 void backfillAck();                                           // gói vừa lấy đã gửi xong → bỏ khỏi hàng đợi
@@ -443,7 +512,7 @@ String httpsLastError();                          // cloud.cpp: tên lỗi ESP-I
 //   Thread phụ chờ xong → đẩy phần xử lý vào hàng đợi main (actRun / actPost).
 // Mỗi task gọi wdtFeed() (hoặc wdtFeedSelf() trong hàm dùng chung) — mỗi thao tác chặn có timeout < kMaxBlockMs và báo sống giữa các bước.
 // Quá hạn → ghi tên task vào NVS ("wdt") → khởi động lại (DO về TẮT ở ioBegin). Thiếu RAM kéo dài (rò bộ nhớ) → khởi động lại "mem".
-enum WdId : uint8_t { WD_LOOP, WD_LAN, WD_CLOUD, WD_DNS, WD_POLL, WD_DI, WD_MODEM, WD_COUNT };
+enum WdId : uint8_t { WD_LOOP, WD_LAN, WD_CLOUD, WD_DNS, WD_POLL, WD_DI, WD_MODEM, WD_SCRIPT, WD_COUNT };   // MỌI task phải có một slot (analyze.ps1 quy tắc R8)
 void wdtBegin();                                 // gọi ĐẦU TIÊN trong setup(): ghi nhận lý do khởi động, chạy task giám sát
 void wdtArm(int id, uint32_t timeoutMs);         // bắt đầu canh (hoặc đổi hạn) — gọi trong CHÍNH task đó (gắn task ↔ slot)
 void wdtDisarm(int id);                          // thôi canh (task rảnh chờ việc vô hạn, vd. "dns")
@@ -453,8 +522,9 @@ void wdtHwAttachSelf();                          // đưa thread đang chạy v�
 void wdtHwFeed();                              // báo sống cho slot của task đang chạy (hàm dùng chung nhiều task: HTTPS, DNS, đọc thử…)
 String bootReason();                             // lý do lần khởi động này: power_on | sw | panic | wdt:<task> | wdt:mem | brownout …
 // heapmon.cpp: đếm cấp phát heap của CHÍNH thread gọi trong một đoạn (đường điều khiển chu kỳ không được cấp phát — docs/CODING-STANDARD-MCU.md)
-void heapWatchStart();
-uint32_t heapWatchStop();                       // số lần malloc/calloc/realloc/new từ lúc Start
+enum class HeapSlot : uint8_t { Ctl, Poll, Apply };   // Ctl = nhịp điều khiển (ioTick) · Poll = thread poll một chu kỳ đọc · Apply = main chốt kết quả chu kỳ
+void heapWatchStart(HeapSlot s = HeapSlot::Ctl);
+uint32_t heapWatchStop(HeapSlot s = HeapSlot::Ctl); // số lần malloc/calloc/realloc/new của thread đó từ lúc Start
 void ioCtlDiag(JsonObject out);                  // nhịp điều khiển (ioTick): số nhịp, thời gian dài nhất, số cấp phát heap lần cuối / lớn nhất
 void wdtDiag(JsonObject out);                    // chẩn đoán: RAM (trống/thấp nhất/khối liền), stack còn lại, lượt dài nhất của từng task
 /// Khởi động lại CÓ ĐIỀU PHỐI: loop() làm (báo cloud "rebooting" → TẮT DO → restart) sau inMs. Gọi từ task nào cũng được.
@@ -472,8 +542,14 @@ inline void simHangPoint(const char*) {}
 /// Xếp hàng fn cho main và CHỜ chạy xong. Chờ tới lượt tối đa waitMs (báo sống) → quá hạn: huỷ, trả false (người gọi báo "busy").
 /// Gọi trên main → chạy ngay. fn được tham chiếu biến của người gọi (luôn chạy xong trước khi actRun trả về).
 /// KHÔNG gọi khi đang giữ khoá mà tác vụ trên main cần (Lock, IoLock, khoá MQTT…) — main sẽ chờ khoá đó.
-bool actRun(const char* name, std::function<void()> fn, uint32_t waitMs = kActWaitMs);
-bool actPost(const char* name, std::function<void()> fn);   // xếp hàng rồi đi luôn (lambda bắt theo GIÁ TRỊ)
+/// false = tác vụ KHÔNG chạy (hàng đầy / chờ quá hạn — đã ghi logErr): người gọi phải xử lý ([[nodiscard]]).
+[[nodiscard]] bool actRun(const char* name, std::function<void()> fn, uint32_t waitMs = kActWaitMs);
+[[nodiscard]] bool actPost(const char* name, std::function<void()> fn);   // xếp hàng rồi đi luôn (lambda bắt theo GIÁ TRỊ)
+/// Tác vụ DÙNG LẠI cho việc lặp theo chu kỳ (kết quả vòng đọc): dựng MỘT lần (cấp phát lúc khởi tạo), mỗi lần chạy không cấp phát
+/// (hàng đợi là vòng đệm cố định). Cùng ngữ nghĩa với actRun; lần trước bị huỷ mà còn nằm trong hàng thì không xếp thêm.
+struct ActJob;
+std::shared_ptr<ActJob> actJob(const char* name, std::function<void()> fn);
+[[nodiscard]] bool actRunJob(const std::shared_ptr<ActJob>& j, uint32_t waitMs = kActWaitMs);
 bool actOnMain();                                // đang chạy trên main thread
 void actBindMain();                              // setup(): đánh dấu main thread
 bool actLoop();                                  // loop(): chạy tác vụ đang chờ (giới hạn kActBudgetMs) — true = còn
@@ -537,6 +613,7 @@ constexpr uint8_t hi8(uint32_t v) { return static_cast<uint8_t>((v >> 8) & 0xFFu
 constexpr uint16_t lo16(uint64_t v) { return static_cast<uint16_t>(v & 0xFFFFu); }
 /// Phần tử thứ i (chỉ số int đã nằm trong giới hạn) của container stdlib — ép kiểu chỉ số ở MỘT chỗ thay vì rải static_cast.
 template <class C> auto& idx(C& c, int i) { return c[static_cast<typename C::size_type>(i)]; }
+
 /// Cắt chuỗi theo chỉ số int (kết quả indexOf): chỉ số âm / vượt độ dài → an toàn (CERT STR53: không truy cập ngoài chuỗi).
 inline String strFrom(const String& s, int from) { return from < 0 || static_cast<unsigned>(from) >= s.length() ? String() : s.substring(static_cast<unsigned>(from)); }
 inline String strRange(const String& s, int from, int to) {

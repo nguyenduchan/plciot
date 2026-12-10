@@ -10,8 +10,11 @@
 #include <new>
 
 namespace {
-volatile void* s_watch = nullptr;     // id thread đang được đếm (nullptr = không đếm — đường nhanh, không gọi gì thêm)
-volatile uint32_t s_count = 0;
+// Mỗi ô đếm cho MỘT thread: Ctl = main trong nhịp điều khiển (ioTick), Poll = thread poll trong một chu kỳ đọc. nullptr = không đếm.
+constexpr size_t kSlots = 3;   // Ctl · Poll · Apply
+volatile void* s_watch[kSlots] = {nullptr, nullptr, nullptr};
+volatile uint32_t s_count[kSlots] = {0, 0, 0};
+size_t slotIdx(HeapSlot s) { return s == HeapSlot::Poll ? 1U : s == HeapSlot::Apply ? 2U : 0U; }
 
 void* selfThread() {
 #ifdef GW_SIM
@@ -22,13 +25,15 @@ void* selfThread() {
 }
 
 inline void note() {
-  if (s_watch != nullptr && s_watch == selfThread()) { s_count = s_count + 1; }
+  if (s_watch[0] == nullptr && s_watch[1] == nullptr && s_watch[2] == nullptr) { return; }   // đường nhanh: không ai đang đo
+  const void* const me = selfThread();
+  for (size_t i = 0; i < kSlots; i++) { if (s_watch[i] == me) { s_count[i] = s_count[i] + 1; } }
 }
 }  // namespace
 
-void heapWatchStart() { s_count = 0; s_watch = selfThread(); }
+void heapWatchStart(HeapSlot s) { const size_t i = slotIdx(s); s_count[i] = 0; s_watch[i] = selfThread(); }
 
-uint32_t heapWatchStop() { s_watch = nullptr; return s_count; }
+uint32_t heapWatchStop(HeapSlot s) { const size_t i = slotIdx(s); s_watch[i] = nullptr; return s_count[i]; }
 
 #if defined(GW_SIM) && defined(GW_SIM_COUNT_NEW)
 // NOLINTBEGIN(cppcoreguidelines-no-malloc,hicpp-no-malloc): thay operator new toàn cục chỉ để ĐẾM — vẫn cấp phát bằng malloc như mặc định

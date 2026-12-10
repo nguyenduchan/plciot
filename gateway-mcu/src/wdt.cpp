@@ -26,7 +26,7 @@ struct Slot {
   void* task;                    // task gắn với slot (wdtArm) → wdtFeedSelf
 };
 Slot s_slots[WD_COUNT] = {{"loop", 0, 0, 0, nullptr}, {"lan", 0, 0, 0, nullptr}, {"cloud", 0, 0, 0, nullptr}, {"dns", 0, 0, 0, nullptr},
-                          {"poll", 0, 0, 0, nullptr}, {"di", 0, 0, 0, nullptr}, {"modem", 0, 0, 0, nullptr}};
+                          {"poll", 0, 0, 0, nullptr}, {"di", 0, 0, 0, nullptr}, {"modem", 0, 0, 0, nullptr}, {"script", 0, 0, 0, nullptr}};
 String s_boot = "unknown";
 
 // RAM
@@ -127,7 +127,7 @@ void wdtBegin() {
   s_boot = w.length() ? "wdt:" + w : String(resetName(esp_reset_reason()));
 #else
   // flawfinder: ignore — CHỈ bản giả lập (GW_SIM) — cấu hình thử nghiệm, không có trên board
-  const char* sr = getenv("SIM_RESET");   // bản giả lập: giả lý do khởi động (vd. panic) để thử chế độ an toàn
+  const char* sr = getenv("SIM_RESET");   // bản giả lập: giả lý do khởi động (vd. panic) để thử chế độ an toàn   // NOLINT(concurrency-mt-unsafe): chỉ bản giả lập (GW_SIM), không biên dịch vào board
   s_boot = w.length() ? "wdt:" + w : String(sr && *sr ? sr : "sim");
 #endif
   logf("Lý do khởi động: %s", s_boot.c_str());
@@ -156,6 +156,23 @@ void wdtFeedSelf() {
 }
 
 String bootReason() { return s_boot; }
+
+/// Chờ khoá quá hạn (lockTake — gw.h): KHOÁ CHẾT hoặc task đang giữ khoá bị treo. Ghi nhật ký lỗi (tên khoá, task chờ, task đang giữ) xuống
+/// flash NGAY, rồi abort → panic có core dump (lần khởi động sau errlog có backtrace) → board tự khởi động lại. Thay cho chờ vô hạn
+/// (portMAX_DELAY): trước đây task kẹt im lặng tới khi watchdog bắn, không biết khoá nào.
+void lockStuck(const char* name, SemaphoreHandle_t m, uint32_t maxMs) {
+#ifndef GW_SIM
+  const TaskHandle_t h = xSemaphoreGetMutexHolder(m);
+  const char* holder = h != nullptr ? pcTaskGetName(h) : "-";
+  const char* me = pcTaskGetName(nullptr);
+#else
+  (void)m;
+  const char* holder = "?"; const char* me = "?";
+#endif
+  logErr("KHOÁ CHẾT: task \"%s\" chờ khoá \"%s\" quá %u ms (đang giữ: \"%s\") — khởi động lại có core dump", me ? me : "?", name, static_cast<unsigned>(maxMs), holder ? holder : "?");
+  errLogFlush();   // abort ngay sau đây: ghi xuống flash trước (khoá nhật ký có hạn riêng — kẹt thì bỏ, không treo)
+  abort();
+}
 
 void wdtHwAttachSelf() {
 #ifndef GW_SIM
@@ -227,7 +244,7 @@ std::atomic<bool> s_simHangDone{false};   // bản giả lập: treo đúng mộ
 }  // namespace
 void simHangPoint(const char* task) {
   // flawfinder: ignore — CHỈ bản giả lập (GW_SIM) — cấu hình thử nghiệm, không có trên board
-  const char* e = getenv("SIM_HANG");
+  const char* e = getenv("SIM_HANG");   // NOLINT(concurrency-mt-unsafe): chỉ bản giả lập (GW_SIM), không biên dịch vào board
   if (s_simHangDone || !e || !*e || s_boot.startsWith("wdt:")) { return; }
   const String v = e; const int c = v.indexOf(':');
   if (c < 0 || strRange(v, 0, c) != task) { return; }

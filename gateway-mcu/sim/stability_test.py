@@ -76,7 +76,7 @@ def check(name, ok, detail):
 
 
 def cloud_cfg(host):
-    return {'Config': {'Site': 'stab', 'Device': 'gw01', 'Mobile': 'Control', 'CloudHost': host, 'CloudPort': 48263, 'CloudUser': 'gw',
+    return {'Config': {'Site': 'stab', 'Device': 'gw01', 'Mobile': 'Control', 'CloudHost': host, 'CloudPort': 48263, 'CloudWsHost': host, 'CloudWsPort': 443, 'CloudWsPath': '/mqtt', 'CloudUser': 'gw',
                        'MqttId': '0123456789abcdef', 'CloudPinSha256': 'ab' * 32, 'CloudApiUrl': 'https://nohost.invalid', 'PollMs': 1000, 'Pack': []},
             'Fields': [], 'Devices': []}
 
@@ -107,7 +107,7 @@ def test_blocking(minutes):
             lat, errs = latency_probe(sim, max(40, minutes * 20))
             st = sim.rpc('GET', '/api/state')
             tasks = st.get('Diag', {}).get('Tasks', {})
-            tries = sim.text().count('Cloud: không nối được') + sim.text().count('Cloud: dns_')
+            tries = sim.text().count('Cloud: wss://') + sim.text().count('Cloud: dns_')
             p99 = lat[int(len(lat) * 0.99) - 1] if lat else 99
             mx = lat[-1] if lat else 99
             ok = errs == 0 and p99 < 1.0 and mx < 3.0 and not wd_trips(sim) and tries >= 2
@@ -404,6 +404,13 @@ def test_ctlheap():
         for _ in range(6):
             lasts.append(sim.rpc('GET', '/api/state').get('Diag', {}).get('CtlHeap', {}).get('HeapAllocsLast', -1)); time.sleep(1)
         check('ctlheap: nhịp điều khiển 0 cấp phát heap', all(x == 0 for x in lasts), f'HeapAllocsLast theo giây: {lasts}')
+        # Soft AUTOSAR (docs/CODING-STANDARD-MCU.md §7): chu kỳ đọc RS485 / Modbus TCP cũng 0 cấp phát ở thread poll khi ổn định
+        polls, applies = [], []
+        for _ in range(6):
+            p = sim.rpc('GET', '/api/state').get('Diag', {}).get('Poll', {})
+            polls.append(p.get('Heap', -1)); applies.append(p.get('ApplyHeap', -1)); time.sleep(1)
+        check('pollheap: chu kỳ đọc 0 cấp phát heap ở thread poll', all(x == 0 for x in polls), f'Poll.Heap theo giây: {polls}')
+        check('pollheap: main chốt kết quả + cảnh báo ngưỡng 0 cấp phát', all(x == 0 for x in applies), f'Poll.ApplyHeap theo giây: {applies}')
     finally:
         sim.stop()
 

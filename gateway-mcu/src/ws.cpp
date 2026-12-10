@@ -86,6 +86,7 @@ bool WsClient::open(const String& host, uint16_t port, const String& path, int32
   }
   if (!acceptOk) { err = "Sec-WebSocket-Accept sai"; tls_.stop(); return false; }
   open_ = true;
+  whyCode_ = ""; whyText_ = ""; rxAt_ = millis(); txAt_ = rxAt_;
   hdrLen_ = 0; hdrNeed_ = 2; left_ = 0; op_ = 0; inFrame_ = false; ctlLen_ = 0; rxLen_ = 0; rxPos_ = 0;
   mqPos_ = 0; mqLeft_ = 0; mqShift_ = 0; ackN_ = 0;
   return true;
@@ -111,11 +112,12 @@ bool WsClient::sendFrame(uint8_t opcode, const uint8_t* p, size_t n) {
   for (size_t i = 0; i < n; i++) {
     tx_[k++] = static_cast<uint8_t>(p[i] ^ mask[i & 3U]);
     if (k == sizeof tx_) {
-      if (tls_.write(tx_, k) != k) { open_ = false; return false; }
+      if (tls_.write(tx_, k) != k) { noteWhy("tx", "gửi khung lỗi (socket đóng / hết hạn chờ)"); open_ = false; return false; }
       k = 0;
     }
   }
-  if (k > 0U && tls_.write(tx_, k) != k) { open_ = false; return false; }
+  if (k > 0U && tls_.write(tx_, k) != k) { noteWhy("tx", "gửi khung lỗi (socket đóng / hết hạn chờ)"); open_ = false; return false; }
+  txAt_ = millis();
   return true;
 }
 
@@ -128,6 +130,14 @@ void WsClient::onControl() {
   if (op_ == kOpPing) {
     sendFrame(kOpPong, ctl_, ctlLen_);
   } else if (op_ == kOpClose) {
+    String t = "server đóng WebSocket";
+    if (ctlLen_ >= 2U) {   // mã đóng (1001 = server / Cloudflare tắt, 1006 không bao giờ có trên dây) + lý do dạng chữ (chỉ giữ ký tự in được)
+      t += ", mã " + String((static_cast<unsigned>(ctl_[0]) << 8U) | ctl_[1]);
+      String r;
+      for (size_t i = 2; i < ctlLen_ && r.length() < 40U; i++) { if (ctl_[i] >= 0x20U && ctl_[i] < 0x7FU) { r += static_cast<char>(ctl_[i]); } }
+      if (r.length()) { t += " (" + r + ")"; }
+    }
+    noteWhy("ws_close", t);
     sendFrame(kOpClose, ctl_, ctlLen_ >= 2U ? 2U : 0U);   // trả lại mã đóng của server
     open_ = false;
     tls_.stop();
@@ -136,13 +146,15 @@ void WsClient::onControl() {
 
 void WsClient::pump() {
   if (rxPos_ == rxLen_) { rxPos_ = 0; rxLen_ = 0; }
-  while (open_ && tls_.available() > 0) {
+  // có giới hạn số bước mỗi lần gọi: server gửi dồn dập (vd. ping liên tục) không giữ thread cloud mãi trong một lần bóc
+  for (size_t step = 0; step < kWsPumpMaxSteps && open_ && tls_.available() > 0; step++) {
+    rxAt_ = millis();
     if (!inFrame_) {
       const int c = tls_.read();
       if (c < 0) { return; }
       hdr_[hdrLen_++] = static_cast<uint8_t>(c);
       if (hdrLen_ == 2U) {
-        if ((hdr_[1] & 0x80U) != 0U) { stop(); return; }   // server mask frame: lỗi giao thức
+        if ((hdr_[1] & 0x80U) != 0U) { noteWhy("proto", "server gửi khung có mask"); stop(); return; }   // server mask frame: lỗi giao thức
         const uint8_t len7 = static_cast<uint8_t>(hdr_[1] & 0x7FU);
         hdrNeed_ = len7 == 126U ? 4U : len7 == 127U ? 10U : 2U;
       }
@@ -155,7 +167,7 @@ void WsClient::pump() {
       if (len7 == 127U) { len = 0; for (size_t i = 2; i < 10U; i++) { len = (len << 8U) | hdr_[i]; } }
       hdrLen_ = 0; hdrNeed_ = 2;
       const bool known = op == kOpCont || op == kOpText || op == kOpBin || op == kOpClose || op == kOpPing || op == kOpPong;
-      if (!known || (isControl(op) && (len > sizeof ctl_ || !fin))) { stop(); return; }
+      if (!known || (isControl(op) && (len > sizeof ctl_ || !fin))) { noteWhy("proto", "khung lạ (opcode " + String(op) + ")"); stop(); return; }
       op_ = op; left_ = len; ctlLen_ = 0; inFrame_ = true;
       if (left_ == 0U) { inFrame_ = false; if (isControl(op_)) { onControl(); } }
       continue;
@@ -208,7 +220,11 @@ bool WsClient::takeAck(uint16_t& id) {
 void WsClient::guardStall() {
   if (!open_ || mqPos_ == 0) { return; }
   wdtFeedSelf();   // PubSubClient đang chờ phần còn lại của gói
-  if (millis() - mqAt_ >= kMqttStallMs) { logf("MQTT: đứng giữa một gói %u ms — đóng kết nối", static_cast<unsigned>(millis() - mqAt_)); stop(); }
+  if (millis() - mqAt_ >= kMqttStallMs) {
+    logf("MQTT: đứng giữa một gói %u ms — đóng kết nối", static_cast<unsigned>(millis() - mqAt_));
+    noteWhy("stall", "đứng giữa một gói MQTT " + String(static_cast<unsigned>(millis() - mqAt_)) + " ms");
+    stop();
+  }
 }
 
 int WsClient::available() {
@@ -251,7 +267,12 @@ void WsClient::stop() {
   hdrLen_ = 0; hdrNeed_ = 2; left_ = 0; inFrame_ = false; ctlLen_ = 0; rxLen_ = 0; rxPos_ = 0;
 }
 
+void WsClient::noteWhy(const char* code, const String& text) {
+  if (whyCode_[0] != 0) { return; }   // lý do đầu tiên là gốc, các lỗi sau chỉ là hệ quả
+  whyCode_ = code; whyText_ = text;
+}
+
 uint8_t WsClient::connected() {
-  if (open_ && tls_.connected() == 0U) { open_ = false; }
+  if (open_ && tls_.connected() == 0U) { noteWhy("tcp", "TCP/TLS bị đóng, không có khung đóng WebSocket"); open_ = false; }
   return open_ ? 1U : 0U;
 }

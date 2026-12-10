@@ -30,11 +30,21 @@ String dPart(const String& tele) {
 }
 }  // namespace
 
+bool backfillDue(bool cloudOk) {
+  if (cloudOk || !timeSynced()) { return false; }
+  bool needSync = false; int64_t step = 0;
+  { const Lock l; needSync = g_cfg.cloudOn() && g_cfg.sendData && g_cfg.mqttId.length(); step = static_cast<int64_t>(g_cfg.histIntervalSec) * 1000; }
+  if (!needSync || step <= 0) { return false; }
+  const int64_t now = nowMs();
+  return now - now % step != s_lastStep;
+}
+
 void backfillRecord(const std::vector<String>& parts, bool cloudOk) {
   bool needSync = false;
   { const Lock l; needSync = g_cfg.cloudOn() && g_cfg.sendData && g_cfg.mqttId.length(); }
   if (!needSync || cloudOk || parts.empty() || !timeSynced()) { return; }
   const int64_t step = static_cast<int64_t>(g_cfg.histIntervalSec) * 1000; const int64_t now = nowMs();
+  if (step <= 0) { return; }   // khoảng lưu 0 / âm: không có mốc (tránh chia cho 0)
   const int64_t slot = now - now % step;
   if (slot == s_lastStep) { return; }
   s_lastStep = slot;

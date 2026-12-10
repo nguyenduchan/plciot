@@ -128,7 +128,7 @@ class SerialPort : public Print {
 extern SerialPort Serial;
 
 // ---- thời gian / GPIO giả
-inline uint32_t millis() { return (uint32_t)GetTickCount(); }
+inline uint32_t millis() { static const DWORD start = GetTickCount(); return (uint32_t)(GetTickCount() - start); }   // như board: đếm từ lúc CHẠY, không phải từ lúc PC bật (hạn kiểm tra bản mới, cảnh báo)
 inline bool setCpuFrequencyMhz(uint32_t) { return true; }
 void setup();   // như Arduino.h thật: điểm vào của firmware
 void loop();   // bản giả lập: không đổi tần số CPU

@@ -109,12 +109,12 @@ void tickPending() {
   if (unsaved < (PAIR_WAIT_MS < 3600000UL ? 1000UL : 600000UL)) { return;   // bản giả lập rút ngắn 24 giờ: ghi mỗi giây
   }
   const uint32_t add = unsaved;
-  actRun("ghép PC: cộng giờ chờ", [add] {   // danh sách PC quản trị: đọc-sửa-ghi trên main (handler đăng nhập/duyệt cũng sửa nó)
+  const bool saved = actRun("ghép PC: cộng giờ chờ", [add] {   // danh sách PC quản trị: đọc-sửa-ghi trên main (handler đăng nhập/duyệt cũng sửa nó)
     JsonDocument d; loadAdmins(d); bool any = false;
     for (const JsonObject a : d.as<JsonArray>()) { if (!(a["Active"] | true)) { a["Waited"] = static_cast<uint32_t>(a["Waited"] | 0u) + add; any = true; } }
     if (any) { saveAdmins(d); }
   });
-  unsaved = 0;
+  if (saved) { unsaved = 0; }   // main bận: giữ phần chưa cộng, lần sau cộng tiếp (không mất giờ chờ)
 }
 
 // ---------------------------------------------------------------- handlers
@@ -217,7 +217,8 @@ void hState() {
   d["SafeMode"] = safeMode(); d["BootFails"] = safetyBootFails();
   wdtDiag(d["Diag"].to<JsonObject>());
   engineSensorFaults(d["Diag"]["SensorFaults"].to<JsonArray>());
-  ioCtlDiag(d["Diag"]["CtlHeap"].to<JsonObject>());   // nhịp điều khiển: phải 0 cấp phát heap   // NE43: cảm biến ngoài dải hợp lệ
+  ioCtlDiag(d["Diag"]["CtlHeap"].to<JsonObject>());
+  engineDiag(d["Diag"]["Poll"].to<JsonObject>());     // vòng đọc RS485 / Modbus TCP: Heap phải 0 khi ổn định (Soft AUTOSAR — bộ nhớ tĩnh)   // nhịp điều khiển: phải 0 cấp phát heap   // NE43: cảm biến ngoài dải hợp lệ
   actDiag(d["Diag"]["Act"].to<JsonObject>());   // hàng đợi tác vụ: đã chạy / bị huỷ vì chờ quá lâu / lượt chạy và chờ dài nhất   // RAM, stack còn lại, lượt dài nhất từng task (theo dõi rò bộ nhớ / suýt treo; GatewayApp bỏ qua trường lạ)
   engineAges(d["AgeMs"].to<JsonObject>());
   engineValues(d["Values"].to<JsonObject>());
@@ -556,7 +557,7 @@ void dispatchRaw(const HttpRequest& q, HttpResponse& r) {   // NOLINT(misc-no-re
 #ifdef GW_SIM
   // CHỈ bản giả lập (tools/mobile_setup_test.py): gọi apiRpc như gói rpc server đã ký (bỏ qua MQTT + chữ ký) để thử luật phía board
   // flawfinder: ignore — CHỈ bản giả lập (GW_SIM) — cấu hình thử nghiệm, không có trên board
-  if (q.path == "/sim/rpc" && getenv("SIM_RPC_TEST")) {
+  if (q.path == "/sim/rpc" && getenv("SIM_RPC_TEST")) {   // NOLINT(concurrency-mt-unsafe): chỉ bản giả lập (GW_SIM), không biên dịch vào board
     JsonDocument d; deserializeJson(d, q.body);
     String resp; const int st = apiRpc(d["m"] | "GET", d["p"] | "", d["b"] | "", d["adm"] | "", d["appr"] | "", resp);
     r.json(st, resp); return;
@@ -618,7 +619,7 @@ int apiRpc(const String& method, const String& path, const String& body, const S
     {"GET", "/api/mobile"}, {"PUT", "/api/mobile"},   // bật lại trang cài đặt điện thoại cho kỹ thuật viên (GatewayAdmin hỗ trợ từ xa)
     // cài đặt hiện trường cùng lúc với KTV (mobile.cpp tự chặn sửa khi trang đã tắt; ghi thử / DO / hoàn tất chỉ tại chỗ)
     {"GET", "/api/m/state"}, {"POST", "/api/m/catalog"}, {"PUT", "/api/m/port"}, {"POST", "/api/m/device"}, {"POST", "/api/m/remove"},
-    {"POST", "/api/m/dio"}, {"POST", "/api/m/probe"},
+    {"POST", "/api/m/dio"}, {"POST", "/api/m/probe"}, {"POST", "/api/m/regs"},
   };
   bool allowed = false;
   for (auto& r : kRemote) { if (method == r[0] && path == r[1]) { allowed = true; break; } }

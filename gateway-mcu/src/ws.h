@@ -36,6 +36,12 @@ class WsClient final : public Client {
   uint8_t connected() override;
   /// Mã gói của một PUBACK đã đọc được (broker xác nhận tin QoS 1). false = không còn.
   bool takeAck(uint16_t& id);
+  /// Vì sao phiên vừa đóng (lý do ĐẦU TIÊN kể từ open(); stop() có chủ đích không ghi): "ws_close" server gửi khung đóng · "tcp" TCP/TLS
+  /// đóng không có khung đóng · "proto" khung sai · "stall" đứng giữa gói · "tx" gửi lỗi. "" = chưa đóng / đóng có chủ đích.
+  [[nodiscard]] const char* whyCode() const { return whyCode_; }
+  [[nodiscard]] const String& whyText() const { return whyText_; }
+  [[nodiscard]] uint32_t rxAt() const { return rxAt_; }   // millis() lần cuối nhận được byte (đo đường im bao lâu trước khi đứt)
+  [[nodiscard]] uint32_t txAt() const { return txAt_; }   // millis() lần cuối gửi được khung
   operator bool() override { return connected() != 0U; }   // NOLINT(google-explicit-constructor,hicpp-explicit-conversions): chữ ký của Client
 
  private:
@@ -45,9 +51,13 @@ class WsClient final : public Client {
   bool readLine(String& line, uint32_t deadline);
   void track(const uint8_t* p, size_t n);   // theo ranh giới gói MQTT đã giao cho người đọc
   void guardStall();                        // đứng giữa một gói quá lâu → đóng (PubSubClient bỏ dở rồi đọc lệch sẽ ghi tràn bộ đệm)
+  void noteWhy(const char* code, const String& text);   // ghi lý do đóng (chỉ lý do đầu tiên)
 
   NetworkClientSecure& tls_;
   bool open_ = false;
+  const char* whyCode_ = "";
+  String whyText_;
+  uint32_t rxAt_ = 0, txAt_ = 0;
   // giải frame đến
   uint8_t hdr_[14] = {};
   size_t hdrLen_ = 0, hdrNeed_ = 2;

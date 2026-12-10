@@ -83,6 +83,16 @@ constexpr std::array<uint8_t, 8> DI_PINS = {4, 5, 6, 7, 8, 9, 10, 11};
 #define CLOUD_DEFAULT_USER "gw"
 
 // ---------------------------------------------------------------- 4. TASK + WATCHDOG + RAM
+// KHOÁ CHỜ CÓ HẠN (docs/CODING-STANDARD-MCU.md §8): KHÔNG chờ mutex vô hạn (portMAX_DELAY). Quá hạn = khoá chết / task đang giữ khoá bị treo
+// → lockStuck ghi errlog TÊN KHOÁ + task đang giữ rồi panic có core dump. Hạn của từng khoá > lần giữ hợp lệ lâu nhất của nó.
+const uint32_t kLockMaxMs = 12000;           // khoá giữ ngắn (cấu hình, I/O, hàng đợi main, UART, modem, logic, script, DNS): µs–1 s; < watchdog mềm 15 s
+const uint32_t kBusLockMaxMs = 30000;        // bus RS485/TCP: giao dịch tới ~6 s; Modbus TCP theo TÊN MIỀN có thể phân giải tên tới 21 s
+const uint32_t kMqLockMaxMs = 30000;         // MQTT/TLS (thread cloud): nối qua 4G giữ khoá tới ~17 s (nối TCP 5 s + bắt tay 12 s)
+const uint32_t kOtaLockMaxMs = 90000;        // OTA: Update.begin xoá phân vùng firmware (vài giây – vài chục giây)
+const uint32_t kErrLockMs = 2000;            // nhật ký lỗi: không lấy được khoá thì BỎ dòng (best-effort — ghi lỗi không bao giờ làm treo người gọi)
+const uint32_t kModemDrainMaxMs = 1000;      // xả byte cũ của modem: modem phát liên tục quá ngần này = bất thường, thôi xả (không quay mãi)
+const size_t kWsPumpMaxSteps = 4096;         // WebSocket: số bước bóc khung tối đa mỗi lần gọi (phần còn lại để lần sau)
+const size_t kSerialCfgMaxBytes = 512;       // cổng USB cấu hình: tối đa ngần này byte mỗi lượt loop() (máy gửi dồn dập không giữ main)
 const uint32_t kMaxBlockMs = 15000;          // KHÔNG task nào được im lặng quá ngần này (hạn watchdog tối đa) — xem gw.h, mục wdt.cpp
 const uint32_t kWdLoopMs = 8000;             // loop(): máy trạng thái không chặn
 const uint32_t kWdDiMs = 2000;
@@ -121,7 +131,13 @@ const uint32_t kMqttHandshakeSec = 8;        // bắt tay TLS
 const uint32_t kMqttHandshake4gSec = 12;     // bắt tay TLS qua 4G (dưới hạn watchdog mềm 15 s của task cloud)
 const uint16_t kMqttSocketSec = 12;          // PubSubClient: chờ phần còn lại của một gói (đường 4G có lúc ngưng vài giây)
 const uint32_t kMqttStallMs = 11000;         // đứng giữa gói ngần này → đóng kết nối TRƯỚC khi PubSubClient bỏ dở
-const uint16_t kMqttKeepAliveSec = 60;       // broker ngắt sau 1,5× = 90 s im lặng (4G có lúc ngưng/đọng gói hàng chục giây; ping thưa cũng đỡ tốn dữ liệu 4G)
+// Keep-alive TÁCH ĐÔI (docs/KEEPALIVE.md): board BÁO broker 75 s (broker ngắt sau 1,5× = 112 s im lặng, ≤ HAProxy "timeout tunnel" 120 s)
+// nhưng tự PING sau 50 s không nhận gì (đặt lại setKeepAlive sau CONNECT). Đường đi: Cloudflare đóng WebSocket im ~100 s → ping 50 s +
+// 4G đọng tối đa S phải < 100 s; broker: 50 + S < 112; board: PINGRESP trễ S < 50 s → chịu được 4G đọng tới ~50 s (trước: 60/60 chỉ ~30 s).
+// Tốn thêm ~2 MB/tháng (mỗi lượt ping ~270 byte kể cả TCP/IP). Board tự phát hiện đường chết sau ≤ 2 × 50 s.
+const uint16_t kMqttKeepAliveSec = 75;       // giá trị gửi trong CONNECT (broker max_keepalive 120: lớn hơn bị từ chối)
+const uint16_t kMqttPingSec = 50;            // board gửi PINGREQ sau ngần này không nhận gói nào; không có PINGRESP thêm ngần này = đứt
+const unsigned kDropTextMax = 80;            // lý do rớt kết nối gửi lên server (fwq q:"dc"): độ dài tối đa phần chữ
 const uint32_t kTxPassMaxMs = 2000;          // một lượt txService gửi tối đa ngần này rồi nhường — để s_mqtt.loop() kịp gửi PINGREQ qua đường 4G chậm
 const uint32_t kMqttLockMs = 3000;           // task khác chờ khoá MQTT để gửi tối đa ngần này rồi bỏ qua
 const uint32_t kMqttGoingDownLockMs = 2000;  // báo "rebooting" trước khi khởi động lại
@@ -167,6 +183,8 @@ const uint32_t kWifiRebootDelayMs = 1000;
 // Modbus
 const uint32_t kModbusTcpMs = 2000;          // Modbus TCP: nối + mỗi lần chờ trả lời
 const uint32_t kModbusRtuBaseMs = 150;       // RTU: chờ = 150 ms + thời gian truyền khung theo baud
+const size_t kMbFrameMax = 260;              // bộ đệm một khung Modbus (ADU RTU tối đa 256 byte + dư) — cấp phát trên stack, không heap
+const uint32_t kMbErrLogMs = 600000;         // vòng đọc: lỗi lặp lại của cùng một nhóm thanh ghi chỉ ghi nhật ký lại sau ngần này (đổi mã lỗi / có lại: ghi ngay)
 
 // ---------------------------------------------------------------- 6. CHU KỲ / GIỚI HẠN
 // cloud
@@ -175,7 +193,8 @@ const size_t kInMonitorMax = 4, kInControlBytes = size_t{16} * 1024;
 const uint32_t kExpediteMs = 3000;           // sau lệnh / logic đổi đầu ra: gửi telemetry ngay trong ngần này
 const uint32_t kSeenIdTtlMs = 300000;        // nhớ id lệnh đã thấy (chống phát lại)
 const size_t kSeenIdMax = 512;
-const unsigned kRpcPartChars = 3000;         // trả lời cài đặt từ xa chia phần (server chặn gói > 4 KB)
+const unsigned kRpcPartChars = 1400;         // trả lời cài đặt từ xa chia phần (server chặn gói > 4 KB; board 0.5.1 rớt khi trả lời nhiều phần 3000)
+const size_t kCustomFieldsMax = 40;          // thiết bị RS485 chủ gateway tự khai: số thanh ghi tối đa
 const uint32_t kRpcMaxAgeMs = 60000;         // rpc lệch giờ quá ngần này → stale_rpc
 const unsigned kRpcMaxBytes = 16000, kCmdMaxBytes = 1024;
 // chống mất gói (cloud.cpp): tin gửi QoS 1 chờ broker xác nhận

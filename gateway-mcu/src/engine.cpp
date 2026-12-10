@@ -9,13 +9,39 @@
 bool g_running = true;
 String g_status = "no_devices";
 
+uint32_t g_packGen = 0;
+
 namespace {
-std::map<String, double> s_values;   // "child.field" → giá trị
-std::map<String, uint32_t> s_bad;    // "child.field" → millis lúc giá trị ra NGOÀI dải hợp lệ (NE43) — engineValue coi như mất số liệu
-std::map<String, uint32_t> s_lastOk; // "child.field" → millis lần đọc được gần nhất (giữ cả khi PLC đang lỗi → tính được tuổi)
+// KẾ HOẠCH ĐỌC — Soft AUTOSAR "bộ nhớ tĩnh" (docs/CODING-STANDARD-MCU.md §7): dựng lại CHỈ khi cấu hình đổi (g_packGen); mọi String /
+// vector cấp phát lúc đó. Mỗi chu kỳ đọc chỉ ghi số vào ô có sẵn → thread poll 0 cấp phát khi ổn định (Diag.Poll.Heap).
+struct Slot {
+  Field f;                          // bản sao field — thread poll đọc không cần Lock
+  String key;                       // "child.field"
+  double next = 0;                  // kết quả chu kỳ đang đọc: CHỈ thread poll ghi; main đọc trong tác vụ chốt (lúc đó poll đang chờ)
+  bool nextOk = false, nextBad = false;
+  double v = 0;                     // đã chốt — main ghi dưới Lock, thread khác đọc dưới Lock
+  bool has = false;                 // vòng đọc gần nhất đọc được (false = vắng khỏi gói, không gửi giá trị cũ)
+  bool everOk = false;              // đã từng đọc được (có tuổi số liệu)
+  uint32_t lastOk = 0;              // millis lần đọc được gần nhất (giữ cả khi PLC đang lỗi → tính được tuổi)
+  bool bad = false;                 // NE43: giá trị ra NGOÀI dải hợp lệ — engineValue coi như mất số liệu
+  uint32_t badSince = 0;
+  int8_t ev = 0;                    // sự kiện NE43 chờ ghi nhật ký (main, sau khi nhả Lock): 1 hỏng · -1 hết hỏng
+};
+/// Một giao dịch đọc: các ô [first..last] cùng PLC (giao thức + unit + FC), gom liền nhau.
+struct Group { size_t first = 0, last = 0; int start = 0, count = 0; bool local = false; MbErr err = MbErr::Ok; uint32_t errAt = 0, errN = 0; };
+std::vector<Slot> s_slots;          // đổi CẢ vector (dựng lại) chỉ ở thread poll, dưới Lock; thread khác chỉ đọc dưới Lock
+std::vector<Group> s_groups;        // chỉ thread poll
+std::map<String, size_t> s_index GW_GUARDED_BY(g_lockCap);   // "child.field" → ô (tìm không cấp phát)
+uint32_t s_planGen = UINT32_MAX;    // g_packGen của kế hoạch đang dùng
+bool s_packEmpty = true;            // cấu hình không có field nào (no_devices)
+int s_cycActive = 0, s_cycOk = 0;   // chu kỳ vừa đọc: số giao dịch / số giao dịch đọc được (poll ghi, main đọc trong tác vụ chốt)
+std::shared_ptr<ActJob> s_applyJob; // tác vụ chốt kết quả trên main — dựng MỘT lần (engineBegin)
+uint32_t s_cycles = 0, s_skipped = 0, s_heapLast = 0, s_heapMax = 0;   // chẩn đoán vòng đọc (chỉ thread poll ghi)
+uint32_t s_applyHeapLast = 0, s_applyHeapMax = 0;                      // chẩn đoán tác vụ chốt (chỉ main ghi)
 TaskHandle_t s_task = nullptr;
 volatile bool s_reconf = false;   // cấu hình bus đổi (main) → thread poll cấu hình lại UART/TCP dưới BusLock, giữa hai giao dịch
 std::atomic<uint32_t> s_seq{0};   // tăng ở luồng đọc, đọc ở loop() (cloud)
+std::atomic<uint32_t> s_loops{0}; // vòng đọc đã chạy xong, KỂ CẢ khi không có gì để đọc — kiểm tra sức khoẻ bản mới (ota.cpp)
 
 uint16_t bs(uint16_t x) { return static_cast<uint16_t>((x << 8) | (x >> 8)); }
 
@@ -62,86 +88,145 @@ double valueOf(const Field& f, const uint16_t* w) {
   return raw / (f.scale > 0 ? f.scale : 1);
 }
 
-String keyOf(const Field& f) { return f.protocol + "|" + String(f.unit) + "|" + String(f.fc); }   // FC03 và FC04 là hai vùng nhớ khác nhau: không gom chung
+/// Cùng PLC = cùng giao thức + unit + FC (FC03 và FC04 là hai vùng nhớ khác nhau: không gom chung). So trường, không dựng chuỗi.
+bool samePlc(const Field& a, const Field& b) { return a.proto == b.proto && a.unit == b.unit && a.fc == b.fc && a.protocol == b.protocol; }
 
-/// Một chu kỳ đọc: gom field cùng PLC (giao thức + unit), cách nhau ≤ 8 word, tối đa 100 word/lần.
-/// Khoá bus theo TỪNG giao dịch (không giữ cả vòng): lệnh ghi chen vào giữa hai lần đọc, không phải chờ hết vòng có PLC chậm/mất.
-void pollOnce() {
-  std::vector<Field> fields;
-  { const Lock l; fields = g_cfg.pack; }   // bản sao: trao đổi với PLC mà không giữ khoá chung
-  std::vector<const Field*> rd;
-  for (const auto& f : fields) { if (f.enabled && f.access != Access::Write && (f.proto == Proto::ModbusRtu || f.proto == Proto::ModbusTcp) && (!leaseActive() || f.localIo())) { rd.push_back(&f);   // chế độ gateway: PC lo thiết bị ngoài, board chỉ đọc I/O của chính nó
+/// Dựng kế hoạch đọc từ cấu hình hiện tại (thread poll, khi g_packGen đổi): gom field cùng PLC, cách nhau ≤ 8 word, tối đa 100 word/lần.
+/// Cấp phát ở ĐÂY (lúc cấu hình đổi), không ở chu kỳ đọc. Trạng thái đã chốt bắt đầu lại (như engineRestart khi cấu hình đổi).
+void buildPlan() {
+  std::vector<Field> fields; uint32_t gen = 0;
+  { const Lock l; fields = g_cfg.pack; gen = g_packGen; }
+  std::vector<Slot> slots;
+  for (const auto& f : fields) {
+    if (f.enabled && f.access != Access::Write && (f.proto == Proto::ModbusRtu || f.proto == Proto::ModbusTcp)) {
+      Slot sl; sl.f = f; sl.key = f.child + "." + f.field; slots.push_back(std::move(sl));
+    }
   }
+  std::sort(slots.begin(), slots.end(), [](const Slot& a, const Slot& b) -> bool {   // String Arduino so sánh trả unsigned char
+    if (a.f.protocol != b.f.protocol) { return a.f.protocol < b.f.protocol; }
+    if (a.f.unit != b.f.unit) { return a.f.unit < b.f.unit; }
+    if (a.f.fc != b.f.fc) { return a.f.fc < b.f.fc; }
+    return a.f.rdAddr() < b.f.rdAddr();
+  });
+  std::vector<Group> groups;
+  for (size_t i = 0; i < slots.size();) {
+    Group g; g.first = i; g.last = i; g.start = slots[i].f.rdAddr(); g.local = slots[i].f.localIo();
+    int end = g.start + slots[i].f.words();
+    while (g.last + 1 < slots.size() && samePlc(slots[g.last + 1].f, slots[i].f) && slots[g.last + 1].f.rdAddr() - end <= 8 &&
+           max(end, slots[g.last + 1].f.rdAddr() + slots[g.last + 1].f.words()) - g.start <= 100) {
+      g.last++; end = max(end, slots[g.last].f.rdAddr() + slots[g.last].f.words());
+    }
+    g.count = end - g.start;
+    groups.push_back(g);
+    i = g.last + 1;
   }
-  if (rd.empty()) {
-    bool none = fields.empty();
-    { const Lock l; if (s_values.empty() && g_status == (none ? "no_devices" : "online")) { return; } }   // không có gì đổi: không làm phiền main
-    actRun("kết quả đọc PLC", [&] { { const Lock l; s_values.clear(); g_status = none ? "no_devices" : "online"; s_seq++; } cloudOnNewData(); });
+  std::map<String, size_t> index;
+  for (size_t i = 0; i < slots.size(); i++) { index[slots[i].key] = i; }
+  { const Lock l; s_slots.swap(slots); s_index.swap(index); s_packEmpty = fields.empty(); }
+  s_groups.swap(groups);
+  s_planGen = gen;
+}
+
+/// Lỗi đọc của một nhóm: ghi nhật ký khi ĐỔI (lỗi mới / có lại), lỗi lặp lại chỉ nhắc mỗi kMbErrLogMs — thiết bị mất kết nối không làm
+/// đầy nhật ký và không cấp phát mỗi chu kỳ.
+void noteGroup(Group& g, MbErr e) {
+  const Field& f = s_slots[g.first].f;
+  if (e == MbErr::Ok) {
+    if (g.err != MbErr::Ok) { logf("Đọc %s unit %d D%d..%d: đọc được lại (sau %u lần lỗi)", f.protocol.c_str(), f.unit, g.start, g.start + g.count - 1, static_cast<unsigned>(g.errN)); }
+    g.err = MbErr::Ok; g.errN = 0;
     return;
   }
-  std::sort(rd.begin(), rd.end(), [](const Field* a, const Field* b) { const String ka = keyOf(*a); const String kb = keyOf(*b); return ka != kb ? ka < kb : a->rdAddr() < b->rdAddr(); });
-  int okReads = 0, badReads = 0;
-  std::map<String, double> next;
-  std::map<String, double> badNow;   // field đọc được nhưng NGOÀI dải hợp lệ (cảm biến hỏng / đứt dây)
-  size_t i = 0;
-  while (i < rd.size()) {
-    size_t j = i; const int start = rd[i]->rdAddr(); int end = rd[i]->rdAddr() + rd[i]->words();
-    while (j + 1 < rd.size() && keyOf(*rd[j + 1]) == keyOf(*rd[i]) && rd[j + 1]->rdAddr() - end <= 8 && max(end, rd[j + 1]->rdAddr() + rd[j + 1]->words()) - start <= 100) {
-      j++; end = max(end, rd[j]->rdAddr() + rd[j]->words());
-    }
-    uint16_t buf[100] = {}; String err;
-    wdtFeed(WD_POLL);
-    bool ok = false;
-    { const BusLockIf bus(!rd[i]->localIo()); ok = mbRead(*rd[i], start, end - start, buf, err); }
-    if (ok) {
-      okReads++;
-      for (size_t k = i; k <= j; k++) {
-        const Field& f = *rd[k];
-        const String key = f.child + "." + f.field; const double v = valueOf(f, buf + (f.rdAddr() - start));
-        next[key] = v;
-        if (!f.validValue(v)) { badNow[key] = v; }
-      }
-    } else {
-      badReads++;
-      logf("Đọc %s unit %d D%d..%d lỗi: %s", rd[i]->protocol.c_str(), rd[i]->unit, start, end - 1, err.c_str());
-    }
-    i = j + 1;
+  g.errN++;
+  const uint32_t now = millis();
+  if (e != g.err || now - g.errAt >= kMbErrLogMs) {
+    logf("Đọc %s unit %d D%d..%d lỗi: %s (lần %u)", f.protocol.c_str(), f.unit, g.start, g.start + g.count - 1, mbErrCode(e), static_cast<unsigned>(g.errN));
+    g.errAt = now;
   }
-  (void)badReads;
-  // CHỐT KẾT QUẢ trên main (hàng đợi tác vụ): giá trị mới + trạng thái + cảnh báo / gửi bù / telemetry — không xen với lệnh ghi, đổi cấu hình
-  actRun("kết quả đọc PLC", [&] {
-    struct SensEv { bool fault = false; String key; double v = 0; };
-    std::vector<SensEv> ev;   // ghi nhật ký SAU khi nhả Lock (evLog lấy khoá khác)
+  g.err = e;
+}
+
+/// MAIN (tác vụ chốt, thread poll đang chờ): giá trị mới + trạng thái + NE43, rồi cảnh báo / gửi bù / telemetry.
+void applyCycle() {
+  heapWatchStart(HeapSlot::Apply);   // main chốt kết quả + cảnh báo ngưỡng: 0 cấp phát khi ổn định (Diag.Poll.ApplyHeap)
+  bool events = false;
+  {
+    const Lock l;
+    const uint32_t now = millis();
+    if (s_cycActive == 0) {
+      for (auto& sl : s_slots) { sl.has = false; }
+      g_status = s_packEmpty ? "no_devices" : "online";
+    } else {
+      // NE43: chỉ xét field có trong vòng đọc này (field đọc lỗi giữ trạng thái cũ — tuổi số liệu đã lo phần mất kết nối)
+      for (auto& sl : s_slots) {
+        if (!sl.nextOk) { sl.has = false; continue; }   // PLC lỗi: field vắng khỏi gói (không gửi giá trị cũ)
+        sl.v = sl.next; sl.has = true; sl.everOk = true; sl.lastOk = now;
+        if (sl.nextBad && !sl.bad) { sl.bad = true; sl.badSince = now; sl.ev = 1; events = true; }
+        else if (!sl.nextBad && sl.bad) { sl.bad = false; sl.ev = -1; events = true; }
+      }
+      g_status = s_cycOk > 0 ? "online" : "plc_fault";   // một PLC lỗi (PLC khác vẫn đọc được) vẫn báo online; field của nó vắng khỏi gói
+    }
+    s_seq++;
+  }
+  if (events) {   // đường SỰ KIỆN (hiếm): ghi nhật ký sau khi nhả Lock (evLog lấy khoá khác)
+    for (auto& sl : s_slots) {
+      if (sl.ev > 0) {
+        logf("Cảm biến %s ngoài dải hợp lệ (%g) → coi như mất số liệu, logic về trạng thái an toàn", sl.key.c_str(), sl.v);
+        evLog("sensor_fault", "Cảm biến " + sl.key + " ngoài dải hợp lệ (" + String(sl.v, 3) + ") — hỏng / đứt dây?", true);
+      } else if (sl.ev < 0) {
+        logf("Cảm biến %s trở lại dải hợp lệ (%g)", sl.key.c_str(), sl.v);
+        evLog("sensor_ok", "Cảm biến " + sl.key + " hoạt động lại (" + String(sl.v, 3) + ")");
+      }
+      sl.ev = 0;
+    }
+  }
+  cloudOnNewData();
+  s_applyHeapLast = heapWatchStop(HeapSlot::Apply);
+  if (s_applyHeapLast > s_applyHeapMax) { s_applyHeapMax = s_applyHeapLast; }
+}
+
+/// Một chu kỳ đọc. Khoá bus theo TỪNG giao dịch (không giữ cả vòng): lệnh ghi chen vào giữa hai lần đọc, không phải chờ hết vòng có PLC chậm/mất.
+void pollOnce() {
+  uint32_t gen = 0; { const Lock l; gen = g_packGen; }
+  if (gen != s_planGen) { buildPlan(); }
+  heapWatchStart(HeapSlot::Poll);   // từ đây tới khi main nhận kết quả: thread poll không được cấp phát (Diag.Poll.Heap)
+  const bool lease = leaseActive();   // chế độ gateway: PC lo thiết bị ngoài, board chỉ đọc I/O của chính nó
+  int active = 0, okReads = 0;
+  for (auto& sl : s_slots) { sl.nextOk = false; }
+  std::array<uint16_t, 100> buf{};
+  for (auto& g : s_groups) {
+    if (lease && !g.local) { continue; }
+    active++;
+    buf.fill(0);
+    wdtFeed(WD_POLL);
+    MbErr e = MbErr::Ok;
+    { const BusLockIf bus(!g.local); e = mbRead(s_slots[g.first].f, g.start, g.count, buf); }
+    noteGroup(g, e);
+    if (e != MbErr::Ok) { continue; }
+    okReads++;
+    for (size_t k = g.first; k <= g.last; k++) {
+      Slot& sl = s_slots[k];
+      sl.next = valueOf(sl.f, buf.data() + (sl.f.rdAddr() - g.start));
+      sl.nextOk = true; sl.nextBad = !sl.f.validValue(sl.next);
+    }
+  }
+  if (active == 0) {   // không có gì để đọc: chỉ báo main khi trạng thái phải đổi
+    bool idle = false;
     {
       const Lock l;
-      const uint32_t now = millis();
-      for (const auto& kv : next) { s_lastOk[kv.first] = now; }
-      // NE43: chỉ xét field có trong vòng đọc này (field đọc lỗi giữ trạng thái cũ — tuổi số liệu đã lo phần mất kết nối)
-      for (const auto& kv : next) {
-        const auto b = badNow.find(kv.first); const auto was = s_bad.find(kv.first);
-        if (b != badNow.end() && was == s_bad.end()) {
-          s_bad[kv.first] = now;
-          ev.push_back({true, kv.first, b->second});
-        } else if (b == badNow.end() && was != s_bad.end()) {
-          s_bad.erase(was);
-          ev.push_back({false, kv.first, kv.second});
-        }
-      }
-      s_values.swap(next);
-      g_status = okReads > 0 ? "online" : "plc_fault";   // một PLC lỗi (PLC khác vẫn đọc được) vẫn báo online; field của nó vắng khỏi gói
-      s_seq++;
+      idle = g_status == (s_packEmpty ? "no_devices" : "online");
+      for (const auto& sl : s_slots) { idle = idle && !sl.has; }
     }
-    for (const auto& e : ev) {
-      if (e.fault) {
-        logf("Cảm biến %s ngoài dải hợp lệ (%g) → coi như mất số liệu, logic về trạng thái an toàn", e.key.c_str(), e.v);
-        evLog("sensor_fault", "Cảm biến " + e.key + " ngoài dải hợp lệ (" + String(e.v, 3) + ") — hỏng / đứt dây?", true);
-      } else {
-        logf("Cảm biến %s trở lại dải hợp lệ (%g)", e.key.c_str(), e.v);
-        evLog("sensor_ok", "Cảm biến " + e.key + " hoạt động lại (" + String(e.v, 3) + ")");
-      }
-    }
-    cloudOnNewData();
-  });
+    if (idle) { s_heapLast = heapWatchStop(HeapSlot::Poll); s_loops++; return; }
+  }
+  s_cycActive = active; s_cycOk = okReads;
+  // CHỐT KẾT QUẢ trên main (hàng đợi tác vụ): không xen với lệnh ghi, đổi cấu hình. Main bận quá hạn → bỏ chu kỳ này (đã ghi logErr),
+  // giá trị đang có giữ nguyên tới chu kỳ sau.
+  const bool applied = actRunJob(s_applyJob);
+  s_heapLast = heapWatchStop(HeapSlot::Poll);
+  if (s_heapLast > s_heapMax) { s_heapMax = s_heapLast; }
+  s_cycles++;
+  if (!applied) { s_skipped++; }   // main bận quá hạn: chu kỳ này không được chốt (actions.cpp đã ghi logErr)
+  else { s_loops++; }
 }
 
 void task(void*) {
@@ -161,10 +246,21 @@ void task(void*) {
 
 String engineStatus() { const Lock l; return g_status; }
 
-void engineBegin() { xTaskCreatePinnedToCore(task, "poll", kStackPoll, nullptr, 1, &s_task, 1); }
+void engineBegin() {
+  g_status.reserve(16);   // gán "online" / "plc_fault" / "no_devices" về sau không cấp phát lại
+  s_applyJob = actJob("kết quả đọc PLC", applyCycle);   // dựng MỘT lần: mỗi chu kỳ chốt kết quả không cấp phát
+  xTaskCreatePinnedToCore(task, "poll", kStackPoll, nullptr, 1, &s_task, 1);
+}
+
+void engineDiag(JsonObject out) {
+  out["Cycles"] = s_cycles; out["Skipped"] = s_skipped; out["Heap"] = s_heapLast; out["HeapMax"] = s_heapMax;
+  out["ApplyHeap"] = s_applyHeapLast; out["ApplyHeapMax"] = s_applyHeapMax;
+  const Lock l;
+  out["Fields"] = static_cast<uint32_t>(s_slots.size());
+}
 
 void engineRestart() {
-  { const Lock l; s_values.clear(); s_lastOk.clear(); s_bad.clear(); }
+  { const Lock l; for (auto& sl : s_slots) { sl.has = false; sl.everOk = false; sl.bad = false; sl.ev = 0; } }
   if (s_task) { s_reconf = true; xTaskNotifyGive(s_task); }   // thread poll cấu hình lại bus (main không chờ giao dịch RS485 đang chạy)
   else { modbusReconfigure();                                    // trong setup(), chưa có thread poll
   }
@@ -172,16 +268,18 @@ void engineRestart() {
 
 uint32_t engineSeq() { return s_seq; }
 
+uint32_t engineLoops() { return s_loops; }
+
 /// Đọc thử ngay (trang cài đặt điện thoại): đọc các field (gom như vòng đọc), không đụng giá trị/telemetry. out[i] = giá trị, err[i] = "" hoặc mã lỗi.
 void engineProbe(const std::vector<Field>& fs, std::vector<double>& out, std::vector<String>& errs) {
   out.assign(fs.size(), 0); errs.assign(fs.size(), "");
   for (size_t i = 0; i < fs.size(); i++) {
     const Field& f = fs[i];
-    uint16_t buf[4] = {}; String err;
-    bool ok = false;
-    { const BusLockIf bus(!f.localIo()); ok = mbRead(f, f.rdAddr(), f.words(), buf, err); }
-    if (ok) { out[i] = valueOf(f, buf);
-    } else { errs[i] = err; }
+    std::array<uint16_t, 4> buf{};
+    MbErr e = MbErr::Ok;
+    { const BusLockIf bus(!f.localIo()); e = mbRead(f, f.rdAddr(), f.words(), buf); }
+    if (e == MbErr::Ok) { out[i] = valueOf(f, buf.data());
+    } else { errs[i] = mbErrCode(e); }
     wdtFeedSelf();   // gọi từ task lan (trang điện thoại / cài đặt từ xa qua task cloud): báo sống cho đúng task gọi
   }
 }
@@ -211,8 +309,13 @@ String engineWrite(const String& child, const String& key, double v, bool byWire
     if (!encode(f->vmap ? (v != 0 ? f->von : f->voff) : v * f->scale, f->type, f->swap, w, n, f->bswap)) { res = "bad_value"; return; }
     fk = f->child + "." + f->field;
     if (f->localIo()) {   // DO trên board: ghi ngay trên main (I2C ~1 ms; localWrite có chặn riêng: an toàn, thời gian tối thiểu, logic)
-      String err;
-      if (!mbWrite(*f, f->addr, w, n, err)) { logf("Ghi %s lỗi: %s", fk.c_str(), err.c_str()); res = err == "toggle_too_fast" || err == "safe_mode" || err.startsWith("logic_") ? err : "plc_error"; return; }
+      const MbErr e = mbWrite(*f, f->addr, Span<const uint16_t>(w, static_cast<size_t>(n)));
+      if (e != MbErr::Ok) {
+        logf("Ghi %s lỗi: %s", fk.c_str(), mbErrCode(e));
+        const bool told = e == MbErr::TooFast || e == MbErr::SafeMode || e == MbErr::LogicNeed || e == MbErr::LogicInterlock;   // lý do người dùng hiểu được
+        res = told ? String(mbErrCode(e)) : String("plc_error");
+        return;
+      }
       logf("Điều khiển: %s = %g → D%d", fk.c_str(), v, f->addr);
       if (s_task) { xTaskNotifyGive(s_task); }
       return;
@@ -224,65 +327,90 @@ String engineWrite(const String& child, const String& key, double v, bool byWire
   if (!actRun("lệnh ghi: kiểm tra", prep)) { return "busy"; }
   if (!bus) { return res; }
   if (actOnMain()) { logf("Ghi %s: giao dịch RS485 không được chạy trên main — bỏ", fk.c_str()); return "busy"; }
-  String err; bool ok = false;
-  { const BusLock b; ok = mbWrite(copy, copy.addr, w, n, err); }   // chờ thiết bị ở thread này
-  if (!ok) { logf("Ghi %s lỗi: %s", fk.c_str(), err.c_str()); return "plc_error"; }
-  actRun("lệnh ghi: xong", [&] {
+  MbErr e = MbErr::Ok;
+  { const BusLock b; e = mbWrite(copy, copy.addr, Span<const uint16_t>(w, static_cast<size_t>(n))); }   // chờ thiết bị ở thread này
+  if (e != MbErr::Ok) { logf("Ghi %s lỗi: %s", fk.c_str(), mbErrCode(e)); return "plc_error"; }
+  const bool noted = actRun("lệnh ghi: xong", [&] {
     logf("Điều khiển: %s = %g → D%d", fk.c_str(), v, copy.addr);
     offlineFieldWritten(fk, v, byLogic);
     if (s_task) { xTaskNotifyGive(s_task); }
   });
+  if (!noted) { logf("Ghi %s: thiết bị đã nhận nhưng main bận — chương trình logic chưa biết lệnh này", fk.c_str()); }
   return "";
 }
 
 void engineValues(JsonObject out) {
   const Lock l;
-  for (const auto& kv : s_values) { out[kv.first] = kv.second; }
+  for (const auto& sl : s_slots) { if (sl.has) { out[sl.key] = sl.v; } }
 }
 
 void engineAges(JsonObject out) {
   const Lock l;
   const uint32_t now = millis();
-  for (const auto& kv : s_lastOk) { out[kv.first] = now - kv.second; }
+  for (const auto& sl : s_slots) { if (sl.everOk) { out[sl.key] = now - sl.lastOk; } }
 }
+
+bool engineHasValues() {
+  const Lock l;
+  for (const auto& sl : s_slots) { if (sl.has) { return true; } }
+  return false;
+}
+
+namespace {
+/// Ô của key (đang giữ Lock); nullptr = không có trong kế hoạch đọc.
+const Slot* slotOf(const String& key) GW_REQUIRES(g_lockCap) {
+  const auto it = s_index.find(key);
+  return it == s_index.end() || it->second >= s_slots.size() ? nullptr : &s_slots[it->second];
+}
+}  // namespace
 
 bool engineValue(const String& key, double& v) {
   const Lock l;
-  if (s_bad.count(key)) { return false; }   // ngoài dải hợp lệ (NE43) = không có số liệu tin được
-  const auto it = s_values.find(key);
-  if (it == s_values.end()) { return false; }
-  v = it->second;
+  const Slot* sl = slotOf(key);
+  if (sl == nullptr || sl->bad || !sl->has) { return false; }   // ngoài dải hợp lệ (NE43) = không có số liệu tin được
+  v = sl->v;
   return true;
 }
 
-bool engineBad(const String& key) { const Lock l; return s_bad.count(key) != 0; }
+bool engineLatest(const String& key, double& v) {
+  const Lock l;
+  const Slot* sl = slotOf(key);
+  if (sl == nullptr || !sl->has) { return false; }
+  v = sl->v;
+  return true;
+}
+
+bool engineBad(const String& key) { const Lock l; const Slot* sl = slotOf(key); return sl != nullptr && sl->bad; }
 
 void engineSensorFaults(JsonArray out) {
   const Lock l;
-  for (const auto& kv : s_bad) {
-    const JsonObject o = out.add<JsonObject>(); o["Key"] = kv.first;
-    const auto v = s_values.find(kv.first); if (v != s_values.end()) { o["Value"] = v->second; }
-    o["ForSec"] = (millis() - kv.second) / 1000UL;
+  for (const auto& sl : s_slots) {
+    if (!sl.bad) { continue; }
+    const JsonObject o = out.add<JsonObject>(); o["Key"] = sl.key;
+    if (sl.has) { o["Value"] = sl.v; }
+    o["ForSec"] = (millis() - sl.badSince) / 1000UL;
   }
 }
 
 int32_t engineAgeMs(const String& key) {
   const Lock l;
-  const auto it = s_lastOk.find(key);
-  return it == s_lastOk.end() ? -1 : static_cast<int32_t>(min<uint32_t>(millis() - it->second, INT32_MAX));
+  const Slot* sl = slotOf(key);
+  return sl == nullptr || !sl->everOk ? -1 : static_cast<int32_t>(min<uint32_t>(millis() - sl->lastOk, INT32_MAX));
 }
 
 String engineTelemetry() {
   const Lock l;
-  if (s_values.empty()) { return ""; }
+  bool any = false;
+  for (const auto& sl : s_slots) { any = any || sl.has; }
+  if (!any) { return ""; }
   JsonDocument d;
   d["schema"] = 2;
   const JsonObject dd = d["d"].to<JsonObject>();
-  for (const auto& f : g_cfg.pack) {
-    const auto it = s_values.find(f.child + "." + f.field);
-    if (it == s_values.end()) { continue; }
+  for (const auto& f : g_cfg.pack) {   // theo thứ tự cấu hình (nhóm theo thiết bị con)
+    const Slot* sl = slotOf(f.child + "." + f.field);
+    if (sl == nullptr || !sl->has) { continue; }
     const JsonObject c = dd[f.child].is<JsonObject>() ? dd[f.child].as<JsonObject>() : dd[f.child].to<JsonObject>();
-    c[f.wire] = it->second;
+    c[f.wire] = sl->v;
   }
   String s; serializeJson(d, s);
   return s;

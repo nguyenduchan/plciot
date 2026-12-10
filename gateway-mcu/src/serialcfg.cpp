@@ -63,7 +63,7 @@ void handle(const String& line) {
 }  // namespace
 
 void serialCfgLoop() {
-  while (Serial.available()) {
+  for (size_t k = 0; k < kSerialCfgMaxBytes && Serial.available(); k++) {   // có giới hạn mỗi lượt: máy gửi dồn dập không giữ main
     char c = static_cast<char>(Serial.read());
     if (c == '\r') continue;
     if (c == '\n') { String l = s_line; s_line = ""; l.trim(); if (l.length() && l[0] == '{') handle(l); continue; }

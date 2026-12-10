@@ -83,12 +83,12 @@ struct Pol {
   struct User {
     enum : uint8_t { Manual = 0, Level = 1, Cycle = 2 };
     uint8_t mode = Manual; String field; double on = 0, off = 0; uint32_t onSec = 0, offSec = 0, maxOnSec = 0, seq = 0;
-    bool same(const User& o) const { return mode == o.mode && field == o.field && on == o.on && off == o.off && onSec == o.onSec && offSec == o.offSec && maxOnSec == o.maxOnSec && seq == o.seq; }
+    [[nodiscard]] bool same(const User& o) const { return mode == o.mode && field == o.field && on == o.on && off == o.off && onSec == o.onSec && offSec == o.offSec && maxOnSec == o.maxOnSec && seq == o.seq; }
   };
   User user;
   /// Thời gian chạy tối đa thật sự: nhỏ nhất giữa chương trình và chủ trạm (0 = không giới hạn).
-  uint32_t maxOn() const { if (!user.maxOnSec) { return maxOnSec; } return maxOnSec && maxOnSec < user.maxOnSec ? maxOnSec : user.maxOnSec; }
-  bool guarded() const { return !need.empty() || block || !blockF.empty() || maxOn(); }
+  [[nodiscard]] uint32_t maxOn() const { if (!user.maxOnSec) { return maxOnSec; } return maxOnSec && maxOnSec < user.maxOnSec ? maxOnSec : user.maxOnSec; }
+  [[nodiscard]] bool guarded() const { return !need.empty() || block || !blockF.empty() || maxOn(); }
 };
 /// Trạng thái chạy của cài đặt tự động (giữ qua lần đổi chương trình nếu User không đổi).
 struct URt { bool paused = false, run = false, thr = false; uint32_t since = 0; };
@@ -127,7 +127,7 @@ uint32_t s_legacy[8] = {0};          // Field::lossOffSec theo chân
 uint32_t s_testUntil = 0;
 bool s_wasDown = false;
 SemaphoreHandle_t s_mx = xSemaphoreCreateRecursiveMutex();   // chính sách + trạng thái chạy (API LAN ↔ task io)
-struct OLock { OLock() { xSemaphoreTakeRecursive(s_mx, portMAX_DELAY); } ~OLock() { xSemaphoreGiveRecursive(s_mx); }  OLock(const OLock&) = delete; OLock& operator=(const OLock&) = delete; OLock(OLock&&) = delete; OLock& operator=(OLock&&) = delete; };
+struct OLock { OLock() { lockTake(s_mx, "logic"); } ~OLock() { xSemaphoreGiveRecursive(s_mx); }  OLock(const OLock&) = delete; OLock& operator=(const OLock&) = delete; OLock(OLock&&) = delete; OLock& operator=(OLock&&) = delete; };
 
 int modeOf(const String& s) { for (int i = 0; i < 7; i++) { if (s == kModes[i]) { return i; } } return -1; }
 
@@ -643,7 +643,7 @@ void userTick(const std::array<Pol, 8>& pol, uint32_t now) {
       const uint8_t b = bit8(i);
       if (!(ctrl & b) || (want & b) == (batch.from() & b)) { continue; }
       String why;
-      batch.request(i, (want & b) != 0, why);   // bị chặn thì bỏ qua; lý do liên động / điều kiện đã ghi ở s_guardWhy
+      if (batch.request(i, (want & b) != 0, why) != DoWhy::Ok) { continue; }   // bị chặn thì bỏ qua chân này; lý do liên động / điều kiện đã ghi ở s_guardWhy
     }
     if (batch.commit() && batch.to() != batch.from()) { logf("Chạy tự động: DO 0x%02X → 0x%02X", batch.from(), batch.to()); changed = true; }
   }
@@ -1010,7 +1010,9 @@ void offlineTick() {
               else if (r != DoWhy::Ok) { why[i] = strFrom(w, w.indexOf(':') + 2); }
             }
           }
-          batch.commit();
+          if (!batch.commit()) {   // TCA9554 không nhận lệnh (writeDo đã ghi logErr): báo lý do cho từng chân hẹn giờ
+            for (int i = 0; i < 8; i++) { if (((onM | offM) & bit8(i)) != 0 && !why[i].length()) { why[i] = "không ghi được DO (TCA9554)"; } }
+          }
           from = batch.from(); to = batch.to();
         }
         String act;
@@ -1059,7 +1061,7 @@ void offlineTick() {
         for (int i = 0; i < 8; i++) {
           if (!(off & bit8(i))) { continue; }
           String w;
-          batch.request(i, false, w);   // chưa đủ thời gian tối thiểu bật/tắt: chân đó thử lại vòng sau, chân khác vẫn tắt
+          if (batch.request(i, false, w) != DoWhy::Ok) { continue; }   // chưa đủ thời gian tối thiểu bật/tắt: chân đó thử lại vòng sau, chân khác vẫn tắt
         }
         done = batch.commit() && batch.to() != batch.from();
         from = batch.from(); to = batch.to();

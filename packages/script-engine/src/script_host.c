@@ -15,7 +15,9 @@ typedef union block {
     union block *prev, *next;
     size_t size;
   } h;
+  /* cppcheck-suppress unusedStructMember ; chỉ để căn lề khối nhớ theo double — không đọc */
   double align_d[2];
+  /* cppcheck-suppress unusedStructMember ; chỉ để căn lề khối nhớ theo long long — không đọc */
   long long align_l[2];
 } block;
 
@@ -30,6 +32,7 @@ static sh_limits s_lim;
 static uint32_t s_beats = 0;
 static jmp_buf s_kill;
 static int s_armed = 0;
+/* flawfinder: ignore — bộ đệm dòng in; chỉ ghi khi s_line_n < sizeof(s_line) - 1 (xả trước khi đầy, xem sh_print) */
 static char s_line[160];
 static size_t s_line_n = 0;
 /* sườn DI "từ lượt loop() trước": chụp bộ đếm trước mỗi lượt, trong một lượt giá trị không đổi */
@@ -42,47 +45,58 @@ void sh_set_allocator(void *(*alloc_fn)(size_t), void (*free_fn)(void *)) {
 }
 
 void *sh_mem_malloc(size_t n) {
-  block *b;
-  if (n > s_cap || s_used > s_cap - n) return NULL;
+  block *b = NULL;
+  if (n > s_cap || s_used > s_cap - n) { return NULL;
+}
   b = (block *)(s_alloc ? s_alloc(sizeof(block) + n) : malloc(sizeof(block) + n));
-  if (!b) return NULL;
+  if (!b) { return NULL;
+}
   b->h.size = n;
   b->h.prev = NULL;
   b->h.next = s_head;
-  if (s_head) s_head->h.prev = b;
+  if (s_head) { s_head->h.prev = b;
+}
   s_head = b;
   s_used += n;
-  if (s_used > s_peak) s_peak = s_used;
+  if (s_used > s_peak) { s_peak = s_used;
+}
   return b + 1;
 }
 
 static void raw_free(void *p) {
-  if (s_free) s_free(p);
-  else free(p);
+  if (s_free) { s_free(p);
+  } else { free(p);
+}
 }
 
 void sh_mem_free(void *p) {
-  block *b;
-  if (!p) return;
+  block *b = NULL;
+  if (!p) { return;
+}
   b = (block *)p - 1;
-  if (b->h.prev) b->h.prev->h.next = b->h.next;
-  else s_head = b->h.next;
-  if (b->h.next) b->h.next->h.prev = b->h.prev;
+  if (b->h.prev) { b->h.prev->h.next = b->h.next;
+  } else { s_head = b->h.next;
+}
+  if (b->h.next) { b->h.next->h.prev = b->h.prev;
+}
   s_used -= b->h.size;
   raw_free(b);
 }
 
 void *sh_mem_realloc(void *p, size_t n) {
-  void *q;
-  size_t old;
-  if (!p) return sh_mem_malloc(n);
+  void *q = NULL;
+  size_t old = 0;
+  if (!p) { return sh_mem_malloc(n);
+}
   if (!n) {
     sh_mem_free(p);
     return NULL;
   }
   old = ((block *)p - 1)->h.size;
   q = sh_mem_malloc(n);
-  if (!q) return NULL;
+  if (!q) { return NULL;
+}
+  /* flawfinder: ignore — chép min(old, n) byte: vừa khối cũ lẫn khối mới (q cấp đúng n byte) */
   memcpy(q, p, old < n ? old : n);
   sh_mem_free(p);
   return q;
@@ -103,33 +117,42 @@ int sh_loaded(void) { return s_vm != NULL; }
 
 /* print(): gom thành dòng rồi đưa vào log của host */
 void sh_write(const char *buf, size_t len) {
-  size_t i;
+  size_t i = 0;
   for (i = 0; i < len; i++) {
     if (buf[i] == '\n' || s_line_n >= sizeof(s_line) - 1) {
       s_line[s_line_n] = 0;
-      if (s_line_n && s_io.log) s_io.log(s_io.ud, s_line);
+      if (s_line_n && s_io.log) { s_io.log(s_io.ud, s_line);
+}
       s_line_n = 0;
-      if (buf[i] == '\n') continue;
+      if (buf[i] == '\n') { continue;
+}
     }
     s_line[s_line_n++] = buf[i];
   }
 }
 
 const char *sh_limit_check(int found, const sh_field *f, double v) {
-  if (!found) return "unknown_key";
-  if (!f->writable) return "read_only";
-  if (f->local) return "local_io";
-  if (!f->enabled) return "device_paused";
-  if (isnan(v) || isinf(v) || (f->has_min && v < f->min) || (f->has_max && v > f->max)) return "value_out_of_range";
+  if (!found) { return "unknown_key";
+}
+  if (!f->writable) { return "read_only";
+}
+  if (f->local) { return "local_io";
+}
+  if (!f->enabled) { return "device_paused";
+}
+  if (isnan(v) || isinf(v) || (f->has_min && v < f->min) || (f->has_max && v > f->max)) { return "value_out_of_range";
+}
   return "";
 }
 
 /* ------------------------------------------------------------ hàm script gọi được */
 static int arg_channel(bvm *vm) {
-  int ch;
-  if (be_top(vm) < 1 || !be_isint(vm, 1)) be_raise(vm, "type_error", "cần số chân 1..8");
+  int ch = 0;
+  if (be_top(vm) < 1 || !be_isint(vm, 1)) { be_raise(vm, "type_error", "cần số chân 1..8");
+}
   ch = (int)be_toint(vm, 1);
-  if (ch < 1 || ch > 8) be_raise(vm, "value_error", "chân phải từ 1 đến 8");
+  if (ch < 1 || ch > 8) { be_raise(vm, "value_error", "chân phải từ 1 đến 8");
+}
   return ch;
 }
 
@@ -146,30 +169,36 @@ static int n_get_do(bvm *vm) {
 }
 
 static int truth(bvm *vm, int index) {
-  if (be_isbool(vm, index)) return be_tobool(vm, index) != 0;
-  if (be_isnumber(vm, index)) return be_toreal(vm, index) != 0;
+  if (be_isbool(vm, index)) { return be_tobool(vm, index) != 0;
+}
+  if (be_isnumber(vm, index)) { return be_toreal(vm, index) != 0;
+}
   be_raise(vm, "type_error", "cần true/false hoặc 1/0");
   return 0;
 }
 
 static int n_set_do(bvm *vm) {
   int ch = arg_channel(vm);
-  if (be_top(vm) < 2) be_raise(vm, "type_error", "set_do(chân, true/false)");
+  if (be_top(vm) < 2) { be_raise(vm, "type_error", "set_do(chân, true/false)");
+}
   s_io.set_do(s_io.ud, ch, truth(vm, 2));
   be_return_nil(vm);
 }
 
 static const char *arg_key(bvm *vm) {
-  const char *k;
-  if (be_top(vm) < 1 || !be_isstring(vm, 1)) be_raise(vm, "type_error", "cần tên \"thiết_bị.giá_trị\"");
+  const char *k = NULL;
+  if (be_top(vm) < 1 || !be_isstring(vm, 1)) { be_raise(vm, "type_error", "cần tên \"thiết_bị.giá_trị\"");
+}
   k = be_tostring(vm, 1);
-  if (strlen(k) >= SH_KEY_MAX) be_raise(vm, "value_error", "tên quá dài");
+  if (strnlen(k, SH_KEY_MAX) >= SH_KEY_MAX) { be_raise(vm, "value_error", "tên quá dài");   /* strnlen: không đọc quá SH_KEY_MAX */
+}
   return k;
 }
 
 static void raise_key(bvm *vm, const char *what, const char *key) {
+  /* flawfinder: ignore — chỉ ghi qua snprintf(…, sizeof(msg)) */
   char msg[SH_KEY_MAX + 96];
-  snprintf(msg, sizeof(msg), "%s: %s", key, what);
+  (void)snprintf(msg, sizeof(msg), "%s: %s", key, what);
   be_raise(vm, "value_error", msg);
 }
 
@@ -178,26 +207,32 @@ static int n_val(bvm *vm) {
   sh_field f;
   double v = 0;
   memset(&f, 0, sizeof(f));
-  if (!s_io.field(s_io.ud, k, &f)) raise_key(vm, "không có trong cấu hình board", k);
-  if (!s_io.val(s_io.ud, k, &v)) be_return_nil(vm);
+  if (!s_io.field(s_io.ud, k, &f)) { raise_key(vm, "không có trong cấu hình board", k);
+}
+  if (!s_io.val(s_io.ud, k, &v)) { be_return_nil(vm);
+}
   be_pushreal(vm, (breal)v);
   be_return(vm);
 }
 
 static int n_set(bvm *vm) {
   const char *k = arg_key(vm);
-  const char *why;
+  const char *why = NULL;
   sh_field f;
-  double v;
-  int found;
-  if (be_top(vm) < 2 || !(be_isnumber(vm, 2) || be_isbool(vm, 2))) be_raise(vm, "type_error", "set(tên, số)");
+  double v = NAN;
+  int found = 0;
+  if (be_top(vm) < 2 || !(be_isnumber(vm, 2) || be_isbool(vm, 2))) { be_raise(vm, "type_error", "set(tên, số)");
+}
   v = be_isbool(vm, 2) ? (be_tobool(vm, 2) ? 1.0 : 0.0) : (double)be_toreal(vm, 2);
   memset(&f, 0, sizeof(f));
   found = s_io.field(s_io.ud, k, &f);
   why = sh_limit_check(found, &f, v);
-  if (!strcmp(why, "unknown_key")) raise_key(vm, "không có trong cấu hình board", k);
-  if (!strcmp(why, "read_only")) raise_key(vm, "chỉ đọc, không ghi được", k);
-  if (!strcmp(why, "local_io")) raise_key(vm, "chân trên board: dùng set_do(chân, …)", k);
+  if (!strcmp(why, "unknown_key")) { raise_key(vm, "không có trong cấu hình board", k);
+}
+  if (!strcmp(why, "read_only")) { raise_key(vm, "chỉ đọc, không ghi được", k);
+}
+  if (!strcmp(why, "local_io")) { raise_key(vm, "chân trên board: dùng set_do(chân, …)", k);
+}
   if (why[0]) {
     s_io.reject(s_io.ud, k, v, why);
     be_pushbool(vm, bfalse);
@@ -215,7 +250,8 @@ static int n_now(bvm *vm) {
 
 static int clock_part(bvm *vm, int which) {
   int h = 0, m = 0, w = 0;
-  if (!s_io.clock(s_io.ud, &h, &m, &w)) be_return_nil(vm);
+  if (!s_io.clock(s_io.ud, &h, &m, &w)) { be_return_nil(vm);
+}
   be_pushint(vm, which == 0 ? h : which == 1 ? m : w);
   be_return(vm);
 }
@@ -251,12 +287,14 @@ static sh_do do_stats(int ch) {
 }
 
 static void edges_scan(void) {
-  int i;
+  int i = 0;
   s_rose = s_fell = 0;
   for (i = 0; i < 8; i++) {
     const sh_di d = di_stats(i + 1);
-    if (d.rise_seq != s_rise_seen[i]) s_rose = (uint8_t)(s_rose | (1u << i));
-    if (d.falls != s_fall_seen[i]) s_fell = (uint8_t)(s_fell | (1u << i));
+    if (d.rise_seq != s_rise_seen[i]) { s_rose = (uint8_t)(s_rose | (1u << i));
+}
+    if (d.falls != s_fall_seen[i]) { s_fell = (uint8_t)(s_fell | (1u << i));
+}
     s_rise_seen[i] = d.rise_seq;
     s_fall_seen[i] = d.falls;
   }
@@ -283,17 +321,20 @@ static int n_do_wait_ms(bvm *vm) { return push_count(vm, do_stats(arg_channel(vm
 static int n_do_ms(bvm *vm) { return push_count(vm, do_stats(arg_channel(vm)).state_ms); }
 static int n_do_why(bvm *vm) {
   const sh_do d = do_stats(arg_channel(vm));
-  if (!d.why || !d.why[0]) be_return_nil(vm);
+  if (!d.why || !d.why[0]) { be_return_nil(vm);
+}
   be_pushstring(vm, d.why);
   be_return(vm);
 }
 
 static int n_do_pulse(bvm *vm) {
   const int ch = arg_channel(vm);
-  double ms;
-  if (be_top(vm) < 2 || !be_isnumber(vm, 2)) be_raise(vm, "type_error", "do_pulse(chân, mili giây)");
+  double ms = NAN;
+  if (be_top(vm) < 2 || !be_isnumber(vm, 2)) { be_raise(vm, "type_error", "do_pulse(chân, mili giây)");
+}
   ms = (double)be_toreal(vm, 2);
-  if (!(ms >= SH_PULSE_MIN_MS && ms <= SH_PULSE_MAX_MS)) be_raise(vm, "value_error", "xung từ 50 đến 3600000 mili giây");
+  if (!(ms >= SH_PULSE_MIN_MS && ms <= SH_PULSE_MAX_MS)) { be_raise(vm, "value_error", "xung từ 50 đến 3600000 mili giây");
+}
   s_io.do_pulse(s_io.ud, ch, (uint32_t)ms);
   be_return_nil(vm);
 }
@@ -307,14 +348,16 @@ static int read_quality(bvm *vm, double *age_s) {
   const char *k = arg_key(vm);
   sh_field f;
   memset(&f, 0, sizeof(f));
-  if (!s_io.field(s_io.ud, k, &f)) raise_key(vm, "không có trong cấu hình board", k);
+  if (!s_io.field(s_io.ud, k, &f)) { raise_key(vm, "không có trong cấu hình board", k);
+}
   return s_io.quality(s_io.ud, k, age_s);
 }
 
 static int n_age(bvm *vm) {
   double age = -1;
   read_quality(vm, &age);
-  if (age < 0) be_return_nil(vm);
+  if (age < 0) { be_return_nil(vm);
+}
   be_pushreal(vm, (breal)age);
   be_return(vm);
 }
@@ -335,8 +378,10 @@ static int n_now_ms(bvm *vm) {
 /* ------------------------------------------------------------ vòng đời */
 static void heartbeat(bvm *vm, int event, ...) {
   (void)vm;
-  if (event != BE_OBS_VM_HEARTBEAT || !s_armed) return;
-  if (++s_beats > s_lim.max_beats) longjmp(s_kill, 1);
+  if (event != BE_OBS_VM_HEARTBEAT || !s_armed) { return;
+}
+  if (++s_beats > s_lim.max_beats) { longjmp(s_kill, 1);
+}
 }
 
 static void drop(void) {
@@ -348,21 +393,21 @@ static void drop(void) {
 
 static void put_error(int rc, char *err, size_t errn) {
   if (rc == BE_MALLOC_FAIL) {
-    snprintf(err, errn, "memory_error: script dùng quá bộ nhớ cho phép");
+    (void)snprintf(err, errn, "memory_error: script dùng quá bộ nhớ cho phép");
     return;
   }
   const char *type = be_top(s_vm) >= 2 && be_isstring(s_vm, -2) ? be_tostring(s_vm, -2) : "error";
   const char *msg = be_top(s_vm) >= 1 && be_isstring(s_vm, -1) ? be_tostring(s_vm, -1) : "";
-  snprintf(err, errn, "%s: %s", type, msg);
+  (void)snprintf(err, errn, "%s: %s", type, msg);
 }
 
 static void reg(const char *name, bntvfunc fn) { be_regfunc(s_vm, name, fn); }
 
 int sh_load(const char *src, size_t len, const sh_io *io, const sh_limits *lim, char *err, size_t errn) {
-  int rc;
+  int rc = 0;
   sh_close();
   if (len > SH_SRC_MAX) {
-    snprintf(err, errn, "script dài quá %d byte", SH_SRC_MAX);
+    (void)snprintf(err, errn, "script dài quá %d byte", SH_SRC_MAX);
     return -1;
   }
   s_io = *io;
@@ -372,13 +417,13 @@ int sh_load(const char *src, size_t len, const sh_io *io, const sh_limits *lim, 
   s_beats = 0;
   if (setjmp(s_kill)) {
     drop();
-    snprintf(err, errn, "timeout_error: phần đầu script chạy quá lâu (lặp vô tận?)");
+    (void)snprintf(err, errn, "timeout_error: phần đầu script chạy quá lâu (lặp vô tận?)");
     return -1;
   }
   s_vm = be_vm_new();
   if (!s_vm) {
     drop();
-    snprintf(err, errn, "memory_error: không đủ bộ nhớ");
+    (void)snprintf(err, errn, "memory_error: không đủ bộ nhớ");
     return -1;
   }
   be_set_obs_hook(s_vm, heartbeat);
@@ -410,7 +455,8 @@ int sh_load(const char *src, size_t len, const sh_io *io, const sh_limits *lim, 
   s_rose = s_fell = 0;
   s_armed = 1;
   rc = be_loadbuffer(s_vm, "script", src, len);
-  if (!rc) rc = be_pcall(s_vm, 0);
+  if (!rc) { rc = be_pcall(s_vm, 0);
+}
   if (rc) {
     put_error(rc, err, errn);
     drop();
@@ -418,7 +464,7 @@ int sh_load(const char *src, size_t len, const sh_io *io, const sh_limits *lim, 
   }
   be_pop(s_vm, be_top(s_vm));
   if (!be_getglobal(s_vm, "loop") || !be_isfunction(s_vm, -1)) {
-    snprintf(err, errn, "script phải có hàm: def loop() … end");
+    (void)snprintf(err, errn, "script phải có hàm: def loop() … end");
     drop();
     return -1;
   }
@@ -428,16 +474,16 @@ int sh_load(const char *src, size_t len, const sh_io *io, const sh_limits *lim, 
 }
 
 int sh_tick(char *err, size_t errn) {
-  int rc;
+  int rc = 0;
   if (!s_vm) {
-    snprintf(err, errn, "chưa nạp script");
+    (void)snprintf(err, errn, "chưa nạp script");
     return -1;
   }
   s_beats = 0;
   edges_scan();
   if (setjmp(s_kill)) {
     drop();
-    snprintf(err, errn, "timeout_error: loop() chạy quá lâu (lặp vô tận?)");
+    (void)snprintf(err, errn, "timeout_error: loop() chạy quá lâu (lặp vô tận?)");
     return -1;
   }
   s_armed = 1;

@@ -195,6 +195,7 @@ void hState() {
   d["Status"] = g_running ? engineStatus() : String("đã dừng"); d["Gateway"] = leaseActive();   // đang là slave của gateway PC: PC đọc thiết bị, board vẫn đọc thử được
   d["SafeMode"] = safeMode(); d["DoOk"] = ioDoOk();
   { const JsonObject a = d["Account"].to<JsonObject>(); a["Registered"] = g_cfg.mqttId.length() > 0; a["Site"] = g_cfg.site; a["Device"] = g_cfg.device; a["Pending"] = s_dc.length() > 0; }
+  d["Custom"] = true;   // board nhận danh sách thanh ghi khai tay (webapp hiện màn nhập từng thanh ghi)
   d["Rev"] = g_rev; d["Enabled"] = mobileEnabled(); d["Remote"] = apiRpcCaller().length() > 0;
   { String w, e; netLan(w, e); const JsonObject n = d["Net"].to<JsonObject>(); n["Wifi"] = w; n["Eth"] = e; n["Ap"] = mobileApWanted(); }   // địa chỉ board trong mạng (lần sau vào thẳng)
   { const JsonArray t = d["Techs"].to<JsonArray>(); const uint32_t now = millis(); for (const auto& x : s_tech) { if (now - x.last <= kMobileIdleMs) { t.add(x.name); } } }
@@ -340,12 +341,15 @@ String unitOwner(JsonDocument& nd, int unit, const String& except, int& suggest)
 void hDevice() {
   JsonDocument d; if (!body(d)) { return; }
   if (!revOk(d)) { return; }
-  const String tid = d["Template"] | ""; String title = d["Title"] | ""; String child = d["Child"] | ""; const int unit = d["Unit"] | 0;
+  const JsonObject custom = d["Custom"];   // chủ gateway khai từng thanh ghi trên webapp: cùng khuôn với một mẫu thiết bị
+  const String tid = custom.isNull() ? String(d["Template"] | "") : String("custom");
+  String title = d["Title"] | ""; String child = d["Child"] | ""; const int unit = d["Unit"] | 0;
   title.trim(); if (title.length() > 40) { title = title.substring(0, 40); }
   if (unit < 1 || unit > 247) { fail("bad_unit", "Địa chỉ trạm (Slave ID) từ 1 đến 247."); return; }
-  JsonDocument cat; loadCatalog(cat);
-  const JsonObject tpl = findTpl(cat, tid);
+  JsonDocument cat; if (custom.isNull()) { loadCatalog(cat); }
+  const JsonObject tpl = custom.isNull() ? findTpl(cat, tid) : custom;
   if (tpl.isNull()) { fail("no_template", "Không có mẫu thiết bị này trên board — mở lại danh sách để tải mẫu mới."); return; }
+  if (!custom.isNull() && tpl["fields"].as<JsonArray>().size() > kCustomFieldsMax) { fail("too_many", "Một thiết bị tối đa " + String(static_cast<unsigned>(kCustomFieldsMax)) + " thanh ghi."); return; }
   if (!title.length()) { title = tpl["name"] | "Thiết bị"; }
   JsonDocument nd; copyRaw(nd);
   if (child.length() && !childExists(nd, child)) { fail("no_device", "Thiết bị này không còn (có thể vừa bị xoá ở máy khác)."); return; }
@@ -356,7 +360,7 @@ void hDevice() {
     sendDoc(o, 409); return;
   }
   const bool editing = child.length() > 0;
-  if (editing) { removeChild(nd, child); } else { child = newChild(nd, tid); }
+  if (editing) { removeChild(nd, child); } else { child = newChild(nd, custom.isNull() ? tid : String(tpl["id"] | "rs485")); }
   const JsonObject cfg = nd["Config"];
   const bool hadPort = !rtuConn(cfg).isNull();
   const JsonObject k = ensureRtu(cfg, tpl["serial"]["baud"] | 9600, tpl["serial"]["parity"] | "None");
@@ -368,7 +372,7 @@ void hDevice() {
   if (!commit(nd, String(editing ? "sửa" : "thêm") + " thiết bị RS485 \"" + title + "\" (" + tid + ", ID " + String(unit) + ")")) { return; }
   JsonDocument o; o["Ok"] = true; o["Child"] = child;
   const int tb = tpl["serial"]["baud"] | 9600; const String tp = tpl["serial"]["parity"] | "None";
-  if (hadPort && (static_cast<int>(k["Port"] | 0) != tb || String(k["Options"]["parity"] | "") != tp)) {
+  if (hadPort && custom.isNull() && (static_cast<int>(k["Port"] | 0) != tb || String(k["Options"]["parity"] | "") != tp)) {
     o["Msg"] = "Lưu ý: mẫu này mặc định " + String(tb) + " 8-" + tp.substring(0, 1) + "-1, khác cài đặt cổng RS485 hiện tại. Mọi thiết bị trên cùng dây phải cùng tốc độ.";
   }
   sendDoc(o);
@@ -449,6 +453,35 @@ String errVi(const String& e) {
 }
 
 /// Đọc thử: {Child} = mọi field đọc được của thiết bị đã lưu; {Template, Unit} = thông số "đọc thử" của mẫu (chưa lưu).
+/// Một thiết bị RS485 dạng "mẫu" (cùng khuôn với Custom của hDevice) để webapp mở ra sửa từng thanh ghi.
+void hRegs() {
+  JsonDocument d; if (!body(d)) { return; }
+  const String child = d["Child"] | "";
+  JsonDocument nd; copyRaw(nd);
+  JsonDocument o; o["Ok"] = true; o["Child"] = child; o["Title"] = childTitle(nd, child);
+  const JsonArray out = o["Fields"].to<JsonArray>();
+  for (const JsonObject p : nd["Config"]["Pack"].as<JsonArray>()) {
+    const int unit = String(p["Params"]["unit"] | "1").toInt();
+    if (child != (p["Child"] | "") || String(p["Protocol"] | "") != "ModbusRtu" || unit == 0) { continue; }
+    o["Unit"] = unit;
+    const String key = p["Field"] | ""; const JsonObject m = nd["Fields"][child + "." + key];
+    const String acc = p["Access"] | "ReadWrite"; const bool swap = p["WordSwap"] | false; const bool bswap = String(p["Params"]["bswap"] | "") == "1";
+    const JsonObject f = out.add<JsonObject>();
+    f["key"] = key; f["label"] = String(m["Title"] | ""); f["unit"] = String(m["Unit"] | ""); f["kind"] = String(m["Kind"] | "auto");
+    f["addr"] = p["Address"] | 0; f["fc"] = String(p["Params"]["fc"] | "3").toInt(); f["type"] = String(p["DataType"] | "UInt16"); f["scale"] = p["Scale"] | 1.0;
+    f["order"] = swap ? (bswap ? "DCBA" : "CDAB") : (bswap ? "BADC" : "ABCD");
+    f["access"] = acc == "Write" ? "w" : acc == "Read" ? "r" : "rw";
+    if (String(p["Params"]["wfc"] | "") == "16") { f["wfc"] = 16; }
+    for (const char* k : {"raddr", "von", "voff", "ron"}) { const String v = p["Params"][k] | ""; if (v.length()) { f[k] = v.toInt(); } }
+    if (!p["Min"].isNull()) { f["min"] = p["Min"]; }
+    if (!p["Max"].isNull()) { f["max"] = p["Max"]; }
+    if (m["OnText"].is<const char*>()) { f["on"] = String(m["OnText"].as<const char*>()); }
+    if (m["OffText"].is<const char*>()) { f["off"] = String(m["OffText"].as<const char*>()); }
+  }
+  if (out.size() == 0U) { fail("no_device", "Không có thiết bị RS485 này."); return; }
+  sendDoc(o);
+}
+
 void hProbe() {
   JsonDocument d; if (!body(d)) { return; }
   std::vector<Field> fs; std::vector<String> labels, units;
@@ -461,14 +494,18 @@ void hProbe() {
     }
     if (fs.empty()) { fail("no_device", "Không có thiết bị này."); return; }
   } else {
-    JsonDocument cat; loadCatalog(cat);
-    const JsonObject tpl = findTpl(cat, d["Template"] | "");
+    const JsonObject custom = d["Custom"];
+    JsonDocument cat; if (custom.isNull()) { loadCatalog(cat); }
+    const JsonObject tpl = custom.isNull() ? findTpl(cat, d["Template"] | "") : custom;
     const int unit = d["Unit"] | 0;
     if (tpl.isNull() || unit < 1 || unit > 247) { fail("bad_request", "Chọn loại thiết bị và Slave ID."); return; }
+    if (tpl["fields"].as<JsonArray>().size() > kCustomFieldsMax && !custom.isNull()) { fail("too_many", "Quá nhiều thanh ghi."); return; }
     JsonDocument tmp; const JsonArray pack = tmp["p"].to<JsonArray>();
     tplPack(tpl, unit, "probe", tpl["test"].as<JsonArrayConst>(), pack, JsonObject());
     for (const JsonObject p : pack) {
+      if (String(p["Access"] | "Read") == "Write") { continue; }   // lệnh chỉ ghi: không có gì để đọc
       Field f; f.child = "probe"; f.field = p["Field"] | ""; f.addr = p["Address"] | 0; f.scale = p["Scale"] | 1.0; f.proto = Proto::ModbusRtu; f.protocol = "ModbusRtu";
+      if (!p["Params"]["raddr"].isNull()) { f.addr = String(p["Params"]["raddr"] | "0").toInt(); }   // trạng thái đọc ở thanh ghi khác
       const String t = p["DataType"] | "UInt16";
       f.type = t == "Int16" ? DType::Int16 : t == "UInt32" ? DType::UInt32 : t == "Int32" ? DType::Int32 : t == "Float32" ? DType::Float32 : t == "Float64" ? DType::Float64 : t == "Bool" ? DType::Bool : DType::UInt16;
       f.swap = p["WordSwap"] | false; f.unit = unit; f.fc = String(p["Params"]["fc"] | "3") == "4" ? 4 : 3; f.bswap = String(p["Params"]["bswap"] | "") == "1";
@@ -505,8 +542,9 @@ void hDo() {
   const int ch = d["Ch"] | 0; const bool on = d["On"] | false;
   if (ch < 1 || ch > 8) { fail("bad_request", "Kênh 1–8."); return; }
   Field f; f.proto = Proto::ModbusRtu; f.protocol = "ModbusRtu"; f.unit = 0; f.addr = 20 + ch - 1;
-  const uint16_t w = on ? 1 : 0; String e;
-  if (!mbWrite(f, f.addr, &w, 1, e)) { fail(e, errVi(e)); return; }
+  const uint16_t w = on ? 1 : 0;
+  const MbErr r = mbWrite(f, f.addr, Span<const uint16_t>(&w, 1));
+  if (r != MbErr::Ok) { const String e = mbErrCode(r); fail(e, errVi(e)); return; }
   logf("%s thử DO%d = %s", s_who.c_str(), ch, on ? "BẬT" : "TẮT");
   okMsg();
 }
@@ -628,7 +666,7 @@ struct MRoute { const char* method; const char* path; void (*fn)(); bool remote;
 const MRoute kRoutes[] = {
   {"GET", "/api/m/state", hState, true}, {"POST", "/api/m/catalog", hCatalog, true}, {"PUT", "/api/m/port", hPort, true},
   {"POST", "/api/m/device", hDevice, true}, {"POST", "/api/m/remove", hRemove, true}, {"POST", "/api/m/dio", hDio, true},
-  {"POST", "/api/m/probe", hProbe, true}, {"POST", "/api/m/write", hWrite, false}, {"POST", "/api/m/do", hDo, false},
+  {"POST", "/api/m/probe", hProbe, true}, {"POST", "/api/m/regs", hRegs, true}, {"POST", "/api/m/write", hWrite, false}, {"POST", "/api/m/do", hDo, false},
   {"POST", "/api/m/finish", hFinish, false}, {"POST", "/api/m/logout", hLogout, false},
   {"GET", "/api/m/wifi/scan", hWifiScan, false}, {"GET", "/api/m/wifi", hWifiGet, false}, {"PUT", "/api/m/wifi", hWifiPut, false},
   {"POST", "/api/m/account/start", hAccountStart, false}, {"POST", "/api/m/account/poll", hAccountPoll, false}, {"POST", "/api/m/account/login", hAccountLogin, false},
@@ -699,7 +737,7 @@ bool mobileHandle(const HttpRequest& q, HttpResponse& r) {
       // Chủ gateway (webapp → server ký, nhãn "owner:<tên>"): thêm / sửa / xoá thiết bị RS485, cổng RS485, danh mục, đọc thử — KHÔNG cần nhấn BOOT
       // (chỉ khai báo việc đọc, không đóng cắt gì). Mọi route khác (dio, modem, ghi…) vẫn chỉ khi cửa sổ cài đặt đang bật / tại chỗ.
       const bool owner = rpc.startsWith("owner:");
-      const bool ownerOk = owner && (q.path == "/api/m/device" || q.path == "/api/m/remove" || q.path == "/api/m/port" || q.path == "/api/m/catalog" || q.path == "/api/m/probe" || q.path == "/api/m/dio");
+      const bool ownerOk = owner && (q.path == "/api/m/device" || q.path == "/api/m/remove" || q.path == "/api/m/port" || q.path == "/api/m/catalog" || q.path == "/api/m/probe" || q.path == "/api/m/dio" || q.path == "/api/m/regs");
       if (owner && !ownerOk && q.method != "GET") { fail("remote_route_blocked", "Chủ trạm chỉ thêm / sửa thiết bị RS485 từ xa.", 403); return true; }
       if (!mobileEnabled() && !(q.method == "GET") && !ownerOk) { fail("mobile_off", "Board đang chạy thật (cài đặt hiện trường đã tắt) — bật lại trước khi sửa.", 403); return true; }
       s_who = owner ? "Chủ trạm (" + rpc.substring(6) + ")" : "GatewayAdmin (" + rpc + ")";
