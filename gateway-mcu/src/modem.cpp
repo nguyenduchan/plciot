@@ -1079,7 +1079,9 @@ Settings fromJson(JsonObjectConst j, const Settings& def) {
 }
 bool save(const Settings& c) {
   JsonDocument d;
-  d["Enabled"] = c.enabled; d["Baud"] = c.baud; d["Apn"] = c.apn; d["User"] = c.user; d["Pass"] = c.pass; d["Auth"] = c.auth; d["CheckHours"] = c.checkHours; d["Data"] = c.data; d["Route"] = c.route;
+  d["Enabled"] = c.enabled; d["Baud"] = c.baud; d["Apn"] = c.apn; d["User"] = c.user; d["Auth"] = c.auth; d["CheckHours"] = c.checkHours; d["Data"] = c.data; d["Route"] = c.route;
+  String sealed;
+  if (c.pass.length() && boxSealing() && boxSeal("apn", c.pass, sealed)) { d["PassS"] = sealed; } else { d["Pass"] = c.pass; }
   File f = LittleFS.open("/modem.tmp", "w");
   if (!f) { return false; }
   const size_t n = serializeJson(d, f); f.close();
@@ -1096,6 +1098,10 @@ void modemBegin() {
   const bool ok = !deserializeJson(d, f);
   f.close();
   if (!ok) { return; }
+  if (d["PassS"].is<const char*>()) {
+    String pw;
+    if (boxOpen("apn", d["PassS"].as<const char*>(), pw)) { d["Pass"] = pw; } else { logErr("Không giải mã được mật khẩu APN — nhập lại ở tab 4G"); }
+  }
   const Settings c = fromJson(d.as<JsonObjectConst>(), Settings());
   if (validate(c).length()) { logf("modem.json không hợp lệ — bỏ qua"); return; }
   { const MLock l; s_st.cfg = c; }
@@ -1105,6 +1111,22 @@ void modemBegin() {
 void modemStart() {
   s_nextCheck = millis() + kModemStartMs;
   xTaskCreatePinnedToCore(modemTask, "modem", kStackModem, nullptr, 1, nullptr, 0);
+}
+
+bool modemSealPass() {
+  File f = LittleFS.open(kPath, "r");
+  if (!f) { return false; }
+  JsonDocument d;
+  const bool ok = !deserializeJson(d, f);
+  f.close();
+  const String pw = ok ? String(d["Pass"] | "") : String("");
+  String sealed;
+  if (!pw.length() || !boxSeal("apn", pw, sealed)) { return false; }
+  d.remove("Pass"); d["PassS"] = sealed;
+  File t = LittleFS.open("/modem.tmp", "w");
+  if (!t) { return false; }
+  const size_t n = serializeJson(d, t); t.close();
+  return n > 0 && LittleFS.rename("/modem.tmp", kPath);
 }
 
 void modemForget() {

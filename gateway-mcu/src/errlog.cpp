@@ -109,6 +109,7 @@ void errLogFlush() {
     JsonDocument d;   // đường sự kiện hiếm (không phải nhịp điều khiển): cấp phát được
     d["t"] = s.t; d["up"] = s.up; d["fw"] = FW_VERSION; d["heap"] = s.heap; d["heapMin"] = s.heapMin; d["n"] = count; d["x"] = s.msg.data();
     serializeJson(d, out); out.print('\n');
+    diagAdd("err", s.msg.data(), count, s.t);
   }
   if (lost) { out.printf("{\"up\":%u,\"fw\":\"%s\",\"x\":\"mất %u lỗi (vòng RAM đầy)\"}\n", static_cast<unsigned>(millis() / 1000), FW_VERSION, static_cast<unsigned>(lost)); }
   const size_t sz = out.size(); out.close();

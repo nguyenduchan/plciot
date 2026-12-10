@@ -987,11 +987,8 @@ void publishLinkKind(bool always) {
   if (publish("link", k, true)) { s_linkKind = k; }
 }
 
-// LÝ DO RỚT KẾT NỐI (docs/KEEPALIVE.md): ghi lúc phát hiện, báo server ngay khi nối lại bằng fwq {q:"dc"} (server lưu gateway_drops, admin
-// xem ở thẻ gateway). Lần nối đầu sau khởi động báo lý do khởi động (mất điện, watchdog, cập nhật…). Chỉ thread cloud dùng.
-struct Drop { String code, text, via, err; uint32_t at = 0, up = 0, rxIdle = 0, txIdle = 0; uint16_t tries = 0; bool pending = false; };
-Drop s_drop;
-bool s_bootSent = false;
+// LÝ DO RỚT KẾT NỐI (docs/KEEPALIVE.md): ghi lúc phát hiện vào hộp thư chẩn đoán (diag.cpp) — giữ kèm giờ cho tới khi gửi được
+// bằng fwq {q:"dc"} (server lưu gateway_drops, admin xem ở thẻ gateway). Lần nối đầu sau khởi động = bản "boot" (mở ở cloudBegin).
 uint32_t s_connAt = 0;
 String s_connErr;   // vì sao lần nối gần nhất hỏng (connectMqtt)
 
@@ -999,11 +996,10 @@ void noteDrop(const char* code, const String& text) {
   const uint32_t now = millis();
   uint32_t rx = 0, tx = 0;
   { const MqLock l; rx = s_ws.rxAt(); tx = s_ws.txAt(); }
-  s_drop.code = code; s_drop.text = strRange(text, 0, static_cast<int>(kDropTextMax));
-  s_drop.at = now; s_drop.up = s_connAt != 0U ? (now - s_connAt) / 1000U : 0U;
-  s_drop.rxIdle = (now - rx) / 1000U; s_drop.txIdle = (now - tx) / 1000U;
-  s_drop.via = s_linkKind; s_drop.tries = 0; s_drop.err = ""; s_drop.pending = true;
-  logf("Mất kết nối cloud: %s — %s (đã nối %u s, lần nhận cuối %u s trước)", code, s_drop.text.c_str(), static_cast<unsigned>(s_drop.up), static_cast<unsigned>(s_drop.rxIdle));
+  const uint32_t up = s_connAt != 0U ? (now - s_connAt) / 1000U : 0U;
+  const uint32_t rxIdle = (now - rx) / 1000U;
+  diagDropBegin(code, text.c_str(), s_linkKind.c_str(), up, rxIdle, (now - tx) / 1000U);
+  logf("Mất kết nối cloud: %s — %s (đã nối %u s, lần nhận cuối %u s trước)", code, text.c_str(), static_cast<unsigned>(up), static_cast<unsigned>(rxIdle));
 }
 
 /// Vừa thấy mất kết nối giữa chừng: tìm lý do GỐC. Đường 4G: lỗi phía modem có trước (TLS/TCP đóng chỉ là hệ quả).
@@ -1015,21 +1011,6 @@ void noteLost() {
   else if (w.st == MQTT_CONNECTION_TIMEOUT) { noteDrop("ping", "không có PINGRESP sau " + String(kMqttPingSec) + " s"); }
   else if (w.code[0] != 0) { noteDrop(w.code, w.text); }
   else { noteDrop("lost", "PubSubClient mã " + String(w.st)); }
-}
-
-/// Vừa nối được: báo lý do lần rớt trước (hoặc lý do khởi động). Gửi không được thì giữ lại, lần nối sau báo.
-void reportDrop() {
-  JsonDocument d;
-  d["q"] = "dc";
-  if (!s_bootSent) { d["c"] = "boot"; d["t"] = bootReason(); d["off"] = millis(); }
-  else if (s_drop.pending) {
-    d["c"] = s_drop.code; d["t"] = s_drop.text; d["off"] = millis() - s_drop.at; d["up"] = s_drop.up;
-    d["rx"] = s_drop.rxIdle; d["tx"] = s_drop.txIdle; d["via"] = s_drop.via;
-  } else { return; }
-  d["n"] = s_drop.tries;
-  if (s_drop.err.length()) { d["e"] = s_drop.err; }
-  String j; serializeJson(d, j);
-  if (publish("fwq", j, false)) { s_bootSent = true; s_drop.pending = false; }
 }
 
 bool connectMqtt() {
@@ -1150,6 +1131,7 @@ void cloudBegin() {
   s_mqtt.setKeepAlive(kMqttKeepAliveSec);
   s_mqtt.setSocketTimeout(kMqttSocketSec);           // chờ phần còn lại của một gói (gói dở dang không giữ task cloud lâu; ws.cpp đóng trước khi hết hạn)
   s_mqtt.setCallback(onMessage);
+  diagDropBegin("boot", bootReason().c_str(), "", 0, 0, 0);
 }
 
 /// Cấu hình đổi: CHỈ nối lại khi thông số kết nối cloud đổi (như gateway C# không ngắt cloud khi tạm dừng thiết bị) —
@@ -1197,6 +1179,7 @@ void cloudLoop() {
   s_cloudThread = selfThread();
   cloudRunPendingGet();
   noteLoopGap();
+  diagService(s_link, cloudPublishFwq);
   const bool via = want4g();
   if (via != s_via4g) {
     s_via4g = via; s_restart = true;
@@ -1261,11 +1244,10 @@ void cloudLoop() {
     if (joined) { s_state = St::Connected; s_backoff = kMqttBackoffMinMs; s_nextRefresh = millis() + kFirstRefreshMs; wdtFeedSelf(); cmdMacWarmup(g_cfg.mqttId, g_cfg.cmdKey);   // khoá HMAC lệnh tính sẵn: lệnh đầu cũng nhanh
       publish("fwq", String("{\"q\":\"ver\",\"v\":\"") + FW_VERSION + "\"}", false);   // báo phiên bản ngay: webapp biết bản mới đã chạy
       s_connAt = millis(); (void)modemTakeFault();   // lỗi modem trong lúc nối (bắt tay hỏng…) không phải lý do của lần rớt sau
-      reportDrop(); s_drop.tries = 0; s_drop.err = ""; }
+      diagDropEnd(); }
     else {   // lùi dần (gấp đôi, tối đa 30 s) + ngẫu nhiên ±50%: các board cùng rớt không thử lại đồng loạt
       s_state = St::Disconnected; s_link = false;
-      if (s_drop.tries < UINT16_MAX) { s_drop.tries++; }
-      s_drop.err = strRange(s_connErr, 0, static_cast<int>(kDropTextMax));
+      diagDropRetry(s_connErr.c_str());
       s_nextTry = millis() + s_backoff / 2U + jitterMs(s_backoff);
       s_backoff = min<uint32_t>(s_backoff * 2, kMqttBackoffMaxMs);
     }

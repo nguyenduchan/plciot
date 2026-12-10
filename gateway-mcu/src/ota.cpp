@@ -90,6 +90,7 @@ String nvsGet(const char* k) { return nvs().isKey(k) ? nvs().getString(k, "") : 
 // ------------------------------------------------------------------ nhật ký sự kiện
 void evLog(const char* type, const String& text, bool alertOwner) {
   logf("SỰ KIỆN [%s] %s", type, text.c_str());
+  diagEvent(type, text.c_str());
   const EvLock l;
   JsonDocument d;
   const time_t t = time(nullptr);
@@ -125,6 +126,7 @@ String evRecent(int n) {
 void enterSafeState(const char* why) {
   logf("Vào trạng thái an toàn trước khi khởi động lại: %s", why);
   errLogFlush();                                        // lỗi nghiêm trọng còn trong RAM → flash trước khi mất
+  diagFlush();                                          // lỗi / lần rớt chưa gửi được: giữ qua khởi động lại
   ioDoForce(0);                                          // TẮT mọi đầu ra (không chờ thời gian tối thiểu bật/tắt — an toàn trước)
   Preferences p; p.begin("gw", false);
   String c; for (int i = 0; i < 8; i++) { if (i) { c += ','; } c += String(ioDiCount(i)); }
@@ -504,6 +506,20 @@ void rollbackNow() {
 }
 }  // namespace
 
+bool otaImagePending() {
+  Preferences p;   // handle riêng, đóng ngay: secretsBoot() có thể xoá cả phân vùng NVS sau lời gọi này (không dùng nvs() giữ mở)
+  const bool open = p.begin("ota", false);
+  const String tried = open && p.isKey("try") ? p.getString("try", "") : String("");
+  p.end();
+  if (tried.length() && tried == FW_VERSION) { return true; }
+#ifndef GW_SIM
+  esp_ota_img_states_t stt;
+  const esp_partition_t* run = esp_ota_get_running_partition();
+  if (run && esp_ota_get_state_partition(run, &stt) == ESP_OK && stt == ESP_OTA_IMG_PENDING_VERIFY) { return true; }
+#endif
+  return false;
+}
+
 void otaBegin() {
   const String br = bootReason();
   if (br != "power_on" && br != "sw" && br != "sim") { evLog("reboot", "Khởi động lại bất thường: " + br); }
@@ -590,6 +606,7 @@ void otaLoop() {
 #endif
       evLog("ota_ok", "Cập nhật thành công " + s_from + " → " + String(FW_VERSION) + " (duyệt: " + s_byPrev + "; mạng, đường cập nhật, I/O đều đạt)");
       nvs().remove("try"); nvs().remove("from"); nvs().remove("by"); nvs().remove("why"); nvs().remove("net"); nvs().remove("boots");
+      if (secretsAwaitingSeal()) { sysReboot("mã hoá thông tin nhạy cảm sau cập nhật", kSecretSealRebootMs); }
     } else if (up >= otaGiveUpMs()) {
       s_pending = false;
       nvs().putString("why", s_chkWhy);   // bản cũ đọc lại để báo lý do

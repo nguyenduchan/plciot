@@ -137,7 +137,15 @@ const uint32_t kMqttStallMs = 11000;         // đứng giữa gói ngần này 
 // Tốn thêm ~2 MB/tháng (mỗi lượt ping ~270 byte kể cả TCP/IP). Board tự phát hiện đường chết sau ≤ 2 × 50 s.
 const uint16_t kMqttKeepAliveSec = 75;       // giá trị gửi trong CONNECT (broker max_keepalive 120: lớn hơn bị từ chối)
 const uint16_t kMqttPingSec = 50;            // board gửi PINGREQ sau ngần này không nhận gói nào; không có PINGRESP thêm ngần này = đứt
-const unsigned kDropTextMax = 80;            // lý do rớt kết nối gửi lên server (fwq q:"dc"): độ dài tối đa phần chữ
+// hộp thư chẩn đoán (diag.cpp): lần rớt + lỗi lưu trên board tới khi gửi được (/diag.log)
+const size_t kDiagMax = 24;                  // số bản giữ tối đa
+const size_t kDiagTextMax = 120;             // độ dài tối đa phần chữ (byte)
+const uint32_t kDiagLockMs = 200;
+const uint32_t kDiagPersistAfterMs = 60000;            // kẹt quá ngần này mới ghi flash
+const uint32_t kDiagWriteGapMs = 10UL * 60 * 1000;     // hai lần ghi flash cách nhau ít nhất
+const uint32_t kDiagSendDelayMs = 3000, kDiagSendGapMs = 5000;   // nối xong chờ rồi mới gửi; mỗi bản cách nhau
+const uint32_t kDiagConfirmMs = 150000;                // đường còn sống thêm ngần này (> hạn tự phát hiện đứt) mới xoá bản đã gửi
+const uint32_t kDiagRepeatMs = 60UL * 60 * 1000;       // lỗi cùng nội dung: tối đa một lần mỗi giờ
 const uint32_t kTxPassMaxMs = 2000;          // một lượt txService gửi tối đa ngần này rồi nhường — để s_mqtt.loop() kịp gửi PINGREQ qua đường 4G chậm
 const uint32_t kMqttLockMs = 3000;           // task khác chờ khoá MQTT để gửi tối đa ngần này rồi bỏ qua
 const uint32_t kMqttGoingDownLockMs = 2000;  // báo "rebooting" trước khi khởi động lại
@@ -248,6 +256,7 @@ const int kEventsReturned = 100;             // GET /api/events
 // OTA
 const uint32_t kOtaWindowSec = 15 * 60;      // cửa sổ cho phép cập nhật sau khi chủ trạm duyệt (khớp server)
 const uint32_t kOtaHealthyMs = 60000, kOtaGiveUpMs = 300000;   // bản mới: khoẻ sau ≥ 1 phút thì xác nhận; 5 phút chưa đạt → quay về
+const uint32_t kSecretSealRebootMs = 10000;   // xác nhận bản mới xong → khởi động lại một lần để mã hoá bí mật
 const int kOtaMaxBoots = 3;                  // khởi động lại ngần này lần mà chưa xác nhận → quay về
 const uint32_t kOtaNonceMs = 120000;
 const uint32_t kOtaBusyMs = 30000;           // bản đang cài còn dữ liệu trong ngần này → từ chối bản thứ hai

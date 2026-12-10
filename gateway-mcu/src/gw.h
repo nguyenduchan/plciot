@@ -173,6 +173,15 @@ bool storeSave();                                // g_raw → /config.json (mậ
 void storeReset();                               // xoá cấu hình + dữ liệu chủ (giữ khoá danh tính), mạng về mặc định
 void storeWipeOwner();                           // đổi chủ: xoá như storeReset nhưng GIỮ mạng; người gọi phải khởi động lại
 String secretGet(const char* key);
+bool secretUnreadable(const char* key);   // có bản mã nhưng không giải được: người gọi KHÔNG được ghi đè
+// secretbox.cpp — mã hoá bí mật bằng khoá eFuse riêng của board (docs/BOARD-SECRETS.md)
+void secretsBoot();                       // setup(), trước mọi chỗ đọc bí mật
+bool boxSealing();                        // đang được phép ghi bản mã
+bool secretsAwaitingSeal();               // chờ bản mới được xác nhận rồi mới mã hoá
+bool boxSeal(const char* aad, const String& plain, String& out);
+bool boxOpen(const char* aad, const String& sealed, String& out);
+bool modemSealPass();                     // chuyển mật khẩu APN trong /modem.json sang bản mã; true = vừa chuyển
+bool otaImagePending();                   // bản đang chạy chưa được xác nhận (còn có thể tự quay về bản cũ)
 void secretSet(const char* key, const String& v);
 String cloudPassword();
 void setCloudPassword(const String& v);
@@ -485,6 +494,15 @@ void otaOnFw(const uint8_t* p, size_t n);
 /// Lệnh {sys:"reboot"} có chữ ký server (chủ trạm bấm trên webapp, step-up): TẮT DO rồi khởi động lại sau vài giây.
 void otaRemoteReboot(const String& by);
 String netDiag(const String& url);               // chẩn đoán HTTPS lỗi: DNS / TCP 443 / TLS + RAM trong (câu tiếng Việt)
+// diag.cpp: hộp thư chẩn đoán — lần rớt + lỗi kèm giờ, giữ trên board (/diag.log) tới khi gửi được lên server
+void diagAdd(const char* cause, const char* text, uint32_t count, int64_t at);   // lỗi (at: epoch giây, 0 = bây giờ)
+void diagEvent(const char* type, const char* text);                             // từ evLog: chỉ lấy sự kiện lỗi
+void diagDropBegin(const char* cause, const char* text, const char* via, uint32_t upSec, uint32_t rxIdleSec, uint32_t txIdleSec);
+void diagDropRetry(const char* err);                                            // một lần nối lại hỏng
+void diagDropEnd();                                                             // nối lại được
+void diagService(bool linked, bool (*send)(const String&));                     // thread cloud, mỗi lượt: gửi + ghi flash đúng nhịp
+void diagFlush();                                                               // trước khi khởi động lại / abort
+
 // errlog.cpp: nhật ký LỖI NGHIÊM TRỌNG (chỉ lỗi cần kỹ sư sửa — không phải lỗi môi trường như mất mạng / Modbus): /errors.log
 void logErr(const char* fmt, ...) __attribute__((format(printf, 1, 2)));   // NOLINT(cert-dcl50-cpp): như logf; mọi thread, không heap
 bool errLogPending();

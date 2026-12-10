@@ -96,6 +96,13 @@ DI/DO + trạng thái, giá trị, KTV nào đang đăng nhập, ai sửa gần 
 - Trên board: `Params.fc`, `Params.wfc`, `Params.bswap` của Pack (gateway PC giữ nguyên nhưng CHƯA dùng — chỉ firmware Waveshare đọc FC04/đảo byte/ép FC16).
   Vòng đọc tự gom thanh ghi gần nhau (≤ 8 word cách, ≤ 100 word/lần, tách FC03/FC04).
 
+## Chủ gateway khai từng thanh ghi (webapp, không cần mẫu)
+
+Board báo `Custom: true` ở `/api/m/state` → webapp (`board-add.js`) cho khai thiết bị theo từng thanh ghi: địa chỉ, FC, kiểu, thứ tự byte,
+số chia, đọc / ghi, min–max hoặc giá trị Bật / Tắt. `POST /api/m/device` và `/api/m/probe` nhận `Custom` = một mẫu (cùng định dạng dưới đây,
+tối đa `kCustomFieldsMax` = 40 dòng); `POST /api/m/regs {Child}` trả lại danh sách để sửa. Ghi thử đi đường lệnh bình thường
+(`/api/control/cmd`), không mở `/api/m/write` từ xa. Board firmware cũ vẫn chọn theo thiết bị mẫu.
+
 ## Chống cài nhầm (trên trang điện thoại)
 
 - Trùng Slave ID trên cùng cổng → viền đỏ + "Địa chỉ ID 1 đã dùng cho Quạt hút 1, vui lòng chọn số khác (gợi ý: ID 2)" (board kiểm lại, trả 409 + `Suggest`).

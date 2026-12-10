@@ -41,8 +41,40 @@ void setLocked(bool on, const String& reason) {
   logf(on ? "⚠ THIẾT BỊ BỊ KHOÁ (%s) — dừng đọc/điều khiển, từ chối mọi đăng nhập và ghép PC" : "Thiết bị đã được mở khoá%s", g_lockReason.c_str());
 }
 
-String secretGet(const char* key) { return s_nvs.getString(key, ""); }
-void secretSet(const char* key, const String& v) { s_nvs.putString(key, v); }
+namespace {
+bool isSecretKey(const char* k) { return !strcmp(k, "wifi_pass") || !strcmp(k, "cloud_pw") || !strcmp(k, "gw_key"); }
+String sealedName(const char* k) { return String("s.") + k; }   // NVS: tên tối đa 15 ký tự
+}  // namespace
+
+String secretGet(const char* key) {
+  if (!isSecretKey(key)) { return s_nvs.getString(key, ""); }
+  const String plain = s_nvs.isKey(key) ? s_nvs.getString(key, "") : String("");
+  const String sk = sealedName(key);
+  // Wi-Fi: bản chữ thường còn đó là do firmware cũ vừa ghi (mới hơn). Khoá danh tính / mật khẩu MQTT: bản mã luôn thắng.
+  if (!s_nvs.isKey(sk.c_str()) || (plain.length() && !strcmp(key, "wifi_pass"))) { return plain; }
+  String out;
+  if (boxOpen(key, s_nvs.getString(sk.c_str(), ""), out)) { return out; }
+  logErr("Không giải mã được \"%s\"", key);
+  return "";
+}
+
+bool secretUnreadable(const char* key) {
+  const String sk = sealedName(key);
+  String out;
+  return s_nvs.isKey(sk.c_str()) && !boxOpen(key, s_nvs.getString(sk.c_str(), ""), out);
+}
+
+void secretSet(const char* key, const String& v) {
+  if (!isSecretKey(key)) { s_nvs.putString(key, v); return; }
+  const String sk = sealedName(key);
+  String sealed;
+  if (v.length() && boxSealing() && boxSeal(key, v, sealed) && s_nvs.putString(sk.c_str(), sealed) == sealed.length()) {
+    if (s_nvs.isKey(key)) { s_nvs.remove(key); }
+    return;
+  }
+  if (s_nvs.isKey(sk.c_str())) { s_nvs.remove(sk.c_str()); }   // xoá mật khẩu, hoặc phải ghi chữ thường: bỏ bản mã cũ
+  s_nvs.putString(key, v);
+}
 String cloudPassword() { return secretGet("cloud_pw"); }
 void setCloudPassword(const String& v) { secretSet("cloud_pw", v); }
 
@@ -114,7 +146,7 @@ void wipeOwnerData() {
   LittleFS.remove(kPath);
   for (const char* f : {"/offline.json", "/offline.tmp", "/events.log", "/events.old", "/bf0.q", "/bf1.q", "/bf.pos"}) { LittleFS.remove(f); }
   modemForget();
-  s_nvs.remove("cloud_pw");
+  secretSet("cloud_pw", "");
   apiForgetAdmins();   // mọi PC admin phải ghép lại (nhấn BOOT)
   defaults();
   storeSave();

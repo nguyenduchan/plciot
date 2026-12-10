@@ -171,6 +171,7 @@ void lockStuck(const char* name, SemaphoreHandle_t m, uint32_t maxMs) {
 #endif
   logErr("KHOÁ CHẾT: task \"%s\" chờ khoá \"%s\" quá %u ms (đang giữ: \"%s\") — khởi động lại có core dump", me ? me : "?", name, static_cast<unsigned>(maxMs), holder ? holder : "?");
   errLogFlush();   // abort ngay sau đây: ghi xuống flash trước (khoá nhật ký có hạn riêng — kẹt thì bỏ, không treo)
+  diagFlush();
   abort();
 }
 

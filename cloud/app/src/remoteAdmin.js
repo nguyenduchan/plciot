@@ -49,7 +49,7 @@ export const ALLOWED = [
   // board Waveshare: cài đặt hiện trường CÙNG kỹ thuật viên (docs/MOBILE-SETUP.md) — board chỉ cho sửa khi trang cài đặt điện thoại đang bật;
   // ghi thử / bật-tắt DO / hoàn tất lắp đặt: chỉ tại chỗ (không có ở đây)
   ['GET', '/api/m/state'], ['POST', '/api/m/catalog'], ['PUT', '/api/m/port'], ['POST', '/api/m/device'], ['POST', '/api/m/remove'],
-  ['POST', '/api/m/dio'], ['POST', '/api/m/probe'],   // xem nhật ký + trạng thái cập nhật; nạp firmware từ xa KHÔNG có ở đây (chủ trạm duyệt trên webapp, board tự tải)
+  ['POST', '/api/m/dio'], ['POST', '/api/m/probe'], ['POST', '/api/m/regs'],   // xem nhật ký + trạng thái cập nhật; nạp firmware từ xa KHÔNG có ở đây (chủ trạm duyệt trên webapp, board tự tải)
 ];
 export const isAllowed = (m, p) => ALLOWED.some(([am, ap]) => am === m && ap === p);
 
@@ -221,7 +221,7 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
 
   /** Gọi một route API LAN của gateway qua MQTT. Thân: {site, device, method, path, body}. */
   // Phiên web phải xác thực lại khi GHI (PUT/POST). Đọc thử trên thiết bị (catalog, probe) chỉ đọc → không cần.
-  const READ_ONLY_POST = new Set(['/api/m/catalog', '/api/m/probe']);
+  const READ_ONLY_POST = new Set(['/api/m/catalog', '/api/m/probe', '/api/m/regs']);
   const rpcGuard = (req, res, next) => {
     const m = String(req.body?.method || '').toUpperCase(), p = String(req.body?.path || '');
     return m === 'GET' || READ_ONLY_POST.has(p) ? next() : writeGuard(req, res, next);
@@ -267,8 +267,8 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
 
   // ---- Chủ gateway thêm thiết bị RS485 vào board Waveshare từ webapp (giống trang /m khi nhấn BOOT): chỉ các route cài đặt thiết bị,
   // chỉ chủ (không phải người được chia sẻ), chỉ board Waveshare. Board vẫn tự từ chối khi cửa sổ cài đặt (BOOT) chưa mở.
-  const OWNER_M = new Set(['GET /api/m/state', 'POST /api/m/catalog', 'PUT /api/m/port', 'POST /api/m/device', 'POST /api/m/remove', 'POST /api/m/probe', 'POST /api/m/dio']);
-  const OWNER_M_READ = new Set(['GET /api/m/state', 'POST /api/m/catalog', 'POST /api/m/probe']);
+  const OWNER_M = new Set(['GET /api/m/state', 'POST /api/m/catalog', 'PUT /api/m/port', 'POST /api/m/device', 'POST /api/m/remove', 'POST /api/m/probe', 'POST /api/m/dio', 'POST /api/m/regs']);
+  const OWNER_M_READ = new Set(['GET /api/m/state', 'POST /api/m/catalog', 'POST /api/m/probe', 'POST /api/m/regs']);
   app.post('/api/v1/gateway/m', limit, requireAuth, async (req, res) => {
     const site = String(req.body?.site || ''), device = String(req.body?.device || '');
     const method = String(req.body?.method || '').toUpperCase(), path = String(req.body?.path || '');

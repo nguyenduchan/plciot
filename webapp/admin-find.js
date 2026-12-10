@@ -245,7 +245,7 @@
     let d;
     try { d = await core().api(`/api/admin/gateway-drops?site=${encodeURIComponent(site)}&device=${encodeURIComponent(device)}`); }
     catch (e) { note.textContent = e.message; note.classList.add('bad'); return; }
-    note.textContent = 'Board báo lý do khi nối lại được (firmware từ bản có báo lý do rớt). "Im trước khi đứt" lâu (gần 100 s) = có chặng đóng đường im → xem docs/KEEPALIVE.md.';
+    note.textContent = 'Board lưu lần rớt và lỗi kèm giờ xảy ra, có mạng lại thì gửi lên (firmware từ bản có lưu tạm). "Im trước khi đứt" lâu (gần 100 s) = có chặng đóng đường im → xem docs/KEEPALIVE.md.';
     const table = (head, rows) => {
       const t = el('table', null, 'fd-drops'); const tr = el('tr'); head.forEach((h) => tr.appendChild(el('th', h))); t.appendChild(tr);
       for (const r of rows) { const row = el('tr'); r.forEach((v) => row.appendChild(el('td', v == null || v === '' ? '—' : String(v)))); t.appendChild(row); }
@@ -253,10 +253,10 @@
     };
     box.appendChild(el('h4', 'Board báo lý do'));
     if (!d.drops.length) box.appendChild(el('p', 'Chưa có báo cáo nào (board chưa chạy firmware có báo lý do, hoặc chưa rớt lần nào).', 'help'));
-    else box.appendChild(table(['Lúc đứt', 'Mất', 'Lý do', 'Chi tiết', 'Đã nối', 'Im trước khi đứt', 'Nối hỏng', 'Đường'],
-      d.drops.map((r) => [when(r.downAt || r.at), r.cause === 'boot' ? `${secs(r.offMs / 1000)} từ lúc bật` : secs(r.offMs / 1000), r.label,
+    else box.appendChild(table(['Lúc xảy ra', 'Mất', 'Lý do', 'Chi tiết', 'Đã nối', 'Im trước khi đứt', 'Nối hỏng', 'Đường'],
+      d.drops.map((r) => [when(r.downAt || r.at), r.offMs == null ? '' : r.cause === 'boot' ? `${secs(r.offMs / 1000)} từ lúc bật` : secs(r.offMs / 1000), r.label,
         r.detail, r.cause === 'boot' ? '' : secs(r.upS), r.rxIdleS == null ? '' : `nhận ${secs(r.rxIdleS)} · gửi ${secs(r.txIdleS)}`,
-        r.tries ? `${r.tries} lần${r.lastErr ? ` — ${r.lastErr}` : ''}` : '', r.via])));
+        r.tries && (r.cause === 'err' || r.cause.startsWith('ota_') || r.cause === 'safe_mode') ? `lặp ${r.tries} lần` : r.tries ? `${r.tries} lần${r.lastErr ? ` — ${r.lastErr}` : ''}` : '', r.via])));
     box.appendChild(el('h4', 'Server thấy mất kết nối'));
     if (!d.offline.length) box.appendChild(el('p', 'Không có lần nào gần đây.', 'help'));
     else box.appendChild(table(['Lúc', 'Kéo dài', 'Cảnh báo'], d.offline.map((r) => [when(r.at), r.reason === 'back_online' && r.closedAt ? secs((r.closedAt - r.at) / 1000) : r.state === 'open' ? 'đang mất' : 'quá ngưỡng báo',

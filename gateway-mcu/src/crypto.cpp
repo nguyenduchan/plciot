@@ -103,12 +103,13 @@ void cryptoBegin() {
     ok = !der.empty() && mbedtls_pk_parse_key(&s_pk, der.data(), der.size(), nullptr, 0, rng, nullptr) == 0;
     if (!ok) { mbedtls_pk_free(&s_pk); mbedtls_pk_init(&s_pk); logErr("Khoá danh tính hỏng — sinh khoá mới (phải đăng ký cloud lại)"); }
   }
+  const bool keep = !ok && secretUnreadable("gw_key");   // bản mã còn đó nhưng không giải được: dùng khoá tạm, không ghi đè
   if (!ok) {
     mbedtls_pk_setup(&s_pk, mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY));
     mbedtls_ecp_gen_key(MBEDTLS_ECP_DP_SECP256R1, mbedtls_pk_ec(s_pk), rng, nullptr);
     uint8_t buf[256];
     const int n = mbedtls_pk_write_key_der(&s_pk, buf, sizeof buf);   // ghi vào CUỐI bộ đệm
-    if (n > 0) { secretSet("gw_key", b64u(buf + sizeof buf - static_cast<size_t>(n), static_cast<size_t>(n))); }
+    if (n > 0 && !keep) { secretSet("gw_key", b64u(buf + sizeof buf - static_cast<size_t>(n), static_cast<size_t>(n))); }
     logf("Đã sinh khoá danh tính ECDSA P-256 mới");
   }
   uint8_t buf[160];

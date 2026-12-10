@@ -102,6 +102,7 @@ void setup() {
   wdtBegin();            // trước mọi task: ghi nhận lý do khởi động, chạy task giám sát
   safetyBegin();         // đếm khởi động lại bất thường → chế độ an toàn (trước khi có đường ghi DO nào)
   ioBegin();             // DO về TẮT ngay, càng sớm càng tốt
+  secretsBoot();         // khoá eFuse + mã hoá bí mật còn chữ thường — trước mọi chỗ đọc bí mật (store, mạng, crypto)
   rtcBegin();            // có giờ từ RTC trước khi mạng lên (trạm mất mạng vẫn có lịch đúng)
   Network.onEvent(onNet);
   if (!ETH.begin(ETH_PHY_W5500, 1, ETH_CS, ETH_INT, ETH_RST, SPI2_HOST, ETH_SCLK, ETH_MISO, ETH_MOSI)) {

@@ -40,7 +40,11 @@ Số liệu 30 ngày (258 lần server thấy offline): trung vị 7,6 s, p90 40
 
 ## Đọc lý do rớt
 
-Board ghi lý do lúc phát hiện đứt và gửi `gw/<id>/fwq {q:"dc"}` ngay khi nối lại (cloud.cpp `noteLost` / `reportDrop`). Server lưu vào bảng `gateway_drops` (gatewayDrops.js). Admin xem ở thẻ gateway, tab **Kết nối**.
+Board ghi lý do lúc phát hiện đứt vào hộp thư chẩn đoán kèm giờ xảy ra (cloud.cpp `noteLost`, diag.cpp), gửi `gw/<id>/fwq {q:"dc"}` khi nối lại. Lỗi nghiêm trọng (`/errors.log`) và sự kiện lỗi cập nhật cũng đi đường này.
+
+- Chưa gửi được quá 60 s thì ghi flash (`/diag.log`), hai lần ghi cách nhau ít nhất 10 phút (trừ trước khi khởi động lại). Rớt chớp nhoáng không ghi flash.
+- Giữ tối đa 24 bản; gửi mỗi 5 s một bản; xoá sau khi đường còn sống thêm 150 s, đứt sớm hơn thì gửi lại (server bỏ trùng theo `ref`).
+- Lỗi cùng nội dung: tối đa một lần mỗi giờ. Server lưu vào bảng `gateway_drops` (gatewayDrops.js). Admin xem ở thẻ gateway, tab **Kết nối**.
 
 | Mã | Ý nghĩa | Hướng xử lý |
 |---|---|---|
