@@ -3,7 +3,7 @@
  * Logic điều khiển gateway (server: cloud/app/src/gatewayLogic.js, docs/GATEWAY-LOGIC.md).
  *   - Cài đặt → "Logic điều khiển gateway": BẢNG logic đang chạy trên từng gateway (chỉ xem) + đề xuất của quản trị viên
  *     (hàng thay đổi tô màu) → chủ trạm DUYỆT (Face ID / TOTP như lệnh điều khiển) hoặc TỪ CHỐI. SCRIPT (board, server logicScripts.js,
- *     docs/GATEWAY-SCRIPT.md) cũng hiện ở đây: mô tả + testcase + mã → duyệt / từ chối.
+ *     docs/GATEWAY-SCRIPT.md) cũng hiện ở đây: mô tả + testcase + mã → duyệt / từ chối. Lịch sử đề xuất nằm ở mục Thông báo (system-history.js).
  *   - ⏰ cạnh nút bật/tắt (devices.js): chủ trạm tự cài HẸN GIỜ, và "Tự động" (theo ngưỡng / chu kỳ / tự tắt sau) trong giới hạn
  *     quản trị viên cho phép (Allow, maxon) — phần DUY NHẤT webapp sửa được.
  */
@@ -89,14 +89,11 @@
     return `<div class="gl-wrap"><table class="gl-tbl"><thead><tr><th>Đầu ra</th><th>Khi điều khiển (luôn áp dụng)</th><th>Hẹn giờ</th><th>Khi mất mạng</th></tr></thead><tbody>${tr}</tbody></table></div>`;
   }
 
-  const STATUS = { applied: '✅ Đã áp dụng', rejected: '✖ Đã từ chối', failed: '⚠ Lỗi', superseded: '↷ Bị thay bằng đề xuất mới' };
-
   // ------------------------------------------------------------------ script (board Waveshare)
-  const SSTATUS = { applied: '✅ Đã áp dụng', rejected: '✖ Đã từ chối', failed: '⚠ Lỗi', superseded: '↷ Bị thay bằng đề xuất mới' };
   const what = (x) => (x.scriptId ? `"${x.name}" v${x.ver}` : 'gỡ script');
   const code = (title, text) => `<details style="margin-top:4px"><summary class="muted">${esc(title)}</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin:4px 0">${esc(text)}</pre></details>`;
   function scriptPart(gw, sc) {
-    if (!sc || (!sc.pending && !sc.running && !sc.history.length)) return '';
+    if (!sc || (!sc.pending && !sc.running)) return '';
     const p = sc.pending;
     const tests = p ? [...String(p.tests).matchAll(/^\s*test\s+(.+)$/gim)].map((m) => m[1].trim()) : [];
     const prop = p ? `<div class="gl-prop">
@@ -113,8 +110,7 @@
         <div class="muted" style="margin-top:4px">Gateway phải đang có mạng; áp dụng ngay, không khởi động lại.</div>` : '<div class="muted">Chỉ chủ gateway duyệt được.</div>'}
       </div>` : '';
     const run = sc.running ? `<div class="muted" style="margin-top:6px">Script đang áp dụng: <b>${esc(what(sc.running))}</b> · từ ${esc(when(sc.running.at))}</div>${code('Xem mã đang chạy', sc.running.src)}` : '';
-    const hist = sc.history.map((h) => `<div class="muted" style="font-size:13px">${esc(when(h.decidedAt || h.createdAt))} · ${esc(SSTATUS[h.status] || h.status)} · ${esc(what(h))} · ${esc(h.by)}${h.note ? ` — ${esc(h.note)}` : ''}${h.decidedBy ? ` · ${esc(h.decidedBy)}` : ''}</div>`).join('');
-    return `${prop}${run}${hist ? `<details style="margin-top:4px"><summary class="muted">Lịch sử script</summary>${hist}</details>` : ''}`;
+    return `${prop}${run}`;
   }
 
   function card(L, sc) {
@@ -134,13 +130,11 @@
         </div>
         <div class="muted" style="margin-top:4px">Duyệt cần xác nhận như lệnh điều khiển. Gateway phải đang có mạng; áp dụng ngay, không khởi động lại.</div>
       </div>` : '';
-    const hist = (L.history || []).map((h) => `<div class="muted" style="font-size:13px">${esc(when(h.decidedAt || h.createdAt))} · ${esc(STATUS[h.status] || h.status)} · ${esc(h.by)}${h.note ? ` — ${esc(h.note)}` : ''}${h.decidedBy ? ` · ${esc(h.decidedBy)}` : ''}${h.result ? ` · ${esc(h.result)}` : ''}</div>`).join('');
     return `<div style="border-top:1px solid var(--line,#333);padding:10px 0">
       <div><b>${esc(nameOf(gw))}</b> <span class="muted">· ID ${esc(L.device)} ${cur ? `· bản ${cur.rev} · cập nhật ${esc(when(cur.updatedAt))}` : '· chưa nhận được logic từ gateway'}</span></div>
       ${prop}
       ${script}
       ${cur ? `<div class="muted" style="margin-top:6px">Đang chạy:</div>${table(cur.rows)}` : ''}
-      ${hist ? `<details style="margin-top:4px"><summary class="muted">Lịch sử đề xuất</summary>${hist}</details>` : ''}
     </div>`;
   }
 

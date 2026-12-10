@@ -24,7 +24,7 @@
   let items = []; const names = new Map(); let busy = false; let shownGw = null; let waitT = 0;
   const nameOf = (gw) => names.get(gw) || gw.split('/')[1] || gw;
 
-  /** Chỉ báo trên tab khi bản trên máy chủ MỚI HƠN bản đang chạy (đổi sang bản khác: Cài đặt → Lịch sử hệ thống). */
+  /** Chỉ báo trên tab khi bản trên máy chủ MỚI HƠN bản đang chạy (đổi sang bản khác: Cài đặt → Phiên bản & cập nhật). */
   const newer = (next, now) => {
     const n = (v) => (/(\d+)\.(\d+)\.(\d+)/.exec(String(v || '')) || []).slice(1).map(Number);
     const x = n(next), y = n(now);

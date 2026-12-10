@@ -606,9 +606,10 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   };
   mkTab('devs', '<div class="panel"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Thiết bị</h2><button id="dv-add" class="primary fit">＋ Thêm thiết bị</button></div><div id="dv-sum" class="ik-grid c3"></div><div id="sol-slot"></div><div id="dv-list" class="dv-list"></div><div id="dv-req"></div></div>');
   mkBtn('devs', 'Thiết bị', 'device');
-  mkTab('alm', '<div class="panel"><h2>Cảnh báo</h2><div id="alm-act"></div><h3 class="ib-sub">Nhật ký (phiên này)</h3><div id="alm-log"></div></div>');
+  mkTab('alm', '<div class="panel"><h2>Cảnh báo</h2><div id="alm-act"></div><h3 class="ib-sub">Cảnh báo &amp; sự kiện</h3><div id="alm-hist"></div><div id="alm-session" hidden><h3 class="ib-sub">Vượt giới hạn của giao diện (từ lúc mở trang)</h3><div id="alm-log"></div></div><div class="row" style="margin-top:12px"><button type="button" id="alm-set">⚙ Cài đặt cảnh báo</button></div></div>');
   mkBtn('alm', 'Cảnh báo', 'bell');
   drawBadge(); announce();
+  $('#alm-set').onclick = () => window.AlertSettings?.open();
   $('#dv-add').onclick = () => { if (window.DevicesUi?.openModal) window.DevicesUi.openModal(); };
   if (!HL) document.dispatchEvent(new Event('plc-sol-dom'));   // sol-bind.js đặt khung "Giao diện mẫu" vào #sol-slot
   /** Nút ⚙ trên thẻ thiết bị (devices.js nghe .dev-set → board-add.js mở phần sửa); gateway được chia sẻ thì không có. */
@@ -641,7 +642,19 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   function drawAlarms() {
     $('#alm-act').innerHTML = bAlarms();
     const t = (ts) => new Date(ts).toLocaleTimeString('vi-VN');
-    $('#alm-log').innerHTML = ALM.length ? ALM.map((a) => `<div class="ial ${a.level}"><i></i><b>${esc(a.text)}</b><small>${t(a.ts)}${a.level === 'ok' ? ' · hết cảnh báo' : ''}</small></div>`).join('') : '<p class="muted">Chưa có sự kiện nào trong phiên này.</p>';
+    $('#alm-log').innerHTML = ALM.map((a) => `<div class="ial ${a.level}"><i></i><b>${esc(a.text)}</b><small>${t(a.ts)}${a.level === 'ok' ? ' · hết cảnh báo' : ''}</small></div>`).join('');
+    $('#alm-session').hidden = !ALM.length;
+    drawHistory();
+  }
+  /** Lịch sử cảnh báo máy chủ đã gửi (notif.js tải từ /api/alerts/history) của đúng gateway này; tải lại trang vẫn còn. */
+  function drawHistory() {
+    const list = window.DevicesUi?.getDashboard?.()?.gateways || [];
+    const base = GW || window.DevicesUi?.activeBase?.() || '';
+    const g = list.find((x) => x.base === base);
+    const items = g ? window.AlertHistory?.of(g.site, g.device) : null;   // null = chưa tải được
+    const row = (i) => `<div class="ial ${i.state === 'open' ? (i.urgent ? 'bad' : 'warn') : ''}"><i></i><div><b>${esc(i.text || i.type.charAt(0).toUpperCase() + i.type.slice(1))}</b><br><span class="muted">${esc(new Date(i.at).toLocaleString('vi-VN'))} · ${esc(i.status)}</span></div></div>`;
+    $('#alm-hist').innerHTML = !items ? '<p class="muted">Đang tải lịch sử cảnh báo…</p>'
+      : items.length ? items.map(row).join('') : '<p class="muted">Chưa có cảnh báo hay sự kiện nào của gateway này.</p>';
   }
   const drawTab = (id) => {
     if (id === 'devs') return drawDevices();
@@ -653,6 +666,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   function showMine(t) {
     main.querySelectorAll(':scope > .tab').forEach((s) => { s.hidden = true; });
     MINE[t].hidden = false;
+    if (t === 'alm') window.AlertHistory?.load();
     if (t === 'alm' && ST.unseen) { ST.unseen = 0; drawBadge(); announce(); }   // mở tab Cảnh báo = đã xem
     nav.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
     const title = $('#title'); if (title) title.textContent = $('span', btns[t]).textContent;

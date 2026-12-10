@@ -67,8 +67,8 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
     for (const { site, device, member: inside } of visible(req.user)) {
       const canAck = inside || Boolean(people.rights(req.user.id, site, device)?.ack);   // quyền "Đã nhận" cũng là quyền tắt cảnh báo
       const name = nameOf(site, device) || device;
-      for (const e of db.prepare('SELECT * FROM alert_events WHERE site = ? AND device = ? ORDER BY id DESC LIMIT 100').all(site, device)) {
-        list.push({ id: e.id, site, device, name, station: e.station || '', type: messages(e).type, text: e.key === 'test' ? '' : e.text, at: e.created_at, urgent: e.urgent !== 0, state: e.state, reason: e.reason, canAck: canAck && e.state === 'open', key: e.key, level: e.level, source: e.source, cleared: Boolean(e.cleared_at), canClear: canAck && !e.cleared_at });
+      for (const e of db.prepare("SELECT * FROM alert_events WHERE site = ? AND device = ? AND state != 'cancelled' ORDER BY id DESC LIMIT 100").all(site, device)) {
+        list.push({ id: e.id, site, device, name, station: e.station || '', type: messages(e).type, text: e.key === 'test' || e.source === 'status' ? '' : e.text, at: e.created_at, urgent: e.urgent !== 0, state: e.state, reason: e.reason, canAck: canAck && e.state === 'open', key: e.key, level: e.level, source: e.source, cleared: Boolean(e.cleared_at), canClear: canAck && !e.cleared_at });
       }
     }
     res.json({ items: list.sort((a, b) => b.id - a.id).slice(0, 100) });

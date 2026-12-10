@@ -52,7 +52,7 @@
       return head(`Đã chạy ${esc(p.to)}, đang tự kiểm tra`, `${pct}%`) + bar('', pct) + '<div class="otap-n">Kiểm tra mạng, đường cập nhật và I/O; không đạt thì tự quay về bản cũ.</div>' + steps(3);
     }
     if (p.phase === 'done') return head(`Cập nhật xong: ${esc(p.to)}`, '100%') + bar('done', 100);
-    return head(`Cập nhật ${esc(p.to)} không thành công`) + bar('bad', 100) + `<div class="otap-n">Board đã tự quay về bản ${esc(p.from || 'cũ')}. Xem lý do trong Cài đặt → Lịch sử hệ thống.</div>`;
+    return head(`Cập nhật ${esc(p.to)} không thành công`) + bar('bad', 100) + `<div class="otap-n">Board đã tự quay về bản ${esc(p.from || 'cũ')}. Xem lý do trong mục Thông báo (chuông).</div>`;
   }
 
   const watched = new Map();   // gw → { p, canApprove }

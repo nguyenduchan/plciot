@@ -2,7 +2,7 @@
 /*
  * Data 4G & gói cước (Cài đặt → tab Mạng 4G). CHỈ board Waveshare có modem 4G; Wi-Fi / dây không giới hạn data nên không quản lý.
  * Server chỉ chuyển tiếp (cloud/app/src/simRelay.js): webapp quyết định gửi lệnh AT / SMS gì, đọc kết quả, tính data đã dùng, gói cước và cảnh báo.
- *   - Data đã dùng = byte board đếm theo NGÀY (gói báo hằng ngày hoặc khi bấm Kiểm tra) × TCP_OVERHEAD, hiệu chỉnh được theo số nhà mạng báo.
+ *   - Data đã dùng = byte board đếm theo NGÀY (gói báo hằng ngày hoặc khi bấm Kiểm tra) × TCP_OVERHEAD; có tin nhà mạng báo còn lại thì lấy theo đó.
  *   - Gói cước (hạn mức, chu kỳ, giá, hạn dùng) do chủ trạm nhập, lưu ở kho JSON của gateway trên server.
  *   - Nội dung tin nhắn của nhà mạng (SMS 191) KHÔNG hiển thị trên webapp; chỉ hiển thị thông tin lấy từ lệnh AT (tín hiệu, SIM, IP) và bộ đếm byte của board.
  * Webapp KHÔNG gửi lệnh AT / SMS xuống modem (đọc modem làm đứt đường 4G vài chục giây, ảnh hưởng điều khiển và giám sát): chỉ hiện thông tin board tự báo.
@@ -33,11 +33,18 @@
     .sim-days{display:flex;align-items:flex-end;gap:2px;height:46px;margin:8px 0 2px}.sim-days i{flex:1;background:#3b82f6;border-radius:2px 2px 0 0;min-height:2px}
     .sim-warn{border:1px solid #f59e0b;border-radius:10px;padding:8px;margin:8px 0;color:#d97706}.sim-warn.bad{border-color:#e5484d;color:#e5484d}
     .sim-topup{border:1px solid var(--line,#444);border-radius:12px;padding:10px;margin:10px 0}.sim-topup.urgent{border-color:#e5484d}
+    .sim-use{border:1px solid var(--line,#444);border-radius:14px;padding:12px;margin:10px 0}
+    .sim-use .sim-big{font-size:24px;font-weight:700}.sim-use .sim-bar{position:relative;overflow:visible}
+    .sim-use .sim-bar u{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:currentColor;opacity:.75}
+    .sim-pace{display:inline-block;border-radius:999px;padding:4px 10px;font-size:13px;font-weight:600;margin:6px 0}
+    .sim-pace.ok{background:#22c55e26;color:#16a34a}.sim-pace.warn{background:#f59e0b26;color:#d97706}.sim-pace.bad{background:#e5484d26;color:#e5484d}
+    .sim-chart{width:100%;height:auto;display:block;margin:6px 0 2px;overflow:visible}.sim-chart text{font-size:10px;fill:currentColor;opacity:.65}
+    .sim-chart .grid{stroke:currentColor;opacity:.15}.sim-chart .even{stroke:currentColor;opacity:.5;stroke-dasharray:5 4;fill:none}
     .sim-card .btns{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
     .sim-card form label{display:block;font-size:13px;margin:6px 0 2px;opacity:.8}.sim-card form input{width:100%;box-sizing:border-box}`;
   document.head.appendChild(css);
 
-  const mb = (n) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB` : `${Math.round(n / 1048576)} MB`);
+  const mb = (n) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB` : n > 0 && n < 1048576 ? `${Math.round(n / 1024)} KB` : n < 10485760 && n > 0 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1048576)} MB`);
   const when = (ts) => (ts ? new Date(ts).toLocaleString('vi-VN') : '—');
   const vnDayN = (ms) => Math.floor((ms + 7 * 3_600_000) / DAY);                  // số ngày VN kể từ 1970 (khớp bộ đếm của board)
   const dayStr = (n) => new Date(n * DAY).toISOString().slice(0, 10);
@@ -82,26 +89,57 @@
     return Object.keys(out).length ? { ...out, ts } : null;
   }
 
-  /** Tính data đã dùng / còn lại / dự báo từ bộ đếm ngày + gói cước + hiệu chỉnh. */
-  function usageOf(results, plan, calib, now = Date.now()) {
+  const dayOfTs = (t) => Math.floor((t + 7 * 3_600_000) / DAY);
+  const countedFrom = (days, from) => (Array.isArray(days) ? days : []).filter((e) => Array.isArray(e) && e[0] >= from).reduce((a, e) => a + e[1], 0);
+
+  /** Tin trả lời KTTK có thể liệt kê NHIỀU gói: "476MB (ST5K) … đến 00h00 ngày 10-12-2026. 920MB (12KIDMAX30) … ngày 04-01-2027." */
+  function packsOf(reply) {
+    const unit = { GB: 1073741824, MB: 1048576, KB: 1024 };
+    const bytes = (n, u) => Number(n.replace(',', '.')) * unit[u.toUpperCase()];
+    const text = String(reply || '');
+    const out = [...text.matchAll(/(\d+(?:[.,]\d+)?)\s*(GB|MB|KB)\s*\(([^)]{1,30})\)[^\n]*?(\d{2})-(\d{2})-(\d{4})/gi)]
+      .map((m) => ({ remain: bytes(m[1], m[2]), name: m[3].trim(), until: `${m[6]}-${m[5]}-${m[4]}`, end: Date.parse(`${m[6]}-${m[5]}-${m[4]}T00:00:00+07:00`) }));
+    if (out.length) return out;
+    const one = /(\d+(?:[.,]\d+)?)\s*(GB|MB|KB)/i.exec(text);
+    return one ? [{ remain: bytes(one[1], one[2]), name: '', until: '', end: 0 }] : [];
+  }
+  /** Gói chính trong tin: trùng tên gói chủ trạm nhập; không có thì gói hạn xa nhất. */
+  function mainPack(packs, plan) {
+    const norm = (t) => String(t || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const want = norm(plan?.planName);
+    return packs.find((x) => want && norm(x.name) && (norm(x.name).includes(want) || want.includes(norm(x.name)))) || [...packs].sort((a, b) => b.end - a.end)[0] || null;
+  }
+
+  /** Data đã dùng trong chu kỳ. Mốc đo = hạn mức trừ số nhà mạng báo còn lại (trả lời KTTK) + byte board đếm thêm từ mốc đó;
+   *  chưa có mốc thì chỉ ước tính từ byte board đếm. */
+  function usageOf(results, plan, chk, now = Date.now()) {
     const m = latest(results, (b) => Array.isArray(b.days) && b.days);
-    if (!m) return null;
-    const days = m.v.filter((e) => Array.isArray(e) && e.length === 2).map(([d, b]) => ({ d, b }));
+    const days = (m ? m.v : []).filter((e) => Array.isArray(e) && e.length === 2).map(([d, b]) => ({ d, b }));
     const cy = cycleOf(plan?.cycleDay || 1, now);
-    const counted = days.filter((x) => x.d >= cy.start).reduce((s, x) => s + x.b, 0);
-    const useCal = calib && calib.cycleStart === cy.start;
-    const used = useCal ? calib.usedBytes + Math.max(0, counted - calib.counted) * OVERHEAD : counted * OVERHEAD;
+    const counted = countedFrom(m?.v, cy.start);
     const quota = plan?.quotaMb > 0 ? plan.quotaMb * 1048576 : 0;
-    const cycleDays = cy.end - cy.start; const elapsed = Math.max(1, now / DAY - (cy.start * DAY - 7 * 3_600_000) / DAY);
+    const anchors = [];
+    const last = chk?.last;
+    if (quota && last && dayOfTs(last.ts) >= cy.start) {
+      const pk = mainPack(packsOf(last.reply), plan);
+      if (pk && pk.remain <= quota) anchors.push({ at: last.ts, used: quota - pk.remain, counted: countedFrom(last.days, cy.start), src: 'carrier' });
+    }
+    const a = anchors.sort((x, y) => y.at - x.at)[0] || null;
+    if (!m && !a) return null;
+    const used = a ? a.used + Math.max(0, counted - a.counted) * OVERHEAD : counted * OVERHEAD;
+    const cycleDays = Math.max(1, cy.end - cy.start); const elapsed = Math.min(cycleDays, Math.max(0.25, now / DAY - (cy.start - 7 / 24)));
     const recent = days.filter((x) => x.d > cy.today - 7);
-    const avg = recent.length ? (recent.reduce((s, x) => s + x.b, 0) * OVERHEAD) / Math.min(7, recent.length) : used / elapsed;
+    const avg = a || !recent.length ? used / elapsed : (recent.reduce((s2, x) => s2 + x.b, 0) * OVERHEAD) / Math.min(7, recent.length);
     const daysLeft = Math.max(0, cy.end - cy.today);
     return {
-      ts: m.ts, cy, cycleDays, daysLeft, used, quota, left: quota ? Math.max(0, quota - used) : null, pct: quota ? Math.round((used * 100) / quota) : null,
-      avg, projected: used + avg * daysLeft, runOut: quota && avg > 0 ? Math.floor((quota - used) / avg) : null, calibrated: Boolean(useCal),
-      days: days.filter((x) => x.d > cy.today - 14).map((x) => ({ d: x.d, b: x.b * OVERHEAD })), counted,
+      ts: m ? m.ts : a.at, cy, cycleDays, elapsed, daysLeft, used, quota, left: quota ? Math.max(0, quota - used) : null, pct: quota ? Math.round((used * 100) / quota) : null,
+      avg, projected: used + avg * Math.max(0, cycleDays - elapsed), runOut: quota && avg > 0 ? Math.floor((quota - used) / avg) : null,
+      src: a?.src || 'board', at: a?.at || 0, anchor: a,
+      days: days.filter((x) => x.d > cy.today - 14).map((x) => ({ d: x.d, b: x.b * OVERHEAD })), counted, allDays: days,
     };
   }
+  const srcText = (u) => (u.src === 'carrier' ? `Theo số nhà mạng báo lúc ${when(u.at)}, cộng phần board đếm thêm.`
+    : 'Ước tính từ byte board đếm, có thể thấp hơn thực tế. Bấm “Kiểm tra data với nhà mạng” để có số chính xác.');
 
   // ---- giao diện
   const state = new Map();   // gw → { results, store, name, mcu }
@@ -116,33 +154,57 @@
     </div><div class="muted" style="font-size:12px">Cập nhật ${esc(when(i.ts))}</div>`;
   }
 
-  /** TÓM TẮT đầu trang: đã dùng / tổng, còn lại, ngày thứ mấy của chu kỳ, hạn gói — từ gói cước chủ trạm nhập + byte board đếm.
-   *  Webapp KHÔNG hiển thị nội dung tin nhắn (SMS) của nhà mạng: chỉ dữ liệu từ lệnh AT và bộ đếm của board. */
+  /** Biểu đồ cộng dồn trong chu kỳ: đường nét đứt = chia đều hạn mức theo ngày; đường màu = đã dùng thực; nét chấm = dự kiến tới cuối chu kỳ. */
+  function paceChart(u, color) {
+    const W = 320; const H = 130; const top = Math.max(u.quota, u.used, 1);
+    const x = (d) => ((Math.min(u.cycleDays, d) / u.cycleDays) * W).toFixed(1);
+    const y = (v) => (H - (Math.min(top, v) / top) * H).toFixed(1);
+    // các điểm đã biết: đầu chu kỳ, từng ngày board đếm (khi chưa có mốc đo), mốc đo, hiện tại
+    const pts = [[0, 0]];
+    if (!u.anchor) { let sum = 0; for (const d of u.allDays.filter((z) => z.d >= u.cy.start && z.d < u.cy.today)) { sum += d.b * OVERHEAD; pts.push([d.d - u.cy.start + 1, sum]); } }
+    else { const at = u.anchor.at / DAY - (u.cy.start - 7 / 24); if (at > 0 && at < u.elapsed) pts.push([at, u.anchor.used]); }
+    pts.push([u.elapsed, u.used]);
+    const line = pts.map(([d, v]) => `${x(d)},${y(v)}`).join(' ');
+    const end = Math.min(top, u.projected);
+    const anchorX = Number(x(u.elapsed));
+    return `<svg class="sim-chart" viewBox="0 -12 ${W} ${H + 28}" role="img" aria-label="Data đã dùng cộng dồn so với mức chia đều">
+      <line class="grid" x1="0" y1="0" x2="${W}" y2="0"/><line class="grid" x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}"/><line class="grid" x1="0" y1="${H}" x2="${W}" y2="${H}"/>
+      <line class="even" x1="0" y1="${H}" x2="${W}" y2="${y(u.quota)}"/>
+      <polygon points="0,${H} ${line} ${x(u.elapsed)},${H}" fill="${color}" opacity=".18"/>
+      <polyline points="${line}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>
+      <line x1="${x(u.elapsed)}" y1="${y(u.used)}" x2="${W}" y2="${y(end)}" stroke="${color}" stroke-width="2" stroke-dasharray="2 4"/>
+      <line class="grid" x1="${x(u.elapsed)}" y1="0" x2="${x(u.elapsed)}" y2="${H}"/>
+      <circle cx="${x(u.elapsed)}" cy="${y(u.used)}" r="4" fill="${color}"/>
+      <text x="0" y="-4">${mb(top)}</text><text x="${W}" y="-4" text-anchor="end">- - - chia đều hạn mức</text>
+      <text x="0" y="${H + 13}">${esc(dmy(dayStr(u.cy.start)).slice(0, 5))}</text><text x="${Math.min(W - 70, Math.max(70, anchorX))}" y="${H + 13}" text-anchor="middle">hôm nay</text><text x="${W}" y="${H + 13}" text-anchor="end">${esc(dmy(dayStr(u.cy.end - 1)).slice(0, 5))}</text>
+    </svg>`;
+  }
+
+  /** TÓM TẮT đầu trang (kiểu trang usage): đã dùng / tổng, còn lại, trên hay dưới mức chia đều, biểu đồ cộng dồn.
+   *  Chỉ hiện con số; nội dung tin nhắn nhà mạng nằm ở khung kiểm tra. */
   function summaryHtml(results, u, plan) {
-    const cy = cycleOf(plan?.cycleDay || 1);
-    const cycleDays = Math.max(1, cy.end - cy.start); const dayN = Math.min(cycleDays, Math.max(1, cy.today - cy.start + 1)); const daysLeft = Math.max(0, cy.end - cy.today);
-    const quota = plan?.quotaMb > 0 ? plan.quotaMb * 1048576 : 0;
-    let used = u ? u.used : null; let src = u ? 'ước tính từ byte board đếm' : '';
-    if (u?.calibrated) { src = 'đã hiệu chỉnh theo số nhà mạng báo'; }
-    const pct = quota && used != null ? Math.min(100, Math.round((used * 100) / quota)) : null;
-    const left = quota && used != null ? Math.max(0, quota - used) : null;
-    const cls = pct == null ? '' : pct >= 100 ? 'bad' : pct >= 80 ? 'warn' : '';
-    const dayPct = Math.round((dayN * 100) / cycleDays);
     const boot = latest(results, (b) => (b.tx != null || b.rx != null) && b);
-    let head;
-    if (pct != null) head = `<div class="sim-row"><b style="font-size:20px">${mb(used)} / ${mb(quota)}</b><span>đã dùng ${pct}%</span></div><div class="sim-bar ${cls}"><i style="width:${pct}%"></i></div>`;
-    else if (used != null) head = `<div class="sim-row"><b style="font-size:20px">Đã dùng ${mb(used)}</b><span>trong chu kỳ này</span></div><div class="sim-warn" style="color:inherit;border-color:var(--line,#555)">Nhập “Hạn mức data” ở mục <b>Gói cước &amp; hiệu chỉnh</b> để xem đã dùng bao nhiêu % / còn lại bao nhiêu.</div>`;
-    else head = `<div class="sim-warn" style="color:inherit;border-color:var(--line,#555)">Chưa có số liệu data. Board tự báo khi nối cloud và mỗi ngày một lần.</div>`;
-    const exp = plan?.expiresOn ? Math.ceil((Date.parse(`${plan.expiresOn}T00:00:00+07:00`) - Date.now()) / DAY) : null;
-    return `<div class="sim-sum">${head}
+    const box = (t) => `<div class="sim-warn" style="color:inherit;border-color:var(--line,#555)">${t}</div>`;
+    if (!u) return box('Chưa có số liệu data. Board tự báo khi nối cloud và mỗi ngày một lần.');
+    const dayN = Math.min(u.cycleDays, Math.max(1, u.cy.today - u.cy.start + 1));
+    const reset = `Ngày ${dayN} / ${u.cycleDays} · đặt lại sau ${u.daysLeft} ngày (${esc(dmy(dayStr(u.cy.end)))})`;
+    if (!u.quota) return `<div class="sim-use"><div class="sim-big">Đã dùng ${mb(u.used)}</div><div class="muted">${reset}</div>${box('Nhập “Hạn mức data” ở mục <b>Gói cước</b> để xem còn lại và so với mức trung bình.')}</div>`;
+    const even = (u.quota * u.elapsed) / u.cycleDays; const diff = u.used - even;
+    const cls = u.used >= u.quota ? 'bad' : diff > u.quota * 0.1 ? 'bad' : diff > 0 ? 'warn' : 'ok';
+    const color = { ok: '#3b82f6', warn: '#f59e0b', bad: '#e5484d' }[cls];
+    const verdict = u.used >= u.quota ? 'Đã hết hạn mức' : `${diff > 0 ? '▲ Cao hơn' : '▼ Thấp hơn'} mức trung bình ${mb(Math.abs(diff))}`;
+    return `<div class="sim-use">
+      <div class="sim-row"><span><span class="sim-big">${mb(u.used)}</span> / ${mb(u.quota)}</span><span>Còn lại <b>${mb(u.left)}</b></span></div>
+      <div class="sim-bar" title="Vạch đứng: mức chia đều tới hôm nay"><i style="width:${Math.min(100, u.pct)}%;background:${color}"></i><u style="left:${Math.min(100, (even * 100) / u.quota).toFixed(1)}%"></u></div>
+      <div class="sim-row muted" style="font-size:12px"><span>Đã dùng ${u.pct}%</span><span>${reset}</span></div>
+      <div class="sim-pace ${cls}">${verdict}</div>
+      ${paceChart(u, color)}
       <div class="sim-grid">
-        <div><small>Còn lại</small><b>${left == null ? '—' : mb(left)}</b><small>${esc(src)}</small></div>
-        <div><small>Ngày trong chu kỳ</small><b>${dayN} / ${cycleDays}</b><small>còn ${daysLeft} ngày (hết ${esc(dmy(dayStr(cy.end - 1)))})</small></div>
-        <div><small>Chu kỳ hiện tại</small><b style="font-size:15px">${esc(dmy(dayStr(cy.start)))} → ${esc(dmy(dayStr(cy.end - 1)))}</b><small>${plan?.cycleDay ? `bắt đầu ngày ${esc(plan.cycleDay)} hằng tháng` : 'theo tháng dương lịch (chưa chọn ngày)'}</small></div>
-        <div><small>Hạn gói / SIM</small><b style="font-size:15px">${plan?.expiresOn ? esc(dmy(plan.expiresOn)) : '—'}</b><small>${exp == null ? 'chưa nhập' : exp < 0 ? 'đã hết hạn' : `còn ${exp} ngày`}</small></div>
+        <div><small>Nên dùng tối đa</small><b>${mb((u.left || 0) / Math.max(1, u.daysLeft))}</b><small>mỗi ngày, tới hết chu kỳ</small></div>
+        <div><small>Đang dùng trung bình</small><b>${mb(u.avg)}</b><small>mỗi ngày</small></div>
+        <div><small>Dự kiến cuối chu kỳ</small><b>${mb(u.projected)}</b><small>${u.projected > u.quota ? 'vượt hạn mức' : 'trong hạn mức'}</small></div>
       </div>
-      <div class="sim-bar" title="Tiến độ chu kỳ"><i style="width:${dayPct}%;background:#8b5cf6"></i></div>
-      <div class="muted" style="font-size:12px">Thanh tím: tiến độ thời gian của chu kỳ (${dayPct}%).${boot ? ` Từ lúc board khởi động: ↑ ${mb(boot.v.tx || 0)} ↓ ${mb(boot.v.rx || 0)}.` : ''}</div>
+      <div class="muted" style="font-size:12px">${esc(srcText(u))}${boot ? ` Từ lúc board khởi động: ↑ ${mb(boot.v.tx || 0)} ↓ ${mb(boot.v.rx || 0)}.` : ''}</div>
     </div>`;
   }
 
@@ -164,33 +226,19 @@
         <div><small>Dự kiến hết chu kỳ</small><b>${mb(u.projected)}</b><small>${u.quota ? (u.projected > u.quota ? 'vượt hạn mức' : 'trong hạn mức') : ''}</small></div>
       </div>
       <div class="sim-days" title="Data mỗi ngày, 14 ngày gần nhất">${u.days.map((x) => `<i style="height:${Math.max(4, Math.round((x.b * 100) / max))}%" title="${esc(dmy(dayStr(x.d)))}: ${mb(x.b)}"></i>`).join('')}</div>
-      <div class="muted" style="font-size:12px">${u.calibrated ? 'Đã hiệu chỉnh theo số nhà mạng báo.' : `Ước tính từ byte board đếm (+${Math.round((OVERHEAD - 1) * 100)}% tiêu đề mạng); nhập số nhà mạng báo ở mục Gói cước để chính xác hơn.`} Số liệu tới ${esc(when(u.ts))}.</div>`;
+      <div class="muted" style="font-size:12px">${esc(srcText(u))} Số liệu tới ${esc(when(u.ts))}.</div>`;
   }
 
-  /** DATA CÒN LẠI THEO NHÀ MẠNG (ước lượng): lấy số trong tin trả lời KTTK lần kiểm tra gần nhất rồi trừ byte board đếm từ lúc đó.
-   *  Gói ngày hết lúc 00h00 → sang ngày mới số cũ không còn đúng. Board KHÔNG tự hỏi SMS (đứt 4G 1–2 phút): chỉ khi người dùng bấm. */
-  const dayOfTs = (t) => Math.floor((t + 7 * 3_600_000) / DAY);
-  function checkEstimate(chk, results) {
-    const last = chk?.last; if (!last) return null;
-    const m = /(\d+(?:[.,]\d+)?)\s*(GB|MB|KB)/i.exec(last.reply || '');
-    if (!m) return { ts: last.ts, reply: last.reply, remain: null };
-    const remain = Number(m[1].replace(',', '.')) * { GB: 1073741824, MB: 1048576, KB: 1024 }[m[2].toUpperCase()];
-    const d0 = dayOfTs(last.ts);
-    const sum = (days) => (Array.isArray(days) ? days : []).filter((e) => Array.isArray(e) && e[0] >= d0).reduce((s, e) => s + e[1], 0);
-    const nowDays = latest(results, (b) => Array.isArray(b.days) && b.days);
-    const since = Math.max(0, (nowDays ? sum(nowDays.v) : 0) - sum(last.days)) * OVERHEAD;
-    return { ts: last.ts, reply: last.reply, remain, est: Math.max(0, remain - since), since, stale: dayOfTs(Date.now()) !== d0 };
-  }
-  function checkHtml(gw, chk, results) {
-    const e = checkEstimate(chk, results);
+  /** Từng gói trong tin trả lời lần kiểm tra gần nhất. Board KHÔNG tự hỏi SMS (đứt 4G 1–2 phút): chỉ khi người dùng bấm. */
+  function checkHtml(gw, chk) {
     const btn = `<div class="btns"><button type="button" class="fit primary" data-check="${esc(gw)}"${checking.has(gw) ? " disabled" : ""}>${checking.has(gw) ? "Đang kiểm tra…" : "Kiểm tra data với nhà mạng"}</button></div>
       <p class="muted" style="font-size:12px;margin:0">Gateway mất kết nối 4G khoảng 1–2 phút khi kiểm tra. Gateway không tự kiểm tra: số này chỉ cập nhật khi bạn bấm.</p>`;
-    if (!e) return `<div class="sim-topup"><b>Data còn lại theo nhà mạng</b><p class="muted" style="margin:6px 0">Chưa kiểm tra lần nào.</p>${btn}</div>`;
-    const val = e.remain == null ? '—' : e.stale ? mb(e.remain) : mb(e.est);
-    const note = e.remain == null ? 'không đọc được số trong tin nhắn' : e.stale ? `số cũ của ngày ${esc(dmy(dayStr(dayOfTs(e.ts))))} — gói ngày đã hết hạn lúc 00h00, kiểm tra lại` : `ước lượng: nhà mạng báo ${mb(e.remain)} lúc ${esc(when(e.ts))}, trừ ${mb(e.since)} board đếm từ đó`;
-    return `<div class="sim-topup"><b>Data còn lại theo nhà mạng (ước lượng)</b>
-      <div class="sim-row"><b style="font-size:20px">${val}</b><span>${note}</span></div>
-      <details style="margin:6px 0"><summary>Tin nhắn nhà mạng (nguyên văn)</summary><pre style="white-space:pre-wrap;font-size:12px;margin:6px 0">${esc(e.reply)}</pre></details>${btn}</div>`;
+    const last = chk?.last;
+    if (!last) return `<div class="sim-topup"><b>Nhà mạng báo</b><p class="muted" style="margin:6px 0">Chưa kiểm tra lần nào.</p>${btn}</div>`;
+    const rows = packsOf(last.reply).map((x) => `<div class="sim-row"><span>${esc(x.name || 'Data')}: còn <b>${mb(x.remain)}</b></span><span class="muted">${!x.until ? '' : x.end <= Date.now() ? 'đã hết hạn' : `đến ${esc(dmy(x.until))}`}</span></div>`).join('');
+    return `<div class="sim-topup"><b>Nhà mạng báo lúc ${esc(when(last.ts))}</b>
+      ${rows || '<p class="muted" style="margin:6px 0">Không đọc được số trong tin nhắn.</p>'}
+      <details style="margin:6px 0"><summary>Tin nhắn nhà mạng (nguyên văn)</summary><pre style="white-space:pre-wrap;font-size:12px;margin:6px 0">${esc(last.reply)}</pre></details>${btn}</div>`;
   }
   const checking = new Set();
 
@@ -205,7 +253,7 @@
     const expTxt = exp == null ? '—' : exp < 0 ? `đã hết hạn ${-exp} ngày` : exp === 0 ? 'hết hạn hôm nay' : `còn ${exp} ngày`;
     const urgent = exp != null && exp <= 3;
     if (!phone && !p.planName && !p.priceVnd) {
-      return '<div class="sim-topup"><b>Nạp tiền / gia hạn</b><p class="muted" style="margin:6px 0 0">Nhập <b>số điện thoại của SIM</b> và thông tin gói ở mục “Gói cước &amp; hiệu chỉnh” bên dưới để xem đủ thông tin cần khi nạp tiền.</p></div>';
+      return '<div class="sim-topup"><b>Nạp tiền / gia hạn</b><p class="muted" style="margin:6px 0 0">Nhập <b>số điện thoại của SIM</b> và thông tin gói ở mục “Gói cước” bên dưới để xem đủ thông tin cần khi nạp tiền.</p></div>';
     }
     const url = /^https:\/\//i.test(p.topupUrl || '') ? p.topupUrl : '';
     return `<div class="sim-topup${urgent ? ' urgent' : ''}"><b>Nạp tiền / gia hạn</b>
@@ -221,9 +269,9 @@
     </div>`;
   }
 
-  function planForm(gw, plan, u) {
+  function planForm(gw, plan) {
     const p = plan || {};
-    return `<details style="margin-top:8px"${p.quotaMb ? '' : ' open'}><summary>Gói cước &amp; hiệu chỉnh${p.quotaMb ? '' : ' — nhập hạn mức để xem % đã dùng'}</summary>
+    return `<details style="margin-top:8px"${p.quotaMb ? '' : ' open'}><summary>Gói cước${p.quotaMb ? '' : ' — nhập hạn mức để xem % đã dùng'}</summary>
       <form data-plan="${esc(gw)}">
         <label>Số điện thoại của SIM (số cần nạp tiền)</label><input name="phone" type="tel" inputmode="tel" maxlength="14" placeholder="09xx xxx xxx" value="${esc(p.phone || '')}">
         <label>Nhà mạng</label><input name="carrier" maxlength="30" value="${esc(p.carrier || 'Viettel')}">
@@ -236,26 +284,20 @@
         <label>Ghi chú</label><input name="note" maxlength="200" value="${esc(p.note || '')}">
         <div class="btns"><button type="submit" class="primary fit">Lưu gói cước</button></div>
       </form>
-      <form data-calib="${esc(gw)}">
-        <label>Nhà mạng báo đã dùng trong chu kỳ này (MB) — hiệu chỉnh số ước tính${u ? ` (hiện ${Math.round(u.used / 1048576)} MB)` : ''}</label>
-        <input name="usedMb" type="number" min="0" step="any" inputmode="decimal" required>
-        <div class="btns"><button type="submit" class="fit">Hiệu chỉnh</button></div>
-        <p class="muted" style="font-size:12px;margin:0">Xem số này trong ứng dụng của nhà mạng.</p>
-      </form>
       <p class="muted" style="font-size:12px">Nạp tiền / gia hạn gói: dùng ứng dụng hoặc điểm giao dịch của nhà mạng. Hệ thống chỉ theo dõi, không nạp tiền hộ.</p>
     </details>`;
   }
 
   function card(gw) {
-    const s = state.get(gw); const store = s.store || {}; const u = usageOf(s.results, store.plan, store.calib);
+    const s = state.get(gw); const store = s.store || {}; const u = usageOf(s.results, store.plan, s.chk);
     return `<div class="sim-card" data-sim="${esc(gw)}">
       <div><b>${esc(s.name || gw.split('/')[1])}</b> <span class="muted">· ID ${esc(gw.split('/')[1])}${store.plan?.planName ? ` · ${esc(store.plan.carrier || '')} ${esc(store.plan.planName)}` : ''}</span></div>
       ${summaryHtml(s.results, u, store.plan)}
-      ${checkHtml(gw, s.chk, s.results)}
+      ${checkHtml(gw, s.chk)}
       ${topupHtml(gw, store.plan, simInfo(s.results))}
       ${u ? `<details style="margin-top:8px"><summary>Chi tiết data theo ngày &amp; dự báo</summary>${usageHtml(u, store.plan)}</details>` : ''}
       ${signal(simInfo(s.results))}
-      ${planForm(gw, store.plan, u)}
+      ${planForm(gw, store.plan)}
     </div>`;
   }
 
@@ -319,23 +361,15 @@
 
   body.addEventListener('submit', async (e) => {
     const f = e.target; e.preventDefault();
-    const gw = f.dataset.plan || f.dataset.calib; if (!gw) return;
+    const gw = f.dataset.plan; if (!gw) return;
     const fd = Object.fromEntries(new FormData(f).entries());
-    if (f.dataset.plan) {
+    {
       const phone = String(fd.phone || '').replace(/[\s.\-()]/g, '');
       if (phone && !/^\+?\d{9,13}$/.test(phone)) return msg('Số điện thoại không hợp lệ (9–13 chữ số).', true);
       const topupUrl = String(fd.topupUrl || '').trim();
       if (topupUrl && !/^https:\/\/[^\s]+$/i.test(topupUrl)) return msg('Liên kết nạp tiền phải bắt đầu bằng https://', true);
       const plan = { phone, topupUrl, carrier: fd.carrier.trim(), planName: fd.planName.trim(), quotaMb: Number(fd.quotaMb) || null, cycleDay: Math.min(31, Math.max(1, Number(fd.cycleDay) || 1)), priceVnd: Number(fd.priceVnd) || null, expiresOn: fd.expiresOn || '', note: fd.note.trim() };
       if (await saveStore(gw, { plan })) { msg('Đã lưu gói cước.'); draw(); }
-    } else {
-      const usedMb = Number(fd.usedMb);
-      if (!Number.isFinite(usedMb) || usedMb < 0) return msg('Nhập số MB hợp lệ.', true);
-      const s = state.get(gw); const plan = s.store?.plan; const cy = cycleOf(plan?.cycleDay || 1);
-      const m = latest(s.results, (b) => Array.isArray(b.days) && b.days);
-      if (!m) return msg('Chưa có số liệu từ board — chờ board tự báo.', true);
-      const counted = m.v.filter((x) => x[0] >= cy.start).reduce((a, x) => a + x[1], 0);
-      if (await saveStore(gw, { calib: { cycleStart: cy.start, usedBytes: Math.round(usedMb * 1048576), counted, at: Date.now() } })) { msg('Đã hiệu chỉnh.'); draw(); }
     }
   });
 

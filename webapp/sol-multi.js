@@ -29,7 +29,7 @@ window.PLCIOT_MULTI = true;   // báo cho engine: không tự chạy bản một
   let engineP = null;   // engine + CSS chung của mọi giải pháp: một bản ở shell, nạp lười khi có gateway dùng giải pháp
   const ensureEngine = () => engineP || (engineP = (async () => {
     const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'industry.css?v=20261210slot'; document.head.appendChild(l);
-    return window.IndustryEngine ? true : loadJs('industry-engine.js?v=20261210slot');
+    return window.IndustryEngine ? true : loadJs('industry-engine.js?v=20261210ev');
   })());
   async function ensureSpec(id, m, my) {
     if (specs[id]) return true;

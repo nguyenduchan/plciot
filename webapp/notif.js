@@ -10,6 +10,7 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const seen = () => { try { return Number(localStorage.getItem(KEY)) || 0; } catch { return 0; } };
   let items = [];
+  let loaded = false;
   let fresh = 0;   // mốc "mới" của lần mở này: tin mới vẫn tô đậm cho tới khi đóng
 
   async function call(method, url, body) {
@@ -26,13 +27,18 @@
     badge();
   }
   function draw(failed) {
-    const rows = items.map((i) => `<article class="nt-item${i.id > fresh ? ' new' : ''}${i.state === 'open' ? ' open' : ''}">
+    const alerts = items.map((i) => [i.at, `<article class="nt-item${i.id > fresh ? ' new' : ''}${i.state === 'open' ? ' open' : ''}">
       <b>${i.urgent ? '🔴' : '⚠'} ${esc(i.station || i.name)}</b><span>${esc(i.type)}</span>
       ${i.text ? `<p>${esc(i.text)}</p>` : ''}
       <small>${new Date(i.at).toLocaleString('vi-VN')} · ${esc(i.name)} · ${esc(i.cleared ? 'Đã tắt' : STATE[i.state] || i.state)}</small>
       ${i.canAck ? `<button type="button" class="primary" data-ack="${i.id}">Đã nhận</button>` : ''}
-      ${i.key && i.key !== 'test' ? `<button type="button" data-go="${i.id}">📍 ${pointOf(i) ? 'Vào cảm biến báo lỗi' : 'Vào gateway'}</button>` : ''}</article>`).join('');
-    $('notif-list').innerHTML = rows || `<p class="muted">${failed ? 'Không tải được. Kiểm tra mạng rồi mở lại.' : 'Chưa có cảnh báo nào.'}</p>`;
+      ${i.key && i.key !== 'test' ? `<button type="button" data-go="${i.id}">📍 ${pointOf(i) ? 'Vào cảm biến báo lỗi' : 'Vào gateway'}</button>` : ''}</article>`]);
+    // sự kiện hệ thống (cập nhật, cài đặt từ xa, logic…) trộn theo thời gian
+    const events = systemEvents()
+      .map((e) => [e.at, `<article class="nt-item"><b>${e.alert ? '🔴' : 'ℹ'} ${esc(e.name)}</b><span>${esc(e.label)}</span>
+      ${e.text ? `<p>${esc(e.text)}</p>` : ''}<small>${new Date(e.at).toLocaleString('vi-VN')}</small></article>`]);
+    const rows = [...alerts, ...events].sort((a, b) => b[0] - a[0]).map((x) => x[1]).join('');
+    $('notif-list').innerHTML = rows || `<p class="muted">${failed ? 'Không tải được. Kiểm tra mạng rồi mở lại.' : 'Chưa có thông báo nào.'}</p>`;
   }
   /** Cảm biến mà cảnh báo nói tới: khoá "<thiết bị con>.<field>"; cảnh báo mất kết nối / bảo mật không gắn cảm biến. */
   function pointOf(i) {
@@ -53,6 +59,21 @@
       const what = i.level === 'low' ? 'Xuống dưới ngưỡng thấp' : 'Vượt ngưỡng cao';
       return `<div class="pt-warn" role="alert"><div><b>⚠ ${what}</b>${i.text ? `<span>${esc(i.text)}</span>` : ''}<small>${new Date(i.at).toLocaleString('vi-VN')}</small></div>
         ${i.canClear ? `<button type="button" data-pt-clear="${i.id}">Tắt cảnh báo này</button>` : ''}</div>`;
+    },
+  };
+  /** Sự kiện hệ thống; cảnh báo bảo mật đã có trong danh sách cảnh báo thì không lặp lại. */
+  const systemEvents = () => (window.SystemEvents?.list() || []).filter((e) => !(e.alert && items.some((i) => i.site === e.site && i.device === e.device && Math.abs(i.at - e.at) < 120_000)));
+  const loadEvents = () => window.SystemEvents?.load().then((ok) => { if (ok && !$('notif-view').hidden) draw(false); }).catch(() => {});
+  /** Cho tab Cảnh báo của giao diện (industry-engine.js): cảnh báo + sự kiện của một gateway, null = chưa tải được. */
+  window.AlertHistory = {
+    load: () => { load(); loadEvents(); },
+    of: (site, device) => {
+      if (!loaded) return null;
+      const mine = (i) => i.site === site && i.device === device;
+      return [
+        ...items.filter(mine).map((i) => ({ ...i, status: i.cleared ? 'Đã tắt' : STATE[i.state] || i.state })),
+        ...systemEvents().filter(mine).map((e) => ({ at: e.at, type: e.label, text: e.text ? `${e.label} — ${e.text}` : e.label, status: 'Sự kiện', state: '' })),
+      ].sort((a, b) => b.at - a.at);
     },
   };
   const redraw = () => window.DevicesUi?.render?.();
@@ -94,13 +115,14 @@
 
   async function load() {
     const r = await call('GET', '/api/alerts/history');
-    if (r.ok && Array.isArray(r.body.items)) { items = r.body.items; $('notif-open').hidden = false; badge(); redraw(); }
+    if (r.ok && Array.isArray(r.body.items)) { items = r.body.items; loaded = true; $('notif-open').hidden = false; badge(); redraw(); }
     if (!$('notif-view').hidden) { draw(!r.ok); markRead(); }
   }
   function show(on) {
     $('notif-view').hidden = !on;
     if (!on) return;
     fresh = seen(); draw(false); markRead(); load();
+    loadEvents();
   }
 
   $('notif-open').addEventListener('click', () => show(true));

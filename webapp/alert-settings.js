@@ -58,6 +58,7 @@
     window.showTab?.('set'); window.SettingsTabs?.show('acct');
     setTimeout(() => { window.SettingsTabs?.expand('alert-call-panel'); host()?.scrollIntoView({ behavior: 'smooth' }); }, 300);
   }
+  window.AlertSettings = { open: () => { load(); openPanel(); } };
   // app Android mở webapp với ?panel=alerts (nút "Mở cài đặt cảnh báo trên web"): vào thẳng khung này, một lần
   let wanted = new URLSearchParams(location.search).get('panel') === 'alerts';
 

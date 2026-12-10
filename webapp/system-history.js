@@ -1,7 +1,8 @@
 'use strict';
 /*
- * Lịch sử hệ thống (server: mcuOta.js). Minh bạch cho chủ trạm: phiên bản đang chạy, bản cập nhật nhà phát triển đề xuất,
- * ai duyệt / ai cài đặt từ xa / gateway báo gì (ghép PC lạ, nạp firmware chưa duyệt hoặc sai chữ ký, tự quay về bản cũ, chế độ an toàn…).
+ * Phiên bản & cập nhật (server: mcuOta.js): phiên bản đang chạy, nâng / hạ bản, khởi động lại board.
+ * Sự kiện (ai duyệt, ai cài đặt từ xa, tự quay về bản cũ…) KHÔNG hiện ở đây: đưa sang mục Thông báo (notif.js, window.SystemEvents);
+ * cảnh báo bảo mật của board đã nằm trong danh sách cảnh báo của mục đó.
  * Board Waveshare chỉ cài bản mới sau khi CHỦ TRẠM bấm "Cho phép cập nhật" (cần Face ID / TOTP như điều khiển).
  */
 (function () {
@@ -79,16 +80,42 @@
       ? `<div style="margin:6px 0"><button class="fit" data-reboot="${esc(`${h.site}/${h.device}`)}">Khởi động lại board</button>
           <span class="muted"> — gỡ kẹt từ xa (vd. không tải được bản mới); các đầu ra được TẮT trong ~20 giây.</span></div>`
       : '';
-    const ev = (h.events || []).slice(0, 30).map((e) => `<div style="display:flex;gap:8px;padding:4px 0;border-top:1px dashed var(--line,#333)">
-        <span class="muted" style="flex:0 0 auto;min-width:9.5em">${esc(when(e.ts))}</span>
-        <span style="${e.alert ? 'color:var(--bad,#e5484d)' : ''}">${e.alert ? '🔴 ' : ''}<b>${esc(TYPE[e.type] || e.type)}</b> · ${esc(e.text)}</span></div>`).join('');
     return `<div style="border-top:1px solid var(--line,#333);padding:10px 0">
       <div><b>${esc(names.get(`${h.site}/${h.device}`) || h.device)}</b> <span class="muted">· ID ${esc(h.device)} · ${kind} · phiên bản ${esc(h.version || '—')} · liên lạc lần cuối ${esc(when(h.lastSeen))}</span></div>
       ${upd}
       ${reboot}
-      <div style="margin-top:6px">${ev || '<span class="muted">Chưa có sự kiện.</span>'}</div>
     </div>`;
   }
+
+  const DECIDED = { applied: 'đã áp dụng', rejected: 'đã từ chối', failed: 'lỗi', superseded: 'bị thay bằng đề xuất mới' };
+  /** Lịch sử đề xuất logic offline / script (đã xử lý) → sự kiện. */
+  const decided = (list, label) => (list || []).map((h) => ({
+    ts: h.decidedAt || h.createdAt, type: `${label(h)}: ${DECIDED[h.status] || h.status}`, alert: h.status === 'failed',
+    text: [h.note, `đề xuất: ${h.by}`, h.decidedBy ? `quyết định: ${h.decidedBy}` : '', h.result].filter(Boolean).join(' · '),
+  }));
+
+  /** Mọi sự kiện của mọi gateway (cập nhật, cài đặt từ xa, logic offline, script), cho mục Thông báo và tab Cảnh báo. */
+  let events = [];
+  window.SystemEvents = {
+    list: () => events,
+    async load() {
+      const g = await S.getShared('/api/v1/remote-support');
+      if (!g.ok) return false;
+      const gws = g.body.gateways || [];
+      const per = await Promise.all(gws.map(async (x) => {
+        const q = `?gw=${encodeURIComponent(`${x.site}/${x.device}`)}`;
+        const [h, l, sc] = await Promise.all(['system-history', 'gateway-logic', 'gateway-script'].map((p) => S.getShared(`/api/v1/${p}${q}`)));
+        const list = [
+          ...(h.ok ? (h.body.events || []).slice(0, 60) : []),
+          ...(l.ok ? decided(l.body.history, () => 'Logic offline') : []),
+          ...(sc.ok ? decided(sc.body.history, (e) => (e.scriptId ? `Script "${e.name}" v${e.ver}` : 'Gỡ script')) : []),
+        ];
+        return list.map((e) => ({ at: e.ts, site: x.site, device: x.device, name: x.name || x.device, label: TYPE[e.type] || e.type, text: e.text, alert: Boolean(e.alert) }));
+      }));
+      events = per.flat().sort((x, y) => y.at - x.at).slice(0, 200);
+      return true;
+    },
+  };
 
   let pollT = 0;
   async function load(quiet) {
