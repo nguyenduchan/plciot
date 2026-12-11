@@ -980,6 +980,7 @@ void noteConnect(bool ok) {
 /// khi đổi kênh — KHÔNG kèm vào telemetry / config (tốn data 4G). Wi-Fi đứng trước dây theo mức ưu tiên định tuyến của ESP-IDF.
 String s_linkKind;
 uint32_t s_simAt = 0;   // lần báo hằng ngày gần nhất (0 = chưa báo từ khi khởi động)
+uint32_t s_netAt = 0, s_netDay = 0;   // lần báo bộ đếm đường mạng gần nhất (netmeter.cpp)
 void publishLinkKind(bool always) {
   String w, e; netLan(w, e);
   const String k = s_via4g ? "4g" : w.length() ? "wifi" : "eth";
@@ -1179,6 +1180,7 @@ void cloudLoop() {
   s_cloudThread = selfThread();
   cloudRunPendingGet();
   noteLoopGap();
+  netMeterLoop();
   diagService(s_link, cloudPublishFwq);
   const bool via = want4g();
   if (via != s_via4g) {
@@ -1268,6 +1270,13 @@ void cloudLoop() {
   // status đổi (online ↔ plc_fault ↔ updating): đang tải/cài firmware → "updating" (webapp hiện "Đang cập nhật firmware")
   const String st = engineStatus() == "plc_fault" ? "plc_fault" : "online";   // tải firmware nền không đổi trạng thái: điều khiển bình thường
   if (st != s_lastStatus) { s_lastStatus = st; publish("status", st, true); }
+
+  // mỗi 15 phút: byte đã qua Ethernet / Wi-Fi / 4G theo ngày (chưa có giờ thì thử lại ở vòng sau)
+  if (s_link && timeSynced() && (!s_netAt || millis() - s_netAt >= kNetReportMs)) {
+    uint32_t day = s_netDay;
+    const String j = netMeterReport(day);
+    if (j.length() > 0 && publish("fwq", j, false)) { s_netDay = day; s_netAt = millis() != 0 ? millis() : 1; }
+  }
 
   // báo hằng ngày: bộ đếm byte qua modem 4G + thông tin SIM (lần đầu sau khi nối, rồi mỗi 24 giờ)
   if (s_link && modemEnabled() && (!s_simAt || millis() - s_simAt >= kSimReportMs)) {

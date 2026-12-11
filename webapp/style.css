@@ -588,6 +588,7 @@ button.dev-add-btn svg{width:18px;height:18px;flex:none;stroke:currentColor;fill
 /* đầu ra số đang trong thời gian tối thiểu giữa 2 lần bật/tắt (bảo vệ tiếp điểm): mờ, con trỏ chờ, vẫn bấm được để nghe giải thích */
 .dw-toggle.cool { opacity: .6; cursor: progress; }
 .dw-toggle.cool small { opacity: 1; font-variant-numeric: tabular-nums; }
+.dw-toggle.pending { opacity: .6; cursor: progress; }
 
 /* ===== kiểu hiển thị thiết bị: 3D / hiện đại / SCADA ===== */
 /* 3D: ô icon nổi khối */

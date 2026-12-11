@@ -110,6 +110,7 @@ void setup() {
   }
   storeBegin();          // sau ETH.begin: tên thiết bị mặc định lấy từ MAC
   wifiBegin();           // Wi-Fi station song song Ethernet (mạng đã lưu tự nối)
+  netMeterBegin();       // đếm dữ liệu Ethernet / Wi-Fi / 4G (cần LittleFS + netif)
   offlineBegin();        // logic khi mất mạng (/offline.json) — sau storeBegin (kiểm field theo cấu hình)
   scriptBegin();         // script logic (/script.json) — sau offlineBegin (các lớp chặn đã nạp)
   otaBegin();            // vừa cập nhật / vừa quay về bản cũ? + sự kiện khởi động (cần LittleFS từ storeBegin)

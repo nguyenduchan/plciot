@@ -309,6 +309,13 @@ int rs485ModemLastError();                       // mã lỗi UART gần nhất 
 // ---------------------------------------------------------------- modem.cpp: modem 4G USR-DR502 trên RS485 (docs/MODEM-4G.md)
 void otaDryRun();                                // bản dev: tải firmware qua MQTT, không ghi flash
 void modemBegin();                               // storeBegin: đọc /modem.json (sau LittleFS)
+// netmeter.cpp: đo dữ liệu theo đường mạng (Ethernet · Wi-Fi · 4G) theo ngày
+void netMeterBegin();                            // sau LittleFS + ETH.begin
+void netMeterLoop();                             // thread cloud: chen bộ đếm vào netif, ghi flash định kỳ
+void netMeterFlush();                            // ghi flash ngay (trước khi khởi động lại)
+void netMeterModem(uint32_t tx, uint32_t rx);    // modem.cpp: byte IP ước lượng qua 4G (mọi task)
+String netMeterReport(uint32_t& sentDay);        // JSON {q:"net",d:[[ngày,ethTx,ethRx,wifiTx,wifiRx,4gTx,4gRx]]} từ ngày liền trước sentDay; cập nhật sentDay
+void netMeterDays4g(JsonArray out);              // [[ngày, byte 4G]] cho gói q:"sim"
 void modemStart();                               // setup: chạy task "modem"
 void modemForget();                              // xoá dữ liệu chủ
 bool modemEnabled();

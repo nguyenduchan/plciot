@@ -122,6 +122,8 @@ body.ui-simple .dev-card .dev-widgets .dw-toggle small{display:none}
 body.ui-simple .dev-card .dev-widgets .dw-toggle::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 3px 8px #00000026,0 1px 1px #0000001a;transition:transform .2s}
 body.ui-simple .dev-card .dev-widgets .dw-toggle.on{background:#34c759}
 body.ui-simple .dev-card .dev-widgets .dw-toggle.on::after{transform:translateX(20px)}
+body.ui-simple .dev-card .dev-widgets .dw-toggle.pending::after{transform:translateX(10px);animation:dw-pending .7s ease-in-out infinite alternate}
+@keyframes dw-pending{to{background:#a8a8ad}}
 body.ui-simple .dev-card .dev-widgets .dw-toggle.cool,body.ui-simple .dev-card .dev-widgets .dw-toggle:disabled{opacity:.45}
 body.ui-simple.stale .dev-card .dev-widgets .dw-toggle{opacity:.5}
 body.ui-simple .dev-card .dw-trust{float:none;margin:0;padding:0;background:transparent;font-size:0}

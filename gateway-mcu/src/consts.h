@@ -307,8 +307,17 @@ const char* const kModemSmsNumber = "191";
 // Lệnh AT CHỈ ĐỌC gửi từ xa (webapp → server → sys modem_at, có chữ ký server). Không có "=": đổi cấu hình modem chỉ làm tại chỗ (đổi APN từ xa = mất đường 4G duy nhất).
 constexpr std::array<const char*, 13> kModemReadTags = {"CSQ", "SYSINFO", "ICCID", "IMEI", "CNUM", "CIP", "CCLK", "VER", "APN", "WKMOD", "SIMSWITCH", "CEREG", "CGATT"};
 const size_t kModemSmsToLen = 3, kModemSmsTextMax = 24;   // SMS từ xa: đầu số nhà mạng 3 chữ số, nội dung ngắn (không tới số thường / đầu số tính phí)
-const uint32_t kModemMeterMs = 60000, kModemMeterSaveMs = 1800000;   // cộng byte qua modem vào bộ đếm NGÀY mỗi phút; ghi flash tối đa 30 phút một lần
-const size_t kModemMeterDays = 40;           // giữ bộ đếm 40 ngày gần nhất (webapp tính data theo chu kỳ cước)
+// ĐO DỮ LIỆU theo đường mạng (netmeter.cpp, docs/NET-USAGE.md)
+const uint32_t kNetReportMs = 900000;        // báo server bộ đếm Ethernet / Wi-Fi / 4G mỗi 15 phút (~200 B)
+const uint32_t kNetSaveMs = 900000;          // ghi flash bộ đếm tối đa 15 phút một lần (khi mất mạng; lúc báo server luôn ghi trước)
+const uint32_t kNetHookMs = 1000;            // kiểm lại việc chen bộ đếm vào netif (netif tạo lại khi tắt/bật Wi-Fi)
+const size_t kNetDays = 40;                  // giữ bộ đếm 40 ngày gần nhất (webapp tính data theo chu kỳ cước)
+const int64_t kVnOffsetSec = 25200;          // ngày tính theo giờ Việt Nam (UTC+7)
+const uint16_t kEthHeaderBytes = 14;         // trừ tiêu đề khung: chỉ đếm gói IP (như nhà mạng tính)
+// 4G: TCP/IP nằm trong modem — ước lượng phần board không thấy
+const uint32_t kNet4gHeaderBytes = 40;       // tiêu đề IPv4 + TCP của mỗi gói dữ liệu
+const uint32_t kNet4gAckBytes = 40;          // gói ACK chiều ngược lại
+const uint32_t kNet4gOpenTx = 200, kNet4gOpenRx = 160;   // bắt tay + đóng một phiên TCP
 const uint32_t kSimReportMs = 86400000;      // tự báo bộ đếm + thông tin SIM lên server mỗi NGÀY một lần (~600 B)
 const size_t kModemRemoteAtMax = 20;         // độ dài một lệnh
 const size_t kModemRemoteAtN = 8;            // số lệnh một lần

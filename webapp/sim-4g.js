@@ -1,8 +1,10 @@
 'use strict';
 /*
- * Data 4G & gói cước (Cài đặt → tab Mạng 4G). CHỈ board Waveshare có modem 4G; Wi-Fi / dây không giới hạn data nên không quản lý.
+ * Data mạng & gói cước 4G (Cài đặt gateway → Data mạng). CHỈ board Waveshare.
+ *   - Byte qua 4G / dây / Wi-Fi theo ngày do board đo, gửi 15 phút một lần (cloud/app/src/netUsage.js, docs/NET-USAGE.md).
+ *   - Còn lại / gói cước chỉ cho 4G (Wi-Fi / dây không giới hạn data).
  * Server chỉ chuyển tiếp (cloud/app/src/simRelay.js): webapp quyết định gửi lệnh AT / SMS gì, đọc kết quả, tính data đã dùng, gói cước và cảnh báo.
- *   - Data đã dùng = byte board đếm theo NGÀY (gói báo hằng ngày hoặc khi bấm Kiểm tra) × TCP_OVERHEAD; có tin nhà mạng báo còn lại thì lấy theo đó.
+ *   - 4G đã dùng = byte board đếm theo NGÀY (đã gồm tiêu đề gói ước lượng; firmware cũ: × OVERHEAD); có tin nhà mạng báo còn lại thì lấy theo đó.
  *   - Gói cước (hạn mức, chu kỳ, giá, hạn dùng) do chủ trạm nhập, lưu ở kho JSON của gateway trên server.
  *   - Nội dung tin nhắn của nhà mạng (SMS 191) KHÔNG hiển thị trên webapp; chỉ hiển thị thông tin lấy từ lệnh AT (tín hiệu, SIM, IP) và bộ đếm byte của board.
  * Webapp KHÔNG gửi lệnh AT / SMS xuống modem (đọc modem làm đứt đường 4G vài chục giây, ảnh hưởng điều khiển và giám sát): chỉ hiện thông tin board tự báo.
@@ -20,7 +22,7 @@
   const esc = (t) => S.escHtml(String(t ?? ''));
   const msg = (t, bad) => { if (msgEl) { msgEl.textContent = t || ''; msgEl.style.color = bad ? 'var(--bad,#c33)' : ''; } };
   const DAY = 86_400_000;
-  const OVERHEAD = 1.1;            // board chỉ đếm byte trong luồng TLS: cộng ~10% tiêu đề TCP/IP + modem
+  const OVERHEAD = 1.1;            // firmware cũ chỉ đếm byte trong luồng TLS: cộng ~10% tiêu đề TCP/IP + modem (bản mới đã tính sẵn)
 
   const css = document.createElement('style');
   css.textContent = `
@@ -30,6 +32,8 @@
     .sim-row{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:14px}
     .sim-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:8px 0}
     .sim-grid div{border:1px solid var(--line,#444);border-radius:10px;padding:8px}.sim-grid b{display:block;font-size:18px}.sim-grid small{opacity:.7}
+    .sim-net{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0}.sim-net th,.sim-net td{border-bottom:1px solid var(--line,#444);padding:5px 4px;text-align:right;font-weight:400}
+    .sim-net th:first-child{text-align:left}.sim-net td small{display:block;opacity:.65;font-size:11px}
     .sim-days{display:flex;align-items:flex-end;gap:2px;height:46px;margin:8px 0 2px}.sim-days i{flex:1;background:#3b82f6;border-radius:2px 2px 0 0;min-height:2px}
     .sim-warn{border:1px solid #f59e0b;border-radius:10px;padding:8px;margin:8px 0;color:#d97706}.sim-warn.bad{border-color:#e5484d;color:#e5484d}
     .sim-topup{border:1px solid var(--line,#444);border-radius:12px;padding:10px;margin:10px 0}.sim-topup.urgent{border-color:#e5484d}
@@ -112,8 +116,13 @@
 
   /** Data đã dùng trong chu kỳ. Mốc đo = hạn mức trừ số nhà mạng báo còn lại (trả lời KTTK) + byte board đếm thêm từ mốc đó;
    *  chưa có mốc thì chỉ ước tính từ byte board đếm. */
-  function usageOf(results, plan, chk, now = Date.now()) {
-    const m = latest(results, (b) => Array.isArray(b.days) && b.days);
+  const days4g = (net) => (net?.days || []).filter((x) => x['4g']).map((x) => [x.d, x['4g'][0] + x['4g'][1]]);
+
+  function usageOf(results, plan, chk, net, now = Date.now()) {
+    const fromNet = days4g(net);
+    const rep = latest(results, (b) => Array.isArray(b.days) && b);
+    const m = fromNet.length ? { ts: net.updatedAt, v: fromNet } : rep ? { ts: rep.ts, v: rep.v.days } : null;
+    const OH = fromNet.length || rep?.v.ip ? 1 : OVERHEAD;
     const days = (m ? m.v : []).filter((e) => Array.isArray(e) && e.length === 2).map(([d, b]) => ({ d, b }));
     const cy = cycleOf(plan?.cycleDay || 1, now);
     const counted = countedFrom(m?.v, cy.start);
@@ -126,20 +135,20 @@
     }
     const a = anchors.sort((x, y) => y.at - x.at)[0] || null;
     if (!m && !a) return null;
-    const used = a ? a.used + Math.max(0, counted - a.counted) * OVERHEAD : counted * OVERHEAD;
+    const used = a ? a.used + Math.max(0, counted - a.counted) * OH : counted * OH;
     const cycleDays = Math.max(1, cy.end - cy.start); const elapsed = Math.min(cycleDays, Math.max(0.25, now / DAY - (cy.start - 7 / 24)));
     const recent = days.filter((x) => x.d > cy.today - 7);
-    const avg = a || !recent.length ? used / elapsed : (recent.reduce((s2, x) => s2 + x.b, 0) * OVERHEAD) / Math.min(7, recent.length);
+    const avg = a || !recent.length ? used / elapsed : (recent.reduce((s2, x) => s2 + x.b, 0) * OH) / Math.min(7, recent.length);
     const daysLeft = Math.max(0, cy.end - cy.today);
     return {
       ts: m ? m.ts : a.at, cy, cycleDays, elapsed, daysLeft, used, quota, left: quota ? Math.max(0, quota - used) : null, pct: quota ? Math.round((used * 100) / quota) : null,
       avg, projected: used + avg * Math.max(0, cycleDays - elapsed), runOut: quota && avg > 0 ? Math.floor((quota - used) / avg) : null,
       src: a?.src || 'board', at: a?.at || 0, anchor: a,
-      days: days.filter((x) => x.d > cy.today - 14).map((x) => ({ d: x.d, b: x.b * OVERHEAD })), counted, allDays: days,
+      days: days.filter((x) => x.d > cy.today - 14).map((x) => ({ d: x.d, b: x.b * OH })), counted, allDays: days, factor: OH,
     };
   }
   const srcText = (u) => (u.src === 'carrier' ? `Theo số nhà mạng báo lúc ${when(u.at)}, cộng phần board đếm thêm.`
-    : 'Ước tính từ byte board đếm, có thể thấp hơn thực tế. Bấm “Kiểm tra data với nhà mạng” để có số chính xác.');
+    : 'Ước tính từ byte board đếm (TCP/IP do modem xử lý nên không đo trực tiếp được). Bấm “Kiểm tra data với nhà mạng” để chỉnh theo số của nhà mạng.');
 
   // ---- giao diện
   const state = new Map();   // gw → { results, store, name, mcu }
@@ -161,7 +170,7 @@
     const y = (v) => (H - (Math.min(top, v) / top) * H).toFixed(1);
     // các điểm đã biết: đầu chu kỳ, từng ngày board đếm (khi chưa có mốc đo), mốc đo, hiện tại
     const pts = [[0, 0]];
-    if (!u.anchor) { let sum = 0; for (const d of u.allDays.filter((z) => z.d >= u.cy.start && z.d < u.cy.today)) { sum += d.b * OVERHEAD; pts.push([d.d - u.cy.start + 1, sum]); } }
+    if (!u.anchor) { let sum = 0; for (const d of u.allDays.filter((z) => z.d >= u.cy.start && z.d < u.cy.today)) { sum += d.b * u.factor; pts.push([d.d - u.cy.start + 1, sum]); } }
     else { const at = u.anchor.at / DAY - (u.cy.start - 7 / 24); if (at > 0 && at < u.elapsed) pts.push([at, u.anchor.used]); }
     pts.push([u.elapsed, u.used]);
     const line = pts.map(([d, v]) => `${x(d)},${y(v)}`).join(' ');
@@ -185,7 +194,7 @@
   function summaryHtml(results, u, plan) {
     const boot = latest(results, (b) => (b.tx != null || b.rx != null) && b);
     const box = (t) => `<div class="sim-warn" style="color:inherit;border-color:var(--line,#555)">${t}</div>`;
-    if (!u) return box('Chưa có số liệu data. Board tự báo khi nối cloud và mỗi ngày một lần.');
+    if (!u) return box('Chưa có số liệu data 4G. Board tự báo khi nối cloud, rồi 15 phút một lần.');
     const dayN = Math.min(u.cycleDays, Math.max(1, u.cy.today - u.cy.start + 1));
     const reset = `Ngày ${dayN} / ${u.cycleDays} · đặt lại sau ${u.daysLeft} ngày (${esc(dmy(dayStr(u.cy.end)))})`;
     if (!u.quota) return `<div class="sim-use"><div class="sim-big">Đã dùng ${mb(u.used)}</div><div class="muted">${reset}</div>${box('Nhập “Hạn mức data” ở mục <b>Gói cước</b> để xem còn lại và so với mức trung bình.')}</div>`;
@@ -209,7 +218,7 @@
   }
 
   function usageHtml(u, plan) {
-    if (!u) return '<p class="muted">Chưa có số liệu data: board gửi bộ đếm khi nối cloud và mỗi ngày một lần.</p>';
+    if (!u) return '<p class="muted">Chưa có số liệu data: board gửi bộ đếm khi nối cloud, rồi 15 phút một lần.</p>';
     const pct = u.pct == null ? null : Math.min(100, u.pct);
     const cls = u.pct == null ? '' : u.pct >= 100 ? 'bad' : u.pct >= 80 ? 'warn' : '';
     const max = Math.max(1, ...u.days.map((x) => x.b));
@@ -288,11 +297,34 @@
     </details>`;
   }
 
+  const LINKS = [['4g', '4G'], ['eth', 'Dây mạng'], ['wifi', 'Wi-Fi']];
+  const sumOf = (days, k, i) => days.reduce((a, x) => a + (x[k]?.[i] || 0), 0);
+
+  /** Byte qua từng đường mạng: hôm nay · hôm qua · chu kỳ này, và bảng theo ngày. */
+  function netHtml(net, plan, now = Date.now()) {
+    const days = net?.days || [];
+    if (!days.length) return '<div class="sim-topup"><b>Dung lượng theo đường mạng</b><p class="muted" style="margin:6px 0 0">Chưa có số liệu. Board cần firmware mới (mcu-0.6.8 trở lên) và gửi 15 phút một lần.</p></div>';
+    const cy = cycleOf(plan?.cycleDay || 1, now);
+    const cols = [['Hôm nay', days.filter((x) => x.d === cy.today)], ['Hôm qua', days.filter((x) => x.d === cy.today - 1)], ['Chu kỳ này', days.filter((x) => x.d >= cy.start)]];
+    const row = ([k, label]) => `<tr><th>${label}</th>${cols.map(([, d]) => `<td><b>${mb(sumOf(d, k, 0) + sumOf(d, k, 1))}</b><small>↑ ${mb(sumOf(d, k, 0))} ↓ ${mb(sumOf(d, k, 1))}</small></td>`).join('')}</tr>`;
+    const perDay = [...days].reverse().slice(0, 31).map((x) => `<tr><th>${esc(dmy(dayStr(x.d)).slice(0, 5))}</th>${LINKS.map(([k]) => `<td>${x[k] ? mb(x[k][0] + x[k][1]) : '—'}</td>`).join('')}</tr>`).join('');
+    return `<div class="sim-topup"><b>Dung lượng theo đường mạng</b>
+      <table class="sim-net"><tr><th></th>${cols.map(([t]) => `<th>${t}</th>`).join('')}</tr>${LINKS.map(row).join('')}</table>
+      <details><summary>Theo từng ngày</summary><table class="sim-net"><tr><th>Ngày</th>${LINKS.map(([, l]) => `<th>${l}</th>`).join('')}</tr>${perDay}</table></details>
+      <p class="muted" style="font-size:12px;margin:6px 0 0">Dây mạng / Wi-Fi: đo mọi gói IP, gồm cả truy cập trong mạng nội bộ. 4G: ước lượng gồm tiêu đề gói. Chu kỳ từ ${esc(dmy(dayStr(cy.start)))}. Cập nhật ${esc(when(net.updatedAt))}.</p></div>`;
+  }
+
+  /** Board có dùng 4G không: không thì ẩn phần SIM / gói cước. */
+  const has4g = (s) => days4g(s.net).length > 0 || (s.results || []).length > 0 || !!s.chk?.last || !!s.store?.plan;
+
   function card(gw) {
-    const s = state.get(gw); const store = s.store || {}; const u = usageOf(s.results, store.plan, s.chk);
+    const s = state.get(gw); const store = s.store || {}; const u = usageOf(s.results, store.plan, s.chk, s.net);
+    const head = `<div><b>${esc(s.name || gw.split('/')[1])}</b> <span class="muted">· ID ${esc(gw.split('/')[1])}${store.plan?.planName ? ` · ${esc(store.plan.carrier || '')} ${esc(store.plan.planName)}` : ''}</span></div>`;
+    if (!has4g(s)) return `<div class="sim-card" data-sim="${esc(gw)}">${head}${netHtml(s.net, store.plan)}</div>`;
     return `<div class="sim-card" data-sim="${esc(gw)}">
-      <div><b>${esc(s.name || gw.split('/')[1])}</b> <span class="muted">· ID ${esc(gw.split('/')[1])}${store.plan?.planName ? ` · ${esc(store.plan.carrier || '')} ${esc(store.plan.planName)}` : ''}</span></div>
+      ${head}
       ${summaryHtml(s.results, u, store.plan)}
+      ${netHtml(s.net, store.plan)}
       ${checkHtml(gw, s.chk)}
       ${topupHtml(gw, store.plan, simInfo(s.results))}
       ${u ? `<details style="margin-top:8px"><summary>Chi tiết data theo ngày &amp; dự báo</summary>${usageHtml(u, store.plan)}</details>` : ''}
@@ -304,14 +336,15 @@
   function draw() {
     const gws = [...state.keys()].filter((g) => state.get(g).mcu);
     if (!state.size) return;
-    body.innerHTML = gws.length ? gws.map(card).join('') : '<span class="muted">Không có gateway Waveshare. Quản lý 4G chỉ áp dụng cho board có modem 4G.</span>';
+    body.innerHTML = gws.length ? gws.map(card).join('') : '<span class="muted">Chỉ gateway Waveshare có đo dung lượng mạng.</span>';
   }
 
   async function loadOne(gw) {
     const q = encodeURIComponent(gw);
-    const [r, st, ck] = await Promise.all([api('GET', `/api/v1/sim/results?gw=${q}`), api('GET', `/api/v1/sim/store?gw=${q}`), api('GET', `/api/v1/sim/check?gw=${q}`)]);
+    const [r, st, ck, nu] = await Promise.all([api('GET', `/api/v1/sim/results?gw=${q}`), api('GET', `/api/v1/sim/store?gw=${q}`), api('GET', `/api/v1/sim/check?gw=${q}`), api('GET', `/api/v1/net/usage?gw=${q}`)]);
     const cur = state.get(gw) || {};
     if (ck.ok) cur.chk = ck.body;
+    if (nu.ok) cur.net = nu.body;
     if (r.ok) { cur.results = r.body.results || []; cur.mcu = r.body.mcu; }
     if (st.ok) cur.store = st.body.data || {};
     state.set(gw, cur);
@@ -373,7 +406,7 @@
     }
   });
 
-  // tab "Mạng 4G": mở là hiện ngay kết quả đã lưu (không phải bấm gì); nút chỉ để lấy số liệu mới
+  // tab "Data mạng": mở là hiện ngay kết quả đã lưu (không phải bấm gì); nút chỉ để lấy số liệu mới
   document.addEventListener('plc-gw-scope', () => { state.clear(); load(); });
 
 })();

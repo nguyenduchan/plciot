@@ -144,12 +144,15 @@
     }
     render();
   }
+  const inFlight = (dev, w) => ['sending', 'sent'].includes(cmdSt.get(holdKey(dev, w))?.st);
   const cmdClear = (dev, w) => { cmdSt.delete(holdKey(dev, w)); };
   /** Gói telemetry mới về: lệnh đang chờ cảm biến mà đầu vào fb đã khớp giá trị lệnh → xác nhận. */
   function confirmCheck() {
     for (const c of [...cmdSt.values()]) {
       if (!c.w.fb || (c.st !== 'sent' && c.st !== 'acked')) continue;
       const raw = val(c.dev, c.w.fb);
+      // đầu ra cũng phải đã đổi: nếu không, đầu vào luôn 0 (chưa đấu dây) "xác nhận" lệnh Tắt trước khi gateway kịp nhận
+      if (Number(val(c.dev, c.w.bind)) !== c.want) continue;
       if (raw != null && raw !== '' && ((Number(raw) === 1 || raw === true) ? 1 : 0) === c.want) cmdSet(c.dev, c.w, 'confirmed', { reached: 3 });
     }
   }
@@ -264,6 +267,7 @@
       const info = [c.critical && confirms ? `⚠ Nguy hiểm — xác nhận từng lần${c.criticalLocked ? ' (tem đặt)' : ''}` : '', c.limits ? `Giới hạn ${c.limits.min}–${c.limits.max}` : '',
         w.toggleMs > 0 ? `Tối thiểu ${secTxt(w.toggleMs)} giữa 2 lần bật/tắt` : ''].filter(Boolean).join(' · ');
       const left = coolLeft(dev, w);
+      const busy = inFlight(dev, w);   // lệnh chưa được gateway trả lời: công tắc đứng giữa, bấm thêm không gửi lại
       // Huy hiệu độ tin cậy: có đầu vào phản hồi (cảm biến / tiếp điểm) = lệnh được kiểm chứng bằng tín hiệu thật; không có = chỉ biết gateway đã ghi lệnh
       const trust = w.fb
         ? '<span class="dw-trust ok" title="Có tín hiệu phản hồi: lệnh được kiểm chứng bằng đầu vào thật"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg>Có xác nhận</span>'
@@ -272,7 +276,7 @@
       const tm = c.key != null && window.GwLogic?.timerOf(gwKey(dev), dev.childId, c.key);
       const timerBtn = tm ? `<button type="button" class="dw-timer" data-gw="${esc(gwKey(dev))}" data-ch="${esc(String(tm.ch))}" data-label="${esc(w.label)}" title="Hẹn giờ bật/tắt">⏰${tm.text ? ` <small>${esc(tm.text)}</small>` : ''}</button>` : '';
       return `<div class="dw ctlw ${c.critical ? 'crit' : ''}${w.fb ? ' verified' : ''}" data-wid="${esc(w.id)}"><div class="k">${wic(w)}${esc(w.label)} ${star}${timerBtn}${trust}</div>
-        <button type="button" class="fit dw-toggle ${on ? 'on' : ''}${left ? ' cool' : ''}" data-dev="${esc(dev.id)}" data-wid="${esc(w.id)}" aria-disabled="${left ? 'true' : 'false'}">${on ? `● ${esc(w.onText || 'Bật')}` : `○ ${esc(w.offText || 'Tắt')}`}<small>${left ? `⏳ chờ ${secTxt(left)}` : `bấm để ${on ? esc(w.offText || 'Tắt') : esc(w.onText || 'Bật')}`}</small></button><div class="dw-status">${cmdHtml(dev, w)}${fbHtml(dev, w, on)}</div>${info ? `<div class="d muted dw-info">${esc(info)}</div>` : ''}</div>`;
+        <button type="button" class="fit dw-toggle ${on ? 'on' : ''}${left ? ' cool' : ''}${busy ? ' pending' : ''}" aria-busy="${busy}" data-dev="${esc(dev.id)}" data-wid="${esc(w.id)}" aria-disabled="${left ? 'true' : 'false'}">${on ? `● ${esc(w.onText || 'Bật')}` : `○ ${esc(w.offText || 'Tắt')}`}<small>${busy ? 'đang gửi…' : left ? `⏳ chờ ${secTxt(left)}` : `bấm để ${on ? esc(w.offText || 'Tắt') : esc(w.onText || 'Bật')}`}</small></button><div class="dw-status">${cmdHtml(dev, w)}${fbHtml(dev, w, on)}</div>${info ? `<div class="d muted dw-info">${esc(info)}</div>` : ''}</div>`;
     }
     if (w.kind === 'slider') {
       // thanh trượt đặt giá trị (vd tốc độ bơm): thả tay mới gửi lệnh {child,key,v}, giá trị thật hiện qua telemetry
@@ -645,7 +649,7 @@
     const moved = (id) => { const n = document.getElementById(id); if (n) m.appendChild(n); };
     moved('gl-sec'); moved('sh-sec'); moved('rs-sec');
     const simSec = document.getElementById('sim-sec');
-    if (simSec) { simSec.classList.remove('panel'); simSec.style.marginTop = '0'; simSec.querySelector('h2')?.remove(); mk('Mạng 4G', false).appendChild(simSec); }
+    if (simSec) { simSec.classList.remove('panel'); simSec.style.marginTop = '0'; simSec.querySelector('h2')?.remove(); mk('Data mạng', false).appendChild(simSec); }
     moved('lost-sec');
     mk('Gỡ gateway', false).innerHTML = `<p class="muted">${g.shared ? 'Gateway được chia sẻ: gỡ khỏi tài khoản của bạn, bạn cũng thôi nhận cảnh báo của nó.' : 'Gỡ cả gateway khỏi tài khoản (kể cả gateway chưa có thiết bị). Thêm lại bằng cách quét QR.'}</p>
           <div class="row"><button type="button" class="fit danger gw-rm">Gỡ gateway</button></div>`;
@@ -888,6 +892,7 @@
         const dev = dashboard.devices.find((x) => x.id === b.dataset.dev);
         const w = dev?.widgets?.find((x) => x.id === b.dataset.wid);
         if (!w?.cmd) return;
+        if (inFlight(dev, w)) return;   // trạng thái chưa đổi nên bấm lại chỉ gửi trùng lệnh cũ
         const cur = Number(val(dev, w.bind)) === 1;
         const next = cur ? (w.cmd.off ?? 0) : (w.cmd.on ?? 1);
         const left = coolLeft(dev, w);

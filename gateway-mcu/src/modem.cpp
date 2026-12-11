@@ -618,56 +618,12 @@ void doQuery(int i) {
   }
 }
 
-// ---------------------------------------------------------------- đếm byte qua modem theo NGÀY
-// Webapp (Quản lý 4G) tự tính data đã dùng theo chu kỳ cước từ các bộ đếm này; board chỉ ĐO (không biết gói cước). Ngày = số ngày Việt Nam kể từ 1970.
-const char* const kDaysPath = "/simdays.json";
-std::vector<std::pair<uint32_t, uint32_t>> s_days;   // {ngày, byte} — giữ bằng MLock
-uint32_t s_meterTotal = 0, s_meterCarry = 0, s_meterAt = 0, s_meterSaved = 0;
-bool s_meterDirty = false;
-
-void meterLoad() {
-  File f = LittleFS.open(kDaysPath, "r");
-  if (!f) { return; }
-  JsonDocument d;
-  const bool ok = !deserializeJson(d, f);
-  f.close();
-  if (!ok) { return; }
-  const MLock l;
-  for (const JsonVariantConst e : d.as<JsonArrayConst>()) {
-    if (s_days.size() < kModemMeterDays && e[0].is<uint32_t>() && e[1].is<uint32_t>()) { s_days.emplace_back(e[0].as<uint32_t>(), e[1].as<uint32_t>()); }
-  }
-}
-void meterSave() {
-  JsonDocument d;
-  const JsonArray a = d.to<JsonArray>();
-  { const MLock l; for (const auto& p : s_days) { const JsonArray e = a.add<JsonArray>(); e.add(p.first); e.add(p.second); } }
-  File f = LittleFS.open("/simdays.tmp", "w");
-  if (!f) { return; }
-  const size_t n = serializeJson(d, f); f.close();
-  if (n > 0) { LittleFS.rename("/simdays.tmp", kDaysPath); }
-}
-/// Cộng byte mới qua modem vào bộ đếm ngày. Chưa có giờ (board mới khởi động) thì giữ lại, tính khi có giờ.
-void meterTick(bool force) {
-  const uint32_t now = millis();
-  if (!force && s_meterAt != 0 && now - s_meterAt < kModemMeterMs) { return; }
-  s_meterAt = now != 0 ? now : 1;
-  const uint32_t total = static_cast<uint32_t>(s_txBytes) + static_cast<uint32_t>(s_rxBytes);
-  s_meterCarry += total - s_meterTotal; s_meterTotal = total;
-  if (s_meterCarry > 0 && timeSynced()) {
-    const auto day = static_cast<uint32_t>((nowMs() / 1000 + 25200) / 86400);
-    const MLock l;
-    if (s_days.empty() || s_days.back().first != day) { s_days.emplace_back(day, 0U); if (s_days.size() > kModemMeterDays) { s_days.erase(s_days.begin()); } }
-    s_days.back().second += s_meterCarry; s_meterCarry = 0; s_meterDirty = true;
-  }
-  if (s_meterDirty && now - s_meterSaved >= kModemMeterSaveMs) { s_meterSaved = now; s_meterDirty = false; meterSave(); }
-}
 /// Bộ đếm + thông tin SIM đính vào mọi gói q:"sim" gửi server.
-void addMeter(JsonDocument& d, bool fresh) {
-  if (fresh) { meterTick(true); }   // chỉ task modem (meterTick không an toàn đa luồng); luồng cloud lấy số đã đo tới phút trước
+void addMeter(JsonDocument& d) {
+  netMeterDays4g(d["days"].to<JsonArray>());   // trước MLock: netmeter có khoá riêng
+  d["ip"] = 1;                                 // "days" đã gồm tiêu đề gói (webapp không cộng thêm)
   d["tx"] = static_cast<uint32_t>(s_txBytes); d["rx"] = static_cast<uint32_t>(s_rxBytes); d["boot"] = millis() / 1000;
   const MLock l;
-  const JsonArray a = d["days"].to<JsonArray>();
-  for (const auto& p : s_days) { const JsonArray e = a.add<JsonArray>(); e.add(p.first); e.add(p.second); }
   const Info& n = s_st.info;
   if (n.at) {
     const JsonObject i = d["info"].to<JsonObject>();
@@ -698,7 +654,7 @@ void doAtRemote() {
     exitAt();    // KHÔNG đọc lại toàn bộ thông tin SIM ở đây: mỗi nút webapp = một lệnh, chờ càng ngắn càng tốt
     setErr("");
   }
-  addMeter(d, true);
+  addMeter(d);
   String out; serializeJson(d, out);
   const MLock l; s_st.atResult = std::move(out);
 }
@@ -720,7 +676,7 @@ void doSmsRemote() {
   setErr(err.length() ? err : back ? String("") : String("Chưa đặt lại được chế độ mạng — board sẽ thử lại."));
   const JsonObject o = d["sms"].to<JsonObject>();
   o["to"] = to; o["text"] = text; o["reply"] = reply; if (err.length()) { o["err"] = err; }
-  addMeter(d, true);
+  addMeter(d);
   String out; serializeJson(d, out);
   const MLock l; s_st.atResult = std::move(out);
 }
@@ -827,6 +783,7 @@ void flushData(std::array<Chan, 2>& ch, Parser& p) {
   for (Chan& c : ch) {
     if (c.id != p.sock || p.n == 0) { continue; }
     s_rxBytes = s_rxBytes + static_cast<uint32_t>(p.n);
+    netMeterModem(0, static_cast<uint32_t>(p.n));
     if (c.cli && c.cli.write(p.out.data(), p.n) != p.n) { closeChan(c); }
   }
   p.n = 0;
@@ -834,7 +791,7 @@ void flushData(std::array<Chan, 2>& ch, Parser& p) {
 
 /// Hết khung: modem báo lỗi (chưa gửi được lên server) → đóng phiên để board nối lại. Cờ bit 7 = khung của modem, dữ liệu là mã lỗi.
 void endFrame(std::array<Chan, 2>& ch, Parser& p) {
-  if ((p.flag & 0x80U) == 0U) { flushData(ch, p); return; }
+  if ((p.flag & 0x80U) == 0U) { flushData(ch, p); netMeterModem(kNet4gAckBytes, kNet4gHeaderBytes); return; }
   logf("Modem: chưa gửi được qua 4G (socket %02X, mã %02X, %u ms sau lần phát)", p.sock, p.code, static_cast<unsigned>(millis() - s_tx.at));
   if (p.code != kModemErrSend && s_tx.len > 0 && s_tx.tries < kModemResendMax) { s_tx.again = true; return; }
   s_localFault = true;
@@ -905,6 +862,7 @@ bool sendFrom(Chan& c) {
   } else if (!txFrame()) { txLost(); closeChan(c); return false; }
   s_tx.at = millis();
   s_txBytes = s_txBytes + static_cast<uint32_t>(n);
+  netMeterModem(static_cast<uint32_t>(n) + kNet4gHeaderBytes, kNet4gAckBytes);
   return true;
 }
 
@@ -935,7 +893,7 @@ bool pump(std::array<Chan, 2>& ch, Parser& p, uint32_t& lastRx, uint32_t& lastTx
 /// Nhận phiên mới vào kênh (phiên cũ của kênh bị đóng).
 void acceptOn(Chan& c) {
   NetworkClient next = c.srv.accept();
-  if (next) { c.cli.stop(); c.cli = std::move(next); c.cli.setNoDelay(true); }
+  if (next) { c.cli.stop(); c.cli = std::move(next); c.cli.setNoDelay(true); netMeterModem(kNet4gOpenTx, kNet4gOpenRx); }
   else if (c.cli && !c.cli.connected() && c.cli.available() <= 0) { c.cli.stop(); }
 }
 
@@ -1016,7 +974,6 @@ int takeOp() {
 }
 
 void modemTick() {
-  if (s_enabled) { meterTick(false); }
   const int op = takeOp();
   if (op < 0) { return; }
   s_nextCheck = millis() + kModemCheckMs;
@@ -1090,7 +1047,6 @@ bool save(const Settings& c) {
 }  // namespace
 
 void modemBegin() {
-  meterLoad();
   stdLoad();
   File f = LittleFS.open(kPath, "r");
   if (!f) { return; }
@@ -1269,7 +1225,7 @@ String modemSimReport() {
   if (!s_enabled || s_probeOnly) { return ""; }
   JsonDocument d;
   d["q"] = "sim"; d["auto"] = 1;
-  addMeter(d, false);
+  addMeter(d);
   String out; serializeJson(d, out);
   return out;
 }

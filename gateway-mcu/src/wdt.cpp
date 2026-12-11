@@ -232,6 +232,7 @@ void sysRebootTick() {
   if (!s_downAt) { s_downAt = millis() ? millis() : 1; logf("Khởi động lại: %s", reinterpret_cast<const char*>(s_rebootWhy)); cloudRequestGoingDown("rebooting"); return; }
   if (!cloudGoingDownDone() && millis() - s_downAt < kRebootCloudMs) { return; }
   s_rebootAt = 0;
+  netMeterFlush();
   enterSafeState(s_rebootWhy);
   delay(200);
   ESP.restart();
