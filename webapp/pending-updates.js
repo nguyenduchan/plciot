@@ -1,6 +1,6 @@
 'use strict';
 /*
- * Việc đang chờ chủ trạm, hiện ở HÀNG ĐẦU trong tab của gateway đang chọn (dưới thanh tab, không chung hàng với tên gateway). Mỗi việc ghi rõ
+ * Việc đang chờ chủ trạm của gateway đang chọn, hiện trong mục Cảnh báo → tab "Cập nhật firmware" (alarm-tab.js). Mỗi việc ghi rõ
  * LOẠI: FIRMWARE (thay phần mềm board) · LOGIC OFFLINE (luật của quản trị viên) · SCRIPT. Gateway khác có việc chờ: chấm vàng trên tab của nó.
  * Dùng lại API cũ (gateway-logic, gateway-script, system-history, ota/approve) và cùng bước xác nhận như điều khiển. Không có gì → không hiện.
  */
@@ -18,7 +18,7 @@
     .pu-it small{display:block;opacity:.75;margin-top:4px}`;
   document.head.appendChild(css);
 
-  const bar = document.createElement('div'); bar.className = 'pu-bar span'; bar.hidden = true;
+  const bar = document.createElement('div'); bar.className = 'pu-bar'; bar.hidden = true;
   bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Việc chờ bạn duyệt');
 
   let items = []; const names = new Map(); let busy = false; let shownGw = null; let waitT = 0;
@@ -92,12 +92,13 @@
   }
 
   function draw() {
-    const tabs = document.getElementById('gw-tabs');
-    if (tabs && tabs.nextElementSibling !== bar) tabs.after(bar);   // luôn là hàng đầu ngay dưới thanh tab
+    const pane = document.getElementById('alm-upd');
+    if (pane && bar.parentNode !== pane) pane.appendChild(bar);
     const list = items.filter((i) => i.gw === shownGw);
     const html = list.map(row).join('');
     bar.hidden = !list.length;
     if (bar.__h !== html) { bar.__h = html; bar.innerHTML = html; }
+    window.AlarmTab?.updates(list.length, list.some((i) => i.type === 'ota-wait' && i.progress));
     for (const i of list) if (i.progress) window.OtaProgress?.watch(i.gw, i.progress);
   }
 

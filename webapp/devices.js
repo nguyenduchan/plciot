@@ -539,7 +539,7 @@
     const el = $('#gw-tabs'); if (!el) return;
     const l = gwList();
     const cur = currentGw();
-    window.PendingUpdates?.show(cur?.key);   // hàng "chờ duyệt" ngay dưới thanh tab (pending-updates.js)
+    window.PendingUpdates?.show(cur?.key);   // việc "chờ duyệt" của gateway đang chọn, trong mục Cảnh báo (pending-updates.js)
     if (l.length < 2) { if (!el.hidden) { el.hidden = true; el.innerHTML = ''; el.__h = ''; } return; }
     el.hidden = false;
     const total = l.reduce((n, g) => n + (unseen[g.base] | 0), 0);

@@ -64,7 +64,7 @@
   /** Sự kiện hệ thống; cảnh báo bảo mật đã có trong danh sách cảnh báo thì không lặp lại. */
   const systemEvents = () => (window.SystemEvents?.list() || []).filter((e) => !(e.alert && items.some((i) => i.site === e.site && i.device === e.device && Math.abs(i.at - e.at) < 120_000)));
   const loadEvents = () => window.SystemEvents?.load().then((ok) => { if (ok && !$('notif-view').hidden) draw(false); }).catch(() => {});
-  /** Cho tab Cảnh báo của giao diện (industry-engine.js): cảnh báo + sự kiện của một gateway, null = chưa tải được. */
+  /** Cho mục Cảnh báo (alarm-tab.js): cảnh báo + sự kiện của một gateway, null = chưa tải được. */
   window.AlertHistory = {
     load: () => { load(); loadEvents(); },
     of: (site, device) => {
@@ -72,7 +72,7 @@
       const mine = (i) => i.site === site && i.device === device;
       return [
         ...items.filter(mine).map((i) => ({ ...i, status: i.cleared ? 'Đã tắt' : STATE[i.state] || i.state })),
-        ...systemEvents().filter(mine).map((e) => ({ at: e.at, type: e.label, text: e.text ? `${e.label} — ${e.text}` : e.label, status: 'Sự kiện', state: '' })),
+        ...systemEvents().filter(mine).map((e) => ({ at: e.at, type: e.label, text: e.text ? `${e.label} — ${e.text}` : e.label, status: 'Sự kiện', state: '', kind: 'event' })),
       ].sort((a, b) => b.at - a.at);
     },
   };

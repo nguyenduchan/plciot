@@ -1,7 +1,7 @@
 /* Giao diện theo GATEWAY: loại webapp do gateway quyết định (không theo user). Bundle của user chứa shell + giao diện của mọi
  * giải pháp mà các gateway của họ dùng (sol/<id>/…, bản khai solutions.json). devices.js phát 'plc-gw-active' khi người dùng chọn
  * tab gateway → ở đây gỡ giao diện cũ, nạp CSS/spec của giải pháp gateway đó và gắn engine (industry.js) chỉ với số liệu của gateway đó.
- * Gateway không có giải pháp (hoặc cơ bản) → bản shell cơ bản. */
+ * Gateway không có giải pháp (hoặc cơ bản) → bản shell cơ bản + tab Thiết bị của engine (spec { basic: true }), để đủ tab như giải pháp. */
 window.PLCIOT_MULTI = true;   // báo cho engine: không tự chạy bản một giải pháp (CSP không cho script inline nên đặt cờ ở đây)
 (function () {
   let manifest = null, loading = null;
@@ -28,10 +28,13 @@ window.PLCIOT_MULTI = true;   // báo cho engine: không tự chạy bản một
   const unmountOne = (base) => { const i = inst.get(base); if (i) { try { i.h?.unmount(); } catch (e) { console.warn('sol unmount', e); } inst.delete(base); } };
   let engineP = null;   // engine + CSS chung của mọi giải pháp: một bản ở shell, nạp lười khi có gateway dùng giải pháp
   const ensureEngine = () => engineP || (engineP = (async () => {
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'industry.css?v=20261210slot'; document.head.appendChild(l);
-    return window.IndustryEngine ? true : loadJs('industry-engine.js?v=20261210ev');
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'industry.css?v=20261211basic'; document.head.appendChild(l);
+    return window.IndustryEngine ? true : loadJs('industry-engine.js?v=20261211basic');
   })());
+  const BASIC = '_basic';
+  specs[BASIC] = { basic: true };
   async function ensureSpec(id, m, my) {
+    if (id === BASIC) return ensureEngine();
     if (specs[id]) return true;
     if (!(await ensureEngine())) return false;
     for (const src of m.js || []) {
@@ -47,19 +50,25 @@ window.PLCIOT_MULTI = true;   // báo cho engine: không tự chạy bản một
     const man = await loadManifest();
     if (my !== token) return;
     const want = new Map();   // base → id
-    for (const g of all) if (g.base && g.solution && man[g.solution]) want.set(g.base, g.solution);
+    const cur = active?.base || '';
+    for (const g of all) {
+      if (!g.base) continue;
+      if (g.solution && man[g.solution]) want.set(g.base, g.solution);
+      else if (g.base === cur) want.set(g.base, BASIC);   // cơ bản: không có cảnh báo riêng nên không cần chạy ngầm
+    }
+    if (!all.length) want.set('', BASIC);   // chưa có gateway: vẫn đủ tab
     const bindsOf = (base) => all.find((g) => g.base === base)?.binds || {};   // thiết bị gắn vào vị trí của giao diện mẫu
     for (const base of [...inst.keys()]) if (want.get(base) !== inst.get(base).id || JSON.stringify(bindsOf(base)) !== inst.get(base).binds) unmountOne(base);   // gateway mất / đổi giải pháp / đổi bảng gắn
     const am = active?.solution && man[active.solution] ? man[active.solution] : null;
     setCss(am?.css || []);
     const t = themeMeta(); if (t && baseTheme) t.content = (am && am.themeColor) || baseTheme;
     // gỡ engine đầy đủ cũ nếu không còn là gateway đang chọn, rồi dựng lại ở chế độ ngầm
-    for (const [base, i] of [...inst]) if (i.full !== (base === active?.base)) unmountOne(base);
+    for (const [base, i] of [...inst]) if (i.full !== (base === cur)) unmountOne(base);
     for (const [base, id] of want) {
       if (inst.has(base)) continue;
       if (!(await ensureSpec(id, man[id], my))) { if (my !== token) return; continue; }
       if (my !== token || !window.IndustryEngine) return;
-      const full = base === active?.base;
+      const full = base === cur;
       inst.set(base, { id, full, binds: JSON.stringify(bindsOf(base)), h: window.IndustryEngine.mount(specs[id], { base, headless: !full, binds: bindsOf(base) }) });
     }
   }
@@ -68,6 +77,8 @@ window.PLCIOT_MULTI = true;   // báo cho engine: không tự chạy bản một
     const my = ++token, all = e.detail?.all || [], active = e.detail?.gw || null;
     queue = queue.then(() => run(all, active, my)).catch((err) => console.warn('sol-multi', err));
   });
+  // chưa có gateway nào thì không có 'plc-gw-active' → dựng bản cơ bản sau khi trang nạp xong
+  window.addEventListener('load', () => { if (!token) queue = queue.then(() => run([], null, 0)).catch((err) => console.warn('sol-multi', err)); });
   window.SolMulti = { title: (id) => (id && manifest?.[id]?.title) || '' };
   loadManifest();
 })();

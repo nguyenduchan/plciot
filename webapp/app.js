@@ -322,14 +322,14 @@ function onStatus(s) {
 function onHist(o) { S.hist = o; S.histTs = Date.now(); render(); }
 
 /* ------------------------------------------------------------- UI */
-const tabs = ['dash', 'conv', 'ctrl', 'rep', 'gwset', 'set'];
+const tabs = ['dash', 'conv', 'ctrl', 'rep', 'alm', 'gwset', 'set'];
 /** simple = điện thoại: widget + báo cáo; pro = SCADA (I/O, băng tải). */
 function applyUi() {
   document.body.classList.toggle('ui-simple', simpleUi());
   const h = $('#switches')?.previousElementSibling;
   if (h) h.textContent = simpleUi() ? 'Thiết bị' : 'Điều khiển đầu ra';
   const dashLbl = document.querySelector('nav button[data-tab="dash"] span');
-  if (dashLbl) dashLbl.textContent = window.__indDashLabel || (simpleUi() ? 'Thiết bị' : 'Tổng quan');   // có giao diện giải pháp: giữ tên giải pháp
+  if (dashLbl) dashLbl.textContent = window.__indDashLabel || 'Tổng quan';   // có giao diện giải pháp: giữ tên giải pháp ("Thiết bị" là tab riêng)
   // Phone: ẩn ctrl/conv/báo cáo băng tải (chỉ chế độ pro)
   if (simpleUi() && (!$('#tab-ctrl').hidden || !$('#tab-conv').hidden || !$('#tab-rep').hidden)) showTab('dash');   // báo cáo băng tải chỉ ở chế độ pro
 }

@@ -1,7 +1,7 @@
 /* Giao diện chung của "giải pháp ngành" (engine industry.js). Bảng màu riêng từng ngành nằm trong theme.css (biến --acc, --a1…); kiểu dáng đổi theo html[data-ind]. */
-:root{--ok:#1f8a4c;--warn:#d98a00;--bad:#c4262e;--rad:12px;--shadow:none;--bw:1px;--num:system-ui}
-button.primary{color:#fff}
-nav button[data-tab="conv"],nav button[data-tab="ctrl"],nav button[data-tab="rep"]{display:none}
+:root:where([data-ind]){--ok:#1f8a4c;--warn:#d98a00;--bad:#c4262e;--rad:12px;--shadow:none;--bw:1px;--num:system-ui}
+:where(html[data-ind]) button.primary{color:#fff}
+:where(html[data-ind]) nav button[data-tab="conv"],:where(html[data-ind]) nav button[data-tab="ctrl"],:where(html[data-ind]) nav button[data-tab="rep"]{display:none}
 #ind-card{grid-column:1/-1;background:linear-gradient(160deg,var(--card),var(--accbg));border:var(--bw) solid var(--line);border-radius:var(--rad);padding:14px;margin-bottom:12px;box-shadow:var(--shadow)}
 #ind-card h2{margin:0 0 8px;font-size:16px;display:flex;align-items:center;gap:8px}
 .ind-ic{display:inline-flex;width:30px;height:30px;border-radius:9px;background:linear-gradient(140deg,color-mix(in srgb,var(--acc) 82%,#fff),color-mix(in srgb,var(--acc) 78%,#000));color:#fff;align-items:center;justify-content:center;box-shadow:0 2px 8px color-mix(in srgb,var(--acc) 35%,transparent)}
@@ -84,6 +84,7 @@ svg.qi{flex:none}.ib-sub svg.qi{width:16px;height:16px;vertical-align:-3px;margi
 .ial i{width:10px;height:10px;border-radius:50%;background:var(--ok);flex:none}.ial small{margin-left:auto;color:var(--mut)}
 .ial.warn i{background:var(--warn)}.ial.bad i{background:var(--bad)}.ial.bad{border-color:var(--bad)}.ial.warn{border-color:var(--warn)}
 /* tab Thiết bị */
+#tab-devs{--rad:12px;--bw:1px;--num:system-ui}   /* giao diện cơ bản không có data-ind */
 .dv-list{display:grid;gap:10px;margin-top:10px}@media (min-width:900px){.dv-list{grid-template-columns:repeat(2,1fr)}}
 .dv{background:var(--card);border:var(--bw) solid var(--line);border-radius:var(--rad);padding:10px 12px}.dv.bad{border-color:var(--bad)}
 .dv-h{display:flex;align-items:center;gap:10px}.dv-h small{display:block;color:var(--mut);font-size:12px}
@@ -154,7 +155,7 @@ html[data-ind=soft]{--shadow:0 2px 10px rgba(0,0,0,.07)}
 .ireq p{margin:6px 0 0}.ireq ul{margin:4px 0 6px 18px;padding:0}.ireq small{color:var(--mut)}.ireq code,.ireq-l code{font-size:11px;color:var(--mut)}
 .ireq-l{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.ichip.bad i{background:var(--bad)}
 /* ===== Kiểu ứng dụng iPhone cho mọi giải pháp (chỉ giao diện "Đơn giản" = body.ui-simple; nhất quán với ios-app.css, thắng mọi html[data-ind]) ===== */
-body.ui-simple{--rad:16px;--bw:0px;--shadow:none;--num:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;--ok:#34c759;--warn:#ff9f0a;--bad:#ff3b30}
+:where(html[data-ind]) body.ui-simple{--rad:16px;--bw:0px;--shadow:none;--num:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;--ok:#34c759;--warn:#ff9f0a;--bad:#ff3b30}
 body.ui-simple #ind-card{background:var(--card);border:0;border-radius:var(--rad);box-shadow:var(--ios-card);backdrop-filter:none;padding:16px;margin-bottom:16px}
 body.ui-simple #ind-card h2{font-size:20px;font-weight:700;letter-spacing:-.02em}
 body.ui-simple .ind-ic{background:var(--acc);border-radius:8px}

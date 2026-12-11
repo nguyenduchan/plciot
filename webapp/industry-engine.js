@@ -139,7 +139,8 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   const main = HL ? document.createElement('div') : document.querySelector('main');
   if (HL) ROOT.append(dash, nav, main);
   if (!S || !dash || !nav || !main) return null;
-  if (!HL) document.documentElement.dataset.ind = S.style || 'soft';
+  const BASIC = !!S.basic;   // giao diện cơ bản: chỉ thêm tab Thiết bị (không có phần tổng quan theo ngành, không đổi kiểu dáng)
+  if (!HL && !BASIC) document.documentElement.dataset.ind = S.style || 'soft';
 
   const $ = (s, r = ROOT) => r.querySelector(s);
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -242,7 +243,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   const ALM = ST.ALM, prevLv = ST.prevLv;   // ALM: { ts, id, level, text }
   const announce = () => document.dispatchEvent(new CustomEvent('plc-ind-unseen', { detail: { base: GW, n: ST.unseen } }));
   function drawBadge() {
-    const b = btns.alm; if (!b) return;
+    const b = HL ? null : nav.querySelector('button[data-tab="alm"]'); if (!b) return;
     let t = b.querySelector('.ind-badge');
     if (!ST.unseen) { t?.remove(); return; }
     if (!t) { t = document.createElement('i'); t.className = 'ind-badge'; b.appendChild(t); }
@@ -256,7 +257,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
       if (v != null && lv !== (was || 'ok') && (lv === 'warn' || lv === 'bad' || was === 'warn' || was === 'bad')) {
         ALM.unshift({ ts: now, id: m.id, level: lv === 'ok' || lv === '' ? 'ok' : lv, text: `${m.label}: ${stateText(m, v)}${m.unit ? ' ' + m.unit : ''}` });
         if (ALM.length > 60) ALM.pop();
-        if ((lv === 'warn' || lv === 'bad') && !(MINE.alm && !MINE.alm.hidden)) { ST.unseen++; drawBadge(); announce(); }   // cảnh báo mới chưa xem
+        if ((lv === 'warn' || lv === 'bad') && !(!HL && window.AlarmTab?.visible())) { ST.unseen++; drawBadge(); announce(); }   // cảnh báo mới chưa xem
       }
       if (v != null) prevLv[m.id] = lv || 'ok';
     }
@@ -576,9 +577,10 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   const card = document.createElement('div');
   card.id = 'ind-card';
   card.innerHTML = `<h2><span class="ind-ic">${svgI(S.icon)}</span>${esc(S.heading || S.title)}<span class="st" id="ind-st">Chờ dữ liệu…</span></h2><div id="ind-body"></div><div id="ind-ctl" class="dev-grid" hidden></div><div id="ind-more"></div>`;
-  dash.insertBefore(card, (!HL && document.getElementById('gw-tabs')?.nextSibling) || dash.firstChild);   // dưới thanh tab gateway (nếu có)
+  if (!BASIC) dash.insertBefore(card, (!HL && document.getElementById('gw-tabs')?.nextSibling) || dash.firstChild);   // dưới thanh tab gateway (nếu có)
 
   function drawOverview() {
+    if (BASIC) return;
     // MỘT gateway = MỘT giao diện, GỘP trong một mục (giống GatewayApp): mọi tab của giải pháp vẽ liền dưới phần tổng quan, không tách tab riêng
     // khối trùng khi gộp (cảnh báo ở cả tổng quan lẫn tab An toàn, hai trend cùng một chỉ số…) chỉ vẽ một lần — giống GatewayApp
     const seen = new Set();
@@ -593,7 +595,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     st.className = 'st ' + (!lastTs ? '' : !fresh ? 'stale' : n ? 'warn' : 'live');
   }
 
-  /* ------------------------------------------------------------------ tab theo ngành + Thiết bị + Cảnh báo */
+  /* ------------------------------------------------------------------ tab theo ngành + Thiết bị (mục Cảnh báo thuộc shell: alarm-tab.js) */
   const MINE = {};
   const mkTab = (id, html) => { const s = document.createElement('section'); s.id = 'tab-' + id; s.className = 'tab ind-tab'; s.hidden = true; s.innerHTML = html; main.appendChild(s); MINE[id] = s; return s; };
   const setBtn = nav.querySelector('button[data-tab="gwset"]');   // tab thêm của giải pháp nằm trước Cài đặt (ngoài cùng bên phải)
@@ -601,15 +603,12 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   const mkBtn = (id, label, icon) => {
     const b = document.createElement('button');
     b.dataset.tab = id; b.innerHTML = `${svgI(icon)}<span>${esc(label)}</span>`;
-    nav.insertBefore(b, setBtn); btns[id] = b;
+    nav.insertBefore(b, nav.querySelector('button[data-tab="alm"]') || setBtn); btns[id] = b;
     b.onclick = () => showMine(id);
   };
   mkTab('devs', '<div class="panel"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Thiết bị</h2><button id="dv-add" class="primary fit">＋ Thêm thiết bị</button></div><div id="dv-sum" class="ik-grid c3"></div><div id="sol-slot"></div><div id="dv-list" class="dv-list"></div><div id="dv-req"></div></div>');
   mkBtn('devs', 'Thiết bị', 'device');
-  mkTab('alm', '<div class="panel"><h2>Cảnh báo</h2><div id="alm-act"></div><h3 class="ib-sub">Cảnh báo &amp; sự kiện</h3><div id="alm-hist"></div><div id="alm-session" hidden><h3 class="ib-sub">Vượt giới hạn của giao diện (từ lúc mở trang)</h3><div id="alm-log"></div></div><div class="row" style="margin-top:12px"><button type="button" id="alm-set">⚙ Cài đặt cảnh báo</button></div></div>');
-  mkBtn('alm', 'Cảnh báo', 'bell');
   drawBadge(); announce();
-  $('#alm-set').onclick = () => window.AlertSettings?.open();
   $('#dv-add').onclick = () => { if (window.DevicesUi?.openModal) window.DevicesUi.openModal(); };
   if (!HL) document.dispatchEvent(new Event('plc-sol-dom'));   // sol-bind.js đặt khung "Giao diện mẫu" vào #sol-slot
   /** Nút ⚙ trên thẻ thiết bị (devices.js nghe .dev-set → board-add.js mở phần sửa); gateway được chia sẻ thì không có. */
@@ -639,26 +638,15 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     $('#dv-req').innerHTML = $('#sol-slot')?.firstChild ? '' : reqList();   // đã có khung gắn phần cứng thì không cần liệt kê tên field
     $('#dv-list').innerHTML = rows.join('') || '<p class="muted">Chưa có thiết bị. Bấm “＋ Thêm thiết bị” để thêm thiết bị RS485 / DI-DO vào board.</p>';
   }
-  function drawAlarms() {
-    $('#alm-act').innerHTML = bAlarms();
-    const t = (ts) => new Date(ts).toLocaleTimeString('vi-VN');
-    $('#alm-log').innerHTML = ALM.map((a) => `<div class="ial ${a.level}"><i></i><b>${esc(a.text)}</b><small>${t(a.ts)}${a.level === 'ok' ? ' · hết cảnh báo' : ''}</small></div>`).join('');
-    $('#alm-session').hidden = !ALM.length;
-    drawHistory();
-  }
-  /** Lịch sử cảnh báo máy chủ đã gửi (notif.js tải từ /api/alerts/history) của đúng gateway này; tải lại trang vẫn còn. */
-  function drawHistory() {
-    const list = window.DevicesUi?.getDashboard?.()?.gateways || [];
-    const base = GW || window.DevicesUi?.activeBase?.() || '';
-    const g = list.find((x) => x.base === base);
-    const items = g ? window.AlertHistory?.of(g.site, g.device) : null;   // null = chưa tải được
-    const row = (i) => `<div class="ial ${i.state === 'open' ? (i.urgent ? 'bad' : 'warn') : ''}"><i></i><div><b>${esc(i.text || i.type.charAt(0).toUpperCase() + i.type.slice(1))}</b><br><span class="muted">${esc(new Date(i.at).toLocaleString('vi-VN'))} · ${esc(i.status)}</span></div></div>`;
-    $('#alm-hist').innerHTML = !items ? '<p class="muted">Đang tải lịch sử cảnh báo…</p>'
-      : items.length ? items.map(row).join('') : '<p class="muted">Chưa có cảnh báo hay sự kiện nào của gateway này.</p>';
-  }
+  /** Số liệu giới hạn của giao diện này cho mục Cảnh báo (alarm-tab.js). */
+  const alarms = {
+    activeHtml: bAlarms,
+    sessionHtml: () => ALM.map((a) => `<div class="ial ${a.level}"><i></i><b>${esc(a.text)}</b><small>${new Date(a.ts).toLocaleTimeString('vi-VN')}${a.level === 'ok' ? ' · hết cảnh báo' : ''}</small></div>`).join(''),
+    seen: () => { if (ST.unseen) { ST.unseen = 0; drawBadge(); announce(); } },   // mở mục Cảnh báo = đã xem
+  };
+  if (!HL && !BASIC) window.IndAlarms = alarms;
   const drawTab = (id) => {
     if (id === 'devs') return drawDevices();
-    if (id === 'alm') return drawAlarms();
     const t = (S.tabs || []).find((x) => x.id === id);
     if (t) $('#ind-t-' + id).innerHTML = renderBlocks(t.blocks);
   };
@@ -666,8 +654,6 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   function showMine(t) {
     main.querySelectorAll(':scope > .tab').forEach((s) => { s.hidden = true; });
     MINE[t].hidden = false;
-    if (t === 'alm') window.AlertHistory?.load();
-    if (t === 'alm' && ST.unseen) { ST.unseen = 0; drawBadge(); announce(); }   // mở tab Cảnh báo = đã xem
     nav.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
     const title = $('#title'); if (title) title.textContent = $('span', btns[t]).textContent;
     drawTab(t);
@@ -687,7 +673,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   const dashOrig = dashSpan?.textContent || '';
   const solLabel = S.short || S.heading || S.title || '';
   // Field đã có ô trong sơ đồ (tên trùng khoá của chỉ số đọc trực tiếp) → khung thiết bị không lặp lại thành widget (giống GatewayApp)
-  if (!HL) {
+  if (!HL && !BASIC) {
     window.__indKeys = new Set(Object.values(M).filter((m) => !m.expr && !m.bind && !m.fed).flatMap((m) => keyList(m).map(([k]) => k)));
     window.__indCtl = card.querySelector('#ind-ctl');   // devices.js vẽ các thẻ điều khiển của gateway vào đây
     document.dispatchEvent(new Event('plc-ind-keys'));
@@ -723,6 +709,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     drawLate = false;
     drawOverview();
     for (const id of Object.keys(MINE)) if (!MINE[id].hidden) drawTab(id);
+    if (!HL) window.AlarmTab?.draw();
   }
   const handler = (p, b) => {
     if (GW && b && b !== GW) return;   // số liệu của gateway khác không thuộc giao diện này
@@ -758,6 +745,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     card.remove();
     Object.values(MINE).forEach((e) => e.remove());
     Object.values(btns).forEach((e) => e.remove());
+    if (window.IndAlarms === alarms) { window.IndAlarms = null; nav.querySelector('button[data-tab="alm"] .ind-badge')?.remove(); }
     hidden.forEach((e) => { e.style.display = ''; });
     if (dashSpan) { window.__indDashLabel = null; dashSpan.textContent = dashOrig; }
     if (!HL) { window.__indKeys = null; window.__indCtl = null; document.dispatchEvent(new Event('plc-ind-keys')); }
