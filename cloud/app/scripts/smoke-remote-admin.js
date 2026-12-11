@@ -126,6 +126,31 @@ ok(aud >= 3, `ghi nhật ký radmin_rpc (${aud} dòng: lệnh ghi + đọc cấu
 await user('owner1', 'PUT', '/api/v1/remote-support', { site: 'siteA', device: 'gw01', allowed: false });
 ok((await rpc('GET', '/api/state')).j.error === 'radmin_not_allowed', 'chủ tắt lại → admin bị chặn ngay');
 
+// chủ trạm cài thiết bị trên board: board đã mất kết nối → trả lời ngay, không gửi rpc rồi chờ hết hạn
+{
+  db.exec('CREATE TABLE IF NOT EXISTS gateway_clients (site TEXT, device TEXT, version TEXT, first_seen INTEGER, last_seen INTEGER, PRIMARY KEY (site, device))');
+  db.prepare("INSERT OR REPLACE INTO gateway_clients (site, device, version, first_seen, last_seen) VALUES ('siteA', 'gw01', 'mcu-test', 0, 0)").run();
+  const state = () => user('owner1', 'POST', '/api/v1/gateway/m', { site: 'siteA', device: 'gw01', method: 'GET', path: '/api/m/state' });
+  R.noteGatewayStatus(MQ, 'offline', Date.now() - 60_000);
+  const sent = seenRpc.length;
+  const off = await state();
+  const ob = JSON.parse(off.j.body);
+  ok(off.j.status === 200 && ob.Offline && ob.NoCache && seenRpc.length === sent, 'board offline → trả lời ngay bằng bản lưu, không gửi rpc');
+  const save = await user('owner1', 'POST', '/api/v1/gateway/m', { site: 'siteA', device: 'gw01', method: 'PUT', path: '/api/m/port', body: { Baud: 9600, Parity: 'None', PollMs: 1000 } });
+  ok(JSON.parse(save.j.body).Queued === true && seenRpc.length === sent, 'board offline → lưu vào hàng chờ');
+  const item = JSON.parse((await state()).j.body).Queue[0];
+  ok((await user('other1', 'POST', '/api/v1/gateway/m/cancel', { site: 'siteA', device: 'gw01', id: item.id })).j.error === 'not_owner', 'người khác không huỷ được');
+  ok((await user('owner1', 'POST', '/api/v1/gateway/m/cancel', { site: 'siteA', device: 'gw01', id: item.id })).j.ok === true, 'chủ huỷ thay đổi đang chờ');
+  R.noteGatewayStatus(MQ, 'offline');
+  ok(R.isGatewayOffline(MQ), 'nhận lại "offline" không làm mất mốc rớt đầu tiên');
+  R.noteGatewayStatus(MQ, 'online');
+  await state();
+  ok(seenRpc.length > sent, 'board online lại → gửi rpc như thường');
+  R.noteGatewayStatus(MQ, 'offline');
+  ok(!R.isGatewayOffline(MQ), 'mới rớt vài giây → vẫn chờ board nối lại');
+  R.noteGatewayStatus(MQ, 'online');
+}
+
 const acl = deviceAclBlock('u1', { mqttId: MQ });
 ok(acl.includes(`topic read gw/${MQ}/rpc`) && acl.includes(`topic write gw/${MQ}/rpcr`) && !acl.includes(`topic write gw/${MQ}/rpc\n`), 'ACL gateway: đọc rpc, ghi rpcr (không ghi rpc)');
 process.env.MQTT_CONFIG_DIR = tmp;

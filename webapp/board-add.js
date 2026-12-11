@@ -45,6 +45,8 @@
 .bam .sheet .in{position:absolute;left:0;right:0;bottom:0;max-height:88vh;overflow:auto;background:var(--card);border-radius:18px 18px 0 0;padding:16px 16px 28px;max-width:640px;margin:auto}
 .bam .tpl{padding:12px;border:1px solid var(--line);border-radius:10px;margin:6px 0}.bam .tpl.sel{border-color:var(--ac);background:#0f2a28}
 .bam .tpl small{color:var(--mu)}.bam .chk{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);color:var(--tx);font-size:16px;margin:0}.bam .chk input{width:22px;height:22px;flex:none}
+.bam .off{border-color:var(--warn)}.bam .q{display:flex;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}.bam .q>div{flex:1}.bam .q button{flex:none;padding:8px 12px}
+.bam .st{font-size:13px;color:var(--warn)}.bam .st.done{color:var(--ok)}.bam .st.failed{color:var(--bad)}
 .bam .toast{position:fixed;left:16px;right:16px;bottom:16px;padding:14px;border-radius:12px;background:#24303c;z-index:30;display:none;max-width:608px;margin:auto}
 .bam .toast.bad{background:#4c1d1d}.bam .toast.ok{background:#14382c}.bam .muted{color:var(--mu);font-size:13px}
 .bam header{display:block;justify-content:flex-start;align-items:stretch;backdrop-filter:none;box-shadow:none}
@@ -84,6 +86,7 @@
     let j = {}; try { j = await r.json(); } catch { /* */ }
     if (!r.ok) return { Ok: false, Msg: j.error === 'not_mcu' ? 'Gateway này không phải board Waveshare.' : j.error === 'not_owner' ? 'Chỉ chủ gateway mới thêm được thiết bị.' : window.ErrText?.(j.error, r.status) || 'Lỗi.' };
     let b = {}; try { b = JSON.parse(j.body || '{}'); } catch { /* */ }
+    if (b.Err === 'gateway_offline') return { Ok: false, Msg: 'Board đang mất kết nối với cloud nên chưa đọc / sửa được. Kiểm tra nguồn và mạng (4G) của board, chờ board trực tuyến rồi thử lại.' };
     if (j.status === 504) return { Ok: false, Msg: 'Board không trả lời — board đang mất mạng hoặc chưa cập nhật firmware có tính năng này.' };
     if (b.Ok === undefined) b.Ok = j.status >= 200 && j.status < 300;
     if (!b.Ok && !b.Msg) b.Msg = j.status === 401 || j.status === 403 ? 'Board từ chối (có thể firmware cũ chưa cho chủ trạm sửa từ xa — cập nhật firmware hoặc nhấn BOOT).' : (b.Err || 'Board từ chối.');
@@ -100,7 +103,10 @@
 
   const devs = (k) => (S?.Devices || []).filter((d) => d.Kind === k);
   const tplName = (id) => (CAT && CAT.find((t) => t.id === id) || {}).name || id || '';
-  const nextFree = (ex) => { const u = new Set(devs('rs485').filter((d) => d.Child !== F.child).map((d) => d.Unit)); for (let i = 1; i <= 247; i++) if (!u.has(i) && i !== ex) return i; return 1; };
+  const nextFree = (ex) => { const u = new Set([...devs('rs485').filter((d) => d.Child !== F.child).map((d) => d.Unit), ...queuedUnits()]); for (let i = 1; i <= 247; i++) if (!u.has(i) && i !== ex) return i; return 1; };
+  // thiết bị mới còn đang chờ board cũng giữ chỗ Slave ID của nó
+  const queuedUnits = () => (S?.Queue || []).filter((q) => q.status === 'pending' && q.target.startsWith('add:')).map((q) => Number(q.target.slice(4)));
+  const unitUser = (unit) => devs('rs485').find((d) => d.Unit === unit && d.Child !== F.child) || (!F.child && queuedUnits().includes(unit) ? { Title: 'thiết bị đang chờ áp dụng' } : undefined);
   const kv = (rows) => `<div class="kv">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>`;
   const iconName = (k) => (ICONS.find((x) => x[0] === k) || [null, 'Khác'])[1];
   /** DI đang làm tín hiệu phản hồi của một DO → {d: thiết bị DO, ch: số DO}. */
@@ -130,13 +136,32 @@
   function openSheet(h) { $('#ba-sheetIn', box).innerHTML = h; $('#ba-sheet', box).className = 'sheet open'; }
   function closeSheet() { if (box) $('#ba-sheet', box).className = 'sheet'; }
 
+  /* Tên mẫu để hiện thay cho mã. Board khai theo thanh ghi (S.Custom) chỉ cần TÊN → hỏi thẳng server: bắt board tải mẫu (HTTPS) làm nó bận
+     vài giây, "Sửa thiết bị" phải xếp hàng chờ sau. Board cũ lưu theo mẫu nằm trên board nên vẫn phải bảo board tải. */
+  async function loadNames() {
+    let list = null;
+    if (S?.Custom) {
+      try { const r = await fetch(`${session()?.apiBase || location.origin}/api/v1/device-templates`); if (r.ok) list = (await r.json()).templates; } catch { /* hiện mã */ }
+    } else {
+      const c = await m('POST', '/api/m/catalog', {}); if (c.Ok) list = c.Templates;
+    }
+    if (!list) return;
+    CAT = list;
+    if (box && S && TAB === 'rs') draw();
+  }
+
   async function load(child) {
     S = null; PR = {}; closeSheet();
-    const main = $('#ba-main', box); main.innerHTML = '<p class="muted">Đang tải…</p>'; $('#ba-hdr', box).textContent = '';
+    const main = $('#ba-main', box); main.innerHTML = '<p class="muted">Đang đọc cấu hình từ board…</p>'; $('#ba-hdr', box).textContent = '';
     if (!gw) { main.innerHTML = '<p class="muted">Chưa có gateway. Cần gateway Waveshare đã gắn vào tài khoản.</p>'; return; }
     const j = await refresh();
-    if (!j.Ok) { main.innerHTML = '<p class="muted">Chưa đọc được board.</p>'; return; }
-    m('POST', '/api/m/catalog', {}).then((c) => { if (!c.Ok) return; CAT = c.Templates || []; if (box && TAB === 'rs') draw(); });   // vẽ lại để hiện tên mẫu thay cho mã
+    if (!box) return;
+    if (!j.Ok) {
+      main.innerHTML = `<p class="muted">${esc(j.Msg || 'Chưa đọc được board.')}</p><button type="button" class="pri big" id="ba-retry">Thử lại</button>`;
+      $('#ba-retry', main).onclick = () => load(child);
+      return;
+    }
+    loadNames();
     const d = child && (S.Devices || []).find((x) => x.Child === child);
     if (d && d.Kind === 'dio') { tab('io'); if (d.Ch) dioSheet(d.Ch > 0 ? 'do' : 'di', Math.abs(d.Ch)); return; }
     tab(d ? 'rs' : TAB);
@@ -151,29 +176,74 @@
 
   function draw() {
     if (!S || !box) return;
-    $('#ba-hdr', box).textContent = `· Cloud: ${({ Connected: 'đã nối', Connecting: 'đang nối', Disconnected: 'mất nối', Disabled: 'chưa cài' })[S.Cloud] || S.Cloud || ''}`;
-    $('#ba-main', box).innerHTML = TAB === 'rs' ? rsHtml() : ioHtml();
+    $('#ba-hdr', box).textContent = `· Cloud: ${S.Offline ? 'board mất kết nối' : ({ Connected: 'đã nối', Connecting: 'đang nối', Disconnected: 'mất nối', Disabled: 'chưa cài' })[S.Cloud] || S.Cloud || ''}`;
+    $('#ba-main', box).innerHTML = netHtml() + (TAB === 'rs' ? rsHtml() : ioHtml());
     (TAB === 'rs' ? wireRs : wireIo)();
+    wireQueue();
+    watch();
+  }
+
+  // ---------------- board mất kết nối: bản lưu + thay đổi đang chờ (server tự gửi khi board trở lại — boardQueue.js)
+  const QST = { pending: 'Chờ board trực tuyến', done: 'Đã áp dụng', failed: 'Không áp dụng được' };
+  const waiting = () => (S?.Queue || []).filter((q) => q.status === 'pending');
+  const queuedFor = (target) => waiting().some((q) => q.target === target);
+  const when = (t) => new Date(t).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+  function netHtml() {
+    let h = '';
+    if (S.Offline) {
+      h += `<div class="card off"><b>Board đang mất kết nối</b><p class="muted">Thay đổi vẫn lưu được, sẽ tự áp dụng khi board trực tuyến lại và có thông báo kết quả. ${S.NoCache
+        ? 'Chưa có bản lưu cấu hình của board: lúc này chỉ thêm được thiết bị RS485 mới.' : `Đang hiện bản lưu lúc ${when(S.CachedAt)}.`}</p></div>`;
+    }
+    const q = S.Queue || [];
+    if (!q.length) return h;
+    return `${h}<div class="card"><h3>Thay đổi đã lưu</h3>${q.map((x) => `<div class="q"><div>${esc(x.label)}<div class="st ${esc(x.status)}">${QST[x.status] || esc(x.status)}${x.message ? `: ${esc(x.message)}` : ''}</div></div>
+      <button type="button" data-q="${x.id}">${x.status === 'pending' ? 'Huỷ' : 'Ẩn'}</button></div>`).join('')}</div>`;
+  }
+  function wireQueue() {
+    $('#ba-main', box).querySelectorAll('[data-q]').forEach((b) => { b.onclick = async () => {
+      const s = session(); const [site, device] = gw.split('/'); b.disabled = true;
+      try {
+        await fetch(`${s.apiBase || location.origin}/api/v1/gateway/m/cancel`, { method: 'POST', headers: { Authorization: `Bearer ${s.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ site, device, id: Number(b.dataset.q) }) });
+      } catch { toast('Không kết nối được máy chủ.', 'bad'); }
+      await refresh(); draw();
+    }; });
+  }
+  /* Đang mất kết nối / còn thay đổi chờ: hỏi lại mỗi 15 giây để trạng thái tự đổi. Không vẽ đè lên bảng đang nhập. */
+  let watchT = 0;
+  function watch() {
+    clearTimeout(watchT);
+    if (!S || !(S.Offline || waiting().length)) return;
+    watchT = setTimeout(async () => {
+      if (!box) return;
+      if (sheetOpen()) return watch();
+      const was = waiting().length; const j = await m('GET', '/api/m/state');
+      if (!box) return;
+      if (!j.Ok) return watch();
+      S = j;
+      if (sheetOpen()) return watch();
+      draw();
+      if (was && !waiting().length) { toast('Board đã trực tuyến — đã xử lý các thay đổi đang chờ.', 'ok'); window.DevicesUi?.load?.().catch(() => {}); }
+    }, 15000);
   }
 
   // ---------------- RS485
   function rsHtml() {
     const p = S.Port || {};
     const near = POLLS.reduce((a, b) => (Math.abs(b - p.PollMs) < Math.abs(a - p.PollMs) ? b : a), POLLS[0]);
-    let h = `<div class="card"><h3>Cổng RS485 (chung cho mọi thiết bị trên dây)</h3>
+    let h = S.NoCache ? '' : `<div class="card"><h3>Cổng RS485 (chung cho mọi thiết bị trên dây)</h3>
   <div class="row"><div><label>Tốc độ baud</label><select id="pb">${[1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200].map((b) => `<option ${b === p.Baud ? 'selected' : ''}>${b}</option>`).join('')}</select></div>
   <div><label>Khung truyền</label><select id="pp">${[['None', '8-N-1'], ['Even', '8-E-1'], ['Odd', '8-O-1']].map(([v, n]) => `<option value="${v}"${v === p.Parity ? ' selected' : ''}>${n}</option>`).join('')}</select></div></div>
   <label>Chu kỳ đọc dữ liệu: <b id="pl">${near / 1000} giây</b></label><input id="pr" type="range" min="0" max="4" step="1" value="${POLLS.indexOf(near)}" style="padding:0">
   <p><button class="pri" style="width:100%" id="psave">Lưu cổng RS485</button></p>${p.Set ? '' : '<p class="muted">Chưa lưu — mặc định 9600, 8-N-1, 2 giây.</p>'}</div>`;
     const ds = devs('rs485');
-    h += ds.length ? '' : '<p class="muted">Chưa có thiết bị RS485. Bấm nút bên dưới để thêm.</p>';
+    h += ds.length || S.NoCache ? '' : '<p class="muted">Chưa có thiết bị RS485. Bấm nút bên dưới để thêm.</p>';
     for (const d of ds) {
       const pr = PR[d.Child];
       const set = [...(d.Model && d.Model !== 'custom' ? [['Mẫu', tplName(d.Model)]] : []), ['Slave ID', d.Unit], ['Thông số', d.Fields.map((f) => `${f.Label}${f.Unit ? ` (${f.Unit})` : ''}`).join(', ')]];
-      h += `<div class="card dev"><div class="t">${esc(d.Title)}${d.Paused ? ' <span class="muted">(tạm dừng)</span>' : ''}</div>${kv(set)}
-    <div class="vals">${valsHtml(d)}</div>
+      h += `<div class="card dev"><div class="t">${esc(d.Title)}${d.Paused ? ' <span class="muted">(tạm dừng)</span>' : ''}${queuedFor(`dev:${d.Child}`) ? ' <span class="st">⏳ chờ áp dụng</span>' : ''}</div>${kv(set)}
+    <div class="vals">${S.Offline ? '<span class="muted">Chưa có giá trị đo (board mất kết nối)</span>' : valsHtml(d)}</div>
     ${pr ? `<div class="probe"><span class="dot ${pr.Ok ? 'on' : 'bad'}"></span>${pr.Ok ? (pr.Items || []).filter((x) => x.Value !== undefined).map((x) => `${fmt(x.Value)} ${esc(x.Unit)}`).join(' | ') : esc(pr.Msg || 'Không đọc được')}</div>` : ''}
-    <div class="acts"><button class="pri" data-probe="${esc(d.Child)}">Đọc thử</button><button data-edit="${esc(d.Child)}">Sửa</button><button class="dan" data-rm="${esc(d.Child)}">Xoá</button></div></div>`;
+    <div class="acts"><button class="pri" data-probe="${esc(d.Child)}"${S.Offline ? ' disabled' : ''}>Đọc thử</button><button data-edit="${esc(d.Child)}">Sửa</button><button class="dan" data-rm="${esc(d.Child)}">Xoá</button></div></div>`;
     }
     const other = (S.Devices || []).filter((d) => d.Kind === 'tcp' || d.Kind === 'other');
     if (other.length) h += `<p class="muted">Thiết bị khác (cài bằng GatewayApp): ${other.map((d) => esc(d.Title)).join(', ')}</p>`;
@@ -181,8 +251,10 @@
   }
   function wireRs() {
     const main = $('#ba-main', box);
-    $('#pr', main).oninput = (e) => { $('#pl', main).textContent = `${[0.5, 1, 2, 5, 10][e.target.value]} giây`; };
-    $('#psave', main).onclick = async () => {
+    const pr0 = $('#pr', main);
+    if (pr0) pr0.oninput = (e) => { $('#pl', main).textContent = `${[0.5, 1, 2, 5, 10][e.target.value]} giây`; };
+    const psave = $('#psave', main);
+    if (psave) psave.onclick = async () => {
       const j = await mut('PUT', '/api/m/port', { Baud: +$('#pb', main).value, Parity: $('#pp', main).value, PollMs: POLLS[$('#pr', main).value] });
       toast(j.Ok ? (j.Msg || 'Đã lưu') : (j.Msg || j.Err), j.Ok ? 'ok' : 'bad'); draw();
     };
@@ -260,7 +332,7 @@
     const read = F.read[r.key]; const w = r.fc !== 4 && r.access !== 'r'; const tg = r.kind === 'toggle';
     const num = (k, label, ph = '') => `<div><label>${label}</label><input data-k="${k}" type="number" inputmode="decimal" placeholder="${ph}" value="${esc(r[k] ?? '')}"></div>`;
     const readLine = read ? (read.Err ? `<span class="dot bad"></span><span class="errtx">${esc(read.Err)}</span>` : `<span class="dot on"></span>Đọc được: <b>${fmt(read.Value)}</b> ${esc(r.unit)}`) : r.access === 'w' ? '<span class="muted">Chỉ ghi</span>' : '<span class="muted">Chưa đọc</span>';
-    const test = !w ? '' : !F.saved ? '<p class="muted">Lưu thiết bị rồi mới ghi thử được.</p>'
+    const test = !w || S?.Offline ? '' : !F.saved ? '<p class="muted">Lưu thiết bị rồi mới ghi thử được.</p>'
       : tg ? `<div class="acts"><button type="button" data-w="${i}" data-v="1">Ghi: ${esc(r.on || 'Bật')}</button><button type="button" data-w="${i}" data-v="0">Ghi: ${esc(r.off || 'Tắt')}</button></div>`
         : `<div class="row" style="align-items:flex-end"><div><label>Ghi thử giá trị</label><input data-wv="${i}" type="number" inputmode="decimal"></div><button type="button" data-w="${i}" style="flex:none">Ghi</button></div>`;
     return `<div class="tpl" data-r="${i}">
@@ -276,7 +348,7 @@
   }
 
   function sheetReg() {
-    const used = devs('rs485').find((d) => d.Unit === F.unit && d.Child !== F.child);
+    const used = unitUser(F.unit);
     const wrap = $('#ba-sheet .in', box); const top = wrap?.scrollTop || 0;
     openSheet(`<h3>${F.child ? 'Sửa thiết bị' : 'Thêm thiết bị RS485'}</h3>
       <label>Tên thiết bị</label><input id="ti" maxlength="40" placeholder="Ví dụ: Biến tần bơm 1" value="${esc(F.title)}">
@@ -288,7 +360,7 @@
       <label>Thanh ghi</label>${F.regs.map(regHtml).join('')}
       <div class="acts"><button type="button" id="radd1">＋ 1 thanh ghi</button><button type="button" id="radd5">＋ 5 liên tiếp</button></div>
       <p class="muted" id="rnote">${esc(F.note)}</p>
-      <div class="acts" style="margin-top:16px"><button type="button" id="scancel">Đóng</button><button type="button" id="sprobe"${used ? ' disabled' : ''}>Đọc thử</button><button type="button" class="pri" id="ssave"${used ? ' disabled' : ''}>Lưu</button></div>`);
+      <div class="acts" style="margin-top:16px"><button type="button" id="scancel">Đóng</button><button type="button" id="sprobe"${used || S.Offline ? ' disabled' : ''}>Đọc thử</button><button type="button" class="pri" id="ssave"${used ? ' disabled' : ''}>Lưu</button></div>`);
     const sh = $('#ba-sheetIn', box);
     const again = $('#ba-sheet .in', box); if (again) again.scrollTop = top;
     const dirty = (r) => { F.saved = false; if (r) delete F.read[r.key]; };
@@ -341,6 +413,7 @@
     const j = await mut('POST', '/api/m/device', { Custom: toTpl(), Unit: F.unit, Title: F.title.trim(), Child: F.child || undefined });
     if (!box || F !== mine) return;
     if (!j.Ok) { if (j.Suggest) F.unit = j.Suggest; toast(j.Msg || j.Err || 'Không lưu được', 'bad'); return sheetReg(); }
+    if (j.Queued) { closeSheet(); toast(j.Msg, 'ok'); return draw(); }
     F.child = j.Child || F.child; F.saved = true; F.note = 'Đã lưu. Đang đọc thử…';
     toast('Đã lưu', 'ok'); draw(); sheetReg(); window.DevicesUi?.load?.().catch(() => {});
     await testRead(true);
@@ -369,7 +442,7 @@
   }
   function sheetDev() {
     const t = CAT.find((x) => x.id === F.tpl);
-    const used = devs('rs485').find((d) => d.Unit === F.unit && d.Child !== F.child);
+    const used = unitUser(F.unit);
     const brands = [...new Set(CAT.map((x) => x.brand || 'Khác'))];
     let h = `<h3>${F.child ? 'Sửa thiết bị' : 'Thêm thiết bị RS485'}</h3><label>1. Loại thiết bị</label>
       <select id="tpl"><option value="">— Chọn loại thiết bị —</option>${brands.map((b) => `<optgroup label="${esc(b)}">${CAT.filter((x) => (x.brand || 'Khác') === b).map((x) => `<option value="${esc(x.id)}"${x.id === F.tpl ? ' selected' : ''}>${esc(x.name)}${x.model ? ` · ${esc(x.model)}` : ''}</option>`).join('')}</optgroup>`).join('')}</select>
@@ -407,6 +480,7 @@
 
   // ---------------- DI / DO
   function ioHtml() {
+    if (S.NoCache) return '<p class="muted">Chưa có bản lưu DI / DO của board. Mở lại mục này khi board trực tuyến.</p>';
     const ncOf = (d) => Boolean(d && d.Fields.some((x) => (x.Field === 'in' || x.Field === 'fb') && x.Nc));
     let h = '<div class="card"><h3>Đầu ra DO (relay / transistor)</h3><p class="muted">Đặt tên để hiện trên app. Bật / tắt thử relay chỉ làm tại chỗ trên trang cài đặt của board (nhấn BOOT).</p><div class="grid">';
     for (let i = 1; i <= 8; i++) {
@@ -414,7 +488,7 @@
       const fbf = d && d.Fields.find((x) => x.Field === 'fb');
       const out = d && d.Fields.find((x) => x.Field === 'on');
       const set = d ? [['Loại', iconName(d.Icon)], ['Chữ bật / tắt', `${out?.On || 'Bật'} / ${out?.Off || 'Tắt'}`], ['Phản hồi', fbf ? `${fbf.Label.replace('Phản hồi ', '')} · ${ncOf(d) ? 'NC' : 'NO'}` : 'không có']] : [];
-      h += `<div class="ch"><div class="n"><span class="dot ${on ? 'on' : ''}"></span>DO${i}</div><div class="nm">${d ? esc(d.Title) : '<span class="muted">chưa dùng</span>'}</div>
+      h += `<div class="ch"><div class="n"><span class="dot ${on ? 'on' : ''}"></span>DO${i}${queuedFor(`dio:do:${i}`) ? ' <span class="st">⏳ chờ</span>' : ''}</div><div class="nm">${d ? esc(d.Title) : '<span class="muted">chưa dùng</span>'}</div>
     ${d ? kv(set) : ''}
     <div class="acts"><button data-dio="do:${i}">${d ? 'Sửa' : 'Đặt tên'}</button>${d ? `<button class="dan" data-dio-rm="${esc(d.Child)}">✕</button>` : ''}</div></div>`;
     }
@@ -426,7 +500,7 @@
     <div class="acts"><button data-dio="do:${used.ch}">Sửa DO${used.ch}</button></div></div>`;
         continue;
       }
-      h += `<div class="ch"><div class="n"><span class="dot ${on ? 'on' : ''}"></span>DI${i} · ${on ? 'CÓ' : 'không'}</div><div class="nm">${d ? esc(d.Title) : '<span class="muted">chưa dùng</span>'}</div>
+      h += `<div class="ch"><div class="n"><span class="dot ${on ? 'on' : ''}"></span>DI${i} · ${S.Offline ? '—' : on ? 'CÓ' : 'không'}${queuedFor(`dio:di:${i}`) ? ' <span class="st">⏳ chờ</span>' : ''}</div><div class="nm">${d ? esc(d.Title) : '<span class="muted">chưa dùng</span>'}</div>
     ${d ? `<div class="muted">${ncOf(d) ? 'Thường đóng (NC)' : 'Thường mở (NO)'}</div>` : ''}
     <div class="acts"><button data-dio="di:${i}">${d ? 'Sửa' : 'Đặt tên'}</button>${d ? `<button class="dan" data-dio-rm="${esc(d.Child)}">✕</button>` : ''}</div></div>`;
     }
@@ -457,7 +531,7 @@
     $('#dsave', sh).onclick = async () => {
       const j = await mut('POST', '/api/m/dio', { Kind: F.kind, Ch: F.ch, Title: $('#dn', sh).value.trim(), Icon: F.icon, Fb: F.kind === 'do' ? +$('#fb', sh).value : 0, Nc: $('#nc', sh).value === '1', On: F.kind === 'do' ? $('#on', sh).value.trim() : undefined, Off: F.kind === 'do' ? $('#off', sh).value.trim() : undefined, Child: F.child || undefined });
       if (!j.Ok) return toast(j.Msg || j.Err, 'bad');
-      closeSheet(); toast('Đã lưu', 'ok'); draw(); window.DevicesUi?.load?.().catch(() => {});
+      closeSheet(); toast(j.Queued ? j.Msg : 'Đã lưu', 'ok'); draw(); window.DevicesUi?.load?.().catch(() => {});
     };
   }
 

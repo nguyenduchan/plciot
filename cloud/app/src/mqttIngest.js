@@ -1,6 +1,6 @@
 import { shardCount, shardUrls } from './shards.js';
 import { recordReportedLogic } from './gatewayLogic.js';
-import { onRpcReply } from './remoteAdmin.js';
+import { onRpcReply, noteGatewayStatus } from './remoteAdmin.js';
 import { onFwRequest, otaNoteStatus, otaNoteRollback } from './mcuOta.js';
 import { simNoteAck } from './simRelay.js';
 import mqtt from 'mqtt';
@@ -151,6 +151,7 @@ export function startMqttIngest(db) {
       if (kind === 'ack') { onGatewayAck(parsed.mqttId, buf); simNoteAck(db, parsed, buf); }   // board đã trả lời: ngừng phát lại lệnh; modem_* bị từ chối thì ghi lỗi cho webapp
       if (kind === 'rpcr') { onRpcReply(parsed.mqttId, buf); return; }   // trả lời cài đặt từ xa: không lưu, chỉ chuyển cho yêu cầu đang chờ
       if (kind === 'fwq') { onFwRequest(db, parsed.mqttId, buf); return; }   // board hỏi firmware qua MQTT (HTTPS hỏng): không lưu
+      if (kind === 'status') noteGatewayStatus(parsed.mqttId, buf.toString());
       if (kind === 'ackraw') {
         // Phản hồi lệnh của gateway no-code → server phát ack chuẩn (quay lại đây như ack thường)
         const r = onNocodeAckRaw(db, parsed, buf);

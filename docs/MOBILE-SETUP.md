@@ -130,3 +130,15 @@ Cấu hình USR-DR502 (SIM Viettel) trên cổng RS485: đường dữ liệu 4G
   thêm "Bơm cấp nước 1", ghi thử → lấy mã → chủ trạm Duyệt trên `gateway-login.html` → board tự đăng ký, nối MQTTS → webapp: Chạy (2000H=1), 35 Hz (2001H=3500),
   thấy tần số/dòng, Dừng (2000H=5) → chủ trạm bật Hỗ trợ từ xa → `GatewayAdmin --fieldtest` (xem REMOTE-ADMIN.md). Trình duyệt tích hợp của Claude không mở được
   HTTPS tự ký của board, nên bước KTV gọi đúng API của trang thay vì bấm trên trang.
+
+## Khi board mất kết nối (cài đặt trên webapp)
+
+Chủ trạm vẫn xem và lưu được cấu hình (`cloud/app/src/boardQueue.js`):
+
+- Server giữ **bản lưu** trạng thái + thanh ghi mỗi lần đọc được board. Offline → webapp hiện bản lưu, ghi rõ giờ lưu; không có giá trị đo, không đọc / ghi thử.
+- Lưu / xoá khi offline (hoặc board không trả lời) → **hàng chờ** trong DB (`board_cfg_ops`), tối đa 30 mục mỗi gateway, giữ 7 ngày. Lưu lần nữa cùng đích thì thay mục cũ.
+- Board trở lại → server gửi lần lượt (và thử lại mỗi 60 s nếu còn mục chờ), ghi **Đã áp dụng / Không áp dụng được**, đẩy web push cho người lưu; webapp đang mở tự cập nhật mỗi 15 s.
+- Cấu hình trên board đã đổi sau khi lưu (KTV sửa tại chỗ) → **không ghi đè**. Mất câu trả lời giữa chừng → so nội dung, đã có thì đánh dấu xong, không gửi lại.
+- Lệnh **điều khiển** không bao giờ xếp hàng. Đổi chủ → người mới không thấy bản lưu / hàng chờ cũ và thay đổi cũ không được gửi.
+
+Test: `node cloud/app/scripts/smoke-board-queue.js`.

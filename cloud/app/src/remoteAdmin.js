@@ -26,6 +26,10 @@ import zlib from 'node:zlib';
 import { audit, rateLimit, clientIp } from '@plciot/security';
 import { publishSigned } from './controlPublisher.js';
 import { signRpc } from './cmdSign.js';
+import { createBoardQueue } from './boardQueue.js';
+import { listTemplates } from './deviceLibrary.js';
+import { pushToUser } from './webPush.js';
+import { pushTitle } from './alertFormat.js';
 import { gatewaySolution, gatewayBinds, gatewayFields, setOwnerBinds, solutionPositions, solutionUi, solutionChoices, setGatewaySolution } from './gatewaySolution.js';
 import { defaultSolution } from './solutions.js';
 
@@ -86,6 +90,20 @@ export function addAdminKey(db, label, spki) {
 }
 
 export const radmMessage = (method, path, ts, nonce, bodyHashHex) => `radm1|${method}|${path}|${ts}|${nonce}|${bodyHashHex}`;
+
+// ------------------------------------------------------------------ board đang mất kết nối?
+// Bản tin status (retained + di chúc "offline" của broker) do mqttIngest báo vào. Board đã offline thì rpc chắc chắn không tới: trả lời
+// ngay thay vì để người dùng nhìn "Đang tải…" hết hạn chờ. Vừa rớt vài giây thì vẫn chờ — 4G thường tự nối lại và nhận gói phát lại.
+const OFFLINE_GRACE_MS = Number(process.env.RADMIN_OFFLINE_GRACE_MS || 10_000);
+const offlineSince = new Map();   // mqttId → lúc thấy "offline" đầu tiên
+let onBoardBack = null;   // hàng chờ cài đặt (boardQueue.js): board vừa báo sống
+export function noteGatewayStatus(mqttId, text, now = Date.now()) {
+  const s = String(text).trim();
+  if (s === 'offline') { if (!offlineSince.has(mqttId)) offlineSince.set(mqttId, now); return; }
+  offlineSince.delete(mqttId);
+  if (s !== 'rebooting' && s !== 'updating') onBoardBack?.(mqttId);
+}
+export const isGatewayOffline = (mqttId, now = Date.now()) => offlineSince.has(mqttId) && now - offlineSince.get(mqttId) >= OFFLINE_GRACE_MS;
 
 // ------------------------------------------------------------------ chờ trả lời từ gateway
 const pending = new Map();   // rid → { mqttId, parts[], n, resolve, timer }
@@ -267,8 +285,45 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
 
   // ---- Chủ gateway thêm thiết bị RS485 vào board Waveshare từ webapp (giống trang /m khi nhấn BOOT): chỉ các route cài đặt thiết bị,
   // chỉ chủ (không phải người được chia sẻ), chỉ board Waveshare. Board vẫn tự từ chối khi cửa sổ cài đặt (BOOT) chưa mở.
+  // Board mất kết nối: xem bản lưu, thay đổi vào hàng chờ và tự gửi khi board trở lại (boardQueue.js).
   const OWNER_M = new Set(['GET /api/m/state', 'POST /api/m/catalog', 'PUT /api/m/port', 'POST /api/m/device', 'POST /api/m/remove', 'POST /api/m/probe', 'POST /api/m/dio', 'POST /api/m/regs']);
   const OWNER_M_READ = new Set(['GET /api/m/state', 'POST /api/m/catalog', 'POST /api/m/probe', 'POST /api/m/regs']);
+  const userOf = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  const mqttOf = (site, device) => db.prepare('SELECT mqtt_id FROM devices WHERE site = ? AND device = ?').get(site, device)?.mqtt_id;
+  const queue = createBoardQueue({
+    db,
+    offline: (site, device) => isGatewayOffline(mqttOf(site, device)),
+    owns: (userId, site, device) => { const u = userOf(userId); return Boolean(u) && !u.disabled && owns(u, site, device); },
+    rpc: async ({ site, device, userId, method, path, body }) => {
+      const mqttId = mqttOf(site, device);
+      if (!mqttId) return { status: 504, body: JSON.stringify({ Ok: false, Err: 'gateway_not_found' }) };
+      const r = await callGateway(mqttId, { method, path, body, label: `owner:${userOf(userId)?.username}`, mcu: true });
+      if (!OWNER_M_READ.has(`${method} ${path}`)) audit(db, 'owner_board_cfg', { userId, detail: `${method} ${path} ${site}/${device} → ${r.status}`.slice(0, 500) });
+      return r;
+    },
+    templates: () => listTemplates(db).map(({ rev: _r, deleted: _d, updatedAt: _u, updatedBy: _b, ...t }) => t),
+    notify: (userId, site, device, { done, failed }) => {
+      const parts = [done ? `đã áp dụng ${done} thay đổi cài đặt` : '', failed ? `${failed} thay đổi KHÔNG áp dụng được — mở Cài đặt thiết bị để xem` : ''].filter(Boolean);
+      pushToUser(db, userId, { t: pushTitle('normal', 'Cài đặt thiết bị'), b: `${gatewayName(db, site, device) || `${site}/${device}`}: ${parts.join(', ')}`, tag: `${site}/${device}/cfgq`, url: '/' })
+        .catch((e) => console.error('push cfg queue', e.message));
+    },
+    audit: (userId, detail) => audit(db, 'owner_board_cfg', { userId, detail: detail.slice(0, 500) }),
+  });
+  onBoardBack = (mqttId) => {
+    const g = db.prepare('SELECT site, device FROM devices WHERE mqtt_id = ?').get(mqttId);
+    if (!g || !db.prepare('SELECT 1 FROM board_cfg_snapshots WHERE site = ? AND device = ?').get(g.site, g.device)) return;
+    // chờ board đăng ký xong kênh nhận lệnh rồi mới gửi
+    setTimeout(() => { queue.drain(g.site, g.device).catch((e) => console.error('[boardQueue]', e.message)); }, 3000).unref?.();
+  };
+  setInterval(() => { queue.tick().catch((e) => console.error('[boardQueue] tick', e.message)); }, 60_000).unref?.();
+
+  app.post('/api/v1/gateway/m/cancel', limit, requireAuth, (req, res) => {
+    const site = String(req.body?.site || ''), device = String(req.body?.device || '');
+    const u = userOf(req.user.id);
+    if (!u || !owns(u, site, device)) return bad(res, 403, 'not_owner');
+    res.json({ ok: queue.cancel(site, device, u.id, req.body?.id) });
+  });
+
   app.post('/api/v1/gateway/m', limit, requireAuth, async (req, res) => {
     const site = String(req.body?.site || ''), device = String(req.body?.device || '');
     const method = String(req.body?.method || '').toUpperCase(), path = String(req.body?.path || '');
@@ -280,10 +335,7 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
     const cl = db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(site, device);
     if (!String(cl?.version || '').startsWith('mcu')) return bad(res, 400, 'not_mcu');
     const body = req.body?.body == null ? '' : (typeof req.body.body === 'string' ? req.body.body : JSON.stringify(req.body.body));
-    const r = await callGateway(dev.mqtt_id, { method, path, body, label: `owner:${u.username}`, mcu: true });
-    if (!OWNER_M_READ.has(`${method} ${path}`)) {
-      audit(db, 'owner_board_cfg', { userId: u.id, ip: clientIp(req), detail: `${method} ${path} ${site}/${device} → ${r.status}`.slice(0, 500) });
-    }
+    const r = await queue.handle({ site, device, userId: u.id, method, path, body });
     res.json({ status: r.status, body: r.body });
   });
 
