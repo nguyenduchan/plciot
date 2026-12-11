@@ -87,6 +87,9 @@ ensure_next || true
 # Nhóm 0 dùng cấu hình tĩnh trong haproxy.cfg (như trước). Nhóm ≥ 1 chỉ có kênh mã hoá (không có mqtt/ws thuần).
 SHARDS_CFG=/tmp/haproxy.shards.cfg
 : > "$SHARDS_CFG"
+# IP được vào cổng thẳng: danh sách Việt Nam nếu đã nạp (scripts/update-vn-ips.sh), chưa có thì nhận mọi nguồn (không khoá nhầm).
+if [ -s /persist/vn.lst ]; then cp /persist/vn.lst /tmp/vn.lst; echo "HAProxy: cổng mqtts chỉ nhận IP Việt Nam ($(wc -l < /tmp/vn.lst) dải)"
+else printf '0.0.0.0/0\n::/0\n' > /tmp/vn.lst; echo "HAProxy: chưa có danh sách IP Việt Nam — cổng mqtts nhận mọi nguồn"; fi
 N="${MQTT_SHARDS:-1}"
 if [ "$N" = "auto" ]; then N=$(( $(nproc 2>/dev/null || echo 1) - ${MQTT_RESERVE_CORES:-1} )); fi
 case "$N" in ''|*[!0-9]*) N=1 ;; esac
@@ -96,6 +99,42 @@ case "$N" in ''|*[!0-9]*) N=1 ;; esac
 LEGACY="${MQTT_LEGACY_SHARDS:-0}"
 case "$LEGACY" in ''|*[!0-9]*) LEGACY=0 ;; esac
 [ "$LEGACY" -le 16 ] || LEGACY=16
+# Luật của cổng thẳng — PHẢI giống frontend mqtt_tls trong haproxy.cfg.
+direct_rules() {
+cat <<'RULES'
+    tcp-request connection accept if { src -f /usr/local/etc/haproxy/trusted.lst }
+    tcp-request connection reject unless { src -f /tmp/vn.lst }   # cổng thẳng: chỉ IP Việt Nam (scripts/update-vn-ips.sh)
+    acl known src_get_gpc0(t_known) gt 0                          # IP từng đăng nhập MQTT thành công (7 ngày)
+    acl banned src_get_gpc0(t_ban) gt 0
+    tcp-request connection reject if !known banned
+    tcp-request connection track-sc0 src table t_direct
+    tcp-request connection track-sc1 src table t_known
+    # IP lạ dội > 600 kết nối/phút → khoá 10 phút (lần bị từ chối không gia hạn khoá)
+    tcp-request connection track-sc2 src table t_ban if !known { sc0_conn_rate gt 600 }
+    tcp-request connection sc-inc-gpc0(2) if !known { sc0_conn_rate gt 600 }
+    tcp-request connection reject if !known { sc0_conn_rate gt 600 }
+    # IP lạ: giới hạn chặt hơn, và chỉ được vào khi cổng còn rộng — phần trên 1700 dành cho IP đã biết
+    tcp-request connection reject if !known { fe_conn gt 1700 }
+    tcp-request connection reject if !known { sc0_conn_cur gt 60 }
+    tcp-request connection reject if !known { sc0_conn_rate gt 120 }
+    tcp-request connection reject if !known { sc0_bytes_in_rate gt 262144 }
+    # IP đã biết: nới vì nhiều board 4G có thể chung một IP nhà mạng (CGNAT)
+    tcp-request connection reject if { sc0_conn_cur gt 500 }
+    tcp-request connection reject if { sc0_conn_rate gt 600 }
+    tcp-request connection reject if { sc0_bytes_in_rate gt 2097152 }
+    tcp-request inspect-delay 5s
+    tcp-request content accept if { req.len ge 14 } { req.payload(0,1),hex -m str 10 }
+    tcp-request content reject
+RULES
+}
+learn_rules() {
+cat <<'LEARN'
+    # CONNACK thành công (0x20 … mã 0) → ghi IP là đã biết; sai mật khẩu thì không
+    tcp-response inspect-delay 10s
+    tcp-response content sc-inc-gpc0(1) if { res.payload(0,1),hex -m str 20 } { res.payload(3,1),hex -m str 00 }
+    tcp-response content accept if { res.len ge 4 }
+LEARN
+}
 k=1
 while [ "$k" -lt 16 ]; do
   # backend wss luôn được khai báo cho k=1..15 (haproxy.cfg có use_backend tĩnh cho /mqtt-k); nhóm chưa dùng thì disabled → 503
@@ -111,20 +150,13 @@ EOF
 
 backend mqtt_tcp_secure_$k
     server mqtt mqtt:$((1884 + 10 * k)) resolvers docker init-addr libc,none check inter 5s
+$(learn_rules)
 
 frontend mqtt_tls_$k
     bind :$((8883 + k)) ssl crt /tmp/mqtt.pem alpn mqtt
     mode tcp
-    tcp-request connection accept if { src -f /usr/local/etc/haproxy/trusted.lst }
-    tcp-request connection track-sc0 src table t_abuse
-    tcp-request connection sc-inc-gpc0(0) if { sc0_conn_rate gt 300 }
-    tcp-request connection reject if { sc0_get_gpc0 gt 0 }
-    tcp-request connection reject if { sc0_conn_cur gt 30 }
-    tcp-request connection reject if { sc0_conn_rate gt 60 }
-    tcp-request connection reject if { sc0_bytes_in_rate gt 262144 }
-    tcp-request inspect-delay 5s
-    tcp-request content accept if { req.len ge 14 } { req.payload(0,1),hex -m str 10 }
-    tcp-request content reject
+    maxconn 2500
+$(direct_rules)
     default_backend mqtt_tcp_secure_$k
 EOF
   elif [ "$k" -lt "$LEGACY" ]; then
@@ -135,16 +167,8 @@ EOF
 frontend mqtt_tls_legacy_$k
     bind :$((8883 + k)) ssl crt /tmp/mqtt.pem alpn mqtt
     mode tcp
-    tcp-request connection accept if { src -f /usr/local/etc/haproxy/trusted.lst }
-    tcp-request connection track-sc0 src table t_abuse
-    tcp-request connection sc-inc-gpc0(0) if { sc0_conn_rate gt 300 }
-    tcp-request connection reject if { sc0_get_gpc0 gt 0 }
-    tcp-request connection reject if { sc0_conn_cur gt 30 }
-    tcp-request connection reject if { sc0_conn_rate gt 60 }
-    tcp-request connection reject if { sc0_bytes_in_rate gt 262144 }
-    tcp-request inspect-delay 5s
-    tcp-request content accept if { req.len ge 14 } { req.payload(0,1),hex -m str 10 }
-    tcp-request content reject
+    maxconn 2500
+$(direct_rules)
     default_backend mqtt_tcp_secure
 EOF
   fi

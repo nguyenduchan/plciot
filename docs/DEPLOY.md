@@ -200,7 +200,20 @@ cd cloud && docker compose -f docker-compose.vps.yml up -d
 - Kiểm tra bằng 2 tài khoản thật: `node cloud/app/scripts/smoke-mqtt-security.js` (xem biến môi trường đầu file).
 - Còn lại: `gw` là **một** credential chung cho mọi gateway (đọc `cmd` của mọi site). Nên tách thành user theo gateway khi có nhiều khách hàng. Clientid trùng sẽ đá phiên cũ: webapp dùng clientid ngẫu nhiên nên khó đoán.
 
-### Chống DDoS theo kịch bản
+### Cổng MQTTS thẳng (board Waveshare nối IP VPS, 48263…)
+Đường này không qua Cloudflare nên có luật riêng trong `haproxy.cfg` (frontend `mqtt_tls`) và `haproxy-entrypoint.sh` (`direct_rules`, **phải giống nhau**). Ngưỡng ghi cứng trong hai file này, không đọc biến `MAX_*`.
+
+| | IP lạ | IP đã biết (đăng nhập MQTT thành công trong 7 ngày) |
+|---|---|---|
+| Kết nối đồng thời / IP | 60 | 500 |
+| Kết nối mới / phút / IP | 120; trên 600 → khoá 10 phút | 600, không khoá |
+| Khi cổng đã có > 1700 kết nối | từ chối | vẫn vào (tới `maxconn 2500`) |
+
+- Bảng IP đã biết nằm trong RAM: **khởi động lại HAProxy là mất**, board nối lại thì ghi lại.
+- Không rút ngắn `timeout client` để diệt kết nối im: modem 4G giữ sẵn socket C tới VPS kể cả khi board chưa dùng.
+- `maxconn` chung 3000, cổng thẳng tối đa 2500: lũ vào cổng thẳng không chiếm hết chỗ của wss qua Cloudflare.
+
+### Chống DDoS theo kịch bản (các cổng còn lại)
 | Kịch bản | Biện pháp |
 |---|---|
 | SYN flood | `tcp_syncookies` + hashlimit/connlimit ở `DOCKER-USER` (`firewall-vps.sh`) |
