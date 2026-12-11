@@ -51,7 +51,7 @@ html.pc.pc-rail nav .brand{justify-content:center;padding-left:0;padding-right:0
 @media (min-width:1700px){html.pc .gw-cards{grid-template-columns:repeat(auto-fill,minmax(400px,1fr))}}
 
 /* MÀN TREO (wallboard): toàn màn hình, không thanh bên; thao tác vẫn dùng được */
-html.pc-wall nav,html.pc-wall #dev-add,html.pc-wall .dev-head button,html.pc-wall #chat-open{display:none!important}
+html.pc-wall nav,html.pc-wall #dev-add,html.pc-wall .dev-head button{display:none!important}
 html.pc-wall .content>header{padding:10px 24px;background:none;backdrop-filter:none;position:static}
 html.pc-wall main{padding:4px 20px 20px}
 html.pc-wall #pc-tools .pc-clock b{font-size:30px}

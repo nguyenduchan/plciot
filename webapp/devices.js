@@ -539,13 +539,12 @@
     const el = $('#gw-tabs'); if (!el) return;
     const l = gwList();
     const cur = currentGw();
-    window.PendingUpdates?.show(cur?.key);   // việc "chờ duyệt" của gateway đang chọn, trong mục Cảnh báo (pending-updates.js)
+    window.PendingUpdates?.show(cur?.key);   // việc "chờ duyệt" của gateway đang chọn, trong mục Thông báo (pending-updates.js)
     if (l.length < 2) { if (!el.hidden) { el.hidden = true; el.innerHTML = ''; el.__h = ''; } return; }
     el.hidden = false;
-    const total = l.reduce((n, g) => n + (unseen[g.base] | 0), 0);
-    const html = (total ? `<div class="gw-total">⚠ <b>${total > 99 ? '99+' : total}</b> cảnh báo chưa xem</div>` : '') + `<div class="gw-row">` + l.map((g) => {
+    const html = `<div class="gw-row">` + l.map((g) => {
       const t = window.SolMulti?.title?.(g.solution) || '';
-      return `<button type="button" role="tab" class="${g.key === cur.key ? 'on' : ''}${isOn(g) ? ' gw-on' : ''}" data-gw="${esc(g.key)}" title="${esc(g.key)}"><b>${esc(g.name || g.device)}${unseen[g.base] ? `<i class="gw-badge" title="Cảnh báo chưa xem">${unseen[g.base] > 99 ? '99+' : unseen[g.base]}</i>` : ''}</b><small>${esc(t || g.site)}</small>${g.key !== cur.key && window.PendingUpdates?.has(g.key) ? '<i class="gw-upd" title="Có việc chờ bạn duyệt"></i>' : ''}</button>`;
+      return `<button type="button" role="tab" class="${g.key === cur.key ? 'on' : ''}${isOn(g) ? ' gw-on' : ''}" data-gw="${esc(g.key)}" title="${esc(g.key)}"><b>${esc(g.name || g.device)}</b><small>${esc(t || g.site)}</small>${g.key !== cur.key && window.PendingUpdates?.has(g.key) ? '<i class="gw-upd" title="Có việc chờ bạn duyệt"></i>' : ''}</button>`;
     }).join('') + '</div>';
     if (el.__h === html) return;   // mỗi gói telemetry gọi tới đây: không đổi thì không dựng lại DOM + gắn lại sự kiện
     el.__h = html; el.innerHTML = html;
@@ -557,8 +556,6 @@
     });
   }
   document.addEventListener('pending-updates-changed', () => renderGwTabs());
-  const unseen = {};   // base gateway → số cảnh báo chưa xem (engine giải pháp báo lên)
-  document.addEventListener('plc-ind-unseen', (e) => { unseen[e.detail.base] = e.detail.n | 0; renderGwTabs(); });
   let lastGwSig = '';
   function announceGw() {
     const g = currentGw();
@@ -1022,7 +1019,7 @@
   }
   document.addEventListener('DOMContentLoaded', renderSample);
 
-  /** Từ mục Thông báo: chuyển sang gateway có cảnh báo, trả phần tử widget của cảm biến (hoặc thẻ gateway nếu không gắn cảm biến). */
+  /** Từ cảnh báo: chuyển sang gateway có cảnh báo, trả phần tử widget của cảm biến (hoặc thẻ gateway nếu không gắn cảm biến). */
   function openPoint(key, child, field) {
     if (!gwList().some((g) => g.key === key)) return null;
     activeGw = key; try { LS.set('activeGw', activeGw); } catch { /* */ }

@@ -94,7 +94,7 @@
     text: [h.note, `đề xuất: ${h.by}`, h.decidedBy ? `quyết định: ${h.decidedBy}` : '', h.result].filter(Boolean).join(' · '),
   }));
 
-  /** Mọi sự kiện của mọi gateway (cập nhật, cài đặt từ xa, logic offline, script), cho mục Thông báo và tab Cảnh báo. */
+  /** Mọi sự kiện của mọi gateway (cập nhật, cài đặt từ xa, logic offline, script), cho mục Thông báo. */
   let events = [];
   window.SystemEvents = {
     list: () => events,

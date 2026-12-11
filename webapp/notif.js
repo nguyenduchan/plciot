@@ -1,44 +1,40 @@
 'use strict';
 /**
- * MỤC THÔNG BÁO trên đỉnh app: nút chuông + số tin chưa đọc → danh sách cảnh báo cũ (GET /api/alerts/history).
- * "Đã đọc" chỉ nhớ trên máy này (mã cảnh báo lớn nhất đã xem).
+ * Cảnh báo cũ (GET /api/alerts/history): số liệu cho mục Thông báo (alarm-tab.js), dòng cảnh báo dưới cảm biến,
+ * và nhảy tới cảm biến khi app Android mở webapp với ?goto=<mã cảnh báo>.
  */
 (function () {
-  const KEY = 'notifSeen';
   const STATE = { open: 'Đang xử lý', acked: 'Đã có người nhận', done: 'Đã xong', cancelled: 'Đã huỷ', suppressed: 'Chỉ ghi lại' };
   const $ = (id) => document.getElementById(id);
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const seen = () => { try { return Number(localStorage.getItem(KEY)) || 0; } catch { return 0; } };
   let items = [];
   let loaded = false;
-  let fresh = 0;   // mốc "mới" của lần mở này: tin mới vẫn tô đậm cho tới khi đóng
+
+  /* ---------- đã đọc / chưa đọc (nhớ trên máy này): chỉ tính đã đọc khi mở cửa sổ chi tiết, hoặc bấm "Đã đọc hết" ---------- */
+  const READ_KEY = 'msgRead';
+  let read = { until: 0, ids: [] };
+  try { read = { ...read, ...JSON.parse(localStorage.getItem(READ_KEY) || '{}') }; } catch { /* chế độ riêng tư */ }
+  const keyOfAlert = (i) => `a${i.id}`;
+  const keyOfEvent = (e) => `e${e.site}/${e.device}/${e.at}/${e.label}`;
+  const isUnread = (mk, at) => at > read.until && !read.ids.includes(mk);
+  const changed = () => document.dispatchEvent(new Event('plc-unread'));
+  function saveRead() {
+    try { localStorage.setItem(READ_KEY, JSON.stringify(read)); } catch { /* */ }
+    changed();
+  }
+  function markRead(mk) {
+    if (read.ids.includes(mk)) return;
+    read.ids = [...read.ids, mk].slice(-500);
+    saveRead();
+  }
+  /** "Đã đọc hết": mọi tin đang có của mọi gateway. */
+  function readAll() {
+    read = { until: Math.max(read.until, ...items.map((i) => i.at), ...systemEvents().map((e) => e.at)), ids: [] };
+    saveRead();
+  }
 
   async function call(method, url, body) {
     if (!window.Security?.api) return { ok: false, body: {} };
     try { return await window.Security.api(method, url, body); } catch { return { ok: false, body: {} }; }
-  }
-  function badge() {
-    const n = items.filter((i) => i.id > seen()).length;
-    $('notif-badge').hidden = !n;
-    $('notif-badge').textContent = n > 99 ? '99+' : String(n);
-  }
-  function markRead() {
-    if (items.length) { try { localStorage.setItem(KEY, String(Math.max(seen(), items[0].id))); } catch { /* chế độ riêng tư */ } }
-    badge();
-  }
-  function draw(failed) {
-    const alerts = items.map((i) => [i.at, `<article class="nt-item${i.id > fresh ? ' new' : ''}${i.state === 'open' ? ' open' : ''}">
-      <b>${i.urgent ? '🔴' : '⚠'} ${esc(i.station || i.name)}</b><span>${esc(i.type)}</span>
-      ${i.text ? `<p>${esc(i.text)}</p>` : ''}
-      <small>${new Date(i.at).toLocaleString('vi-VN')} · ${esc(i.name)} · ${esc(i.cleared ? 'Đã tắt' : STATE[i.state] || i.state)}</small>
-      ${i.canAck ? `<button type="button" class="primary" data-ack="${i.id}">Đã nhận</button>` : ''}
-      ${i.key && i.key !== 'test' ? `<button type="button" data-go="${i.id}">📍 ${pointOf(i) ? 'Vào cảm biến báo lỗi' : 'Vào gateway'}</button>` : ''}</article>`]);
-    // sự kiện hệ thống (cập nhật, cài đặt từ xa, logic…) trộn theo thời gian
-    const events = systemEvents()
-      .map((e) => [e.at, `<article class="nt-item"><b>${e.alert ? '🔴' : 'ℹ'} ${esc(e.name)}</b><span>${esc(e.label)}</span>
-      ${e.text ? `<p>${esc(e.text)}</p>` : ''}<small>${new Date(e.at).toLocaleString('vi-VN')}</small></article>`]);
-    const rows = [...alerts, ...events].sort((a, b) => b[0] - a[0]).map((x) => x[1]).join('');
-    $('notif-list').innerHTML = rows || `<p class="muted">${failed ? 'Không tải được. Kiểm tra mạng rồi mở lại.' : 'Chưa có thông báo nào.'}</p>`;
   }
   /** Cảm biến mà cảnh báo nói tới: khoá "<thiết bị con>.<field>"; cảnh báo mất kết nối / bảo mật không gắn cảm biến. */
   function pointOf(i) {
@@ -63,18 +59,31 @@
   };
   /** Sự kiện hệ thống; cảnh báo bảo mật đã có trong danh sách cảnh báo thì không lặp lại. */
   const systemEvents = () => (window.SystemEvents?.list() || []).filter((e) => !(e.alert && items.some((i) => i.site === e.site && i.device === e.device && Math.abs(i.at - e.at) < 120_000)));
-  const loadEvents = () => window.SystemEvents?.load().then((ok) => { if (ok && !$('notif-view').hidden) draw(false); }).catch(() => {});
-  /** Cho mục Cảnh báo (alarm-tab.js): cảnh báo + sự kiện của một gateway, null = chưa tải được. */
+  const loadEvents = () => window.SystemEvents?.load().then((ok) => { if (ok) changed(); }).catch(() => {});
+  /** Người dùng bấm "Đã nhận": cảnh báo khẩn thôi nhắc lại. */
+  async function ack(id, button) {
+    const i = items.find((x) => x.id === id);
+    if (!i) return;
+    button.disabled = true;
+    const r = await call('POST', `/api/alerts/${encodeURIComponent(i.site)}/${encodeURIComponent(i.device)}/ack`, { id });
+    if (!r.ok) { button.disabled = false; button.textContent = 'Chưa gửi được, bấm lại'; return; }
+    await load();
+  }
+  /** Cho mục Thông báo (alarm-tab.js): cảnh báo + sự kiện của một gateway, null = chưa tải được. */
+  function of(site, device) {
+    if (!loaded) return null;
+    const mine = (i) => i.site === site && i.device === device;
+    return [
+      ...items.filter(mine).map((i) => ({ ...i, status: i.cleared ? 'Đã tắt' : STATE[i.state] || i.state, mk: keyOfAlert(i), unread: isUnread(keyOfAlert(i), i.at) })),
+      ...systemEvents().filter(mine).map((e) => ({ at: e.at, name: e.name, type: e.label, text: e.text ? `${e.label} — ${e.text}` : e.label, detail: e.text, status: 'Sự kiện', state: '', kind: 'event', alert: e.alert, mk: keyOfEvent(e), unread: isUnread(keyOfEvent(e), e.at) })),
+    ].sort((a, b) => b.at - a.at);
+  }
   window.AlertHistory = {
+    ack, of, markRead, readAll,
+    go: (id) => go(id),
+    hasSensor: (i) => Boolean(pointOf(i)),
     load: () => { load(); loadEvents(); },
-    of: (site, device) => {
-      if (!loaded) return null;
-      const mine = (i) => i.site === site && i.device === device;
-      return [
-        ...items.filter(mine).map((i) => ({ ...i, status: i.cleared ? 'Đã tắt' : STATE[i.state] || i.state })),
-        ...systemEvents().filter(mine).map((e) => ({ at: e.at, type: e.label, text: e.text ? `${e.label} — ${e.text}` : e.label, status: 'Sự kiện', state: '', kind: 'event' })),
-      ].sort((a, b) => b.at - a.at);
-    },
+    unread: (site, device) => (of(site, device) || []).filter((i) => i.unread).length,
   };
   const redraw = () => window.DevicesUi?.render?.();
   async function clear(id, button) {
@@ -85,11 +94,10 @@
     if (!r.ok) { button.disabled = false; button.textContent = 'Chưa gửi được, bấm lại'; return; }
     await load();
   }
-  /** Đóng mục Thông báo, mở gateway có cảnh báo rồi cuộn tới cảm biến, nháy khung cho dễ thấy. */
+  /** Mở gateway có cảnh báo rồi cuộn tới cảm biến, nháy khung cho dễ thấy. */
   function go(id) {
     const i = items.find((x) => x.id === id);
     if (!i) return false;
-    show(false);
     window.showTab?.('dash');
     const p = pointOf(i);
     const el = window.DevicesUi?.openPoint?.(`${i.site}/${i.device}`, p?.child, p?.field);
@@ -115,34 +123,13 @@
 
   async function load() {
     const r = await call('GET', '/api/alerts/history');
-    if (r.ok && Array.isArray(r.body.items)) { items = r.body.items; loaded = true; $('notif-open').hidden = false; badge(); redraw(); }
-    if (!$('notif-view').hidden) { draw(!r.ok); markRead(); }
+    if (r.ok && Array.isArray(r.body.items)) { items = r.body.items; loaded = true; redraw(); changed(); }
   }
-  function show(on) {
-    $('notif-view').hidden = !on;
-    if (!on) return;
-    fresh = seen(); draw(false); markRead(); load();
-    loadEvents();
-  }
-
-  $('notif-open').addEventListener('click', () => show(true));
-  $('notif-close').addEventListener('click', () => show(false));
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') show(false); });
-  $('notif-list').addEventListener('click', async (e) => {
-    const to = e.target.closest('[data-go]');
-    if (to) { go(Number(to.dataset.go)); return; }
-    const b = e.target.closest('[data-ack]');
-    if (!b) return;
-    const i = items.find((x) => x.id === Number(b.dataset.ack));
-    b.disabled = true;
-    const r = await call('POST', `/api/alerts/${encodeURIComponent(i.site)}/${encodeURIComponent(i.device)}/ack`, { id: i.id });
-    if (!r.ok) { b.disabled = false; b.textContent = 'Chưa gửi được, bấm lại'; return; }
-    load();
-  });
   setInterval(() => { if (!document.hidden) load(); }, 60_000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-  // chờ đăng nhập xong rồi mới hiện nút
+  setInterval(() => { if (!document.hidden) loadEvents(); }, 300_000);   // sự kiện: nhiều lời gọi hơn nên hỏi thưa
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { load(); loadEvents(); } });
+  // chờ đăng nhập xong rồi mới tải được
   let tries = 0;
-  const first = setInterval(() => { tries += 1; if (!$('notif-open').hidden || tries > 20) clearInterval(first); else load(); }, 3000);
+  const first = setInterval(() => { tries += 1; if (loaded) { clearInterval(first); loadEvents(); } else if (tries > 20) clearInterval(first); else load(); }, 3000);
   setTimeout(load, 1000);
 }());

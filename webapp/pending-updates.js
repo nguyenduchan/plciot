@@ -1,6 +1,6 @@
 'use strict';
 /*
- * Việc đang chờ chủ trạm của gateway đang chọn, hiện trong mục Cảnh báo → tab "Cập nhật firmware" (alarm-tab.js). Mỗi việc ghi rõ
+ * Việc đang chờ chủ trạm của gateway đang chọn, hiện trong mục Thông báo → tab "Cập nhật firmware" (alarm-tab.js). Mỗi việc ghi rõ
  * LOẠI: FIRMWARE (thay phần mềm board) · LOGIC OFFLINE (luật của quản trị viên) · SCRIPT. Gateway khác có việc chờ: chấm vàng trên tab của nó.
  * Dùng lại API cũ (gateway-logic, gateway-script, system-history, ota/approve) và cùng bước xác nhận như điều khiển. Không có gì → không hiện.
  */

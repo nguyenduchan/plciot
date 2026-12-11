@@ -16,17 +16,17 @@
 <link rel="apple-touch-icon" href="icon-180.png?v=3">
 <link rel="stylesheet" href="vendor/uPlot.min.css">
 <link rel="stylesheet" href="vendor/gridstack.min.css">
-<link rel="stylesheet" href="style.css?v=20261210devset">
-<link rel="stylesheet" href="ios-app.css?v=20261205warn">
+<link rel="stylesheet" href="style.css?v=20261211top2">
+<link rel="stylesheet" href="ios-app.css?v=20261211top">
 <link rel="stylesheet" href="ios-ui.css?v=20261203splash">
-<link rel="stylesheet" href="pc.css?v=20261207e">
+<link rel="stylesheet" href="pc.css?v=20261211top">
 <script src="inapp.js?v=20261209cog5"></script>
 <script src="theme.js?v=20261203t"></script>
-<div id="notif-view" class="chat-view" hidden role="dialog" aria-label="Thông báo">
-  <div class="chat-head"><b>Thông báo</b><button type="button" class="fit" id="notif-close" aria-label="Đóng thông báo">✕</button></div>
-  <div id="notif-list" class="nt-list"></div>
+<div id="msg-view" class="chat-view" hidden role="dialog" aria-label="Chi tiết thông báo">
+  <div class="chat-head"><b id="msg-title"></b><button type="button" class="fit" id="msg-close" aria-label="Đóng">✕</button></div>
+  <div id="msg-body"></div>
 </div>
-<!-- Chat hỗ trợ: vùng riêng (toàn màn hình trên điện thoại, ngăn kéo bên phải trên máy tính), mở bằng nút 💬 trên đỉnh -->
+<!-- Chat hỗ trợ: vùng riêng (toàn màn hình trên điện thoại, ngăn kéo bên phải trên máy tính), mở từ Cài đặt → Chat hỗ trợ hoặc Gói dịch vụ -->
 <div id="chat-view" class="chat-view" hidden role="dialog" aria-label="Chat với quản trị viên">
   <div class="chat-head"><b>Chat với quản trị viên</b> <span id="support-badge" class="tag" hidden></span><button type="button" class="fit" id="chat-close" aria-label="Đóng chat">✕</button></div>
   <div class="chat-tabs" role="tablist" aria-label="Kênh chat">
@@ -82,14 +82,14 @@
     <button data-tab="conv"><svg viewBox="0 0 24 24"><rect x="2" y="12" width="20" height="6" rx="3"/><circle cx="6" cy="15" r="1"/><circle cx="18" cy="15" r="1"/><rect x="6" y="6" width="5" height="5" rx="1"/><rect x="13" y="7" width="4" height="4" rx="1"/></svg><span>Băng tải</span></button>
     <button data-tab="ctrl"><svg viewBox="0 0 24 24"><path d="M5 4v16M12 4v16M19 4v16"/><circle cx="5" cy="9" r="2" class="f"/><circle cx="12" cy="15" r="2" class="f"/><circle cx="19" cy="8" r="2" class="f"/></svg><span>Điều khiển</span></button>
     <button data-tab="rep"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Báo cáo</span></button>
-    <button data-tab="alm"><svg viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 8H4c0-1 2-2 2-8zM10 20a2 2 0 0 0 4 0"/></svg><span>Cảnh báo</span></button>
+    <button data-tab="alm"><svg viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 8H4c0-1 2-2 2-8zM10 20a2 2 0 0 0 4 0"/></svg><span>Thông báo</span></button>
     <button data-tab="gwset"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span>Cài đặt</span></button>
   </nav>
 
   <div class="content">
     <header>
       <h1 id="title">Tổng quan</h1>
-      <span class="hdr-r"><button type="button" id="user-set-open" class="chat-fab" aria-label="Cài đặt tài khoản" title="Cài đặt tài khoản"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></button><button type="button" id="notif-open" class="chat-fab nt-btn" aria-label="Thông báo" title="Thông báo" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 7 2 7H4s2-2 2-7M10 20a2 2 0 0 0 4 0"/></svg><span id="notif-badge" class="nt-badge" hidden></span></button><button type="button" id="chat-open" class="chat-fab" aria-label="Chat hỗ trợ / nâng cấp gói" title="Chat với quản trị viên" hidden><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.8-.8L3 20.5l1.5-4.4A8.2 8.2 0 0 1 3 11.5 8.7 8.7 0 0 1 12 3a8.7 8.7 0 0 1 9 8.5z"/></svg></button><span id="pill" class="pill off">■ Mất kết nối</span></span>
+      <span class="hdr-r"><button type="button" id="user-set-open" class="chat-fab" aria-label="Cài đặt tài khoản" title="Cài đặt tài khoản"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></button><span id="pill" class="pill off">■ Mất kết nối</span></span>
     </header>
     <div id="alarm-bar" class="alarm-bar comm" role="status" aria-live="polite"><span class="ab-i" aria-hidden="true">■</span><span class="ab-t">Đang kết nối…</span></div>
 
@@ -176,7 +176,8 @@
 
       <section id="tab-alm" class="tab" hidden>
         <div class="panel">
-          <h2>Cảnh báo<small id="alm-gw"></small></h2>
+          <h2>Thông báo<small id="alm-gw"></small></h2>
+          <div class="al-top" id="alm-top"></div>
           <div class="seg" role="tablist" aria-label="Loại nội dung"><button type="button" class="sel" data-alm="alerts">Cảnh báo</button><button type="button" data-alm="events">Sự kiện</button><button type="button" data-alm="upd">Cập nhật firmware</button></div>
           <div data-pane="alerts">
             <div id="alm-act"></div>
@@ -213,7 +214,7 @@
           </details>
           <details class="sec" id="sh-sec">
             <summary>Phiên bản &amp; cập nhật</summary>
-            <p class="muted">Phiên bản đang chạy của từng gateway, nâng hoặc hạ bản. Sự kiện và cảnh báo xem ở mục Thông báo (chuông).</p>
+            <p class="muted">Phiên bản đang chạy của từng gateway, nâng hoặc hạ bản. Sự kiện và cảnh báo xem ở mục Thông báo.</p>
             <div id="sh-body" class="muted"></div>
             <p class="muted" id="sh-msg"></p>
           </details>
@@ -431,10 +432,10 @@
 <script src="icons-3d-more.js?v=3"></script>
 <script src="icons-real.js?v=3"></script>
 <script src="chat-image.js?v=2"></script>
-<script src="support.js?v=20261208u"></script>
+<script src="support.js?v=20261211msg"></script>
 <script src="alert-settings.js?v=20261210alm"></script>
-<script src="notif.js?v=20261211alm"></script>
-<script src="alarm-tab.js?v=20261211alm2"></script>
+<script src="notif.js?v=20261211msg"></script>
+<script src="alarm-tab.js?v=20261211msg"></script>
 <script src="offline-watch.js?v=20261208a"></script>
 <script src="account-login.js?v=20261205tg"></script>
 <script src="account-contact.js?v=20261208a"></script>
@@ -443,16 +444,16 @@
 <script src="settings-tabs.js?v=20261209cog"></script>
 <script src="export-data.js?v=20261118a"></script>
 <script src="viewing.js?v=20261125b"></script>
-<script src="sol-multi.js?v=15"></script>
+<script src="sol-multi.js?v=20261211msg"></script>
 <script src="sol-bind.js?v=3"></script>
 <script src="pc-approve.js?v=20261206a"></script>
 <script src="pc.js?v=20261207b"></script>
-<script src="devices.js?v=20261210devset"></script>
+<script src="devices.js?v=20261211top2"></script>
 <script src="board-add.js?v=15"></script>
 <script src="gw-scope.js?v=1"></script>
 <script src="lost.js?v=20261209cog"></script>
-<script src="remote-support.js?v=20261209cog"></script>
-<script src="ota-progress.js?v=20261210ver"></script>
+<script src="remote-support.js?v=20261211msg"></script>
+<script src="ota-progress.js?v=20261211msg"></script>
 <script src="system-history.js?v=20261210ev"></script>
 <script src="sim-4g.js?v=20261210use"></script>
 <script src="gateway-logic.js?v=20261210ev"></script>

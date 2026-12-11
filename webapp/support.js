@@ -130,14 +130,14 @@
     const total = (u.support | 0) + (u.upgrade | 0);
     for (const ch of ['support', 'upgrade']) { const b = $(`#ch-badge-${ch}`); const n = ch === activeCh && det.open ? 0 : (u[ch] | 0); if (b) { b.hidden = !n; b.textContent = n ? `${n} mới` : ''; } }
     badge.hidden = !total; badge.textContent = total ? `${total} tin mới` : '';
-    // Chấm báo trên nút 💬: người dùng không phải mở chat mới biết admin đã phản hồi
-    const tabBtn = $('#chat-open');
+    // Chấm báo trên nút Cài đặt: người dùng không phải mở chat mới biết admin đã phản hồi
+    const tabBtn = $('#user-set-open');
     if (tabBtn) {
       let dot = tabBtn.querySelector('.sup-dot');
       if (total && !dot) { dot = document.createElement('i'); dot.className = 'sup-dot'; dot.setAttribute('aria-label', 'Có tin nhắn mới từ quản trị viên'); tabBtn.appendChild(dot); }
       if (!total && dot) dot.remove();
     }
-    if (total && total > lastUnread) toast('Quản trị viên vừa trả lời bạn (nút 💬 trên đỉnh).');
+    if (total && total > lastUnread) toast('Quản trị viên vừa trả lời bạn (Cài đặt → Chat hỗ trợ).');
     lastUnread = total;
   }
   async function pollUnread() {
@@ -244,7 +244,7 @@
   }
   document.querySelector('.chat-tabs')?.addEventListener('click', (e) => { const b = e.target.closest('button[data-ch]'); if (b) setChannel(b.dataset.ch); });
 
-  /* Chat là vùng riêng (#chat-view) mở bằng nút 💬 trên đỉnh, "Chat hỗ trợ" hoặc "Chat để nâng cấp". `det.open` giữ nguyên tên cũ cho các chỗ gọi. */
+  /* Chat là vùng riêng (#chat-view) mở bằng "Chat hỗ trợ" hoặc "Chat để nâng cấp". `det.open` giữ nguyên tên cũ cho các chỗ gọi. */
   const view = $('#chat-view');
   const det = {
     get open() { return !view.hidden; },
@@ -256,14 +256,6 @@
       if (v) { fillPlans(); refresh(true); startOpenPolling(); setTimeout(() => { logs[activeCh].scrollTop = logs[activeCh].scrollHeight; }, 60); } else { stopOpenPolling(); pollUnread(); }
     },
   };
-  $('#chat-open').hidden = false;
-  $('#chat-open').addEventListener('click', async () => {
-    if (det.open) { det.open = false; return; }
-    // Mở kênh có tin mới; không có thì kênh dùng gần nhất
-    let ch = 'support'; try { ch = localStorage.getItem('chatCh') || 'support'; } catch { /* */ }
-    try { const { ok, data } = await call('GET', '/api/support/unread'); if (ok) { if (data.unreadUpgrade && !data.unreadSupport) ch = 'upgrade'; else if (data.unreadSupport && !data.unreadUpgrade) ch = 'support'; } } catch { /* */ }
-    setChannel(ch); det.open = true;
-  });
   $('#chat-close').addEventListener('click', () => { det.open = false; });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && det.open) det.open = false; });
 
@@ -441,10 +433,12 @@
         card.classList.remove('sup-flash'); void card.offsetWidth; card.classList.add('sup-flash');
       }, 120));
     },
-    /** "Chat hỗ trợ": mở kênh Hỗ trợ kỹ thuật, không liên quan gói. */
-    support() {
+    /** "Chat hỗ trợ" ở Cài đặt: mở kênh có tin mới, không thì kênh Hỗ trợ kỹ thuật. */
+    async support() {
       fillPlans();
-      setChannel('support');
+      let ch = 'support';
+      try { const { ok, data } = await call('GET', '/api/support/unread'); if (ok && data.unreadUpgrade && !data.unreadSupport) ch = 'upgrade'; } catch { /* */ }
+      setChannel(ch);
       det.open = true;
       setTimeout(() => input.focus({ preventScroll: true }), 100);
     },
