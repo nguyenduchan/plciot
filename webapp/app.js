@@ -152,6 +152,13 @@ class MqttLink {
   send(cmd) { return this.base ? this.c.publish(`${this.base}/cmd`, JSON.stringify(cmd)) : false; }
 }
 
+/** Trạng thái một gateway cho giao diện giải pháp (industry-engine.js) — cùng nguồn với nhãn trên cùng; base '' = gateway đang xem. */
+window.gwStateOf = (base) => {
+  if (!base) return S.status;
+  if (!link || link.stopped || !link.c.ready) return 'offline';
+  return link.stateOf(base) || (Date.now() - (link.upAt || 0) < STATUS_GRACE_MS ? 'connecting' : 'offline');
+};
+
 /* ------------------------------------------------------------- commands */
 const pending = {};
 const pendDesc = {};

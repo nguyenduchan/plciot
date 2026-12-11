@@ -147,6 +147,10 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   const num = (x) => { const n = Number(x); return x != null && x !== '' && typeof x !== 'boolean' && Number.isFinite(n) ? n : null; };
   const fmt = (v, d) => (v == null ? '—' : (d == null ? (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2)) : v.toFixed(d)).replace(/\.0+$/, ''));
   const STALE_MS = 30000;
+  // Trực tuyến hay không lấy từ app.js (tin status + gói mới, bỏ gói retained) — không tự suy từ tuổi số liệu, tránh lệch nhãn trên cùng.
+  const gwState = () => window.gwStateOf?.(GW) || 'online';
+  const GONE_MS = 75000;             // quá ngần này không có số của MỘT thiết bị (không ai xem: gateway gửi 1 phút/lần)
+  const gone = (r) => !r || gwState() !== 'online' || Date.now() - r.ts > GONE_MS;
 
   /* ------------------------------------------------------------------ chỉ số (metric) */
   const M = {};
@@ -354,7 +358,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     if (!ids.length) return '<p class="muted">Chưa có thiết bị. Thêm thiết bị bằng mã QR ở tab Thiết bị.</p>';
     return `<div class="it-grid">` + ids.map((id) => {
       const r = devs.get(id), v = own(r, main), lv = main.lv ? stateLevel(main, v) : level(main, v);
-      const off = Date.now() - r.ts > STALE_MS;
+      const off = gone(r);
       return `<div class="it ${off ? 'offl' : lv}"><div class="it-h"><b>${esc(titleOf(id))}</b><i></i></div>`
         + `<div class="it-v">${qi(main, 'it-ic')}${esc(stateText(main, v))} ${unitOf(main)}</div><div class="it-l">${esc(main.label)}</div>`
         // chỉ số phụ: icon nói lên đại lượng (nhãn đầy đủ khi rê chuột) + số — gọn trên điện thoại, giống GatewayApp
@@ -394,7 +398,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     const rooms = (b.rooms || []).map((r) => `<rect class="pl-room" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="1.2"/><text class="pl-lbl" x="${r.x + 1.6}" y="${r.y + 3.6}">${esc(r.label)}</text>`).join('');
     const marks = (b.markers || []).map((k) => {
       const rec = devs.get(k.dev), v = rec ? own(rec, main) : null, lv = main.lv ? stateLevel(main, v) : level(main, v);
-      const off = !rec || (Date.now() - rec.ts > STALE_MS);
+      const off = gone(rec);
       return `<g class="pl-m ${off ? 'offl' : lv}"><circle cx="${k.x}" cy="${k.y}" r="3.4"/><text class="pl-v" x="${k.x}" y="${k.y + 1.1}" text-anchor="middle">${esc(stateText(main, v))}</text>`
         + `<text class="pl-t" x="${k.x}" y="${k.y + 7}" text-anchor="middle">${esc(k.label || titleOf(k.dev))}</text></g>`;
     }).join('');
@@ -503,7 +507,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     const ids = idsFor(b, [st, vm]);
     if (!ids.length) return '<p class="muted">Chưa có máy nào gửi dữ liệu.</p>';
     return `<div class="iad">` + ids.map((id) => {
-      const r = devs.get(id), v = own(r, st), lv = stateLevel(st, v) || 'off', off = Date.now() - r.ts > STALE_MS;
+      const r = devs.get(id), v = own(r, st), lv = stateLevel(st, v) || 'off', off = gone(r);
       return `<div class="iad-t ${off ? '' : lv}"><b>${esc(titleOf(id))}</b><span>${off ? 'Mất liên lạc' : esc(stateText(st, v))}</span>${vm ? `<em>${esc(stateText(vm, own(r, vm)))}<small> ${esc(vm.unit || '')}</small></em>` : ''}</div>`;
     }).join('') + '</div>';
   }
@@ -581,9 +585,11 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     $('#ind-body').innerHTML = renderBlocks(ov.slice(0, cut));
     $('#ind-more').innerHTML = renderBlocks(ov.slice(cut)) + reqBox()
       + (S.tabs || []).map((t) => { const bl = uniq(t.blocks); return bl.length ? `<h3 class="ib-sub" style="margin-top:18px">${svgI(t.icon)}${esc(t.title || t.label)}</h3>${renderBlocks(bl)}` : ''; }).join('');
-    const st = $('#ind-st'), fresh = lastTs && Date.now() - lastTs < STALE_MS * 2, n = active().length;
-    st.textContent = !lastTs ? 'Chờ dữ liệu…' : !fresh ? '▲ Mất liên lạc' : n ? `▲ ${n} cảnh báo` : '● Trực tuyến';
-    st.className = 'st ' + (!lastTs ? '' : !fresh ? 'stale' : n ? 'warn' : 'live');
+    const st = $('#ind-st'), gw = gwState(), n = active().length;
+    const down = { connecting: 'Đang kết nối…', plc_fault: '▲ PLC mất liên lạc', updating: '⟳ Đang cập nhật firmware', rebooting: '⟳ Đang khởi động lại', nodata: '▲ Không có dữ liệu', offline: '▲ Mất liên lạc' }[gw];
+    const fresh = lastTs && Date.now() - lastTs < GONE_MS;
+    st.textContent = down || (!lastTs ? 'Chờ dữ liệu…' : !fresh ? '▲ Mất liên lạc' : n ? `▲ ${n} cảnh báo` : '● Trực tuyến');
+    st.className = 'st ' + (down ? (gw === 'connecting' ? '' : 'stale') : !lastTs ? '' : !fresh ? 'stale' : n ? 'warn' : 'live');
   }
 
   /* ------------------------------------------------------------------ tab theo ngành + Thiết bị (mục Thông báo thuộc shell: alarm-tab.js) */
@@ -613,7 +619,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     let online = 0, bad = 0;
     const rows = [...ids].map((id) => {
       const rec = devs.get(id), meta = listed.get(id), v = rec?.v || {};
-      const on = !!rec && (now - rec.ts < STALE_MS);
+      const on = !gone(rec);
       const faults = Object.entries(v).some(([k, x]) => /^(fault|alarm|err|error)/i.test(k) && Number(x) > 0);
       const lvBad = Object.keys(v).some((k) => LABEL[k] && level(LABEL[k], own(rec, LABEL[k])) === 'bad');
       if (on) online++; if (faults || lvBad) bad++;
@@ -622,7 +628,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
         return `<div class="ik ${m ? level(m, n) : ''}"><span>${esc(m?.label || k)}</span><b>${esc(m ? stateText(m, n) : fmt(n))}</b> ${m ? unitOf(m) : ''}</div>`;
       }).join('');
       return `<div class="dv${faults || lvBad ? ' bad' : ''}"><div class="dv-h"><span class="dv-i">${devIcon(meta, id)}</span><div><b>${esc(meta?.title || titleOf(id))}</b><small><code>${esc(id)}</code></small></div>`
-        + `<span class="dv-s ${faults || lvBad ? 'bad' : on ? 'on' : 'off'}">${faults || lvBad ? '▲ Cảnh báo' : on ? '● Trực tuyến' : '■ Chưa có dữ liệu'}</span>${editBtn(meta)}</div>${items ? `<div class="ik-grid">${items}</div>` : ''}</div>`;
+        + `<span class="dv-s ${faults || lvBad ? 'bad' : on ? 'on' : 'off'}">${faults || lvBad ? '▲ Cảnh báo' : on ? '● Trực tuyến' : gwState() !== 'online' ? '■ Mất kết nối' : '■ Chưa có dữ liệu'}</span>${editBtn(meta)}</div>${items ? `<div class="ik-grid">${items}</div>` : ''}</div>`;
     });
     $('#dv-sum').innerHTML = `<div class="ik"><span>Thiết bị</span><b>${ids.size}</b></div><div class="ik ok"><span>Trực tuyến</span><b>${online}</b></div><div class="ik ${bad ? 'bad' : ''}"><span>Cảnh báo</span><b>${bad}</b></div>`;
     $('#dv-req').innerHTML = $('#sol-slot')?.firstChild ? '' : reqList();   // đã có khung gắn phần cứng thì không cần liệt kê tên field
