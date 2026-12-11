@@ -185,6 +185,14 @@ void applyCycle() {
 }
 
 /// Một chu kỳ đọc. Khoá bus theo TỪNG giao dịch (không giữ cả vòng): lệnh ghi chen vào giữa hai lần đọc, không phải chờ hết vòng có PLC chậm/mất.
+/// Lệnh ghi đang chờ bus. Khoá bus cùng mức ưu tiên: vòng đọc nhả xong lấy lại ngay thì thread ghi (cùng core) chưa kịp chạy → phải nhường hẳn.
+std::atomic<uint32_t> s_writeWaiting{0};
+struct WriteWaiting { WriteWaiting() { s_writeWaiting++; } ~WriteWaiting() { s_writeWaiting--; } WriteWaiting(const WriteWaiting&) = delete; WriteWaiting& operator=(const WriteWaiting&) = delete; WriteWaiting(WriteWaiting&&) = delete; WriteWaiting& operator=(WriteWaiting&&) = delete; };
+/// Gọi TRƯỚC mỗi giao dịch đọc (chưa giữ khoá bus): chờ các lệnh ghi đi trước, có hạn.
+void yieldToWrites() {
+  for (const uint32_t t0 = millis(); s_writeWaiting.load() != 0U && millis() - t0 < kBusYieldMaxMs;) { wdtFeedSelf(); delay(1); }
+}
+
 void pollOnce() {
   uint32_t gen = 0; { const Lock l; gen = g_packGen; }
   if (gen != s_planGen) { buildPlan(); }
@@ -199,6 +207,7 @@ void pollOnce() {
     buf.fill(0);
     wdtFeed(WD_POLL);
     MbErr e = MbErr::Ok;
+    if (!g.local) { yieldToWrites(); }
     { const BusLockIf bus(!g.local); e = mbRead(s_slots[g.first].f, g.start, g.count, buf); }
     noteGroup(g, e);
     if (e != MbErr::Ok) { continue; }
@@ -328,7 +337,7 @@ String engineWrite(const String& child, const String& key, double v, bool byWire
   if (!bus) { return res; }
   if (actOnMain()) { logf("Ghi %s: giao dịch RS485 không được chạy trên main — bỏ", fk.c_str()); return "busy"; }
   MbErr e = MbErr::Ok;
-  { const BusLock b; e = mbWrite(copy, copy.addr, Span<const uint16_t>(w, static_cast<size_t>(n))); }   // chờ thiết bị ở thread này
+  { const WriteWaiting ww; const BusLock b; e = mbWrite(copy, copy.addr, Span<const uint16_t>(w, static_cast<size_t>(n))); }   // chờ thiết bị ở thread này
   if (e != MbErr::Ok) { logf("Ghi %s lỗi: %s", fk.c_str(), mbErrCode(e)); return "plc_error"; }
   const bool noted = actRun("lệnh ghi: xong", [&] {
     logf("Điều khiển: %s = %g → D%d", fk.c_str(), v, copy.addr);

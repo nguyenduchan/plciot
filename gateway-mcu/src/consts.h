@@ -87,6 +87,7 @@ constexpr std::array<uint8_t, 8> DI_PINS = {4, 5, 6, 7, 8, 9, 10, 11};
 // → lockStuck ghi errlog TÊN KHOÁ + task đang giữ rồi panic có core dump. Hạn của từng khoá > lần giữ hợp lệ lâu nhất của nó.
 const uint32_t kLockMaxMs = 12000;           // khoá giữ ngắn (cấu hình, I/O, hàng đợi main, UART, modem, logic, script, DNS): µs–1 s; < watchdog mềm 15 s
 const uint32_t kBusLockMaxMs = 30000;        // bus RS485/TCP: giao dịch tới ~6 s; Modbus TCP theo TÊN MIỀN có thể phân giải tên tới 21 s
+const uint32_t kBusYieldMaxMs = 7000;        // vòng đọc nhường lệnh ghi đang chờ bus tối đa ngần này (một giao dịch ghi ~6 s)
 const uint32_t kMqLockMaxMs = 30000;         // MQTT/TLS (thread cloud): nối qua 4G giữ khoá tới ~17 s (nối TCP 5 s + bắt tay 12 s)
 const uint32_t kOtaLockMaxMs = 90000;        // OTA: Update.begin xoá phân vùng firmware (vài giây – vài chục giây)
 const uint32_t kErrLockMs = 2000;            // nhật ký lỗi: không lấy được khoá thì BỎ dòng (best-effort — ghi lỗi không bao giờ làm treo người gọi)
@@ -122,7 +123,7 @@ const uint32_t kIoTickMs = 500;              // main: kiểm TCA9554 + chương 
 const uint32_t kHwWdtSec = 10;               // Task WDT CỨNG (ESP-IDF, panic → khởi động lại): main + task giám sát phải báo trong ngần này
                                              // (> hạn mềm của main kWdLoopMs: watchdog mềm bắn trước, ghi được tên task; cứng là lưới cuối)
 // stack (byte) — xem Diag.Tasks.*.StackFree trong GET /api/state trước khi giảm (đo 2026-11-29: lan/cloud còn ~7,7 KB)
-const uint32_t kStackLan = 12 * 1024, kStackCloud = 12 * 1024, kStackPoll = 8192, kStackIo = 8192, kStackDi = 3072, kStackWdt = 4096, kStackDns = 4096;
+const uint32_t kStackLan = 12 * 1024, kStackCloud = 12 * 1024, kStackSync = 12 * 1024, kStackPoll = 8192, kStackIo = 8192, kStackDi = 3072, kStackWdt = 4096, kStackDns = 4096;
 
 // ---------------------------------------------------------------- 5. THỜI GIAN CHỜ (mọi thao tác chặn < kMaxBlockMs)
 // MQTT
@@ -157,6 +158,7 @@ const uint32_t kMqttResolveMs = 4000;        // DNS tên broker (thường 0: br
 const uint16_t kMqttBufferBytes = 16384 + 512;   // bản tin config tối đa 16 KB (max_packet_size của broker)
 // HTTPS tới server
 const uint32_t kHttpWaitMs = 9000;           // chờ lượt (một yêu cầu HTTPS mỗi lúc)
+const uint32_t kSyncIdleMs = 1000;           // task đồng bộ cấu hình: chờ việc, báo sống mỗi lượt
 const uint32_t kHttpDnsMs = 4000;            // chờ DNS
 const int kHttpTimeoutMs = 6000;             // esp_http_client: nối TCP / bắt tay / mỗi lần đọc
 const size_t kHttpBodyMax = 65536;           // thân trả lời tối đa giữ trong RAM

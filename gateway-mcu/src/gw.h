@@ -537,7 +537,7 @@ String httpsLastError();                          // cloud.cpp: tên lỗi ESP-I
 //   Thread phụ chờ xong → đẩy phần xử lý vào hàng đợi main (actRun / actPost).
 // Mỗi task gọi wdtFeed() (hoặc wdtFeedSelf() trong hàm dùng chung) — mỗi thao tác chặn có timeout < kMaxBlockMs và báo sống giữa các bước.
 // Quá hạn → ghi tên task vào NVS ("wdt") → khởi động lại (DO về TẮT ở ioBegin). Thiếu RAM kéo dài (rò bộ nhớ) → khởi động lại "mem".
-enum WdId : uint8_t { WD_LOOP, WD_LAN, WD_CLOUD, WD_DNS, WD_POLL, WD_DI, WD_MODEM, WD_SCRIPT, WD_COUNT };   // MỌI task phải có một slot (analyze.ps1 quy tắc R8)
+enum WdId : uint8_t { WD_LOOP, WD_LAN, WD_CLOUD, WD_DNS, WD_POLL, WD_DI, WD_MODEM, WD_SCRIPT, WD_SYNC, WD_COUNT };   // MỌI task phải có một slot (analyze.ps1 quy tắc R8)
 void wdtBegin();                                 // gọi ĐẦU TIÊN trong setup(): ghi nhận lý do khởi động, chạy task giám sát
 void wdtArm(int id, uint32_t timeoutMs);         // bắt đầu canh (hoặc đổi hạn) — gọi trong CHÍNH task đó (gắn task ↔ slot)
 void wdtDisarm(int id);                          // thôi canh (task rảnh chờ việc vô hạn, vd. "dns")

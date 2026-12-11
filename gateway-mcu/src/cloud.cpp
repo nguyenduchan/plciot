@@ -874,7 +874,8 @@ void refreshConfig() {
   body["qr"] = qr; body["hw"] = idHw(); body["ts"] = ts; body["includeCredentials"] = false;
   body["sig"] = idSign("config|" + site + "|" + device + "|" + String(ts));
   String req, resp; serializeJson(body, req);
-  const int st = httpsJson(apiBase("") + "/api/v1/gateway/config", req, "", resp);
+  String url; { const Lock l; url = apiBase("") + "/api/v1/gateway/config"; }   // chạy trên task sync: g_cfg có thể đang được thay
+  const int st = httpsJson(url, req, "", resp);
   if (st < 200 || st >= 300) {
     if (st > 0 && errorOf(resp, st) == "device_blocked") { lockByServer();   // admin khoá theo mã phần cứng
     }
@@ -924,6 +925,26 @@ void refreshApply(JsonDocument& k) {
   if (changed) { storeSave(); storeApply(); g_rev++; logf("Cấu hình từ server đã đổi (gói / khoá ký / user%s)", endpoint ? " / địa chỉ broker WSS" : ""); }
   if (endpoint) { cloudRestart(); }
 }
+
+/// Task "sync": hỏi lại cấu hình server định kỳ. HTTPS + ký chặn 1–3 s — làm trên task cloud thì lệnh điều khiển phải chờ.
+TaskHandle_t s_syncTask = nullptr;
+volatile bool s_syncReq = false;
+void syncTask(void*) {
+  wdtArm(WD_SYNC, kMaxBlockMs);
+  for (;;) {
+    wdtFeed(WD_SYNC);
+    simHangPoint("sync");
+    if (s_syncReq) { s_syncReq = false; refreshConfig(); }
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(kSyncIdleMs));
+  }
+}
+
+/// Một phiên TLS được BẮT TAY mỗi lúc (cần RAM trong liền): nối MQTT giữ chung khoá với HTTPS.
+struct HttpsHold {
+  HttpsHold() { while (xSemaphoreTakeRecursive(s_httpMx, pdMS_TO_TICKS(500)) != pdTRUE) { wdtFeedSelf(); } }
+  ~HttpsHold() { xSemaphoreGiveRecursive(s_httpMx); }
+  HttpsHold(const HttpsHold&) = delete; HttpsHold& operator=(const HttpsHold&) = delete; HttpsHold(HttpsHold&&) = delete; HttpsHold& operator=(HttpsHold&&) = delete;
+};
 
 // ---------------------------------------------------------------- MQTT qua WebSocket (wss://, CHỈ kênh này)
 /// Nối MQTT qua WSS. TLS kiểm CA (bộ chứng chỉ gốc của ESP-IDF) + tên miền — không ghim chứng chỉ (Cloudflare đổi chứng chỉ định kỳ).
@@ -1024,6 +1045,7 @@ bool connectMqtt() {
     if (!wss) { logf("Cloud: server chưa cấp địa chỉ WSS — thử lại sau"); s_connErr = "server chưa cấp địa chỉ WSS"; return false; }
     s_restart = false;   // vừa nhận địa chỉ mới: nối luôn lượt này
   }
+  const HttpsHold tls;
   // bản sao cấu hình (dưới g_lock): task lan có thể thay g_cfg bất cứ lúc nào — không đọc String của g_cfg khi đang nối
   String host, path, user, site, device, b; int port = 0;
   { const Lock lk; host = g_cfg.cloudWsHost; port = g_cfg.cloudWsPort; path = g_cfg.cloudWsPath; user = g_cfg.cloudUser; site = g_cfg.site; device = g_cfg.device; b = "gw/" + g_cfg.mqttId; }
@@ -1133,6 +1155,7 @@ void cloudBegin() {
   s_mqtt.setSocketTimeout(kMqttSocketSec);           // chờ phần còn lại của một gói (gói dở dang không giữ task cloud lâu; ws.cpp đóng trước khi hết hạn)
   s_mqtt.setCallback(onMessage);
   diagDropBegin("boot", bootReason().c_str(), "", 0, 0, 0);
+  xTaskCreatePinnedToCore(syncTask, "sync", kStackSync, nullptr, 1, &s_syncTask, 1);
 }
 
 /// Cấu hình đổi: CHỈ nối lại khi thông số kết nối cloud đổi (như gateway C# không ngắt cloud khi tạm dừng thiết bị) —
@@ -1324,14 +1347,14 @@ void cloudLoop() {
   }
 
   // hỏi lại server: chưa có user thì dày (60 s), đã có thì thưa (5 phút)
-  // refreshConfig = HTTPS + ký (chặn loop() 1–3 s: đo 2026-11-28 loop dài nhất 2,9 s → lệnh bấm lúc đó chờ 2 s). Đang có người xem webapp
-  // hoặc vừa có lệnh: HOÃN (mỗi lần 60 s, tối đa 30 phút) để lệnh điều khiển không phải chờ; quá 30 phút thì vẫn chạy.
+  // refreshConfig = HTTPS + ký, 1–3 s: chạy trên task "sync" để lệnh điều khiển không chờ. Đang có người xem webapp hoặc vừa có lệnh vẫn HOÃN
+  // (HTTPS dùng chung đường truyền hẹp 4G) (mỗi lần 60 s, tối đa 30 phút) để lệnh điều khiển không phải chờ; quá 30 phút thì vẫn chạy.
   if (static_cast<int32_t>(millis() - s_nextRefresh) >= 0) {
     const uint32_t now = millis();
     if (!s_refreshDueAt) { s_refreshDueAt = now ? now : 1; }
     const bool busy = live() || (s_lastCmdAt && now - s_lastCmdAt < kRefreshBusyMs);
     if (busy && now - s_refreshDueAt < kRefreshDeferMaxMs) { s_nextRefresh = now + kRefreshDeferMs;
-    } else { s_refreshDueAt = 0; s_nextRefresh = now + (g_cfg.sendData ? kRefreshClaimedMs : kRefreshUnclaimedMs); if (netUplink() || s_via4g) { refreshConfig(); } }
+    } else { s_refreshDueAt = 0; s_nextRefresh = now + (g_cfg.sendData ? kRefreshClaimedMs : kRefreshUnclaimedMs); if (netUplink() || s_via4g) { s_syncReq = true; if (s_syncTask) { xTaskNotifyGive(s_syncTask); } } }
   }
 }
 
