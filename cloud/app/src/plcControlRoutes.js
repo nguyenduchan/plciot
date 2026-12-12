@@ -6,6 +6,7 @@
 import crypto from 'crypto';
 import { rateLimit, clientIp, audit, enrollState, checkControlSession, factorSummary } from '@plciot/security';
 import { canControl } from './roles.js';
+import { isShared, mayControlShare } from './gatewayShares.js';
 import { edgeSince } from './plcProof.js';
 import { publishCmd } from './controlPublisher.js';
 import { traceStart, traceReport } from './cmdTrace.js';
@@ -84,9 +85,10 @@ export function mountPlcControl(app, { db, requireAuth, security }) {
     if (gwSel) {
       const hit = gatewaysOfUser(db, req.user).find((g) => `${g.site}/${g.device}` === gwSel);
       if (!hit) return out(res, 403, { error: "forbidden_gateway" });
-      if (hit.shared) return out(res, 403, { error: "view_only_share" });   // gateway được chia sẻ: chỉ xem
       tu = { ...req.user, notify_site: hit.site, notify_device: hit.device };
     }
+    // gateway được chia sẻ: chỉ điều khiển khi chủ cho (cả khi không gửi gw)
+    if (isShared(db, req.user.id, tu.notify_site, tu.notify_device) && !mayControlShare(db, req.user.id, tu.notify_site, tu.notify_device)) return out(res, 403, { error: "view_only_share" });
     // gateway bị khoá (admin khoá hoặc chủ báo mất đang chờ duyệt): không phát lệnh nữa (board cũng tự từ chối)
     if (isGatewayLocked(db, tu.notify_site, tu.notify_device)) return out(res, 423, { error: 'gateway_locked' });
     const cfg = configForUser(tu);
@@ -180,7 +182,7 @@ export function mountPlcControl(app, { db, requireAuth, security }) {
     }
     const p = pendingConfirm.get(req.params.id);
     if (!p || p.userId !== req.user.id) return out(res, 404, { error: 'not_found' });
-    if (!canControl(req.user) || p.sessionId !== req.tokenPayload?.sid || !gatewaysOfUser(db, req.user).some((g) => g.site === p.site && g.device === p.device && !g.shared)) {
+    if (!canControl(req.user) || p.sessionId !== req.tokenPayload?.sid || !gatewaysOfUser(db, req.user).some((g) => g.site === p.site && g.device === p.device && (!g.shared || g.control))) {
       pendingConfirm.delete(req.params.id);
       return out(res, 403, { error: 'forbidden' });
     }

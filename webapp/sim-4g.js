@@ -164,6 +164,12 @@
     if (!m && !a) return null;
     const cal = a ? calibrate(chk.history, plan, net, cy) : null;
     const used = a ? a.used + Math.max(0, counted - a.counted) * OH * (cal?.factor || 1) : counted * OH;
+    // byte board đếm thêm KỂ TỪ lần nhà mạng báo (không phụ thuộc hạn mức / chu kỳ): trừ vào số "còn lại" nhà mạng báo
+    let since = null;
+    if (m && last && Array.isArray(last.days) && last.days.length) {
+      const day = dayOfTs(last.ts);
+      since = Math.max(0, countedFrom(m.v, day) - (last.days.find((e) => e[0] === day)?.[1] || 0)) * OH * (cal?.factor || 1);
+    }
     const cycleDays = Math.max(1, cy.end - cy.start); const elapsed = Math.min(cycleDays, Math.max(0.25, now / DAY - (cy.start - 7 / 24)));
     const recent = days.filter((x) => x.d > cy.today - 7);
     const avg = a || !recent.length ? used / elapsed : (recent.reduce((s2, x) => s2 + x.b, 0) * OH) / Math.min(7, recent.length);
@@ -171,7 +177,7 @@
     return {
       ts: m ? m.ts : a.at, cy, cycleDays, elapsed, daysLeft, used, quota, left: quota ? Math.max(0, quota - used) : null, pct: quota ? Math.round((used * 100) / quota) : null,
       avg, projected: used + avg * Math.max(0, cycleDays - elapsed), runOut: quota && avg > 0 ? Math.floor((quota - used) / avg) : null,
-      src: a?.src || 'board', at: a?.at || 0, anchor: a, cal,
+      src: a?.src || 'board', at: a?.at || 0, anchor: a, cal, since,
       days: days.filter((x) => x.d > cy.today - 14).map((x) => ({ d: x.d, b: x.b * OH })), counted, allDays: days, factor: OH,
     };
   }
@@ -269,12 +275,18 @@
   }
 
   /** Từng gói trong tin trả lời lần kiểm tra gần nhất. Board KHÔNG tự hỏi SMS (đứt 4G 1–2 phút): chỉ khi người dùng bấm. */
-  function checkHtml(gw, chk) {
+  function checkHtml(gw, chk, u, plan) {
     const btn = `<div class="btns"><button type="button" class="fit primary" data-check="${esc(gw)}"${checking.has(gw) ? " disabled" : ""}>${checking.has(gw) ? "Đang kiểm tra…" : "Kiểm tra data với nhà mạng"}</button></div>
       <p class="muted" style="font-size:12px;margin:0">Gateway mất kết nối 4G khoảng 1–2 phút khi kiểm tra. Gateway không tự kiểm tra: số này chỉ cập nhật khi bạn bấm.</p>`;
     const last = chk?.last;
     if (!last) return `<div class="sim-topup"><b>Nhà mạng báo</b><p class="muted" style="margin:6px 0">Chưa kiểm tra lần nào.</p>${btn}</div>`;
-    const rows = packsOf(last.reply).map((x) => `<div class="sim-row"><span>${esc(x.name || 'Data')}: còn <b>${mb(x.remain)}</b></span><span class="muted">${!x.until ? '' : x.end <= Date.now() ? 'đã hết hạn' : `đến ${esc(dmy(x.until))}`}</span></div>`).join('');
+    // gói chính: còn lại = số nhà mạng báo trừ phần board đếm thêm từ lúc đó (các gói khác giữ số nhà mạng: không biết data trừ vào gói nào)
+    const packs = packsOf(last.reply); const main = mainPack(packs, plan);
+    const rows = packs.map((x) => {
+      const spent = x === main && u?.since ? u.since : 0;
+      return `<div class="sim-row"><span>${esc(x.name || 'Data')}: còn <b>${spent ? '≈ ' : ''}${mb(Math.max(0, x.remain - spent))}</b></span><span class="muted">${!x.until ? '' : x.end <= Date.now() ? 'đã hết hạn' : `đến ${esc(dmy(x.until))}`}</span></div>${
+        spent ? `<div class="muted" style="font-size:12px">Nhà mạng báo ${mb(x.remain)}, trừ ${mb(spent)} board đếm thêm từ lúc đó.</div>` : ''}`;
+    }).join('');
     return `<div class="sim-topup"><b>Nhà mạng báo lúc ${esc(when(last.ts))}</b>
       ${rows || '<p class="muted" style="margin:6px 0">Không đọc được số trong tin nhắn.</p>'}
       <details style="margin:6px 0"><summary>Tin nhắn nhà mạng (nguyên văn)</summary><pre style="white-space:pre-wrap;font-size:12px;margin:6px 0">${esc(last.reply)}</pre></details>${btn}</div>`;
@@ -357,7 +369,7 @@
       ${head}
       ${summaryHtml(s.results, u, store.plan)}
       ${netHtml(s.net, store.plan)}
-      ${checkHtml(gw, s.chk)}
+      ${checkHtml(gw, s.chk, u, store.plan)}
       ${topupHtml(gw, store.plan, simInfo(s.results))}
       ${u ? `<details style="margin-top:8px"><summary>Chi tiết data theo ngày &amp; dự báo</summary>${usageHtml(u, store.plan)}</details>` : ''}
       ${signal(simInfo(s.results))}

@@ -133,10 +133,6 @@ services:
       # Điều khiển qua server (step-up Passkey/TOTP) — xem docs/CONTROL-SECURITY.md
       CONTROL_VIA_SERVER: ${CONTROL_VIA_SERVER:-true}
       CONTROL_STEPUP: ${CONTROL_STEPUP:-false}
-      # Chứng chỉ xuất xưởng của board — docs/FACTORY-CERT.md (require = bắt buộc khi đăng ký, log = chỉ ghi nhận, off = tắt)
-      FACTORY_CERT: ${FACTORY_CERT:-require}
-      FACTORY_CERT_PUBKEYS: ${FACTORY_CERT_PUBKEYS:-}
-      FACTORY_CERT_ALLOW: ${FACTORY_CERT_ALLOW:-}
       MQTT_CONTROL_URL: ${MQTT_CONTROL_URL:-mqtt://mqtt:1884}
       MQTT_CONTROL_USER: ${MQTT_CONTROL_USER:-ctl}
       MQTT_CONTROL_PASS: ${MQTT_CONTROL_PASS:-}

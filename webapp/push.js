@@ -1,7 +1,9 @@
-/* Bật/tắt cảnh báo nguy hiểm trên điện thoại (Web Push). Server không lưu số điện thoại/email. */
+/* Cảnh báo trên CHÍNH máy đang dùng (Web Push) — BẬT MẶC ĐỊNH: đã cho phép thì tự đăng ký; chưa hỏi thì hỏi quyền MỘT lần khi người dùng
+   bấm thanh tab dưới (trình duyệt bắt buộc có thao tác của người dùng). Cài đặt gateway → Cảnh báo chỉ hiện gì đó khi máy CHƯA nhận được
+   (PushNotify.mount). Server không lưu số điện thoại/email. */
 (() => {
-  const $ = (id) => document.getElementById(id);
-  const msg = (t) => { const el = $('push-msg'); if (el) el.textContent = t; };
+  let box = null;   // chỗ đang hiện nút (vẽ lại cùng khung cảnh báo của gateway)
+  const msg = (t) => { const el = box?.querySelector('[data-push-msg]'); if (el) el.textContent = t; };
   const session = () => { try { return JSON.parse(localStorage.getItem('session') || 'null'); } catch { return null; } };
   const tok = () => session()?.token || '';
   const api = async (path, opt = {}) => {
@@ -17,41 +19,48 @@
     return reg.pushManager.getSubscription();
   }
   async function refresh() {
-    const on = $('push-on'), off = $('push-off'), test = $('push-test');
-    if (!on) return;
-    if (!supported) { msg('Trình duyệt này chưa hỗ trợ thông báo đẩy. Trên iPhone: bấm Chia sẻ → Thêm vào Màn hình chính rồi mở từ biểu tượng.'); on.hidden = true; return; }
-    const sub = await current();
-    on.hidden = Boolean(sub); off.hidden = !sub; test.hidden = !sub;
-    msg(sub ? 'Đã bật cảnh báo trên thiết bị này.' : (Notification.permission === 'denied' ? 'Bạn đã chặn thông báo cho trang này trong cài đặt trình duyệt.' : 'Chưa bật.'));
+    if (!box) return;
+    const on = box.querySelector('[data-push-act="on"]');
+    if (!supported) { on.hidden = true; msg('Máy này chưa nhận được thông báo đẩy. Trên iPhone: bấm Chia sẻ → Thêm vào Màn hình chính rồi mở từ biểu tượng.'); return; }
+    if (Notification.permission === 'denied') { on.hidden = true; msg('Bạn đang chặn thông báo của trang này. Bật lại trong cài đặt trình duyệt.'); return; }
+    on.hidden = Notification.permission === 'granted';   // đã cho phép thì tự đăng ký, không cần nút
+    msg(on.hidden ? '' : 'Máy này chưa nhận thông báo.');
   }
-  async function enable() {
+  /** Đăng ký máy này nhận thông báo (đã có quyền). Gọi lại nhiều lần vô hại. */
+  async function subscribe() {
     try {
-      const perm = await Notification.requestPermission();
-      if (perm !== 'granted') return refresh();
+      if (!tok() || (await current())) return;
       const k = await api('/api/push/key');
-      if (!k.ok) return msg('Không lấy được khoá từ máy chủ.');
+      if (!k.ok) return;
       const reg = await navigator.serviceWorker.ready;
       const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(k.body.publicKey) });
       const r = await api('/api/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription: sub.toJSON() }) });
-      if (!r.ok) { await sub.unsubscribe(); return msg('Máy chủ từ chối đăng ký: ' + (r.body.error || r.status)); }
-      refresh();
+      if (!r.ok) { await sub.unsubscribe(); msg('Máy chủ từ chối đăng ký: ' + (r.body.error || r.status)); }
     } catch (e) { msg('Lỗi: ' + e.message); }
   }
-  async function disable() {
-    try {
-      const sub = await current();
-      if (sub) { await api('/api/push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint: sub.endpoint }) }); await sub.unsubscribe(); }
-      refresh();
-    } catch (e) { msg('Lỗi: ' + e.message); }
+  async function enable() {
+    if ((await Notification.requestPermission()) === 'granted') await subscribe();
+    refresh();
   }
-  async function test() {
-    const r = await api('/api/push/test', { method: 'POST', body: '{}' });
-    msg(r.ok ? `Đã gửi thử tới ${r.body.sent} thiết bị.` : 'Gửi thử thất bại: ' + (r.body.error || r.status));
+  const ASKED = 'pushAsked';
+  function askOnce(e) {
+    if (!e.target.closest?.('#nav button') || !tok() || Notification.permission !== 'default') return;
+    document.removeEventListener('click', askOnce, true);
+    try { if (localStorage.getItem(ASKED)) return; localStorage.setItem(ASKED, '1'); } catch { return; }
+    enable();
   }
   document.addEventListener('DOMContentLoaded', () => {
-    $('push-on')?.addEventListener('click', enable);
-    $('push-off')?.addEventListener('click', disable);
-    $('push-test')?.addEventListener('click', test);
-    refresh();
+    if (!supported) return;
+    if (Notification.permission === 'granted') subscribe();
+    else document.addEventListener('click', askOnce, true);
   });
+  /** Trong Cài đặt gateway → Cảnh báo: chỉ hiện khi máy này chưa nhận được thông báo. */
+  function mount(el) {
+    if (!el) return;
+    box = el;
+    el.innerHTML = '<p class="muted" data-push-msg></p><button type="button" class="primary" data-push-act="on" hidden>Bật thông báo trên máy này</button>';
+    el.querySelector('[data-push-act="on"]').onclick = () => enable();
+    refresh();
+  }
+  window.PushNotify = { mount };
 })();

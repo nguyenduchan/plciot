@@ -26,13 +26,14 @@
 #include <algorithm>
 
 namespace {
-struct Tech { String token, name; uint32_t last = 0; IPAddress ip; };
+struct Tech { String token, name; uint32_t last = 0; IPAddress ip; bool remote = false; };
 std::vector<Tech> s_tech;
 int s_fails = 0; uint32_t s_failStart = 0;
 const char* kTplPath = "/tpl.json";
 const HttpRequest* q_ = nullptr;
 HttpResponse* r_ = nullptr;
 String s_who;   // người đang thao tác (nhật ký)
+bool s_remoteTech = false;   // yêu cầu này là của phiên KTV đăng nhập qua cửa sổ mở từ webapp
 // Thay đổi gần nhất (để điện thoại ↔ GatewayAdmin thấy việc của nhau): ai, làm gì, ở rev nào
 String s_lastBy, s_lastWhat; int s_lastRev = -1;
 String s_dc; uint32_t s_dcUntil = 0, s_dcLastPoll = 0;   // gắn tài khoản: deviceCode (bí mật, chỉ trong RAM board)
@@ -50,7 +51,7 @@ bool techOk(const String& a) {
   const uint32_t now = millis();
   for (auto it = s_tech.begin(); it != s_tech.end();) {
     if (now - it->last > kMobileIdleMs) { it = s_tech.erase(it); continue; }
-    if (it->token.length() == t.length() && it->token == t) { it->last = now; s_who = "KTV \"" + it->name + "\""; return true; }
+    if (it->token.length() == t.length() && it->token == t) { it->last = now; s_who = "KTV \"" + it->name + "\""; s_remoteTech = it->remote; return true; }
     ++it;
   }
   return false;
@@ -163,6 +164,13 @@ void copyRaw(JsonDocument& nd) {
 }
 
 // ---------------------------------------------------------------- handlers
+/// Đổi chủ cần người ĐỨNG CẠNH board: phiên mở từ webapp (hotspot mở, ai ở gần cũng bắt được) không gắn tài khoản được.
+bool needBootForAccount() {
+  if (!s_remoteTech || apiWindowAtBoard()) { return false; }
+  fail("press_boot", "Cài đặt đang mở từ webapp nên không gắn tài khoản được. Nhấn nút BOOT trên board rồi thử lại.", 403);
+  return true;
+}
+
 void hLogin() {
   const uint32_t now = millis();
   if (s_fails >= 5 && now - s_failStart < 60000) { fail("too_many_attempts", "Thử quá nhiều lần — chờ 1 phút.", 429); return; }
@@ -176,7 +184,7 @@ void hLogin() {
   if (!name.length()) { fail("name_required", "Nhập tên kỹ thuật viên (để chủ trạm biết ai đã cài đặt)."); return; }
   uint8_t r[16]; esp_fill_random(r, sizeof r);
   if (s_tech.size() >= 3) { s_tech.erase(s_tech.begin()); }
-  s_tech.push_back({hex(r, sizeof r), name, now, q_->ip});
+  s_tech.push_back({hex(r, sizeof r), name, now, q_->ip, !apiWindowAtBoard()});
   logf("Kỹ thuật viên \"%s\" đăng nhập trang cài đặt điện thoại từ %s", name.c_str(), q_->ip.toString().c_str());
   evLog("tech_login", "Kỹ thuật viên \"" + name + "\" đăng nhập cài đặt tại chỗ bằng điện thoại (" + q_->ip.toString() + ")", true);
   ioBeep(60);
@@ -194,7 +202,9 @@ void hState() {
   d["Ok"] = true; d["Hw"] = idHw(); d["Version"] = FW_VERSION; d["Who"] = s_who; d["Cloud"] = cloudStateName();
   d["Status"] = g_running ? engineStatus() : String("đã dừng"); d["Gateway"] = leaseActive();   // đang là slave của gateway PC: PC đọc thiết bị, board vẫn đọc thử được
   d["SafeMode"] = safeMode(); d["DoOk"] = ioDoOk();
-  { const JsonObject a = d["Account"].to<JsonObject>(); a["Registered"] = g_cfg.mqttId.length() > 0; a["Site"] = g_cfg.site; a["Device"] = g_cfg.device; a["Pending"] = s_dc.length() > 0; }
+  { const JsonObject a = d["Account"].to<JsonObject>(); a["Registered"] = g_cfg.mqttId.length() > 0; a["Site"] = g_cfg.site; a["Device"] = g_cfg.device; a["Pending"] = s_dc.length() > 0;
+    // link / QR kích hoạt = quyền nhận board → chỉ đưa cho người cài tại chỗ, không qua relay / phiên mở từ webapp
+    if (!a["Registered"].as<bool>() && !s_remoteTech && !apiRpcCaller().length()) { claimState(a); } }
   d["Custom"] = true;   // board nhận danh sách thanh ghi khai tay (webapp hiện màn nhập từng thanh ghi)
   d["Rev"] = g_rev; d["Enabled"] = mobileEnabled(); d["Remote"] = apiRpcCaller().length() > 0;
   { String w, e; netLan(w, e); const JsonObject n = d["Net"].to<JsonObject>(); n["Wifi"] = w; n["Eth"] = e; n["Ap"] = mobileApWanted(); }   // địa chỉ board trong mạng (lần sau vào thẳng)
@@ -554,7 +564,20 @@ void hDo() {
 // → board hỏi poll, nhận token đăng ký ngắn hạn → tự ký register bằng khoá của board (cloudAction "register", như khi GatewayApp đăng ký board).
 // Điện thoại KHÔNG cầm mật khẩu/token; deviceCode chỉ nằm trong RAM board. Tài khoản khác đang giữ board → server tạo yêu cầu chuyển chủ.
 
+/// Lưu mã kích hoạt lấy trước (không cần mạng): claim.cpp tự dùng khi board lên được server.
+void hAccountCode() {
+  if (needBootForAccount()) { return; }
+  JsonDocument d; if (!body(d)) { return; }
+  String code = d["Code"] | ""; code.replace(" ", ""); code.replace("-", "");
+  if (code.length() != 8) { fail("bad_request", "Nhập đủ mã 8 chữ số."); return; }
+  for (size_t i = 0; i < code.length(); i++) { if (code[i] < '0' || code[i] > '9') { fail("bad_request", "Mã chỉ gồm chữ số."); return; } }
+  claimSetCode(code);
+  logf("%s lưu mã kích hoạt", s_who.c_str());
+  okMsg("Đã lưu mã. Board lên mạng là tự gắn vào tài khoản.");
+}
+
 void hAccountStart() {
+  if (needBootForAccount()) { return; }
   if (!netUp() && !cloudVia4g()) { fail("offline", "Board chưa có mạng (cắm dây mạng hoặc cài Wi-Fi bằng GatewayApp)."); return; }
   String resp; const int st = httpsPostOnCloud("/api/v1/gateway/login/start", "{}", resp);
   JsonDocument r;
@@ -568,6 +591,7 @@ void hAccountStart() {
 }
 
 void hAccountPoll() {
+  if (needBootForAccount()) { return; }
   JsonDocument o; o["Ok"] = true;
   if (!s_dc.length() || static_cast<int32_t>(millis() - s_dcUntil) > 0) { s_dc = ""; fail("expired", "Mã đã hết hạn — bấm lấy mã mới."); return; }
   if (s_dcLastPoll && millis() - s_dcLastPoll < 2500) { o["Status"] = "pending"; sendDoc(o); return; }   // server chặn hỏi < 2 giây
@@ -613,6 +637,7 @@ void hWifiPut() {
 /// Gắn board vào tài khoản bằng MÃ GHÉP (8 số, dùng một lần) do chủ tài khoản tạo trên webapp (đã qua OTP / Face ID). Wi-Fi cài đặt của board là Wi-Fi
 /// MỞ nên KHÔNG gõ mật khẩu ở đây. Board đổi mã lấy token đăng ký ngắn hạn (HTTPS) rồi tự ký register như cũ. Mã không lưu, không ghi nhật ký.
 void hAccountLogin() {
+  if (needBootForAccount()) { return; }
   JsonDocument d; if (!body(d)) { return; }
   String code = d["Code"] | ""; code.replace(" ", ""); code.replace("-", "");
   if (code.length() != 8) { fail("bad_request", "Nhập đủ mã ghép 8 chữ số."); return; }
@@ -649,7 +674,7 @@ void hFinish() {
   evLog("setup_done", "Kết thúc cài đặt (" + who + "): " + String(n) + " thiết bị — chuyển sang CHẠY BÌNH THƯỜNG", false);
   JsonDocument o; o["Ok"] = true; o["Devices"] = n;
   o["Msg"] = "Board đã chuyển sang CHẠY BÌNH THƯỜNG với " + String(n) + " thiết bị. Wi-Fi cài đặt tắt sau vài giây. "
-             "Muốn cài lại: nhấn nút BOOT trên board. Mất điện có lại board vẫn chạy bình thường.";
+             "Muốn cài lại: nhấn nút BOOT trên board, hoặc mở từ webapp. Mất điện có lại board vẫn chạy bình thường.";
   sendDoc(o);
 }
 
@@ -670,6 +695,7 @@ const MRoute kRoutes[] = {
   {"POST", "/api/m/finish", hFinish, false}, {"POST", "/api/m/logout", hLogout, false},
   {"GET", "/api/m/wifi/scan", hWifiScan, false}, {"GET", "/api/m/wifi", hWifiGet, false}, {"PUT", "/api/m/wifi", hWifiPut, false},
   {"POST", "/api/m/account/start", hAccountStart, false}, {"POST", "/api/m/account/poll", hAccountPoll, false}, {"POST", "/api/m/account/login", hAccountLogin, false},
+  {"POST", "/api/m/account/code", hAccountCode, false},
   {"PUT", "/api/m/modem", hModem, false}, {"POST", "/api/m/modem/run", hModemRun, false},   // modem 4G: chỉ tại chỗ (gửi tin nhắn, chiếm RS485)
 };
 }  // namespace
@@ -698,7 +724,7 @@ void mobileEndSetup(const String& by) {
   if (was) { evLog("setup_end", "Kết thúc cài đặt tại chỗ (" + by + ") — về chạy bình thường", false); }
 }
 
-/// Đang lắp đặt tại chỗ: cửa sổ BOOT còn mở hoặc còn KTV đăng nhập (chưa rảnh 30 phút) — và trang cài đặt chưa tắt.
+/// Đang lắp đặt tại chỗ: cửa sổ cài đặt còn mở hoặc còn KTV đăng nhập (chưa rảnh 30 phút) — và trang cài đặt chưa tắt.
 bool mobileApWanted() {
   if (!mobileEnabled()) { return false; }
   if (apiWindowOpen()) { return true; }
@@ -713,7 +739,7 @@ bool mobileHandle(const HttpRequest& q, HttpResponse& r) {
   const bool captive = !q.tls && mobileEnabled() && netApClient(q.ip) && !q.path.startsWith("/api/");
   const bool page = q.path == "/m" || q.path == "/m/" || captive;
   if (!page && !q.path.startsWith("/api/m/")) { return false; }
-  q_ = &q; r_ = &r; s_who = "";
+  q_ = &q; r_ = &r; s_who = ""; s_remoteTech = false;
   // Máy nối hotspot cài đặt (192.168.4.x): phục vụ THẲNG trang + API qua HTTP — cửa sổ "đăng nhập mạng" của iPhone/Android (captive.apple.com…)
   // không mở được HTTPS chứng chỉ tự ký và không chuyển sang trình duyệt, KTV khỏi phải gõ lại địa chỉ. Chỉ hotspot: chỉ có sau khi nhấn BOOT
   // (người đứng cạnh board — cùng mức tin cậy với nút BOOT), mạng LAN vẫn bắt buộc HTTPS.

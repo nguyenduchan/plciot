@@ -9,6 +9,7 @@ export const FW_MIN = {
   script: 'mcu-0.6.2',           // script Berry
   script2: 'mcu-0.6.4',          // sườn DI, xung DO, tuổi / chất lượng số liệu…
   selectVersion: 'mcu-0.6.10',   // board cài đúng phiên bản chủ trạm chọn (không chỉ bản mới nhất)
+  remoteSetup: 'mcu-0.7.0',      // chủ trạm mở cài đặt tại chỗ từ webapp
 };
 
 /** Hàm script chỉ có từ năng lực script2. */

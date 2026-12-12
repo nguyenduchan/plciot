@@ -443,9 +443,7 @@ grantLicense(db, 'siteA', 'plc01', { devices: 5, term: 'lifetime' });
 /* ---- Đăng xuất mọi máy / admin step-up ---- */
 const tv0 = db.prepare('SELECT token_version FROM users WHERE id = ?').get(uLock).token_version;
 r = await call('POST', '/api/account/logout-all', uLock, {});
-ok(r.status === 401 && r.body.error === 'step_up_required', 'đăng xuất mọi máy cần xác nhận lại');
-r = await call('POST', '/api/account/logout-all', uLock, {}, { 'x-control-token': lockTok });
-ok(r.status === 200 && db.prepare('SELECT token_version FROM users WHERE id = ?').get(uLock).token_version === tv0 + 1, 'đăng xuất mọi máy: token_version tăng');
+ok(r.status === 200 && db.prepare('SELECT token_version FROM users WHERE id = ?').get(uLock).token_version === tv0 + 1, 'đăng xuất mọi máy: chỉ hỏi Có/Không trên máy, không đòi xác nhận lại; token_version tăng');
 r = await cmd(uLock, { a: 7, v: 3 }, { 'x-control-token': lockTok });
 ok(r.status === 401, 'và phiên điều khiển bị thu hồi');
 db.prepare("UPDATE users SET totp_enabled = 1, totp_secret = 'v1.x' WHERE id = ?").run(uAdmin); // admin đã có yếu tố

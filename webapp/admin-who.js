@@ -41,8 +41,6 @@
     return box;
   };
 
-  const factoryText = (f) => (f ? ['Chính hãng', f.model, f.rev && `đời ${f.rev}`, f.batch && `lô ${f.batch}`].filter(Boolean).join(' · ') : '');
-
   function gatewayCard(g) {
     const card = el('div', null, 'who');
     const top = el('div', null, 'who-top');
@@ -50,11 +48,10 @@
     if (g.locked) top.appendChild(el('span', '🔒 ĐANG KHOÁ', 'who-pill bad'));
     card.append(top, kv([
       ['Địa chỉ nơi lắp', g.address, 'chưa có địa chỉ'], ['Chức năng', g.purpose, 'chưa khai'], ['Gói cước', planText(g)],
-      ['Chủ', names(g.owners), 'chưa có chủ'], ['Chia sẻ cho (chỉ xem)', names(g.sharedWith)],
+      ['Chủ', names(g.owners), 'chưa có chủ'], ['Thành viên', names(g.sharedWith)],
       ['Loại · phiên bản', [g.kind === 'mcu' ? 'Board Waveshare' : g.kind === 'pc' ? 'Gateway PC' : '', g.version, g.apiLevel != null ? `api ${g.apiLevel}` : ''].filter(Boolean).join(' · ')],
       ['Số liệu mới nhất', g.telemetryAt ? `${ago(g.telemetryAt)} (${when(g.telemetryAt)})` : 'chưa có'], ['Kết nối server gần nhất', g.lastSeen ? ago(g.lastSeen) : 'chưa có'],
       ['Trạng thái báo về', g.status], ['Hỗ trợ từ xa', g.remoteSupport ? 'chủ đã cho phép' : 'chủ chưa bật'],
-      ...(g.kind === 'mcu' || g.factory ? [['Xuất xưởng', factoryText(g.factory), 'không có chứng chỉ']] : []),
       ['Mã phần cứng', g.hw], ['ID MQTT', g.mqttId ? `${g.mqttId}${g.mqttStatus && g.mqttStatus !== 'active' ? ` (${g.mqttStatus})` : ''}` : ''],
       ['Tên trên tem', g.label], ['Ghi chú · profile', [g.note, g.profile].filter(Boolean).join(' · ')],
       ['Địa chỉ LAN', lanText(g.lan)], ['Sao lưu gần nhất', g.lastBackupAt ? ago(g.lastBackupAt * 1000) : ''], ['Đăng ký lần đầu', g.firstSeen ? when(g.firstSeen) : ''],
@@ -88,7 +85,7 @@
       const sub = el('div', null, 'who-sub');
       const head = el('div', null, 'who-top');
       head.append(el('b', gwTitle(g)), el('code', `${g.site}/${g.device}`), onlinePill(g));
-      if (g.shared) head.appendChild(el('span', 'được chia sẻ, chỉ xem', 'who-pill'));
+      if (g.shared) head.appendChild(el('span', 'thành viên', 'who-pill'));
       sub.append(head, el('span', g.address ? `📍 ${g.address}` : '📍 chưa có địa chỉ', g.address ? '' : 'miss'),
         el('span', g.purpose ? `Chức năng: ${g.purpose}` : 'Chức năng: chưa khai', g.purpose ? '' : 'miss'),
         el('span', g.shared || !g.plan ? '' : `Gói cước: ${planText(g)}`),

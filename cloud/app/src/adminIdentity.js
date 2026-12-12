@@ -7,8 +7,7 @@ import { gatewayName, gatewayInfo } from './gatewayNames.js';
 import { userContact } from './userContact.js';
 import { gatewaysOfUser } from './mqttIds.js';
 import { queryLastEvent } from './historyStore.js';
-import { devicesOfHw, normHw, isHwBlocked, hwOfGateway } from './hwBlock.js';
-import { factoryBoard } from './factoryCert.js';
+import { devicesOfHw, normHw, isHwBlocked } from './hwBlock.js';
 import { gatewayPlan, gatewayTags } from './tagPlans.js';
 import { recentDrops } from './gatewayDrops.js';
 
@@ -56,7 +55,6 @@ export function gatewayIdentity(db, site, device) {
     devices: children.length ? children : cards,
     remoteSupport: Boolean(one('SELECT enabled FROM remote_admin_consent WHERE site = ? AND device = ?', site, device)?.enabled),
     locked: Boolean(hw && safe(() => isHwBlocked(db, hw), false)),
-    factory: safe(() => factoryBoard(db, hwOfGateway(db, site, device)), null),
     createdAt: tem?.created_at || null,
     plan: safe(() => gatewayPlan(db, site, device), null),
     usedTags: safe(() => gatewayTags(db, site, device).length, null),

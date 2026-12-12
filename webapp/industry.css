@@ -100,6 +100,12 @@ html[data-ind=dense]{--rad:8px}
 html[data-ind=dense] .ik b{font-size:17px}html[data-ind=dense] .ik{padding:5px 8px}html[data-ind=dense] .it-v{font-size:22px}
 html[data-ind=soft]{--shadow:0 2px 10px rgba(0,0,0,.07)}
 #ind-card,#ind-card *{min-width:0}
+/* tự dàn lại khi chủ gateway ẩn bớt mục: ô còn lại giãn ra lấp đầy hàng, không để lỗ trống */
+#ind-card .ik-grid{display:flex;flex-wrap:wrap}#ind-card .ik-grid>.ik{flex:1 1 calc(50% - 8px)}
+@media (min-width:700px){#ind-card .ik-grid>.ik{flex-basis:calc(25% - 8px)}#ind-card .ik-grid.c3>.ik{flex-basis:calc(33.3% - 8px)}#ind-card .ik-grid.c2>.ik{flex-basis:calc(50% - 8px)}}
+#ind-card .ig-grid.c1{grid-template-columns:1fr}
+#ind-card .it-grid,#ind-card .iad{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+#ind-card .irg-s{grid-template-columns:repeat(auto-fit,minmax(70px,1fr))}
 #ind-card{overflow:hidden}
 /* mặt bằng */
 .plan{width:100%;display:block;max-height:380px}.pl-bg{fill:var(--card);stroke:var(--line);stroke-width:.4}

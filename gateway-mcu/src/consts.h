@@ -93,7 +93,6 @@ const uint32_t kOtaLockMaxMs = 90000;        // OTA: Update.begin xoá phân vù
 const uint32_t kErrLockMs = 2000;            // nhật ký lỗi: không lấy được khoá thì BỎ dòng (best-effort — ghi lỗi không bao giờ làm treo người gọi)
 const uint32_t kModemDrainMaxMs = 1000;      // xả byte cũ của modem: modem phát liên tục quá ngần này = bất thường, thôi xả (không quay mãi)
 const size_t kWsPumpMaxSteps = 4096;         // WebSocket: số bước bóc khung tối đa mỗi lần gọi (phần còn lại để lần sau)
-const size_t kSerialLineMax = 1024;          // cổng USB cấu hình: một dòng lệnh dài nhất (factory.set ~ 500 byte)
 const size_t kSerialCfgMaxBytes = 512;       // cổng USB cấu hình: tối đa ngần này byte mỗi lượt loop() (máy gửi dồn dập không giữ main)
 const uint32_t kMaxBlockMs = 15000;          // KHÔNG task nào được im lặng quá ngần này (hạn watchdog tối đa) — xem gw.h, mục wdt.cpp
 const uint32_t kWdLoopMs = 8000;             // loop(): máy trạng thái không chặn
@@ -179,6 +178,7 @@ const uint32_t kHttpReplyMs = 5000;          // gửi trả lời
 const size_t kHttpHeadMax = 8192;            // đầu yêu cầu tối đa
 const size_t kHttpReqBodyMax = 65536;        // thân yêu cầu tối đa (trừ POST /api/ota)
 const size_t kHttpOtaMax = size_t{8} * 1024 * 1024; // firmware tối đa qua POST /api/ota
+const uint32_t kHttpsHoldMaxMs = 120000;      // nối MQTT chờ một phiên HTTPS khác xong (vừa chờ vừa báo sống) tối đa ngần này
 const uint32_t kApiWaitMs = 10000;           // chờ lượt xử lý yêu cầu (LAN <-> cài đặt từ xa) → 503 busy
 const uint32_t kOtaUploadStallMs = 10000;    // PC đẩy firmware qua LAN: đứng im ngần này = đứt
 const uint32_t kOtaDrainMaxMs = 60000;       // đọc bỏ phần firmware còn lại khi từ chối
@@ -304,6 +304,9 @@ const int kMaxFieldOuts = 8;                 // đầu ra field (RS485/TCP) củ
 const size_t kUserMaxLevels = 4;             // số giá trị chủ trạm được chọn cho "theo ngưỡng" (Allow.Level)
 const int32_t kUserMinCycleSec = 60;         // chu kỳ chủ trạm đặt: pha ngắn nhất
 const uint32_t kUserMaxAgeMs = 60000;        // "theo ngưỡng" của chủ trạm: số liệu cũ hơn = mất → tắt
+const uint32_t kClaimPollMs = 5000;          // board chưa có chủ đang chờ được nhận: hỏi server mỗi ngần này…
+const uint32_t kClaimIdlePollMs = 60000;     // …rồi giãn ra sau kClaimFastMs
+const uint32_t kClaimFastMs = 30UL * 60UL * 1000UL;
 const uint32_t kBootResetHoldMs = 10000;     // giữ BOOT ngần này = xoá cấu hình
 const uint32_t kBootShortMaxMs = 3000;       // nhấn ngắn (< ngần này) = mở cửa sổ cài đặt
 const uint32_t kLedTickMs = 500;

@@ -178,6 +178,20 @@ db.prepare("UPDATE gateway_clients SET version = 'mcu-0.3.6' WHERE site = 'siteA
   await new Promise((r) => setTimeout(r, 50));
   const qs = published.at(-1);
   ok(se.status === 200 && qs?.opts.mqttId === MQ && qs.payload.sys === 'setup_end' && qs.payload.by === 'owner1' && /^se-[0-9a-f]{12}$/.test(qs.payload.id), 'kết thúc cài đặt: gửi {sys:"setup_end", by, id} tới đúng board, không cần TOTP');
+  // mở cài đặt tại chỗ: cần firmware đủ mới + Face ID/TOTP (lệnh MỞ quyền)
+  const oldVer = db.prepare("SELECT version FROM gateway_clients WHERE site = 'siteA' AND device = 'gw01'").get().version;
+  const setVer = (v) => db.prepare("UPDATE gateway_clients SET version = ? WHERE site = 'siteA' AND device = 'gw01'").run(v);
+  setVer('mcu-0.6.9');
+  ok((await call('owner1', 'POST', '/api/v1/gateway/setup-begin', { gw: 'siteA/gw01' })).j?.error === 'fw_too_old', 'mở cài đặt: firmware cũ → fw_too_old');
+  setVer('mcu-0.7.0'); published.length = 0;
+  ok((await call('owner1', 'POST', '/api/v1/gateway/setup-begin', { gw: 'siteA/gw01' })).j?.error === 'step_up_required' && published.length === 0, 'mở cài đặt: chưa Face ID/TOTP → chưa gửi gì');
+  stepUp = true;
+  ok((await call('other1', 'POST', '/api/v1/gateway/setup-begin', { gw: 'siteA/gw01' })).j.error === 'forbidden_gateway', 'mở cài đặt: người khác → forbidden_gateway');
+  const sb = await call('owner1', 'POST', '/api/v1/gateway/setup-begin', { gw: 'siteA/gw01' });
+  await new Promise((r) => setTimeout(r, 50));
+  const qb = published.at(-1);
+  ok(sb.status === 200 && qb?.payload.sys === 'setup_begin' && qb.payload.by === 'owner1' && /^sb-[0-9a-f]{12}$/.test(qb.payload.id), 'mở cài đặt: gửi {sys:"setup_begin", by, id} tới đúng board');
+  setVer(oldVer); stepUp = false;
   const h5 = await call('owner1', 'GET', '/api/v1/system-history?gw=siteA/gw01');
   ok(h5.j.events.some((e) => e.type === 'gateway_setup_end'), 'lịch sử: kết thúc cài đặt tại chỗ');
   stepUp = true;

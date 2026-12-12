@@ -17,7 +17,7 @@
 #endif
 
 namespace {
-enum : size_t { kEthTx = 0, kEthRx, kWifiTx, kWifiRx, kLteTx, kLteRx, kCounters };
+constexpr size_t kEthTx = 0, kEthRx = 1, kWifiTx = 2, kWifiRx = 3, kLteTx = 4, kLteRx = 5, kCounters = 6;
 std::array<std::atomic<uint32_t>, kCounters> s_cnt{};   // byte từ lúc board khởi động (tràn vòng: chỉ lấy hiệu)
 
 struct Day { uint32_t day = 0; std::array<uint32_t, kCounters> v{}; };
@@ -28,7 +28,8 @@ SemaphoreHandle_t s_mx = nullptr;
 std::vector<Day> s_days;                          // giữ bằng NLock (cùng s_seen, s_dirty)
 std::array<uint32_t, kCounters> s_seen{};         // phần của s_cnt đã cộng vào s_days
 bool s_dirty = false;
-uint32_t s_savedAt = 0, s_hookAt = 0, s_collectAt = 0;
+uint32_t s_savedAt = 0, s_collectAt = 0;
+[[maybe_unused]] uint32_t s_hookAt = 0;   // bản giả lập không móc lwIP
 
 // Bản sao 2 ngày gần nhất trong RTC RAM: [dấu, (ngày, 6 bộ đếm) × 2, tổng kiểm]. Mảng uint32 thuần để lúc khởi động KHÔNG bị gán lại.
 constexpr size_t kKeepDays = 2, kKeepRow = kCounters + 1U, kKeepWords = kKeepDays * kKeepRow + 2U;

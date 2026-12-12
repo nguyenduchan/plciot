@@ -5,7 +5,7 @@
  *   - Gateway C#: chưa có giấy phép thì chỉ xem trực tiếp, không điều khiển.
  *   - Mua thêm theo thiết bị: tháng / năm / trọn đời gateway → lưu lịch sử (mặc định 1 mẫu/phút, 30 ngày).
  *   PlanUi.show(code)   hộp giải thích (thiết bị bị khoá / gateway chỉ xem) kèm nút "Xem gói"
- *   PlanUi.goUpgrade()  chuyển sang Cài đặt → Gói dịch vụ
+ *   PlanUi.goUpgrade()  chuyển sang Cài đặt gateway → Gói dịch vụ (bảng chỉ hiện gateway đang mở)
  *   PlanUi.update(sub)  tải lại bảng giấy phép theo dữ liệu server
  * Không thanh toán trong app: khách chat, quản trị viên cấp giấy phép trên trang quản trị.
  */
@@ -61,7 +61,7 @@
   function renderPlans(host) {
     const gp = data.plans || { gateways: [], plans: [] };
     ranges = gp.ranges || [];
-    const gateways = gp.gateways.map(planRow).join('') || '<p class="help">Chưa có gateway nào.</p>';
+    const gateways = gp.gateways.filter(window.inScope).map(planRow).join('') || '<p class="help">Gateway này chưa có thông tin gói.</p>';
     const prices = `<details class="plan-row"><summary><b>Bảng giá gói</b> (mỗi gateway, mua một lần, chưa VAT)</summary>${gp.plans.map((p) => `<small style="display:block"><b>${esc(p.label)}: ${vnd(p.price)}</b> · ${features(p)}</small>`).join('')}<small style="display:block">1 điểm cảm biến = 1 giá trị đo hoặc 1 điểm điều khiển. Gói có lưu: ${window.PlanRanges.describe(ranges, {})}; đã gồm sao lưu. Vĩnh viễn theo gateway. Mua hoặc đổi gói: bấm "Chat để mua".</small></details>`;
     host.innerHTML = gateways + (window.IN_ANDROID_APP ? '' : prices + (gp.ranges ? storeBox(gp) : ''));
     const box = document.getElementById('ps-ranges');
@@ -128,7 +128,7 @@
     if (!host) return;
     if (data?.prices && !data.prices.enabled) { renderPlans(host); return; }
     const p = data?.prices;
-    const gws = data?.gateways || [];
+    const gws = (data?.gateways || []).filter(window.inScope);
     const rows = gws.length
       ? gws.map((g) => {
         const over = g.usedDevices > g.deviceLimit;
@@ -162,12 +162,10 @@
 
   function goUpgrade() {
     document.getElementById('plan-sheet')?.remove();
-    if (typeof window.showTab === 'function') window.showTab('set');
-    window.SettingsTabs?.show('plan');
-    window.SettingsTabs?.expand('sub-panel');
-    const p = document.getElementById('sub-panel');
+    if (typeof window.showTab === 'function') window.showTab('gwset');
+    const p = document.getElementById('plan-sec');
     if (p) {
-      p.hidden = false;
+      setTimeout(() => { p.open = true; }, 100);
       setTimeout(() => { p.scrollIntoView({ behavior: 'smooth', block: 'start' }); p.classList.add('plan-flash'); setTimeout(() => p.classList.remove('plan-flash'), 2200); }, 150);
     }
     load();
@@ -204,6 +202,7 @@
     el.querySelector('#ps-copy').onclick = copyRequest;
   }
 
+  document.addEventListener('plc-gw-scope', () => { if (data) render(); else load(); });
   document.addEventListener('input', (e) => { if (e.target?.id === 'ps-plan') quoteStore(); });
   document.addEventListener('change', (e) => {
     if (e.target?.id !== 'plan-keep') return;

@@ -122,9 +122,9 @@
     if (hwBtn) hwBtn.onclick = () => claimQr($('#hw-qr')?.value);
     body.querySelectorAll('[data-acc]').forEach((b) => { b.onclick = async () => { const x = await call('POST', `/api/invites/${b.dataset.acc}/accept`, {}); if (x.ok) { msg('Đã vào nhà máy. Đang tải lại…'); setTimeout(() => location.reload(), 800); } else msg(err(x.data), true); }; });
     body.querySelectorAll('[data-dec]').forEach((b) => { b.onclick = async () => { await call('POST', `/api/invites/${b.dataset.dec}/decline`, {}); load(); }; });
-    body.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = async () => { if (!await window.IosUI.confirm('Gỡ thành viên này khỏi nhà máy?')) return; const x = await call('DELETE', `/api/site/members/${b.dataset.rm}`); msg(x.ok ? 'Đã gỡ.' : err(x.data), !x.ok); load(); }; });
+    body.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = async () => { if (!await window.askRisky('Gỡ thành viên này khỏi nhà máy?')) return; const x = await call('DELETE', `/api/site/members/${b.dataset.rm}`); msg(x.ok ? 'Đã gỡ.' : err(x.data), !x.ok); load(); }; });
     body.querySelectorAll('[data-ci]').forEach((b) => { b.onclick = async () => { await call('DELETE', `/api/site/invites/${b.dataset.ci}`); load(); }; });
-    body.querySelectorAll('[data-pc]').forEach((b) => { b.onclick = async () => { if (!await window.IosUI.confirm('Thu hồi PC này? Nó sẽ mất quyền ngay.')) return; const x = await call('DELETE', `/api/site/stations/${b.dataset.pc}`); msg(x.ok ? 'Đã thu hồi PC.' : err(x.data), !x.ok); load(); }; });
+    body.querySelectorAll('[data-pc]').forEach((b) => { b.onclick = async () => { if (!await window.askRisky('Thu hồi PC này? Nó sẽ mất quyền ngay.')) return; const x = await call('DELETE', `/api/site/stations/${b.dataset.pc}`); msg(x.ok ? 'Đã thu hồi PC.' : err(x.data), !x.ok); load(); }; });
     const inv = $('#inv-go');
     if (inv) inv.onclick = async () => {
       const x = await call('POST', '/api/site/invites', { role: $('#inv-role').value });

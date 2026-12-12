@@ -881,6 +881,7 @@
       m.q('.ctl-close').onclick = () => { m.close(); resolve(); };
       m.el.querySelectorAll('[data-revoke]').forEach((button) => {
         button.onclick = async () => {
+          if (window.askRisky && !await window.askRisky('Thu hồi máy này? Máy đó sẽ bị đăng xuất.')) return;
           button.disabled = true;
           const revoked = await api('POST', `/api/devices/${encodeURIComponent(button.dataset.revoke)}/revoke`, {});
           if (revoked.ok) button.closest('.pend').remove();
@@ -1538,12 +1539,16 @@
       if (st.body.pendingDevices > 0 && !refresh.prompted) { refresh.prompted = true; reviewDevices(); }
       $('#ctl-totp-add').textContent = m.totp ? 'Đặt lại Authenticator (máy mới)' : 'Bật Authenticator';
       $('#ctl-totp-off').hidden = !m.totp;
-      $('#ctl-lock').hidden = !st.body.unlocked;
+      $('#ctl-lock').hidden = !st.body.stepUp || !st.body.unlocked;
+      // CONTROL_STEPUP=false: không xác thực khi điều khiển nên Authenticator / duyệt máy không cần bật tay (yêu cầu chờ duyệt vẫn tự hiện)
+      $('#ctl-totp-add').hidden = !st.body.stepUp;
+      $('#ctl-review').hidden = !st.body.stepUp;
       const l = await api('GET', '/api/webauthn/credentials');
       $('#ctl-list').innerHTML = (l.body.credentials || []).map((c) =>
         `<div class="row" style="align-items:center"><span style="flex:1">${escHtml(c.name || 'Thiết bị')} · ${new Date(c.created_at).toLocaleDateString('vi-VN')}</span><button class="fit" data-del="${c.id}">Xoá</button></div>`).join('');
       $('#ctl-list').querySelectorAll('[data-del]').forEach((b) => {
         b.onclick = async () => {
+          if (window.askRisky && !await window.askRisky('Xoá vân tay / Face ID này?')) return;
           let r = await api('DELETE', `/api/webauthn/credentials/${b.dataset.del}`);
           if (r.status === 401 && r.body.error === 'step_up_required' && await unlock(r.body)) r = await api('DELETE', `/api/webauthn/credentials/${b.dataset.del}`);
           if (r.ok) LS.del('ctl'); // xoá vân tay thu hồi mọi phiên điều khiển trên server → bỏ token cục bộ
@@ -1581,7 +1586,7 @@
     $('#ctl-review').onclick = () => reviewDevices();
     $('#ctl-logout-all').onclick = async () => {
       const q = 'Đăng xuất mọi máy (kể cả máy này) và thu hồi mọi phiên điều khiển?';
-      if (!(window.IosUI ? await window.IosUI.confirm(q) : confirm(q))) return;
+      if (!(window.askRisky ? await window.askRisky(q) : window.IosUI ? await window.IosUI.confirm(q) : confirm(q))) return;
       let r = await api('POST', '/api/account/logout-all', {});
       if (r.status === 401 && r.body.error === 'step_up_required' && await unlock(r.body)) r = await api('POST', '/api/account/logout-all', {});
       if (r.ok) { LS.del('session'); LS.del('ctl'); await window.BackNav?.settle?.(); location.replace('login.html?revoked=1'); } else msg(errText(r.body.error), true);

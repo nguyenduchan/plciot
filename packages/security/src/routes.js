@@ -146,10 +146,24 @@ export function mountSecurityRoutes(app, { db, requireAuth, adminOnly = [], logi
   /** Thay cho "nhập mật khẩu hiện tại": có phiên điều khiển còn hạn, hoặc (chưa có yếu tố) vừa đăng nhập ≤ 10 phút. */
   // Vừa khôi phục bằng 2 yếu tố khác nhóm (token có rec): được đặt lại mật khẩu ngay.
   const RECOVERED_OK = new Set(['/api/account/password']);
+  // Thao tác thường của người dùng: chỉ hỏi Có/Không trên máy (người dùng tắt được), không đòi đăng nhập / vân tay lại — tránh làm phiền.
+  // Khoá theo route (mặc định route mới vẫn đòi xác nhận thật). THÊM cách đăng nhập (Telegram, Google, mật khẩu, mã khôi phục),
+  // thêm thành viên / PC trạm và thao tác quản trị KHÔNG nằm ở đây.
+  const CONFIRM_ONLY = new Set([
+    'POST /api/account/data/wipe', 'GET /api/account/data/export', 'POST /api/account/delete', 'POST /api/account/identities/remove',
+    'POST /api/account/logout-all', 'POST /api/devices/:deviceId/revoke', 'DELETE /api/site/members/:id', 'DELETE /api/site/stations/:id',
+    'POST /api/login/qr/approve',
+  ]);
+  // Phiên của trang quản trị riêng: đã đăng nhập bằng đường quản trị (app_sessions.device_id = 'admin-site'), trang đó không có hộp mở khoá.
+  const isAdminSite = (req) => {
+    const sid = req.tokenPayload?.sid;
+    return Boolean(sid) && db.prepare('SELECT device_id FROM app_sessions WHERE id = ?').get(sid)?.device_id === 'admin-site';
+  };
   function reauth(req, res, next) {
     // PHASE TEST: REAUTH_DISABLED=true bỏ bước xác thực lại (token đăng nhập + quyền vẫn phải hợp lệ). PRODUCTION: để false.
     if (String(process.env.REAUTH_DISABLED || 'false').toLowerCase() === 'true') { req.reauthed = true; return next(); }
     if (req.tokenPayload?.rec && Date.now() - req.tokenPayload.rec < FRESH_LOGIN_MS && RECOVERED_OK.has(req.path)) { req.reauthed = true; return next(); }
+    if (CONFIRM_ONLY.has(`${req.method} ${req.route?.path}`) || isAdminSite(req)) { req.reauthed = true; return next(); }
     const gate = enrollGate(req);
     if (gate) return out(res, gate.status, { ...gate, methods: methodsFor(req.user) });
     req.reauthed = true;

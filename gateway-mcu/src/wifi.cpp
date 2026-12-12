@@ -134,9 +134,9 @@ void wifiBegin() {
 
 // ---- Hotspot cài đặt "PLCIOT-xxxx" (mở, IP 192.168.4.1), phát khi:
 //   (a) không dây Ethernet và chưa nối được Wi-Fi nào → PC/điện thoại nối vào cài Wi-Fi bằng GatewayApp;
-//   (b) ĐANG LẮP ĐẶT: nhấn BOOT (cửa sổ 10 phút) hoặc còn KTV đăng nhập (mobileApWanted) — kỹ thuật viên KHÔNG cần biết IP của board
+//   (b) ĐANG LẮP ĐẶT: cửa sổ cài đặt 10 phút (BOOT / chưa có chủ / mở từ webapp) hoặc còn KTV đăng nhập (mobileApWanted) — kỹ thuật viên KHÔNG cần biết IP của board
 //       (DHCP), chỉ bắt Wi-Fi này: DNS trả mọi tên về 192.168.4.1 (captive portal) → điện thoại tự bật trang dẫn sang https://192.168.4.1/m.
-// Mất điện có lại KHÔNG phát (b) (apiFactoryFresh): phải có người nhấn BOOT tại chỗ. Board vẫn giữ Wi-Fi/dây đang dùng (AP+STA).
+// Mất điện có lại KHÔNG phát (b) trừ board chưa có chủ (apiUnclaimed): phải nhấn BOOT tại chỗ hoặc chủ trạm mở từ webapp. Board vẫn giữ Wi-Fi/dây đang dùng (AP+STA).
 // Mạng mở nhưng API vẫn cần khoá PC đã ghép hoặc cửa sổ BOOT (KTV) — như mạng LAN.
 static DNSServer s_dns;
 bool wifiApOn() { return s_apOn; }

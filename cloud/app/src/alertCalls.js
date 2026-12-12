@@ -18,14 +18,14 @@ import crypto from 'node:crypto';
 import { audit, clientIp, rateLimit } from '@plciot/security';
 import { gatewayAuth } from './gatewayLogic.js';
 import { pushToGatewayUsers, pushToUser } from './webPush.js';
-import { deviceOf } from './gatewayConfig.js';
+import { GW_WIDGET_TO_KIND, deviceOf } from './gatewayConfig.js';
 import { mountAlertWeb } from './alertWeb.js';
 import { createAlertPeople, initAlertPeopleTables, MAX_RECIPIENTS, ALERT_CONSENT_VERSION } from './alertPeople.js';
 import { GRADES, formatAlert, pushTitle, stationName } from './alertFormat.js';
 import { loadTelegram, initTelegramTables, createAlertTelegram } from './alertTelegram.js';
 import { loadBark, initBarkTables, createAlertBark } from './alertBark.js';
 import { loadAndroid, initAndroidTables, createAlertAndroid } from './alertAndroid.js';
-import { initShareTables, isShared, refreshShares } from './gatewayShares.js';
+import { initShareTables, isShared, mutedMembers, refreshShares } from './gatewayShares.js';
 import { initServiceTables, createAlertServices, SERVICES } from './alertServices.js';
 
 export { MAX_RECIPIENTS, ALERT_CONSENT_VERSION };
@@ -92,6 +92,10 @@ export function initAlertTables(db) {
       site TEXT NOT NULL, device TEXT NOT NULL, owner_id INTEGER NOT NULL, data_enc TEXT, snooze_until INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL,
       PRIMARY KEY (site, device)
     );
+    CREATE TABLE IF NOT EXISTS alert_limits (
+      site TEXT NOT NULL, device TEXT NOT NULL, key TEXT NOT NULL, owner_id INTEGER NOT NULL, low REAL, high REAL, updated_at INTEGER NOT NULL,
+      PRIMARY KEY (site, device, key)
+    );
     CREATE TABLE IF NOT EXISTS alert_fallback (
       site TEXT NOT NULL, device TEXT NOT NULL, owner_id INTEGER NOT NULL, data_enc TEXT NOT NULL,
       last_status TEXT, updated_at INTEGER NOT NULL,
@@ -144,6 +148,8 @@ function typeText(ev) {
   if (ev.key.startsWith('sec.')) return 'cảnh báo bảo mật';
   if (ev.source === 'status') return ev.key === 'offline' ? 'mất kết nối' : ev.key === 'plc_fault' ? 'lỗi kết nối PLC' : 'gateway báo lỗi';
   if (ev.key === 'test') return 'gửi thử';
+  const onOff = /: đang (bật|tắt)$/.exec(ev.text || '');   // đầu vào bật/tắt: nói trạng thái, không nói "ngưỡng"
+  if (onOff) return `tín hiệu đang ${onOff[1]}`;
   return ev.level === 'low' ? 'giá trị xuống dưới ngưỡng thấp' : 'giá trị vượt ngưỡng cao';
 }
 
@@ -181,7 +187,7 @@ export function createAlertService(db, { env = process.env, telegram = loadTeleg
   function audience(site, device) {
     const list = people.recipients(site, device);
     if (!telegram && !bark && !android) return list;
-    const have = new Set(list.map((r) => r.u));
+    const have = new Set([...list.map((r) => r.u), ...mutedMembers(db, site, device)]);
     return [...list, ...accountUsers(site, device).filter((a) => !have.has(a.id) && freeLinked(a.id)).map((a) => ({ u: a.id, name: a.username, auto: true }))];
   }
   /** Xem + "Đã nhận": quyền theo lời mời, hoặc là người của gateway (không phải chỉ được chia sẻ). */
@@ -217,17 +223,95 @@ export function createAlertService(db, { env = process.env, telegram = loadTeleg
   const values = new Map();   // "site/device/child.field" -> { v, ts }
   const watching = new Set();
   const refreshWatch = () => { watching.clear(); for (const r of db.prepare("SELECT DISTINCT site, device FROM alert_events WHERE state = 'open' AND source = 'gateway'").all()) watching.add(`${r.site}/${r.device}`); };
+  /* Ngưỡng chủ gateway tự đặt trên webapp (mục Thiết bị): server so với telemetry, mọi loại gateway, không đụng cấu hình trên gateway. */
+  const crossed = new Map();   // "site/device/child.field" -> 'low' | 'high' đang vượt
+  function userLimits(site, device) {
+    const owner = ownerOf(site, device);
+    if (!owner) return new Map();
+    return new Map(db.prepare('SELECT key, low, high FROM alert_limits WHERE site = ? AND device = ? AND owner_id = ?').all(site, device, owner).map((r) => [r.key, r]));
+  }
   function observe(site, device, d, now = Date.now()) {
-    if (!watching.has(`${site}/${device}`) || !d || typeof d !== 'object') return;
+    if (!d || typeof d !== 'object') return;
+    const limits = userLimits(site, device);
+    if (!limits.size && !watching.has(`${site}/${device}`)) return;
     for (const [child, fields] of Object.entries(d)) {
-      for (const [field, v] of Object.entries(fields || {})) if (typeof v === 'number') values.set(`${site}/${device}/${child}.${field}`, { v, ts: now });
+      for (const [field, v] of Object.entries(fields || {})) {
+        if (typeof v !== 'number') continue;
+        values.set(`${site}/${device}/${child}.${field}`, { v, ts: now });
+        const lim = limits.get(`${child}.${field}`);
+        if (lim) judge(site, device, `${child}.${field}`, v, lim, now);
+      }
     }
     if (values.size > 50_000) values.clear();
+  }
+  /** Vượt ngưỡng tự đặt → một cảnh báo; phải về trong ngưỡng (có vùng đệm) mới báo lại. */
+  function judge(site, device, key, v, lim, now) {
+    const id = `${site}/${device}/${key}`;
+    const was = crossed.get(id) || null;
+    const pad = (edge) => Math.abs(edge) * cfg.hysteresis;
+    let level = lim.high != null && v > lim.high ? 'high' : lim.low != null && v < lim.low ? 'low' : null;
+    if (!level && was === 'high' && lim.high != null && v > lim.high - pad(lim.high)) level = 'high';
+    if (!level && was === 'low' && lim.low != null && v < lim.low + pad(lim.low)) level = 'low';
+    if (level) crossed.set(id, level); else crossed.delete(id);
+    if (!level || level === was) return;
+    const [child, field] = [key.slice(0, key.indexOf('.')), key.slice(key.indexOf('.') + 1)];
+    const dev = deviceOf(db, { site, gateway: device, childId: child });
+    const f = dev?.fields?.find((x) => x.key === field);
+    const reading = isOnOff(dev, f) ? `đang ${level === 'high' ? 'bật' : 'tắt'}`
+      : `${Math.round(v * 1000) / 1000}${f?.unit ? ` ${f.unit}` : ''} (${level === 'high' ? `cao hơn ${lim.high}` : `thấp hơn ${lim.low}`})`;
+    const text = `${dev?.name || child} · ${f?.lbl || field}: ${reading}`;
+    const r = gatewayAlert(site, device, { key, level, text }, now, now);
+    if (r && !r.error && !r.duplicate) tell(site, device, 'Cảnh báo ngưỡng', text);
+  }
+
+  /** Đầu vào bật / tắt (DI): giá trị 0–1 không đơn vị, hoặc tiếp điểm phản hồi của một đầu ra. */
+  const isOnOff = (dev, f) => Boolean(f) && ((f.min === 0 && f.max === 1 && !f.unit) || Boolean(dev?.fields?.some((x) => x.fb === f.key)));
+
+  /** Các số đo của một thiết bị con đặt được ngưỡng (không gồm đầu ra điều khiển, trạng thái bật/tắt, chữ). */
+  const NUMERIC = new Set(['gauge', 'tank', 'line', 'bar', 'sparkline', 'ring', 'kpi']);
+  function limitFields(site, device, child) {
+    const dev = deviceOf(db, { site, gateway: device, childId: child });
+    const own = userLimits(site, device);
+    const levels = webSettings(site, device).data?.levels || {};
+    return (dev?.fields || []).filter((f) => !f.writable && NUMERIC.has(GW_WIDGET_TO_KIND[f.widget] || f.widget)).map((f) => {
+      const key = `${child}.${f.key}`;
+      return { key, label: f.lbl || f.key, unit: f.unit || '', low: own.get(key)?.low ?? null, high: own.get(key)?.high ?? null, gwLow: f.low ?? null, gwHigh: f.high ?? null, level: levels[key] || 'urgent', onOff: isOnOff(dev, f) };
+    });
+  }
+  /** Chủ đặt / bỏ ngưỡng của một số đo; đặt xong là loại đó được chọn gửi ở "Báo khi nào". */
+  function setLimit(site, device, input, now = Date.now()) {
+    const owner = ownerOf(site, device);
+    if (!owner) return { error: 'gateway_unclaimed', status: 409 };
+    if (cfg.secret.length < 16) return { error: 'alerting_disabled', status: 503 };
+    const key = String(input?.key || '');
+    const i = key.indexOf('.');
+    const field = i < 1 ? null : limitFields(site, device, key.slice(0, i)).find((f) => f.key === key);
+    if (!field) return { error: 'bad_key', status: 400 };
+    const side = (x) => (x === null || x === undefined || String(x).trim() === '' ? null : Number(x));
+    const low = side(input.low); const high = side(input.high);
+    if ([low, high].some((x) => x !== null && !(Math.abs(x) < 1e12)) || (low !== null && high !== null && low >= high)) return { error: 'bad_value', status: 400 };
+    // loại này còn được chọn gửi khi còn ngưỡng (tự đặt, hoặc ngưỡng khai sẵn trên gateway)
+    const off = low === null && high === null && field.gwLow === null && field.gwHigh === null;
+    if (low === null && high === null) db.prepare('DELETE FROM alert_limits WHERE site = ? AND device = ? AND key = ?').run(site, device, key);
+    else {
+      db.prepare(`INSERT INTO alert_limits (site, device, key, owner_id, low, high, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(site, device, key) DO UPDATE SET owner_id = excluded.owner_id, low = excluded.low, high = excluded.high, updated_at = excluded.updated_at`).run(site, device, key, owner, low, high, now);
+    }
+    crossed.delete(`${site}/${device}/${key}`);
+    const old = webSettings(site, device).data;
+    const data = old || { station: '', security: false, offline: true, offlineDelayMin: 5, keys: [] };
+    const keys = data.keys.filter((k) => k !== key);
+    const saved = saveWeb(site, device, { ...data, keys: off ? keys : [...keys, key], levels: { ...(data.levels || {}), ...(off ? {} : { [key]: input.level }) }, offlineLevel: data.offlineLevel, securityLevel: data.securityLevel }, now);
+    return saved.error ? saved : { ok: true };
   }
   function limitsOf(site, device, key) {
     const i = key.indexOf('.');
     if (i < 1) return null;
-    try { return deviceOf(db, { site, gateway: device, childId: key.slice(0, i) })?.fields?.find((f) => f.key === key.slice(i + 1)) || null; } catch { return null; }
+    try {
+      const f = deviceOf(db, { site, gateway: device, childId: key.slice(0, i) })?.fields?.find((x) => x.key === key.slice(i + 1)) || null;
+      const own = userLimits(site, device).get(key);
+      return own ? { ...f, ...(own.low != null ? { low: own.low } : {}), ...(own.high != null ? { high: own.high } : {}) } : f;
+    } catch { return null; }
   }
   /** 'cleared' = đã về trong ngưỡng (có vùng đệm); 'active' = còn vượt; 'unknown' = không đủ dữ liệu (coi như còn). */
   function condition(ev) {
@@ -637,6 +721,7 @@ export function createAlertService(db, { env = process.env, telegram = loadTeleg
   function purge(now = Date.now()) {
     people.purge(now);
     shares();
+    for (const r of db.prepare('SELECT site, device, owner_id FROM alert_limits').all()) if (ownerOf(r.site, r.device) !== r.owner_id) db.prepare('DELETE FROM alert_limits WHERE site = ? AND device = ?').run(r.site, r.device);
     for (const r of db.prepare('SELECT site, device, owner_id FROM alert_web').all()) if (ownerOf(r.site, r.device) !== r.owner_id) db.prepare('DELETE FROM alert_web WHERE site = ? AND device = ?').run(r.site, r.device);
     for (const r of db.prepare('SELECT site, device, owner_id FROM alert_fallback').all()) if (ownerOf(r.site, r.device) !== r.owner_id) setFallback(r.site, r.device, { on: false }, now);
     const keep = now - num(env.AUDIT_RETENTION_DAYS, 365) * 86_400_000;
@@ -658,20 +743,20 @@ export function createAlertService(db, { env = process.env, telegram = loadTeleg
         AND id = (SELECT MAX(id) FROM alert_jobs WHERE event_id = j.event_id AND recipient = j.recipient AND channel = j.channel) ORDER BY id`).all(e.id) }));
     const c = channels(site, device);
     // voice luôn false: GatewayApp bản đã phát hành còn đọc trường này (thiếu thì lỗi)
-    const listed = people.list(site, device).filter((m) => m.state !== 'blocked').map(({ username, state, verified }) => ({ username, state, voice: false, verified }));
-    const waiting = people.sent(site, device).map((i) => ({ username: `số …${i.tail}`, state: 'pending', voice: false, verified: false }));
-    return { ok: true, people: [...listed, ...waiting], enabled: enabled(), telegram: Boolean(c.telegram), bark: Boolean(c.bark), android: Boolean(c.android), fallback: ownerFallback(site, device), events };
+    const listed = people.list(site, device).map(({ username, state }) => ({ username, state, voice: false, verified: true }));
+    return { ok: true, people: listed, enabled: enabled(), telegram: Boolean(c.telegram), bark: Boolean(c.bark), android: Boolean(c.android), fallback: ownerFallback(site, device), events };
   }
 
   /** Cho chủ trên webapp: từng kênh (chủ bật?, máy chủ có đang phục vụ?). */
-  function serviceView(site, device) {
+  const channelList = (mine) => {
     const sys = services.switches();
-    const mine = services.prefs(site, device);
     const have = { telegram: Boolean(telegram), bark: Boolean(bark), android: Boolean(android) };
     return { list: SERVICES.map((id) => ({ id, on: mine[id], available: have[id] && sys[id] })) };
-  }
+  };
+  const serviceView = (site, device) => channelList(services.prefs(site, device));
+  const userServiceView = (userId) => channelList(services.userPrefs(userId));
 
-  return { refreshShares: shares, audience, mayAck, cfg, services, serviceView, enabled, gradeOf, createEvent, tick, recover, setFallback, onStatus, remindOffline, checkSilentPhones, purge, info, observe, ack, clear, snooze, webSettings, saveWeb, gatewayAlert, people, telegram: tg, bark: barks, android: droid, tokenAck, androidReceived };
+  return { refreshShares: shares, audience, mayAck, cfg, services, serviceView, userServiceView, enabled, gradeOf, createEvent, tick, recover, setFallback, onStatus, remindOffline, checkSilentPhones, purge, info, observe, ack, clear, snooze, webSettings, saveWeb, gatewayAlert, userLimits, limitFields, setLimit, people, telegram: tg, bark: barks, android: droid, tokenAck, androidReceived };
 }
 
 /* ---------- server ---------- */

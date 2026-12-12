@@ -110,6 +110,10 @@ class Cat(http.server.BaseHTTPRequestHandler):
         def out(st, o):
             b = json.dumps(o).encode(); self.send_response(st); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
         if self.path == '/api/v1/gateway/login/start': return out(200, {'deviceCode': 'dc-' + 'x' * 30, 'userCode': '12345678', 'expiresIn': 600, 'interval': 3, 'verifyUrl': 'https://web.test/gateway-login.html?code=12345678'})
+        if self.path == '/api/v1/gateway/login/claim': return out(200, {'ok': True})
+        if self.path == '/api/v1/gateway/login/code': return out(401, {'error': 'invalid_code'})
+        if self.path == '/api/v1/gateway/login/poll' and not str(body.get('deviceCode', '')).startswith('dc-'):   # yêu cầu nhận bằng link / QR
+            return out(200, {'status': 'approved', 'token': 'claimtok', 'uid': 43, 'user': 'chu_moi'} if ACC.get('claim_ok') else {'status': 'pending'})
         if self.path == '/api/v1/gateway/login/poll':
             if not ACC['approved']: return out(200, {'status': 'pending'})
             return out(200, {'status': 'approved', 'token': 'regtok', 'uid': 42, 'user': 'chutram'})
@@ -179,6 +183,32 @@ try:
     ok(reg and reg[-1][2] == 'Bearer regtok' and reg[-1][1].get('pubkey') and reg[-1][1].get('sig'), 'board ký register bằng khoá của chính nó + token ngắn hạn')
     st, j = req('GET', '/api/m/state')
     ok(j['Account']['Registered'] is False and not j['Account']['Pending'], 'trạng thái tài khoản')
+    # ---- KÍCH HOẠT board chưa có chủ: link / QR board tự tạo, hoặc mã lấy trước
+    acc = j['Account']; url = acc.get('ClaimUrl', '')
+    pre = f'http://127.0.0.1:{cat_srv.server_address[1]}/gateway-login.html#claim='
+    ok(url.startswith(pre) and len(url) - len(pre) >= 20, f'board chưa có chủ: có link kích hoạt: {url}')
+    def wait(fn, sec=15):
+        for _ in range(sec * 2):
+            v = fn()
+            if v: return v
+            time.sleep(0.5)
+    cl = wait(lambda: [c for c in ACC['calls'] if c[0] == '/api/v1/gateway/login/claim'])
+    ok(cl and cl[-1][1]['claim'] == url[len(pre):] and cl[-1][1].get('sig') and cl[-1][1].get('pubkey'), 'board gửi yêu cầu nhận, ký bằng khoá của nó')
+    ok(cl and cl[-1][1]['deviceCode'] not in json.dumps(j), 'deviceCode không lộ ra điện thoại (người cầm link không lấy được token)')
+    st, rj = req('POST', '/sim/rpc', {'m': 'GET', 'p': '/api/m/state', 'b': '', 'adm': 'PC kỹ sư'})
+    ok(st == 200 and 'ClaimUrl' not in rj.get('Account', {}), 'xem từ xa (relay) không thấy link kích hoạt')
+    ACC['claim_ok'] = True
+    cr = wait(lambda: [c for c in ACC['calls'] if c[0] == '/api/v1/gateway/register' and c[2] == 'Bearer claimtok'])
+    ok(bool(cr), 'chủ duyệt → board tự đăng ký (không ai bấm gì trên điện thoại)')
+    ACC['claim_ok'] = False
+    st, j = req('POST', '/api/m/account/code', {'Code': '1234'})
+    ok(not j.get('Ok'), 'mã kích hoạt sai dạng bị từ chối')
+    st, j = req('POST', '/api/m/account/code', {'Code': '8765 4321'})
+    ok(j.get('Ok'), 'lưu mã kích hoạt lấy trước')
+    cc = wait(lambda: [c for c in ACC['calls'] if c[0] == '/api/v1/gateway/login/code'])
+    ok(cc and cc[-1][1].get('code') == '87654321', 'board tự đổi mã khi có mạng')
+    ok(wait(lambda: 'Mã kích hoạt sai' in req('GET', '/api/m/state')[1]['Account'].get('Msg', '')), 'mã sai / hết hạn → báo trên trang board')
+    st, j = req('GET', '/api/m/state')
     cat_srv.shutdown(); cat_srv.server_close()
     st, j = req('POST', '/api/m/catalog', {})
     ok(len(j.get('Templates', [])) == 2 and j.get('Msg'), f'server mất → dùng bản đã lưu ({j.get("Msg", "")[:50]})')
@@ -284,6 +314,18 @@ try:
     open(os.path.join(data, 'boot.txt'), 'w').close(); time.sleep(1.5)
     st, j = req('POST', '/api/m/login', {'Name': 'KTV quay lại'}, token='')
     ok(st == 200 and j.get('Token'), 'nhấn BOOT → vào lại cài đặt (không cần GatewayAdmin/PC)')
+    # ---- chủ trạm MỞ CÀI ĐẶT TỪ WEBAPP (lệnh setup_begin): thợ đăng nhập không cần BOOT, nhưng KHÔNG đổi được chủ
+    req('POST', '/api/m/finish', {}, token=j.get('Token'))
+    req('POST', '/sim/remote-open', {})
+    st, jr = req('POST', '/api/m/login', {'Name': 'Thợ'}, token='')
+    ok(st == 200 and jr.get('Token'), 'mở từ webapp → KTV đăng nhập được không cần BOOT')
+    st, ja = req('POST', '/api/m/account/start', {}, token=jr.get('Token'))
+    ok(st == 403 and ja.get('Err') == 'press_boot', f'phiên mở từ webapp KHÔNG gắn tài khoản được: {st} {ja.get("Err")}')
+    st, jc = req('GET', '/api/m/state', token=jr.get('Token'))
+    ok(st == 200, 'phiên mở từ webapp vẫn cài thiết bị được')
+    open(os.path.join(data, 'boot.txt'), 'w').close(); time.sleep(1.5)
+    st, ja = req('POST', '/api/m/account/poll', {}, token=jr.get('Token'))
+    ok(ja.get('Err') != 'press_boot', f'nhấn BOOT → được gắn tài khoản: {ja.get("Err")}')
     # khoá HẲN do chủ/admin chủ động (GatewayAdmin ⏻ / PC): BOOT cũng không mở
     st, j = rpc('PUT', '/api/mobile', {'Enabled': False})
     st2, j2 = req('POST', '/api/m/login', {'Name': 'x'}, token='')
@@ -299,17 +341,27 @@ try:
     pk = [p for p in cfg['Config']['Pack'] if p['Child'] == gd]
     ok(any(p['Field'] == 'kw' and p['WordSwap'] and p['Params']['fc'] == '3' for p in pk) and any(p['Field'] == 'cmd' and p['Params'].get('wfc') == '16' for p in pk), 'config.json: Params fc/wfc, WordSwap (GatewayApp đọc được)')
     ok(cfg['Devices'][gd]['Title'] == 'Quạt hút xưởng 1' and cfg['Fields'][gd + '.f']['Unit'] == 'Hz', 'config.json: Devices/Fields cho webapp')
-    # MẤT ĐIỆN CÓ LẠI = chạy bình thường: board đã lắp (có thiết bị) KHÔNG tự mở cửa sổ cài đặt; chỉ nhấn BOOT mới mở
-    proc.kill(); proc.wait(); log.close(); time.sleep(1)
-    log = open(os.path.join(data, 'sim2.log'), 'w', encoding='utf-8')
-    proc = subprocess.Popen([EXE], env=env, cwd=data, stdout=log, stderr=subprocess.STDOUT)
-    for _ in range(60):
-        try:
-            if req('GET', '/m', raw=True)[0] == 200: break
-        except Exception: pass
-        time.sleep(0.5)
+    # MẤT ĐIỆN CÓ LẠI: board CHƯA CÓ CHỦ (dù đã khai thiết bị) tự mở cửa sổ; board ĐÃ CÓ CHỦ thì chạy bình thường, chỉ BOOT mới mở
+    def power_cycle(name):
+        global proc, log
+        log = open(os.path.join(data, name), 'w', encoding='utf-8')
+        proc = subprocess.Popen([EXE], env=env, cwd=data, stdout=log, stderr=subprocess.STDOUT)
+        for _ in range(60):
+            try:
+                if req('GET', '/m', raw=True)[0] == 200: return
+            except Exception: pass
+            time.sleep(0.5)
+    def power_off(): proc.kill(); proc.wait(); log.close(); time.sleep(1)
+    power_off(); power_cycle('sim2.log')
+    st, j = req('POST', '/api/m/login', {'Name': 'Thợ lắp tiếp'}, token='')
+    ok(st == 200 and j.get('Token'), f'chưa có chủ (đã có thiết bị): cấp điện lại là vào được, không cần BOOT: {st} {j.get("Err")}')
+    power_off()
+    with open(os.path.join(data, 'config.json'), encoding='utf-8') as fh: cfg = json.load(fh)
+    cfg['Config']['MqttId'] = '0123456789abcdef'
+    with open(os.path.join(data, 'config.json'), 'w', encoding='utf-8') as fh: json.dump(cfg, fh)
+    power_cycle('sim3.log')
     st, j = req('POST', '/api/m/login', {'Name': 'Người lạ sau mất điện'}, token='')
-    ok(st == 403 and j.get('Err') == 'press_boot', f'mất điện có lại: KHÔNG tự mở cửa sổ cài đặt (board đã lắp): {st} {j.get("Err")}')
+    ok(st == 403 and j.get('Err') == 'press_boot', f'đã có chủ: mất điện có lại KHÔNG tự mở cửa sổ: {st} {j.get("Err")}')
     open(os.path.join(data, 'boot.txt'), 'w').close(); time.sleep(1.5)
     st, j = req('POST', '/api/m/login', {'Name': 'KTV quay lại'}, token='')
     ok(st == 200 and j.get('Token'), 'nhấn BOOT tại chỗ → mở cửa sổ, KTV đăng nhập được')

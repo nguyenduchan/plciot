@@ -13,6 +13,13 @@
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[c]));
 
+  // mở link kích hoạt khi chưa đăng nhập (gateway-login.js nhớ lại) → đăng nhập xong quay về trang duyệt
+  const claim = LS.get('pendingClaim', null);
+  if (claim && LS.get('session', null)?.token) {
+    localStorage.removeItem('pendingClaim');
+    if (Date.now() - claim.at < 3600_000 && /^[A-Za-z0-9_-]{20,64}$/.test(claim.c)) location.replace(`gateway-login.html#claim=${claim.c}`);
+  }
+
   let dashboard = null;
   const live = {}; // childId → { key: value }
 
@@ -333,7 +340,7 @@
     const icon = window.PlcIcons ? `<span class="dev-ic" aria-hidden="true">${window.PlcIcons.device(iconFor(d), { on: false })}</span>` : '';
     const why = L
       ? `Thiết bị thứ ${L.slot || '?'} trên gateway này${L.freeDevices ? ` — miễn phí tối đa ${L.freeDevices} thiết bị` : ''}. Thiết bị chưa đăng ký đang bị tắt: không nhận số liệu, không điều khiển, không lưu lịch sử.`
-      : 'Thiết bị này nằm ngoài gói đang dùng nên bị khoá: không nhận số liệu, không điều khiển, không lưu lịch sử. Xem gói và hạn mức ở Cài đặt → Gói dịch vụ.';
+      : 'Thiết bị này nằm ngoài gói đang dùng nên bị khoá: không nhận số liệu, không điều khiển, không lưu lịch sử. Xem gói và hạn mức ở Cài đặt → chọn gateway → Gói dịch vụ.';
     return `<article class="dev-card unreg" data-id="${esc(d.id)}" data-child="${esc(d.childId)}" data-type="${esc(d.type)}">
       <header>${icon}<h3>${esc(d.title)}</h3><span class="lic-tag unreg">${L ? 'Chưa đăng ký' : 'Ngoài gói'}</span></header>
       <p class="help">${why}</p>
@@ -538,7 +545,8 @@
   const gwList = () => (dashboard?.gateways || []).filter((g) => g.site && g.device).map((g) => ({ ...g, key: `${g.site}/${g.device}` }));
   /** Gateway được chủ chia sẻ cho mình: chỉ xem — nút bật/tắt, thanh đặt giá trị hiện thành số liệu. */
   const sharedGw = (gw) => Boolean(gw && gwList().some((x) => x.shared && x.site === gw.site && x.device === gw.device));
-  const viewOnly = (d) => (sharedGw(d.gw) ? { ...d, widgets: d.widgets.map((w) => (w.kind === 'toggle' ? { ...w, kind: 'status' } : w.kind === 'slider' ? { ...w, kind: 'kpi' } : w)) } : d);
+  const readOnlyGw = (gw) => Boolean(gw && gwList().some((x) => x.shared && !x.control && x.site === gw.site && x.device === gw.device));   // thành viên chỉ giám sát
+  const viewOnly = (d) => (readOnlyGw(d.gw) ? { ...d, widgets: d.widgets.map((w) => (w.kind === 'toggle' ? { ...w, kind: 'status' } : w.kind === 'slider' ? { ...w, kind: 'kpi' } : w)) } : d);
   /** Tên hiển thị do chủ đặt; chưa đặt thì hiện ID (ID do hệ thống cấp, không đổi). */
   const gwName = (gw) => (gw && gwList().find((x) => x.site === gw.site && x.device === gw.device)?.name) || (gw ? gw.device : '');
   const gwState = {};   // base → 'online' | 'offline' | … (app.js báo khi nhận tin status)
@@ -594,7 +602,7 @@
   let lastGwSig = '';
   function announceGw() {
     const g = currentGw();
-    const sig = g ? `${g.key}|` + gwList().map((x) => `${x.key}:${x.solution || ''}:${x.base || ''}:${JSON.stringify(x.binds || {})}`).join(',') : '';
+    const sig = g ? `${g.key}|` + gwList().map((x) => `${x.key}:${x.solution || ''}:${x.base || ''}:${JSON.stringify([x.binds || {}, x.hidden || []])}`).join(',') : '';
     if (sig === lastGwSig) return;
     lastGwSig = sig;
     document.dispatchEvent(new CustomEvent('plc-gw-active', { detail: { gw: g, all: gwList() } }));
@@ -610,7 +618,7 @@
   function closeGwModal() {
     const stash = $('#gw-stash');
     const cfg = document.getElementById('gw-cfg');
-    ['gl-sec', 'sh-sec', 'rs-sec', 'lost-sec'].forEach((id) => { const n = document.getElementById(id); if (n && cfg) { n.open = false; cfg.appendChild(n); } });
+    ['gl-sec', 'plan-sec', 'gwal-sec', 'sh-sec', 'rs-sec', 'lost-sec'].forEach((id) => { const n = document.getElementById(id); if (n && cfg) { n.open = false; cfg.appendChild(n); } });
     const sim = document.getElementById('sim-sec'); if (sim && stash) stash.appendChild(sim);
     const host = $('#gwset-body'); if (host) host.innerHTML = '';
     mountedGw = ''; window.GwScope = null;
@@ -636,14 +644,25 @@
         <div class="gw-title"><b>${esc(g2.name || g2.device)}</b>
           ${g2.purpose ? `<small class="gw-about">${esc(g2.purpose)}</small>` : ''}
           ${g2.address ? `<small class="gw-about">📍 ${esc(g2.address)}</small>` : g2.shared ? '' : '<small class="gw-missing">Chưa có địa chỉ nơi lắp — bấm Sửa thông tin để tránh nhầm trạm.</small>'}
-          <small>ID ${esc(g2.device)} · ${esc(g2.site)} · ${devs.length ? `${devs.length} thiết bị · ${nw} widget` : 'chưa có thiết bị'}${gwState[g2.base] === 'online' && linkName(g2.base) ? ` · đang trực tuyến qua ${linkName(g2.base)}` : ''}${g2.shared ? ' · được chia sẻ, chỉ xem' : ''}</small>
-          ${g2.lan?.active ? '<small class="gw-setup">🔧 Đang cài đặt tại chỗ (đã nhấn BOOT trên board · Wi-Fi cài đặt đang bật)</small>' : ''}
+          <small>ID ${esc(g2.device)} · ${esc(g2.site)} · ${devs.length ? `${devs.length} thiết bị · ${nw} widget` : 'chưa có thiết bị'}${gwState[g2.base] === 'online' && linkName(g2.base) ? ` · đang trực tuyến qua ${linkName(g2.base)}` : ''}${g2.shared ? (readOnlyGw(g2) ? ' · được chia sẻ, chỉ xem' : ' · được chia sẻ, được điều khiển') : ''}</small>
+          ${g2.lan?.active ? '<small class="gw-setup">🔧 Đang cài đặt tại chỗ (Wi-Fi cài đặt đang bật)</small>' : ''}
           ${lan ? `<small class="gw-lan">Trong mạng nội bộ: ${[lan.wifi ? `Wi-Fi ${esc(lan.wifi)}` : '', lan.eth ? `dây ${esc(lan.eth)}` : ''].filter(Boolean).join(' · ')}</small>` : ''}</div>
         <div class="gw-set-act">
           ${g2.shared ? '' : '<button type="button" class="fit gw-ren" title="Tên, chức năng, địa chỉ nơi lắp (ID không đổi)">✎ Sửa thông tin</button>'}
           ${g2.lan?.active ? '<button type="button" class="fit gw-setup-end">⏹ Kết thúc cài đặt</button>' : ''}
+          ${g2.remoteSetup && !g2.lan?.active ? '<button type="button" class="fit gw-setup-begin" title="Thợ cài đặt không phải mở tủ nhấn BOOT">🔧 Mở cài đặt tại chỗ (10 phút)</button>' : ''}
           </div>`;
       info.querySelector('.gw-ren')?.addEventListener('click', () => editInfo(g2));
+      info.querySelector('.gw-setup-begin')?.addEventListener('click', async (e) => {
+        const b = e.currentTarget; b.disabled = true;
+        const send = () => api('POST', '/api/v1/gateway/setup-begin', { gw: key });
+        let r = await send();
+        if (r.status === 401 && r.data?.error === 'step_up_required' && window.Ctl?.unlock && await window.Ctl.unlock(r.data)) r = await send();
+        b.disabled = false;
+        if (!r.ok) return toast(`Không mở được cài đặt. ${window.ErrText(r.data?.error, r.status)}`, true);
+        toast('Đã gửi lệnh — thợ bắt Wi-Fi PLCIOT-… của board (hoặc mở https://<IP board>/m) trong 10 phút.');
+        setTimeout(() => load().then(view).catch(() => {}), 4000);
+      });
       info.querySelector('.gw-setup-end')?.addEventListener('click', async (e) => {
         const b = e.currentTarget; b.disabled = true;
         const r = await api('POST', '/api/v1/gateway/setup-end', { gw: key });
@@ -677,16 +696,17 @@
     };
     view();
     const moved = (id) => { const n = document.getElementById(id); if (n) m.appendChild(n); };
-    moved('gl-sec'); moved('sh-sec'); moved('rs-sec');
-    const simSec = document.getElementById('sim-sec');
+    if (g.shared) moved('gwal-sec');   // thành viên: gói, logic, firmware, hỗ trợ từ xa, data mạng, báo mất là việc của chủ
+    else { moved('plan-sec'); moved('gwal-sec'); moved('gl-sec'); moved('sh-sec'); moved('rs-sec'); }
+    const simSec = g.shared ? null : document.getElementById('sim-sec');
     if (simSec) { simSec.classList.remove('panel'); simSec.style.marginTop = '0'; simSec.querySelector('h2')?.remove(); mk('Data mạng', false).appendChild(simSec); }
-    moved('lost-sec');
-    mk('Gỡ gateway', false).innerHTML = `<p class="muted">${g.shared ? 'Gateway được chia sẻ: gỡ khỏi tài khoản của bạn, bạn cũng thôi nhận cảnh báo của nó.' : 'Gỡ cả gateway khỏi tài khoản (kể cả gateway chưa có thiết bị). Thêm lại bằng cách quét QR.'}</p>
+    if (!g.shared) moved('lost-sec');
+    mk('Gỡ gateway', false).innerHTML = `<p class="muted">${g.shared ? 'Gateway được chia sẻ: gỡ khỏi tài khoản của bạn, bạn cũng thôi nhận cảnh báo của nó.' : 'Gỡ cả gateway khỏi tài khoản (kể cả gateway chưa có thiết bị). Thêm lại ở nút “Thêm bộ điều khiển”.'}</p>
           <div class="row"><button type="button" class="fit danger gw-rm">Gỡ gateway</button></div>`;
     m.querySelector('.gw-rm').onclick = async () => {
       const name = `${g.name || g.device} (${g.device})`;
       const n = devs.length;
-      if (!await window.IosUI.confirm(g.shared ? `Gỡ gateway được chia sẻ ${name}?\nBạn cũng thôi nhận cảnh báo của nó. Muốn xem lại thì chủ phải mời lại.` : `Gỡ gateway ${name} khỏi tài khoản?\n${n ? `Toàn bộ ${n} thiết bị của gateway này sẽ bị gỡ cùng lúc (không gỡ lẻ từng thiết bị). ` : 'Gateway này chưa có thiết bị. '}Thêm lại bằng cách quét QR.`)) return;
+      if (!await window.IosUI.confirm(g.shared ? `Gỡ gateway được chia sẻ ${name}?\nBạn cũng thôi nhận cảnh báo của nó. Muốn xem lại thì chủ phải mời lại.` : `Gỡ gateway ${name} khỏi tài khoản?\n${n ? `Toàn bộ ${n} thiết bị của gateway này sẽ bị gỡ cùng lúc (không gỡ lẻ từng thiết bị). ` : 'Gateway này chưa có thiết bị. '}Thêm lại ở nút “Thêm bộ điều khiển”.`)) return;
       const r = await api('DELETE', `/api/gateways/${encodeURIComponent(g.site)}/${encodeURIComponent(g.device)}`);
       if (!r.ok) return toast(`Không gỡ được gateway. ${window.ErrText(r.data?.error, r.status)}`, true);
       toast(`Đã gỡ gateway ${name}.`);
@@ -704,18 +724,19 @@
     const l = gwList();
     if (!l.length) {
       if (mountedGw) closeGwModal();
-      if (host.__h !== 'none') { host.__h = 'none'; host.innerHTML = '<p class="muted">Chưa có gateway. Gắn gateway bằng mã ghép bên dưới.</p><div class="gw-pair"></div>'; window.PairCode?.show(host.querySelector('.gw-pair')); }
+      if (host.__h !== 'none') { host.__h = 'none'; host.innerHTML = '<p class="muted">Chưa có bộ điều khiển nào. Thêm bằng mã kích hoạt hoặc link bên dưới.</p><div class="gw-pair"></div>'; window.PairCode?.activate(host.querySelector('.gw-pair')); }
       return;
     }
     const want = currentGw().key;
     const html = `<label class="gw-pick">Gateway<select>${l.map((g) => `<option value="${esc(g.key)}"${g.key === want ? ' selected' : ''}>${esc(g.name || g.device)} · ${esc(g.device)}${g.shared ? ' (chia sẻ)' : ''}</option>`).join('')}</select></label>`;
     if (host.__h !== html) {
-      host.__h = html; host.innerHTML = html;
+      host.__h = html; host.innerHTML = `${html}<button type="button" class="fit gw-add">➕ Thêm bộ điều khiển</button><div class="gw-pair"></div>`;
+      host.querySelector('.gw-add').onclick = () => window.PairCode?.activate(host.querySelector('.gw-pair'));
       host.querySelector('select').onchange = (e) => openPoint(e.target.value);
     }
     if (mountedGw !== want) openGwModal(want);
   }
-  function render() { clearTimeout(renderQ); renderQ = 0; renderGrid(); renderGwLine(); renderGwTabs(); renderGwSettings(); announceGw(); syncActive(); }
+  function render() { clearTimeout(renderQ); renderQ = 0; renderGrid(); renderGwLine(); renderGwTabs(); renderGwSettings(); announceGw(); syncActive(); const add = $('#dev-add'); if (add) add.hidden = Boolean(currentGw()?.shared); }
   // Telemetry nhiều gateway đến dồn (mỗi gói một lần vẽ): gộp lại tối đa ~6 lần/giây. App ở nền / lưới không hiện (tab khác)
   // thì không vẽ gì — chỉ đánh dấu, hiện lại thì vẽ một lần với số liệu mới nhất.
   var renderQ = 0, renderLate = false;   // var: render() có thể được gọi trước dòng này lúc khởi động
@@ -806,7 +827,7 @@
     host.innerHTML = banner + groups.map((g) => `
       <section class="gw-group" data-gw="${esc(g.key)}">
         <div class="gw-head"${g.gw ? '' : ' hidden'}><span class="gw-ic" aria-hidden="true">${window.PlcIcons ? window.PlcIcons.device('gear', { on: false }) : ''}</span>
-          <div class="gw-title"><b>${esc(g.gw ? gwName(g.gw) : 'Thiết bị')}</b><small>${g.devs.length} thiết bị · ${g.devs.reduce((n, d) => n + d.widgets.length, 0)} widget${g.gw ? ` · ID ${esc(g.gw.device)}` : ''}${sharedGw(g.gw) ? ' · được chia sẻ, chỉ xem' : ''}</small></div></div>
+          <div class="gw-title"><b>${esc(g.gw ? gwName(g.gw) : 'Thiết bị')}</b><small>${g.devs.length} thiết bị · ${g.devs.reduce((n, d) => n + d.widgets.length, 0)} widget${g.gw ? ` · ID ${esc(g.gw.device)}` : ''}${sharedGw(g.gw) ? (readOnlyGw(g.gw) ? ' · được chia sẻ, chỉ xem' : ' · được chia sẻ, được điều khiển') : ''}</small></div>${g.gw && !sharedGw(g.gw) ? `<button type="button" class="gw-bell" data-gw="${esc(g.key)}" data-title="${esc(gwName(g.gw))}" title="Cảnh báo của gateway" aria-label="Cảnh báo của gateway ${esc(gwName(g.gw))}">🔔</button>` : ''}</div>
         <div class="gw-cards">${g.devs.filter((d) => !isUnreg(d)).map((d) => cardHtml(d, false)).join('')}${g.devs.filter(isUnreg).map(unregCard).join('')}</div>
       </section>`).join('');
 
@@ -965,7 +986,7 @@
       window.IosUI?.ready?.('devices');
       return;
     }
-    const mode = (LS.get('cfg', {})?.uiMode === 'pro') ? 'pro' : 'simple';
+    const mode = 'simple';
     let r;
     try { r = await api('GET', `/api/v1/ui/dashboard?mode=${mode}`); } catch { r = { ok: false, status: 0, data: { error: 'network' } }; }
     if (!r.ok) {
@@ -1069,7 +1090,8 @@
   }
 
   window.DevicesUi = { fbName, load, onConfig, onTelemetry, onAck, openModal, openPoint, getDashboard: () => dashboard, catchUp, render: () => render(),
-    activeBase: () => currentGw()?.base || '', activeName: () => currentGw()?.name || currentGw()?.device || '', activeLink: () => linkName(currentGw()?.base), onLink };   // topic gốc gw/<mqttId> của tab gateway đang chọn
+    activeBase: () => currentGw()?.base || '', activeName: () => currentGw()?.name || currentGw()?.device || '',
+    activeShared: () => Boolean(currentGw()?.shared), activeOwnKey: () => { const g = currentGw(); return g?.site && !g.shared ? `${g.site}/${g.device}` : ''; }, activeLink: () => linkName(currentGw()?.base), onLink };   // topic gốc gw/<mqttId> của tab gateway đang chọn
 
   document.addEventListener('DOMContentLoaded', () => {
     $('#dev-add')?.addEventListener('click', openModal);

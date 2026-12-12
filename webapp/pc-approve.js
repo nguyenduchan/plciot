@@ -1,8 +1,7 @@
 'use strict';
 /**
  * ĐIỆN THOẠI: xác nhận đăng nhập cho máy tính (QR hiện trên màn PC). Server: cloud/app/src/qrLogin.js, tài liệu docs/PC-QR-LOGIN.md.
- * Vào bằng 3 đường: quét QR trong app (devices.js gọi PcApprove.fromText), mở link qr.html từ camera máy (qr.html lưu mã rồi chuyển về app),
- * hoặc nút "Quét QR đăng nhập PC" ở Cài đặt. Người dùng phải GÕ 4 số đang hiện trên màn PC → không bị lừa quét QR do người khác dựng.
+ * Vào bằng 2 đường: quét QR trong app (nút quét trên thanh trên cùng, qr-scan.js) hoặc mở link qr.html từ camera máy (qr.html lưu mã rồi chuyển về app). Người dùng phải GÕ 4 số đang hiện trên màn PC → không bị lừa quét QR do người khác dựng.
  */
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
@@ -115,9 +114,10 @@
     if (!el) return;
     const r = await api('GET', '/api/login/qr/sessions');
     const list = r.ok ? r.data.sessions || [] : [];
+    const panel = el.closest('.panel'); if (panel) panel.hidden = !list.length;   // chưa có máy tính nào thì không chiếm chỗ
     el.innerHTML = list.length ? list.map((s) => `<div class="row" style="align-items:center;justify-content:space-between;gap:10px;margin:6px 0">
       <span>${esc(s.agent)}<br><small class="muted">${esc(s.ip)} · vào ${new Date(s.at).toLocaleString('vi-VN')}</small></span>
-      <button type="button" data-rv="${esc(s.id)}">Đăng xuất</button></div>`).join('') : '<p class="muted">Chưa có máy tính nào.</p>';
+      <button type="button" data-rv="${esc(s.id)}">Đăng xuất</button></div>`).join('') : '';
     el.querySelectorAll('[data-rv]').forEach((b) => { b.onclick = async () => { b.disabled = true; await api('POST', '/api/login/qr/sessions/revoke', { id: b.dataset.rv }); renderSessions(el); }; });
   }
   window.addEventListener('pc-sessions-changed', () => renderSessions($('#pc-sessions')));
@@ -132,7 +132,6 @@
   window.PcApprove = { open, fromText, parse, renderSessions };
   window.addEventListener('load', () => {
     pending();
-    const sc = $('#pc-scan'); if (sc) sc.onclick = () => $('#dev-add')?.click();
     renderSessions($('#pc-sessions'));
   });
 })();

@@ -30,7 +30,7 @@ import { createBoardQueue } from './boardQueue.js';
 import { listTemplates } from './deviceLibrary.js';
 import { pushToUser } from './webPush.js';
 import { pushTitle } from './alertFormat.js';
-import { gatewaySolution, gatewayBinds, gatewayFields, setOwnerBinds, solutionPositions, solutionUi, solutionChoices, setGatewaySolution } from './gatewaySolution.js';
+import { gatewaySolution, gatewayBinds, gatewayFields, setOwnerBinds, gatewayHidden, setOwnerHidden, solutionPositions, solutionUi, solutionChoices, setGatewaySolution } from './gatewaySolution.js';
 import { defaultSolution } from './solutions.js';
 
 const SKEW_MS = 60_000;
@@ -350,7 +350,7 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
   app.get('/api/v1/gateway/binds', limit, requireAuth, (req, res) => {
     const g = ownerGw(req, res, req.query); if (!g) return;
     const solution = solutionOf(g.site, g.device);
-    res.json({ solution, title: solutionUi(solution)?.title || '', solutions: solutionChoices(), positions: solution ? solutionPositions(solution) : [], fields: gatewayFields(db, g.site, g.device), binds: gatewayBinds(db, g.site, g.device) });
+    res.json({ solution, title: solutionUi(solution)?.title || '', solutions: solutionChoices(), positions: solution ? solutionPositions(solution) : [], fields: gatewayFields(db, g.site, g.device), binds: gatewayBinds(db, g.site, g.device), hidden: gatewayHidden(db, g.site, g.device) });
   });
   app.put('/api/v1/gateway/solution', limit, requireAuth, (req, res) => {
     const g = ownerGw(req, res, req.body); if (!g) return;
@@ -359,6 +359,12 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
     const r = setGatewaySolution(db, g.site, g.device, want);
     if (r.error) return bad(res, r.status, r.error);
     if (r.changed) audit(db, 'gateway_solution_owner', { userId: g.u.id, ip: clientIp(req), detail: `${g.site}/${g.device} → ${want || 'basic'}` });
+    res.json(r);
+  });
+  app.put('/api/v1/gateway/hidden', limit, requireAuth, (req, res) => {
+    const g = ownerGw(req, res, req.body); if (!g) return;
+    const r = setOwnerHidden(db, g.site, g.device, solutionOf(g.site, g.device), req.body?.hidden);
+    if (r.error) return bad(res, r.status, r.error);
     res.json(r);
   });
   app.put('/api/v1/gateway/binds', limit, requireAuth, (req, res) => {

@@ -14,7 +14,7 @@ import { specFor, parseUserKeys } from './childControl.js';
 import { clientIp } from '@plciot/security';
 import { mqttIdFor, gatewaysOfUser } from './mqttIds.js';
 import { dropGatewayInfoIfOrphan } from './gatewayNames.js';
-import { gatewayLan } from './gatewayUpdate.js';
+import { gatewayLan, canRemoteSetup } from './gatewayUpdate.js';
 import { rebuildAclFromUsers, reloadMosquitto } from './mqttProvision.js';
 import { planWidgetLimit, effectivePlan, planTitle } from './entitlements.js';
 import { deviceLimitFn, annotateDashboard } from './gatewayLicense.js';
@@ -28,11 +28,11 @@ import { rateLimit } from '@plciot/security';
 import { releaseSiteIfEmpty } from './sites.js';
 import { initShareTables, isShared, refreshShares } from './gatewayShares.js';
 import { deviceOf, migrateGatewayConfigs, dropHubPlaceholders } from './gatewayConfig.js';
-import { gatewaySolution, gatewayBinds } from './gatewaySolution.js';
+import { gatewaySolution, gatewayBinds, gatewayHidden } from './gatewaySolution.js';
 import { defaultSolution } from './solutions.js';
 
 /** Gateway của user + giải pháp (kiểu giao diện) của từng gateway — webapp chia tab theo gateway và nạp giao diện tương ứng. */
-const gatewaysWithSolution = (db, u) => gatewaysOfUser(db, u).map((g) => ({ ...g, solution: gatewaySolution(db, g.site, g.device) || (defaultSolution() === 'basic' ? '' : defaultSolution()), binds: gatewayBinds(db, g.site, g.device), lan: g.shared ? null : gatewayLan(db, g.site, g.device) }));
+const gatewaysWithSolution = (db, u) => gatewaysOfUser(db, u).map((g) => ({ ...g, solution: gatewaySolution(db, g.site, g.device) || (defaultSolution() === 'basic' ? '' : defaultSolution()), binds: gatewayBinds(db, g.site, g.device), hidden: gatewayHidden(db, g.site, g.device), lan: g.shared ? null : gatewayLan(db, g.site, g.device), remoteSetup: !g.shared && canRemoteSetup(db, g.site, g.device) }));
 
 const SAFE = /^[a-zA-Z0-9_-]{1,48}$/;
 

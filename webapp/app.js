@@ -14,7 +14,8 @@ const cfg = Object.assign({ url: 'wss://plc-mqtt.dieukhientudong.net', user: 'ap
   keepMinDays: '30', keepHourDays: '730', maxMB: '0', uiMode: 'simple' }, LS.get('cfg', {}));
 delete cfg.demo;   // chế độ chạy thử đã bỏ: cấu hình cũ còn cờ này thì gỡ
 const applyDbLimits = () => DB.setLimits({ minDays: cfg.keepMinDays, hourDays: cfg.keepHourDays, maxMB: cfg.maxMB });
-const simpleUi = () => cfg.uiMode !== 'pro';
+cfg.uiMode = 'simple';   // chỉ còn một kiểu giao diện (máy từng chọn "Kỹ thuật" cũng về kiểu này); chọn hình / màu ở "Kiểu hiển thị thiết bị"
+const simpleUi = () => true;
 const names = (str, p) => Array.from({ length: 8 }, (_, i) => (str.split(',')[i] || '').trim() || (simpleUi() ? `${p === 'Y' ? 'Thiết bị' : 'Cảm biến'} ${i + 1}` : p + i));
 
 const S = { regs: new Array(R.NREG).fill(0), status: 'offline', ts: 0 };
@@ -181,11 +182,8 @@ function applyRole(role) {
   if (l) l.hidden = !S.dashboardAdmin;   // chỉ admin cao nhất (ADMIN_DASHBOARD_USERS)
 }
 function applySubscription(sub) {
-  const panel = $('#sub-panel');
-  const info = $('#sub-info');
-  if (!panel || !info) return;
-  if (!sub) { panel.hidden = true; return; }
-  panel.hidden = false;
+  const info = $('#sub-info');   // trong Cài đặt gateway → Gói dịch vụ
+  if (!info || !sub) return;
   const exp = sub.expiresAt ? new Date(sub.expiresAt).toLocaleDateString() : 'không hết hạn';
   void exp;
   // Tính tiền THEO GATEWAY: chi tiết từng gateway do PlanUi (plan.js) tải từ /api/gateway-licenses
@@ -230,32 +228,7 @@ async function command(desc, a, v, cf) {
 }
 const RUN_CF = ['Chạy băng tải?', 'Máy sẽ chạy ngay. Hãy chắc chắn khu vực quanh máy an toàn.', 'Chạy'];
 const STOP_CF = ['Dừng băng tải?', 'Máy sẽ dừng ngay. Sản phẩm đang trên băng tải có thể bị ảnh hưởng.', 'Dừng máy'];
-const queries = {};
-function queryRead() {
-  const a = parseInt($('#q-a').value, 10), n = parseInt($('#q-n').value || '1', 10), out = $('#q-out');
-  if (!(a >= 0 && a <= 299 && n >= 1 && n <= 20)) { out.textContent = 'Địa chỉ 0–299, số lượng 1–20'; return; }
-  const id = 'q' + Date.now().toString(36);
-  if (S.status !== 'online') { out.textContent = 'Không có kết nối tới PLC'; return; }
-  out.textContent = 'Đang đọc…';
-  if (viaServer()) {
-    Ctl.send({ id, op: 'read', a, n }).then((r) => {
-      if (r.error) { out.textContent = CTL_ERR(r.error) || 'Đã huỷ'; return; }
-      queries[id] = setTimeout(() => { delete queries[id]; out.textContent = 'PLC không phản hồi'; }, 6000);
-    });
-    return;
-  }
-  if (!link.send({ id, op: 'read', a, n })) { out.textContent = 'Không có kết nối tới PLC'; return; }
-  queries[id] = setTimeout(() => { delete queries[id]; out.textContent = 'PLC không phản hồi'; }, 6000);
-}
-function onQueryAck(a) {
-  clearTimeout(queries[a.id]); delete queries[a.id];
-  const out = $('#q-out');
-  out.innerHTML = a.ok && Array.isArray(a.v)
-    ? '<table>' + a.v.map((v, i) => `<tr><td>D${a.a + i}</td><td>${v} (0x${v.toString(16).toUpperCase().padStart(4, '0')})</td></tr>`).join('') + '</table>'
-    : 'Không đọc được (ngoài phạm vi hoặc PLC lỗi)';
-}
 function onAck(a) {
-  if (queries[a.id]) return onQueryAck(a);
   if (!pending[a.id]) return;
   clearTimeout(pending[a.id]); delete pending[a.id];
   const d = pendDesc[a.id]; delete pendDesc[a.id];
@@ -499,7 +472,6 @@ function render() {
       const on = regs[R.MAN] >> i & 1;
       return `<button class="sw ${on ? 'on' : ''}" data-i="${i}" aria-pressed="${on ? 'true' : 'false'}" ${manual && S.status === 'online' ? '' : 'disabled'}><span class="sw-l"><span class="sw-n">${esc(n)}</span>${n === `Y${i}` ? '' : `<small class="addr">Y${i}</small>`}</span><span class="sw-s">${on ? 'BẬT' : 'TẮT'}</span><b></b></button>`;
     }).join('');
-    $('#name-hint').hidden = Boolean((cfg.outNames || '').trim());
   }
   if (visible('rep')) Dash.tick();
 }
@@ -646,13 +618,6 @@ async function openDb() {
 }
 
 /* Keep cfg.site/dev aligned with account binding so history sync is authorized. */
-function lockTenantFields(locked) {
-  ['site', 'dev', 'user', 'pass'].forEach((id) => {
-    const el = $('#' + id);
-    if (el) el.readOnly = locked;
-  });
-}
-
 window.applySiteFromDevices = (site, gateway) => {
   // Thêm thiết bị (có thể là gateway khác) → lấy lại user/topicBase/topicBases từ server rồi nối lại MQTT, không cần tải lại trang.
   const before = JSON.stringify([cfg.site, cfg.dev, cfg.topicBase, cfg.topicBases]);
@@ -666,7 +631,6 @@ window.applySiteFromDevices = (site, gateway) => {
 async function alignSiteDevFromSession() {
   const session = LS.get('session', null);
   if (!session?.token) {
-    lockTenantFields(false);
     return;
   }
   try {
@@ -688,7 +652,7 @@ async function alignSiteDevFromSession() {
       if (cfg.pass !== me.mqtt.pass) { cfg.pass = me.mqtt.pass; changed = true; }
       if (cfg.site !== me.mqtt.site) { cfg.site = me.mqtt.site; changed = true; }
       if (cfg.dev !== me.mqtt.device) { cfg.dev = me.mqtt.device; changed = true; }
-      if (me.mqtt.topicBase && cfg.topicBase !== me.mqtt.topicBase) { cfg.topicBase = me.mqtt.topicBase; changed = true; }
+      if ((cfg.topicBase || '') !== (me.mqtt.topicBase || '')) { cfg.topicBase = me.mqtt.topicBase || ''; changed = true; }   // rời / gỡ gateway: bỏ topic cũ
       const bases = me.mqtt.topicBases;
       if (Array.isArray(bases) && JSON.stringify(cfg.topicBases) !== JSON.stringify(bases)) {
         cfg.topicBases = bases; changed = true;
@@ -698,8 +662,6 @@ async function alignSiteDevFromSession() {
       if (cfg.dev !== me.notifyDevice) { cfg.dev = me.notifyDevice; changed = true; }
     }
     if (changed) LS.set('cfg', cfg);
-    loadSettings();
-    lockTenantFields(true);
   } catch {}
 }
 function connect() {
@@ -711,26 +673,8 @@ function connect() {
   if (!connect.gwEv) { connect.gwEv = true; document.addEventListener('gw-active-changed', () => link?.restatus?.()); }
   link.start();
 }
-function loadSettings() {
-  ['url', 'user', 'pass', 'site', 'dev', 'inNames', 'outNames', 'maxRate', 'pitchCm', 'keepMinDays', 'keepHourDays', 'maxMB'].forEach((k) => { $('#' + k).value = cfg[k]; });
-  showStorage();
-}
-
-/* Local storage panel: usage vs. cap, and clear button */
-async function showStorage() {
-  const el = $('#storage-info'); if (!el) return;
-  try {
-    const s = await DB.stats(), mb = (b) => (b / 1048576).toFixed(1);
-    el.textContent = `Đang dùng ~${mb(s.estBytes)} MB (${s.min} điểm/phút, ${s.hour} điểm/giờ, ${s.raw} điểm thô)`
-      + (s.maxBytes ? ` · giới hạn ${mb(s.maxBytes)} MB` : ' · không giới hạn dung lượng')
-      + (s.quota ? ` · trình duyệt cấp tối đa ${mb(s.quota)} MB` : '');
-  } catch { el.textContent = ''; }
-}
-
 document.querySelectorAll('nav button').forEach((b) => b.onclick = () => showTab(b.dataset.tab));
 $('#user-set-open')?.addEventListener('click', () => showTab('set'));
-$('#uiMode').value = cfg.uiMode;
-$('#uiMode').onchange = () => { cfg.uiMode = $('#uiMode').value; LS.set('cfg', cfg); location.reload(); }; // tải lại để dựng đúng bố cục và biểu đồ của kiểu mới
 applyUi();
 $('#m-auto').onclick = () => command('Chuyển chế độ Tự động', R.MODE, 0, ['Chuyển sang Tự động?', 'PLC sẽ tự chạy theo chương trình; các đầu ra bật tay sẽ không còn tác dụng.', 'Tự động']);
 $('#m-man').onclick = () => command('Chuyển chế độ Thủ công', R.MODE, 1, ['Chuyển sang Thủ công?', 'Bạn sẽ bật/tắt từng đầu ra bằng tay. Khoá liên động của PLC vẫn có hiệu lực.', 'Thủ công']);
@@ -739,9 +683,7 @@ $('#switches').onclick = (e) => {
   const i = +b.dataset.i, n = names(cfg.outNames, 'Y')[i], turnOn = !(S.regs[R.MAN] >> i & 1);
   command(`${turnOn ? 'Bật' : 'Tắt'} ${n}`, R.MAN, S.regs[R.MAN] ^ (1 << i), [`${turnOn ? 'Bật' : 'Tắt'} ${n}?`, `Đầu ra Y${i} sẽ ${turnOn ? 'bật' : 'tắt'} ngay.`, turnOn ? 'Bật' : 'Tắt']);
 };
-$('#name-link').onclick = () => { showTab('set'); setTimeout(() => $('#outNames')?.focus(), 50); return false; };
 document.querySelectorAll('.conv-range').forEach((el) => el.onclick = (e) => { if (e.target.dataset.h) { rangeH = +e.target.dataset.h; render(); } });
-$('#q-go').onclick = queryRead;
 document.addEventListener('click', (e) => {   // machine control: same buttons on Tổng quan and in the dashboard panel
   const id = e.target.id;
   if (id === 'w-start' || id === 'dc-start') command('Chạy máy', R.RUN_REQ, 1, RUN_CF);
@@ -752,24 +694,6 @@ $('#c-start').onclick = () => command('Chạy máy', R.RUN_REQ, 1, RUN_CF);
 $('#c-stop').onclick = () => command('Dừng máy', R.RUN_REQ, 0, STOP_CF);
 $('#c-set').onclick = () => { const v = parseInt($('#target').value || '0', 10); if (v >= 0 && v <= 65535) sendReg(R.TARGET, v); else toast('Giá trị không hợp lệ. Hãy nhập số từ 0 đến 65535.', true); };
 $('#c-reset').onclick = async () => { if (await window.IosUI.confirm('Xoá số đếm hiện tại về 0?')) sendReg(R.RESET, 1); };
-$('#save').onclick = () => {
-  const session = LS.get('session', null);
-  const locked = Boolean(session?.token);
-  const keys = locked
-    ? ['url', 'inNames', 'outNames', 'maxRate', 'pitchCm']
-    : ['url', 'user', 'pass', 'site', 'dev', 'inNames', 'outNames', 'maxRate', 'pitchCm'];
-  keys.concat(['keepMinDays', 'keepHourDays', 'maxMB']).forEach((k) => { cfg[k] = $('#' + k).value.trim(); });
-  applyDbLimits();
-  // Tenant fields always come from account when logged in (cannot pivot to another user/PLC)
-  if (locked) {
-    /* keep cfg.user/pass/site/dev from alignSiteDevFromSession */
-  }
-  LS.set('cfg', cfg); openDb().then(() => { connect(); DB.compact().then(showStorage); showTab('dash'); toast('Đã lưu'); });
-};
-$('#storage-clear').onclick = async () => {
-  if (!await window.IosUI.confirm('Xoá toàn bộ dữ liệu lịch sử lưu trên thiết bị này? (dữ liệu trên máy chủ không bị ảnh hưởng)')) return;
-  await DB.clearAll(); hist = []; showStorage(); toast('Đã xoá dữ liệu trên thiết bị');
-};
 $('#logout').onclick = async () => {
   if (!(await confirmAction('Đăng xuất?', 'Bạn sẽ phải đăng nhập lại để xem và điều khiển thiết bị.', 'Đăng xuất'))) return;
   toast('Đang đăng xuất…');
@@ -820,7 +744,6 @@ document.addEventListener('visibilitychange', () => {
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
 applyDbLimits();
-loadSettings();
 applyRole(LS.get('session', null)?.role);
 // MQTT (số liệu trực tiếp) KHÔNG được chờ IndexedDB/đồng bộ lịch sử: trên icon Màn hình chính iPhone (bộ nhớ trống, IndexedDB chậm/lỗi) bước này có thể treo
 // và khi đó webapp mãi mãi "Mất kết nối". Nối ngay; lịch sử mở song song, lỗi chỉ ghi cảnh báo.

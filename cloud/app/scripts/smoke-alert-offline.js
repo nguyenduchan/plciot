@@ -49,8 +49,11 @@ const link = async (userId, chat, phone) => {
 };
 await link(11, 1011, '0933444555');
 await link(21, 1021, '0912345678');
-s.people.invite(11, 's', 'g1', { phone: '0912345678' });
-s.people.respond(21, 's', 'g1', 'accept');
+const { setGatewayPlan } = await import('../src/tagPlans.js');
+setGatewayPlan(db, 's', 'g1', { plan: 'basic' });
+const invite = s.people.createLink(11, 's', 'g1');
+s.people.claimLink(21, invite.token);
+s.people.answerLink(11, 's', 'g1', s.people.requests('s', 'g1')[0].id, true);
 const alerts = (from) => tgSent.slice(from).filter((m) => m.text.includes('Trạm:'));
 const HOUR = 3_600_000;
 

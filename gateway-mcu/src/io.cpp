@@ -1,5 +1,6 @@
 // I/O trên board: DI1..DI8 (GPIO), DO1..DO8 (TCA9554 qua I2C), LED RGB, còi, nút BOOT.
 #include "gw.h"
+#include <atomic>
 #include <array>
 #include "consts.h"
 #include <Wire.h>
@@ -15,6 +16,11 @@ uint32_t doMin(int ch) { const uint32_t a = s_doMinCfg[ch]; const uint32_t b = l
 bool s_tca = false;
 uint32_t s_btnDown = 0;
 bool s_btnWas = false, s_resetArmed = false;
+#ifdef FW_DEV_PUBKEY2
+// Nút BOOT ảo (bản dev, lệnh USB "dev.boot" để test tự động): task lan đặt yêu cầu, main nhận và coi như nút đang được nhấn.
+std::atomic<uint32_t> s_virtReq{0};          // ms giữ đang chờ main nhận (0 = không có)
+uint32_t s_virtStart = 0, s_virtMs = 0;      // chỉ main
+#endif
 
 // ---- DI: lấy mẫu nền 2 ms → lọc rung → bộ đếm cạnh lên. Giá trị chính là MỨC đã lọc (tự phục hồi sau mất gói / khởi động lại);
 // bộ đếm cạnh dành cho tín hiệu xung (đồng hồ lưu lượng, đếm sản phẩm) — không mất xung dù engine đọc chậm.
@@ -366,13 +372,31 @@ void ioLed(uint8_t r, uint8_t g, uint8_t b) { rgbLedWrite(PIN_RGB, r, g, b); }
 void ioBeep(int ms) { digitalWrite(PIN_BUZZER, HIGH); delay(static_cast<uint32_t>(ms > 0 ? ms : 0)); digitalWrite(PIN_BUZZER, LOW); }
 
 /// Nút BOOT: nhấn ngắn (< 3 s) → mở cho admin đăng nhập 10 phút; giữ 10 s → xoá cấu hình (giữ khoá danh tính và mã kết nối).
+#ifdef FW_DEV_PUBKEY2
+void ioBootVirtual(uint32_t ms) { s_virtReq.store(ms); actWake(); }
+#endif
+
+/// Nút thật HOẶC (bản dev) nút ảo: cả hai đi cùng một đường xử lý trong ioLoop.
+static bool bootDown(uint32_t now) {
+  const bool pin = digitalRead(PIN_BOOT) == LOW;
+#ifdef FW_DEV_PUBKEY2
+  const uint32_t req = s_virtReq.exchange(0);
+  if (req) { s_virtStart = now; s_virtMs = req; }
+  if (s_virtMs && now - s_virtStart >= s_virtMs) { s_virtMs = 0; }
+  return pin || s_virtMs != 0;
+#else
+  (void)now;
+  return pin;
+#endif
+}
+
 bool ioButtonBusy() {
   return s_btnWas || s_resetArmed;   // board: nhấn → ngắt GPIO đánh thức main; đang giữ → main thức dày để đo thời gian giữ
 }
 
 void ioLoop() {
-  const bool down = digitalRead(PIN_BOOT) == LOW;
   const uint32_t now = millis();
+  const bool down = bootDown(now);
   if (down && !s_btnWas) { s_btnDown = now; s_resetArmed = false; }
   if (down && !s_resetArmed && now - s_btnDown > kBootResetHoldMs) { s_resetArmed = true; ioBeep(600); }
   if (!down && s_btnWas) {

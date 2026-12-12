@@ -7,6 +7,9 @@
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/entropy.h>
 #include <mbedtls/x509_crt.h>
+#include <mbedtls/sha256.h>
+#include <cstdio>
+#include <cstring>
 // TLS client của bản giả lập: CHÍNH mbedtls (cùng thư viện ESP-IDF dùng) chạy trên socket Windows.
 // Cùng các hàm firmware gọi trên NetworkClientSecure của Arduino-ESP32: setInsecure, setHandshakeTimeout, connect, getPeerCertificate…
 class NetworkClientSecure : public Client {
@@ -38,7 +41,17 @@ class NetworkClientSecure : public Client {
   uint8_t connected() override;
   operator bool() override { return connected(); }
   const mbedtls_x509_crt* getPeerCertificate() { return open_ ? mbedtls_ssl_get_peer_cert(&ssl_) : nullptr; }
+  /// Ghim chứng chỉ như Arduino-ESP32: fp = 64 ký tự hex SHA-256 của chứng chỉ server.
+  bool verify(const char* fp, const char* /*domain*/) {
+    const mbedtls_x509_crt* c = getPeerCertificate();
+    if (c == nullptr || fp == nullptr || std::strlen(fp) != 64) { return false; }
+    unsigned char h[32]; if (mbedtls_sha256(c->raw.p, c->raw.len, h, 0) != 0) { return false; }
+    char hex[65]; for (int i = 0; i < 32; i++) { std::snprintf(hex + i * 2, 3, "%02x", h[i]); }
+    for (int i = 0; i < 64; i++) { if (hex[i] != (fp[i] | 0x20)) { return false; } }
+    return true;
+  }
   SOCKET socket() const { return s_; }
+  int fd() const { return static_cast<int>(s_); }
  private:
   bool fill(int waitMs);
   const char* sni_ = nullptr;

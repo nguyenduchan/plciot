@@ -527,6 +527,13 @@ void cmdLogic(String raw, uint32_t tIn, CmdWrite& w) {
       if (!trusted || !id.length()) { logf("Bỏ lệnh reboot không có chữ ký server / id"); return; }
       sendAck(ack(id, true));
       otaRemoteReboot(String(r["by"] | ""));
+    } else if (sys == "setup_begin") {
+      // chủ trạm bấm "Mở cài đặt tại chỗ" trên webapp: thợ cài đặt không phải mở tủ nhấn BOOT. Phiên này không ghép PC / đổi tài khoản được.
+      if (!trusted || !id.length()) { logf("Bỏ lệnh setup_begin không có chữ ký server / id"); return; }
+      const bool ok = mobileEnabled() && apiOpenWindowRemote(SETUP_WINDOW_MS);
+      const String a = ack(id, ok, ok ? String("") : String("mobile_off")); rememberAck(id, a); sendAck(a);
+      if (ok) { ioBeep(80); evLog("setup_begin", "Chủ trạm " + String(r["by"] | "") + " mở cài đặt tại chỗ từ webapp", true); }
+      s_republish = true;
     } else if (sys == "setup_end") {
       // chủ trạm bấm "Kết thúc cài đặt" trên webapp: đã nhấn BOOT nhưng không cài nữa → đóng cửa sổ, huỷ phiên KTV, tắt Wi-Fi cài đặt
       if (!trusted || !id.length()) { logf("Bỏ lệnh setup_end không có chữ ký server / id"); return; }
@@ -865,18 +872,6 @@ bool applyKitMain(JsonObjectConst kit, const String& qr, const String& api, Stri
   return true;
 }
 
-/// Xin lại chứng chỉ xuất xưởng đã ghi sổ (board mất NVS): chứng minh giữ khoá riêng. "" = đã lưu.
-String factoryCertFetch(const String& api, bool viaCloudTask) {
-  if (!timeSynced()) { String dummy; if (viaCloudTask) { httpsPostOnCloud("/api/v1/gateway/login/start", "{}", dummy); } else { httpsJson(apiBase(api) + "/api/v1/gateway/login/start", "{}", "", dummy); } }
-  const int64_t ts = nowMs();
-  JsonDocument body; body["pubkey"] = idPublicKey(); body["ts"] = ts; body["sig"] = idSign("fcert|" + String(ts));
-  String req, resp; serializeJson(body, req);
-  const int st = viaCloudTask ? httpsPostOnCloud("/api/v1/gateway/factory-cert", req, resp) : httpsJson(apiBase(api) + "/api/v1/gateway/factory-cert", req, "", resp);
-  if (st != 200) { return st < 0 ? String("offline") : errorOf(resp, st); }
-  JsonDocument r; deserializeJson(r, resp);
-  return factoryCertSet(r["fc"]);
-}
-
 bool doRegister(const String& api, const String& loginJson, String& msg) {
   JsonDocument l;
   if (deserializeJson(l, loginJson)) { msg = "phiên đăng nhập không hợp lệ"; return false; }
@@ -889,9 +884,6 @@ bool doRegister(const String& api, const String& loginJson, String& msg) {
   JsonDocument body;
   body["fp"] = fingerprint(); body["pubkey"] = idPublicKey(); body["ts"] = ts;
   body["sig"] = idSign("register|" + String(uid) + "|" + String(ts));
-  if (!factoryCertJson().length()) { factoryCertFetch(api, false); }
-  const String fc = factoryCertJson();
-  if (fc.length()) { JsonDocument c; if (!deserializeJson(c, fc)) { body["fc"] = c; } }
   body["solution"] = g_cfg.solution;
   JsonDocument cfgMsg; deserializeJson(cfgMsg, configMessage()); body["config"] = cfgMsg;
   String req, resp; serializeJson(body, req);
@@ -899,8 +891,8 @@ bool doRegister(const String& api, const String& loginJson, String& msg) {
   if (st < 200 || st >= 300) {
     const String e = st < 0 ? "không nối được server" : errorOf(resp, st);
     if (e == "device_blocked") { lockByServer(); msg = "Thiết bị đã bị khoá (báo mất) — liên hệ nhà cung cấp."; return false; }
-    msg = e == "factory_cert_required" ? "Board chưa được cấp chứng chỉ xuất xưởng — liên hệ nhà cung cấp." :
-          e == "too_many_gateways" ? "Tài khoản đã đạt số gateway tối đa." : e == "invalid_proof" ? "Đồng hồ board lệch quá 5 phút so với server." :
+    msg = e == "too_many_gateways" ? "Tài khoản đã đạt số gateway tối đa." : e == "invalid_proof" ? "Đồng hồ board lệch quá 5 phút so với server." :
+          e == "already_owned" ? "Board đang thuộc tài khoản khác — nhấn BOOT rồi gắn bằng mã ghép của chủ mới." :
           e == "unauthorized" || e == "session_revoked" ? "Phiên đăng nhập hết hạn — đăng nhập lại." : "Kết nối lỗi: " + e;
     return false;
   }
@@ -1019,7 +1011,14 @@ void syncTask(void*) {
 
 /// Một phiên TLS được BẮT TAY mỗi lúc (cần RAM trong liền): nối MQTT giữ chung khoá với HTTPS.
 struct HttpsHold {
-  HttpsHold() { while (xSemaphoreTakeRecursive(s_httpMx, pdMS_TO_TICKS(500)) != pdTRUE) { wdtFeedSelf(); } }
+  HttpsHold() {
+    const uint32_t t0 = millis();
+    while (millis() - t0 < kHttpsHoldMaxMs) {   // báo sống CÓ HẠN; quá hạn thì lockTake: kẹt thật sẽ bị bắt
+      if (xSemaphoreTakeRecursive(s_httpMx, pdMS_TO_TICKS(500)) == pdTRUE) { return; }
+      wdtFeedSelf();
+    }
+    lockTake(s_httpMx, "https");
+  }
   ~HttpsHold() { xSemaphoreGiveRecursive(s_httpMx); }
   HttpsHold(const HttpsHold&) = delete; HttpsHold& operator=(const HttpsHold&) = delete; HttpsHold(HttpsHold&&) = delete; HttpsHold& operator=(HttpsHold&&) = delete;
 };
@@ -1149,7 +1148,7 @@ bool connectMqtt() {
   const String id = "scada-" + site + "-" + device + "-" + String(static_cast<uint32_t>(ESP.getEfuseMac()), HEX);
   const String will = b + "/status";
   // phiên MQTT trên đường vừa mở (WSS hoặc thẳng): đăng nhập, LWT = offline
-  const auto login = [&](const String& toHost, uint16_t toPort) {
+  const auto signIn = [&](const String& toHost, uint16_t toPort) {
     s_mqttHost = toHost;   // PubSubClient chỉ giữ CON TRỎ tới tên host → biến sống suốt chương trình (thread cloud)
     s_mqtt.setServer(s_mqttHost.c_str(), toPort);
     s_mqtt.setKeepAlive(kMqttKeepAliveSec);   // giá trị BÁO broker trong CONNECT (broker ngắt sau 1,5×)
@@ -1171,7 +1170,7 @@ bool connectMqtt() {
       up = s_ws.openDirect(s_tlsDirect, dHost, dPins, static_cast<int32_t>(kMqttConnectMs), derr, modemDirectPort());
       wdtFeedSelf();
     }
-    if (up) { up = login(dHost, static_cast<uint16_t>(dPort)); if (!up && s_busyAnswer) { return false; } }   // broker báo bận: sang Cloudflare cũng cùng broker, chỉ thêm tải else { logf("Cloud: đường thẳng %s:%d — %s", dHost.c_str(), dPort, derr.c_str()); }
+    if (up) { up = signIn(dHost, static_cast<uint16_t>(dPort)); if (!up && s_busyAnswer) { return false; } }   // broker báo bận: sang Cloudflare cũng cùng broker, chỉ thêm tải else { logf("Cloud: đường thẳng %s:%d — %s", dHost.c_str(), dPort, derr.c_str()); }
     wdtFeedSelf();
     if (up) { s_directUpAt = millis(); if (s_directUpAt == 0U) { s_directUpAt = 1; } } else { noteDirectFail(); }
   }
@@ -1190,7 +1189,7 @@ bool connectMqtt() {
       return false;
     }
     wdtFeedSelf();
-    if (!login(host, static_cast<uint16_t>(port))) { return false; }
+    if (!signIn(host, static_cast<uint16_t>(port))) { return false; }
   }
   s_mqtt.setKeepAlive(kMqttPingSec);        // nhịp board tự ping (ngắn hơn: giữ Cloudflare / NAT nhà mạng không đóng đường im)
   wdtFeedSelf();
@@ -1317,7 +1316,10 @@ void cloudAckStats(JsonObject out) {
   out["Le10s"] = static_cast<uint32_t>(s_ackLe10); out["Gt10s"] = static_cast<uint32_t>(s_ackGt10); out["MaxMs"] = static_cast<uint32_t>(s_ackMaxMs);
   out["Resent"] = static_cast<uint32_t>(s_ackResent);
 }
+namespace {
 volatile int s_probeLeft = 0, s_probeGapMs = 0;
+uint32_t s_probeAt = 0;   // chỉ thread cloud
+}  // namespace
 void cloudDevBusy(int n, int retryAfterSec) { s_devRetryAfter = static_cast<uint32_t>(constrain(retryAfterSec, 0, 600)); s_devBusy = constrain(n, 0, 20); s_restart = true; }
 void cloudDevProbe(int n, int gapMs) { s_probeGapMs = constrain(gapMs, 500, 60000); s_probeLeft = constrain(n, 0, 200); }
 
@@ -1327,6 +1329,7 @@ void cloudLoop() {
 #endif
   s_cloudThread = selfThread();
   cloudRunPendingGet();
+  claimTick();
   noteLoopGap();
   netMeterLoop();
   diagService(s_link, cloudPublishFwq);
@@ -1437,10 +1440,10 @@ void cloudLoop() {
     } else if (!s_via4g || millis() - s_latAt > kLatReportMs) { s_latId = ""; }
   }
   // bản dev: gói thử QoS 1 đo đường truyền — ack mang id lạ, server và webapp bỏ qua
-  if (static uint32_t at = 0; s_probeLeft > 0 && s_link && millis() - at >= static_cast<uint32_t>(s_probeGapMs)) {
-    at = millis(); s_probeLeft = s_probeLeft - 1;
-    publish("ack", String("{\"id\":\"probe-") + at + "\",\"ok\":true}", false);
-    logf("MQTT probe-%u gửi", static_cast<unsigned>(at));
+  if (s_probeLeft > 0 && s_link && millis() - s_probeAt >= static_cast<uint32_t>(s_probeGapMs)) {
+    s_probeAt = millis(); s_probeLeft = s_probeLeft - 1;
+    publish("ack", String("{\"id\":\"probe-") + String(s_probeAt) + "\",\"ok\":true}", false);
+    logf("MQTT probe-%u gửi", static_cast<unsigned>(s_probeAt));
   }
 
   // giờ từ server: chưa có giờ → hỏi mỗi 15 s; đã có → chỉnh lại mỗi 6 giờ
@@ -1572,6 +1575,5 @@ void cloudRunPendingGet() {
   s_cg.st = httpsJson(s_cg.url, s_cg.body, "", s_cg.resp, s_cg.get);
   s_cg.state = 2;
 }
-String cloudFactoryCertFetch() { return factoryCertFetch("", true); }
 int httpsPost(const String& path, const String& body, String& resp) { return httpsJson(apiBase("") + path, body, "", resp); }   // POST JSON tới server cloud (đường dẫn /api/…)
 String httpsLastError() { return s_httpsErr; }

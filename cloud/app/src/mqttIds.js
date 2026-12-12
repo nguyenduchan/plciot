@@ -77,18 +77,25 @@ export function gatewaysOfUser(db, user) {
     if (seen.has(k)) return;
     let name = '';   // tên hiển thị do chủ đặt (gatewayNames.js); ID site/device không đổi
     try { name = db.prepare('SELECT name FROM gateway_names WHERE site = ? AND device = ?').get(site, device)?.name || ''; } catch { /* chưa có bảng */ }
-    let shared = false;   // có nhờ chủ chia sẻ (gatewayShares.js): chỉ xem
+    let shared = false;   // có nhờ chủ chia sẻ (gatewayShares.js)
+    let control = false;  // chủ có cho điều khiển không (alert_members.can_control; cùng điều kiện mayControlShare)
     try { shared = Boolean(db.prepare('SELECT 1 FROM gateway_shares WHERE user_id = ? AND site = ? AND device = ?').get(user.id, site, device)); } catch { /* chưa có bảng */ }
+    if (shared) {
+      try {
+        control = Boolean(db.prepare(`SELECT 1 FROM alert_members m JOIN hardware_devices h ON h.site = m.site AND h.device = m.device AND h.claimed_by = m.owner_id
+          WHERE m.user_id = ? AND m.site = ? AND m.device = ? AND m.state = 'accepted' AND m.can_control = 1`).get(user.id, site, device));
+      } catch { /* chưa có bảng */ }
+    }
     let info = null;   // chức năng, địa chỉ nơi lắp (nhập tay)
     try { info = db.prepare('SELECT purpose, address FROM gateway_info WHERE site = ? AND device = ?').get(site, device) || null; } catch { /* chưa có bảng */ }
-    seen.set(k, { site, device, name, ...(info?.purpose ? { purpose: info.purpose } : {}), ...(info?.address ? { address: info.address } : {}), mqttId: mqttIdFor(db, tenant, site, device), ...(shared ? { shared } : {}) });
+    seen.set(k, { site, device, name, ...(info?.purpose ? { purpose: info.purpose } : {}), ...(info?.address ? { address: info.address } : {}), mqttId: mqttIdFor(db, tenant, site, device), ...(shared ? { shared, control } : {}) });
   };
-  // Vùng riêng mặc định d_u<id>/plc01 (moveUser khi chưa/không còn gateway — sites.js) KHÔNG phải gateway: rỗng thì không liệt kê
+  // Vùng riêng mặc định <site tự sinh>/plc01 (d_u<id> khi chưa/không còn gateway — sites.js; d_<tên> do quản trị tạo; s_<hex> của đăng nhập dễ) KHÔNG phải gateway: rỗng thì không liệt kê
   // (trước đây hiện thành tab "plc01 · d_u<id>" trống, không gỡ được). Có thiết bị / phần cứng thật ở đó thì vẫn liệt kê.
-  const placeholder = user?.id && user?.notify_site === `d_u${user.id}` && (() => {
+  const placeholder = user?.id && user?.notify_device === 'plc01' && /^[ds]_/.test(user?.notify_site || '') && (() => {
     try {
       if (db.prepare('SELECT 1 FROM user_devices WHERE user_id = ? AND site = ? AND gateway_device = ? LIMIT 1').get(user.id, user.notify_site, user.notify_device)) return false;
-      if (db.prepare('SELECT 1 FROM hardware_devices WHERE site = ? AND device = ? AND claimed_by IS NOT NULL').get(user.notify_site, user.notify_device)) return false;
+      if (db.prepare('SELECT 1 FROM hardware_devices WHERE site = ? AND device = ?').get(user.notify_site, user.notify_device)) return false;
     } catch { /* bảng chưa có: coi như rỗng */ }
     return true;
   })();

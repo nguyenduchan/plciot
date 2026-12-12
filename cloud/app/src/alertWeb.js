@@ -9,7 +9,7 @@ import { gatewaysOfUser } from './mqttIds.js';
 import { gatewayTags } from './tagPlans.js';
 import { deviceOf } from './gatewayConfig.js';
 import { pushToUser } from './webPush.js';
-import { ALERT_CONSENT_VERSION, MAX_RECIPIENTS } from './alertPeople.js';
+import { ALERT_CONSENT_VERSION } from './alertPeople.js';
 import { messages } from './alertCalls.js';
 
 export function mountAlertWeb(app, { db, requireAuth, service }) {
@@ -34,11 +34,13 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
   /** Điểm đo có đặt ngưỡng (chỉ những điểm này gateway mới phát cảnh báo). */
   function points(site, device) {
     const list = [];
+    const own = service.userLimits(site, device);
     for (const tag of gatewayTags(db, site, device)) {
       const i = tag.indexOf('.');
       const dev = deviceOf(db, { site, gateway: device, childId: tag.slice(0, i) });
       const f = dev?.fields?.find((x) => x.key === tag.slice(i + 1));
-      if (f && (f.low !== undefined || f.high !== undefined)) list.push({ key: tag, label: `${dev.name || dev.title || tag.slice(0, i)} · ${f.lbl || f.key}`, low: f.low ?? null, high: f.high ?? null, unit: f.unit || '' });
+      const u = own.get(tag);
+      if (f && (u || f.low !== undefined || f.high !== undefined)) list.push({ key: tag, label: `${dev.name || dev.title || tag.slice(0, i)} · ${f.lbl || f.key}`, low: u?.low ?? f.low ?? null, high: u?.high ?? f.high ?? null, unit: f.unit || '' });
     }
     return list;
   }
@@ -51,13 +53,13 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
       const w = service.webSettings(site, device);
       const settings = owner && w.data ? { ...w.data, recipients: undefined } : null;
       return {
-        site, device, name: nameOf(site, device), owner, member: inside, enabled: info.enabled, telegram: info.telegram, bark: info.bark, android: info.android, services: owner ? service.serviceView(site, device) : null, snoozeUntil: w.snoozeUntil,
-        settings, points: owner ? points(site, device) : [], people: owner ? people.list(site, device) : [], sent: owner ? people.sent(site, device) : [],
+        site, device, name: nameOf(site, device), owner, member: inside, enabled: info.enabled, telegram: info.telegram, bark: info.bark, android: info.android, snoozeUntil: w.snoozeUntil,
+        settings, points: owner ? points(site, device) : [], people: owner ? people.list(site, device) : [], memberLimit: owner ? people.memberLimit(site, device) : 0, requests: owner ? people.requests(site, device) : [], link: owner ? people.openLink(site, device) : null,
         can: { ack: inside || Boolean(people.rights(req.user.id, site, device)?.ack), snooze: inside || Boolean(people.rights(req.user.id, site, device)?.snooze) },
         events: info.events.map(({ id, key, text, at, state, reason, round }) => ({ id, key, text, at, state, reason, round })),
       };
     });
-    res.json({ gateways, maxRecipients: MAX_RECIPIENTS, me: { username: req.user.username, phone: people.myPhone(req.user.id), telegram: service.telegram.status(req.user.id), bark: service.bark.status(req.user.id), android: service.android.status(req.user.id), invites: people.invitations(req.user.id).map((i) => ({ ...i, name: nameOf(i.site, i.device) || i.device })) } });
+    res.json({ gateways, me: { username: req.user.username, services: service.userServiceView(req.user.id), phone: people.myPhone(req.user.id), telegram: service.telegram.status(req.user.id), bark: service.bark.status(req.user.id), android: service.android.status(req.user.id), invites: people.invitations(req.user.id).map((i) => ({ ...i, name: nameOf(i.site, i.device) || i.device })), waiting: people.waiting(req.user.id).map((i) => ({ ...i, name: nameOf(i.site, i.device) || i.device })) } });
   });
 
   /* ---------- mục Thông báo trên đỉnh app: cảnh báo cũ của mọi gateway mình xem được ---------- */
@@ -97,15 +99,45 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
   mePost('android/unlink', 'alert_android_unlink', (req) => service.android.unlink(req.user.id));
   mePost('android/test', 'alert_android_test', (req) => service.android.test(req.user.id));
 
-  /* ---------- lời mời: người được mời quyết định ---------- */
-  const ANSWER = { accept: 'đã đồng ý nhận', decline: 'đã từ chối', leave: 'đã thôi nhận', block: 'đã chặn lời mời', unblock: 'đã bỏ chặn' };
+  /* ---------- ngưỡng cảnh báo của từng thiết bị (webapp: mục Thiết bị) — chỉ chủ gateway ---------- */
+  const ownerOnly = (req, res, next) => (isOwner(req.user, req.params.site, req.params.device) ? next() : res.status(403).json({ error: 'not_owner' }));
+  app.get('/api/alerts/limits/:site/:device', requireAuth, limit, ownerOnly, (req, res) => res.json({ fields: service.limitFields(req.params.site, req.params.device, String(req.query.child || '')) }));
+  app.put('/api/alerts/limits/:site/:device', requireAuth, limit, ownerOnly, (req, res) => {
+    const { site, device } = req.params;
+    const r = service.setLimit(site, device, req.body || {});
+    if (!r.error) audit(db, 'alert_limit', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device} ${String(req.body?.key).slice(0, 80)}` });
+    out(res, r);
+  });
+
+  /* ---------- kênh gửi: một lựa chọn cho mọi gateway của tài khoản ---------- */
+  app.post('/api/alerts/me/services', requireAuth, limit, (req, res) => {
+    const r = service.services.setUserPrefs(req.user.id, req.body || {});
+    audit(db, 'alert_services', { userId: req.user.id, ip: clientIp(req), detail: Object.entries(r.prefs).filter(([, on]) => on).map(([k]) => k).join(',') || 'tắt hết' });
+    return out(res, r);
+  });
+
+  /* ---------- mã mời: người được mời xem rồi xin vào (mã nằm trong thân yêu cầu, không nằm trên địa chỉ) ---------- */
+  const tokenOf = (req) => String(req.body?.token || '').slice(0, 64);
+  app.post('/api/alerts/me/link/preview', requireAuth, limit, (req, res) => {
+    const r = people.previewLink(req.user.id, tokenOf(req));
+    return out(res, r.ok ? { ...r, name: nameOf(r.site, r.device) || r.device } : r);
+  });
+  app.post('/api/alerts/me/link/claim', requireAuth, limit, (req, res) => {
+    const r = people.claimLink(req.user.id, tokenOf(req));
+    if (r.error) return out(res, r);
+    audit(db, 'alert_link_claim', { userId: req.user.id, ip: clientIp(req), detail: `${r.site}/${r.device}` });
+    pushToUser(db, r.ownerId, { t: 'Có người xin vào gateway', b: `${req.user.username} xin vào ${nameOf(r.site, r.device) || r.device}. Mở app để đồng ý hoặc từ chối.`, tag: 'alert-invite', url: '/#set' }).catch(() => {});
+    return out(res, { ok: true });
+  });
+
+  /* ---------- thành viên tự rời ---------- */
   app.post('/api/alerts/me/gateways/:site/:device', requireAuth, limit, (req, res) => {
     const { site, device } = req.params; const action = String(req.body?.action || '');
     const r = people.respond(req.user.id, site, device, action);
     if (r.error) return out(res, r);
-    service.refreshShares();   // đồng ý → gateway vào tài khoản; rời / chặn → biến mất
+    service.refreshShares();   // gateway biến mất khỏi tài khoản
     audit(db, 'alert_invite_answer', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device} ${action}` });
-    if (action !== 'unblock') pushToUser(db, r.ownerId, { t: 'Người nhận cảnh báo', b: `${req.user.username} ${ANSWER[action]} cảnh báo của ${nameOf(site, device) || device}.`, tag: 'alert-invite', url: '/#set' }).catch(() => {});
+    pushToUser(db, r.ownerId, { t: 'Thành viên gateway', b: `${req.user.username} đã rời gateway ${nameOf(site, device) || device}.`, tag: 'alert-invite', url: '/#set' }).catch(() => {});
     return out(res, { ok: true });
   });
 
@@ -122,20 +154,30 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
     }
     return r;
   });
-  route('services', true, (req, site, device) => {
-    const r = service.services.setPrefs(req.user.id, site, device, req.body || {});
-    if (!r.error) audit(db, 'alert_services', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device} ${Object.entries(r.prefs).filter(([, on]) => on).map(([k]) => k).join(',') || 'tắt hết'}` });
+  route('members', true, (req, site, device) => {   // đổi quyền một thành viên (hoặc chủ tự thêm mình)
+    const b = req.body || {};
+    const r = people.invite(req.user.id, site, device, { self: b.self === true, userId: b.userId, ack: b.ack, snooze: b.snooze, control: b.control, alert: b.alert });
+    if (r.error) return r;
+    audit(db, 'alert_invite', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device} ${r.state}${b.control === true ? ' +control' : ''}${Number.isInteger(b.userId) ? ` user=${b.userId}` : ''}` });
     return r;
   });
-  route('members', true, (req, site, device) => {
+  route('link', true, (req, site, device) => {
     const b = req.body || {};
-    const r = people.invite(req.user.id, site, device, { phone: b.phone, self: b.self === true, userId: b.userId, ack: b.ack, snooze: b.snooze });
-    if (r.error) return r;
-    audit(db, 'alert_invite', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device} ${r.state}` });
-    if (r.notify) pushToUser(db, r.notify, { t: 'Lời mời nhận cảnh báo', b: `${req.user.username} mời bạn xem và nhận cảnh báo của ${nameOf(site, device) || device}. Mở app để đồng ý hoặc từ chối.`, tag: 'alert-invite', url: '/#set' }).catch(() => {});
-    return { ok: true, state: r.state };   // không cho chủ biết số đó đã có tài khoản hay chưa
+    const r = people.createLink(req.user.id, site, device, { ack: b.ack, snooze: b.snooze, control: b.control, alert: b.alert });
+    if (!r.error) audit(db, 'alert_link_create', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device}${b.control === true ? ' +control' : ''}` });
+    return r;
   });
-  route('members/cancel', true, (req, site, device) => people.cancel(req.user.id, site, device, Number(req.body?.inviteId)));
+  route('link/cancel', true, (req, site, device) => people.cancelLink(req.user.id, site, device));
+  route('link/answer', true, (req, site, device) => {
+    const r = people.answerLink(req.user.id, site, device, Number(req.body?.id), req.body?.accept === true);
+    if (r.error) return r;
+    audit(db, 'alert_link_answer', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device} user=${r.userId} ${r.accepted ? 'accept' : 'decline'}` });
+    if (r.accepted) {
+      service.refreshShares();
+      pushToUser(db, r.userId, { t: 'Đã vào gateway', b: `${req.user.username} đồng ý cho bạn vào ${nameOf(site, device) || device}.`, tag: 'alert-invite', url: '/#set' }).catch(() => {});
+    }
+    return { ok: true };
+  });
   route('members/remove', true, (req, site, device) => {
     const r = people.remove(req.user.id, site, device, Number(req.body?.userId));
     if (!r.error) service.refreshShares();

@@ -155,7 +155,9 @@ export function purgeUserAccount(db, userOrId, opts = {}) {
     try {
       db.prepare("DELETE FROM alert_members WHERE owner_id = ? AND state != 'blocked'").run(u.id);
       db.prepare('DELETE FROM alert_invites WHERE owner_id = ?').run(u.id);
+      db.prepare('DELETE FROM alert_links WHERE owner_id = ? OR claimed_by = ?').run(u.id, u.id);
       db.prepare('DELETE FROM alert_services WHERE owner_id = ?').run(u.id);
+      db.prepare('DELETE FROM alert_user_services WHERE user_id = ?').run(u.id);
     } catch { /* ignore */ }
     try {
       db.prepare('DELETE FROM admin_home_pcs WHERE user_id = ?').run(u.id);

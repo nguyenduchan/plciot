@@ -13,7 +13,7 @@
  * userCode hết hạn 10 phút, dùng một lần; poll quá nhanh bị 429 (`slow_down`).
  */
 import crypto from 'node:crypto';
-import { rateLimit, clientIp, signToken, verifyToken, audit, countAudit, findUserByUsername, checkControlSession, verifyPassword, hashPassword } from '@plciot/security';
+import { rateLimit, clientIp, signToken, verifyToken, audit, countAudit, findUserByUsername, checkControlSession, verifyPassword, hashPassword, securityConfig } from '@plciot/security';
 import { isDashboardAdmin } from './roles.js';
 import { subnetOf } from './gatewayEnroll.js';
 import { addDeviceFromQr } from './userDevices.js';
@@ -21,11 +21,19 @@ import { requestTransfer, mountGatewayTransfers } from './gatewayTransfer.js';
 import { notifyGateway } from './gatewayNotify.js';
 import { findForeignPairing, checkTransferRequest, registerForUser, listGatewaysOfUser, rebindForUser } from './gatewayPairing.js';
 import { isHwBlocked, hwOfPubkey, BLOCKED } from './hwBlock.js';
-import { noteFactoryCert, factoryCertDenied, CERT_REQUIRED, mountFactoryCert } from './factoryCert.js';
+import { parsePubkey, verifyProof } from './gatewayKey.js';
 
 const ALPHABET = '0123456789';   // mã ghép / OTP CHỈ gồm chữ số (dễ gõ trên bàn phím số, không nhầm O/0, I/1)
 const CODE_RE = /^\d{8}$/;
 const TTL_MS = 10 * 60_000;
+// Kích hoạt board mua mới (mã lấy trước, hoặc link/QR do board tự tạo khi chưa có mạng): token nhận được chỉ có quyền `gateway_claim` — đăng
+// ký board CHƯA THUỘC AI vào tài khoản; không nhận board của người khác, không xem / chuyển gateway. Vì hẹp vậy nên không đòi OTP.
+const CLAIM_CODE_TTL_MS = 24 * 3600_000;
+const CLAIM_LINK_TTL_MS = 30 * 24 * 3600_000;   // board gửi lại mỗi lần khởi động → link còn hạn chừng nào board chưa có chủ
+const CLAIM_APPROVED_TTL_MS = 24 * 3600_000;    // đã duyệt mà board chưa hỏi (mất điện, mất mạng)
+const MAX_CLAIMS = Number(process.env.GATEWAY_CLAIMS_MAX || 5000);
+const CLAIM_RE = /^[A-Za-z0-9_-]{20,64}$/;
+const claimKey = (c) => `c:${sha(c)}`;   // cột user_code: mã 8 số không bao giờ có dạng này
 const POLL_MIN_MS = 2_000;
 const REG_TOKEN_SEC = 30 * 60;
 const MAX_OPEN = Number(process.env.GATEWAY_LOGIN_MAX_OPEN || 300);
@@ -66,6 +74,7 @@ const truthyEnv = (k, d) => !['false', '0', 'no'].includes(String(process.env[k]
 export function makeRequireOtp(db) {
   return (req, res, next) => {
     if (String(process.env.REAUTH_DISABLED || 'false').toLowerCase() === 'true') return next();
+    if (!securityConfig().stepUp) return next();   // CONTROL_STEPUP=false: màn duyệt đã là bước hỏi Có/Không
     const sid = req.tokenPayload?.sid;
     const dev = sid ? db.prepare('SELECT device_id FROM app_sessions WHERE id = ?').get(sid)?.device_id : '';
     if (dev === 'admin-site') return truthyEnv('ADMIN_REQUIRE_TOTP', 'true') ? next() : res.status(401).json({ error: 'otp_required' });
@@ -84,7 +93,6 @@ export function mountGatewayLogin(app, { db, requireAuth, jwtSecret, publicUrl }
   migrateGatewayLogins(db);
   const requireOtp = makeRequireOtp(db);
   mountGatewayTransfers(app, { db, requireAuth, requireOtp });
-  mountFactoryCert(app, { db });
   const sweep = () => db.prepare('DELETE FROM gateway_logins WHERE expires_at < ?').run(Date.now() - 3600_000);
 
   const ipLimit = rateLimit({ windowMs: 60_000, max: Number(process.env.RATE_LIMIT_GATEWAY_LOGIN || 10), keyFn: (req) => `${clientIp(req)}:gw-login` });
@@ -96,7 +104,7 @@ export function mountGatewayLogin(app, { db, requireAuth, jwtSecret, publicUrl }
   app.post('/api/v1/gateway/login/start', ipLimit, netLimit, (req, res) => {
     sweep();
     const now = Date.now();
-    const open = db.prepare("SELECT COUNT(*) AS n FROM gateway_logins WHERE status = 'pending' AND expires_at > ?").get(now).n;
+    const open = db.prepare("SELECT COUNT(*) AS n FROM gateway_logins WHERE status = 'pending' AND kind = 'device' AND expires_at > ?").get(now).n;
     if (open >= MAX_OPEN) { res.setHeader('Retry-After', '60'); return res.status(429).json({ error: 'rate_limited' }); }
     const deviceCode = crypto.randomBytes(32).toString('base64url');
     for (let i = 0; i < 5; i++) {
@@ -130,7 +138,8 @@ export function mountGatewayLogin(app, { db, requireAuth, jwtSecret, publicUrl }
     if (!used) return res.status(410).json({ error: 'expired' });
     const user = db.prepare('SELECT id, username, token_version, disabled FROM users WHERE id = ?').get(row.user_id);
     if (!user || user.disabled) return res.status(403).json({ error: 'account_disabled' });
-    const token = signToken({ uid: user.id, tv: user.token_version | 0, scope: 'gateway_register' }, jwtSecret, REG_TOKEN_SEC);
+    const scope = row.kind === 'claim' ? 'gateway_claim' : 'gateway_register';
+    const token = signToken({ uid: user.id, tv: user.token_version | 0, scope }, jwtSecret, REG_TOKEN_SEC);
     audit(db, 'gateway_login_token', { userId: user.id, ip: clientIp(req), detail: row.id });
     res.json({ status: 'approved', token, expiresIn: REG_TOKEN_SEC, user: user.username, uid: user.id });
   });
@@ -154,36 +163,82 @@ export function mountGatewayLogin(app, { db, requireAuth, jwtSecret, publicUrl }
     res.json({ ok: true, approved: approve });
   });
 
+  // ---- KÍCH HOẠT BẰNG LINK / QR: board tạo sẵn (khi chưa có mạng) deviceCode (chỉ board giữ) + claim (nằm trong link). Lên mạng thì gửi lên đây;
+  // người cầm link đăng nhập webapp bấm Duyệt; board hỏi /login/poll như cách 1. Link không chứa gì đủ để lấy token.
+  app.post('/api/v1/gateway/login/claim', ipLimit, netLimit, (req, res) => {
+    sweep();
+    const dc = String(req.body?.deviceCode ?? ''), claim = String(req.body?.claim ?? '');
+    const pk = parsePubkey(req.body?.pubkey);
+    if (!CLAIM_RE.test(dc) || !CLAIM_RE.test(claim) || !pk) return res.status(400).json({ error: 'invalid_request' });
+    if (!verifyProof(req.body.pubkey, `claim|${claim}|${req.body.ts}`, req.body.sig, req.body.ts)) return res.status(401).json({ error: 'invalid_proof' });
+    if (isHwBlocked(db, pk.hw)) return res.status(BLOCKED.status).json({ error: BLOCKED.error });
+    const now = Date.now();
+    const id = `gc_${pk.hw}`;   // mỗi board một yêu cầu: xoá cấu hình rồi tạo link mới thì link cũ chết
+    const old = db.prepare('SELECT device_hash, user_code, status FROM gateway_logins WHERE id = ?').get(id);
+    if (!old && db.prepare("SELECT COUNT(*) AS n FROM gateway_logins WHERE kind = 'claim' AND expires_at > ?").get(now).n >= MAX_CLAIMS) return res.status(429).json({ error: 'rate_limited' });
+    if (old && old.device_hash === sha(dc) && old.user_code === claimKey(claim) && (old.status === 'pending' || old.status === 'approved')) {
+      db.prepare("UPDATE gateway_logins SET expires_at = ?, ip = ? WHERE id = ? AND status = 'pending'").run(now + CLAIM_LINK_TTL_MS, clientIp(req), id);
+    } else {
+      db.prepare("INSERT OR REPLACE INTO gateway_logins (id, device_hash, user_code, status, created_at, expires_at, ip, kind) VALUES (?, ?, ?, 'pending', ?, ?, ?, 'claim')")
+        .run(id, sha(dc), claimKey(claim), now, now + CLAIM_LINK_TTL_MS, clientIp(req));
+    }
+    res.json({ ok: true });
+  });
+  const claimRow = (req) => {
+    const claim = String(req.body?.claim ?? '');
+    return CLAIM_RE.test(claim) ? db.prepare("SELECT * FROM gateway_logins WHERE user_code = ? AND kind = 'claim' AND status = 'pending' AND expires_at > ?").get(claimKey(claim), Date.now()) : null;
+  };
+  app.post('/api/v1/gateway/login/claim/info', requireAuth, approveLimit, (req, res) => {
+    const row = claimRow(req);
+    if (!row) return res.status(404).json({ error: 'claim_not_ready' });
+    res.json({ ok: true, hw: row.id.slice(3), createdAt: row.created_at, ip: row.ip });
+  });
+  app.post('/api/v1/gateway/login/claim/approve', requireAuth, approveLimit, (req, res) => {
+    if (isDashboardAdmin(req.user)) return res.status(403).json({ error: 'admin_cannot_claim' });
+    const row = claimRow(req);
+    if (!row) return res.status(404).json({ error: 'claim_not_ready' });
+    const r = db.prepare("UPDATE gateway_logins SET status = 'approved', user_id = ?, expires_at = ? WHERE id = ? AND status = 'pending'").run(req.user.id, Date.now() + CLAIM_APPROVED_TTL_MS, row.id);
+    if (!r.changes) return res.status(404).json({ error: 'claim_not_ready' });
+    audit(db, 'gateway_claim_approve', { userId: req.user.id, ip: clientIp(req), detail: row.id });
+    res.json({ ok: true });
+  });
+
   // ---- Cách 2: MÃ KẾT NỐI tạo trên webapp (người dùng cho chính mình; admin cho một người dùng khác) → gateway nhập mã ----
   const MAX_CODES_OPEN_PER_USER = Number(process.env.GATEWAY_CODES_MAX_OPEN || 5);
   const codeLimit = rateLimit({ windowMs: 60_000, max: Number(process.env.RATE_LIMIT_GATEWAY_CODE || 10), keyFn: (req) => `${clientIp(req)}:gw-code` });
 
   // Người dùng đã đăng nhập webapp (đủ Face ID/TOTP) tạo mã. Admin có thể chỉ định `username` để tạo mã cho người đó.
-  app.post('/api/v1/gateway/connect-code', requireAuth, requireOtp, codeLimit, (req, res) => {
+  // claimOnly = mã KÍCH HOẠT board mới: sống 24 giờ, không đòi OTP (quyền hẹp, xem trên), chỉ cho chính mình.
+  const otpUnlessClaim = (req, res, next) => (req.body?.claimOnly === true ? next() : requireOtp(req, res, next));
+  app.post('/api/v1/gateway/connect-code', requireAuth, otpUnlessClaim, codeLimit, (req, res) => {
     sweep();
+    const claimOnly = req.body?.claimOnly === true;
+    const kind = claimOnly ? 'claimcode' : 'code';
+    const ttl = claimOnly ? CLAIM_CODE_TTL_MS : TTL_MS;
+    if (claimOnly && isDashboardAdmin(req.user)) return res.status(403).json({ error: 'admin_cannot_claim' });
     const now = Date.now();
     let target = req.user;
     const forUser = String(req.body?.username ?? '').trim();
-    if (forUser && forUser !== req.user.username) {
+    if (!claimOnly && forUser && forUser !== req.user.username) {
       if (!isDashboardAdmin(req.user)) return res.status(403).json({ error: 'forbidden' });
       target = findUserByUsername(db, forUser);
       if (!target || target.disabled) return res.status(404).json({ error: 'user_not_found' });
     }
     // webapp tự hiện mã khi mở mục (reuse): còn mã của chính mình dùng được thì hiện lại, không sinh thêm
     if (req.body?.reuse === true && target.id === req.user.id) {
-      const old = db.prepare("SELECT user_code, expires_at FROM gateway_logins WHERE kind = 'code' AND user_id = ? AND status = 'approved' AND expires_at > ? ORDER BY expires_at DESC LIMIT 1").get(target.id, now + 60_000);
+      const old = db.prepare("SELECT user_code, expires_at FROM gateway_logins WHERE kind = ? AND user_id = ? AND status = 'approved' AND expires_at > ? ORDER BY expires_at DESC LIMIT 1").get(kind, target.id, now + 60_000);
       if (old) return res.json({ ok: true, code: fmt(old.user_code), expiresIn: Math.round((old.expires_at - now) / 1000), forUser: target.username });
     }
-    const open = db.prepare("SELECT COUNT(*) AS n FROM gateway_logins WHERE kind = 'code' AND user_id = ? AND status = 'approved' AND expires_at > ?").get(target.id, now).n;
+    const open = db.prepare("SELECT COUNT(*) AS n FROM gateway_logins WHERE kind = ? AND user_id = ? AND status = 'approved' AND expires_at > ?").get(kind, target.id, now).n;
     if (open >= MAX_CODES_OPEN_PER_USER) return res.status(429).json({ error: 'too_many_codes' });
     for (let i = 0; i < 5; i++) {
       let code = '';
       for (let k = 0; k < 8; k++) code += ALPHABET[crypto.randomInt(ALPHABET.length)];
       try {
-        db.prepare("INSERT INTO gateway_logins (id, device_hash, user_code, status, user_id, created_at, expires_at, ip, kind) VALUES (?, ?, ?, 'approved', ?, ?, ?, ?, 'code')")
-          .run(`gl_${crypto.randomBytes(6).toString('hex')}`, sha(crypto.randomBytes(16).toString('hex')), code, target.id, now, now + TTL_MS, clientIp(req));
+        db.prepare("INSERT INTO gateway_logins (id, device_hash, user_code, status, user_id, created_at, expires_at, ip, kind) VALUES (?, ?, ?, 'approved', ?, ?, ?, ?, ?)")
+          .run(`gl_${crypto.randomBytes(6).toString('hex')}`, sha(crypto.randomBytes(16).toString('hex')), code, target.id, now, now + ttl, clientIp(req), kind);
         audit(db, 'gateway_code_create', { userId: req.user.id, ip: clientIp(req), detail: target.id === req.user.id ? 'self' : `for:${target.username}` });
-        return res.json({ ok: true, code: fmt(code), expiresIn: TTL_MS / 1000, forUser: target.username });
+        return res.json({ ok: true, code: fmt(code), expiresIn: ttl / 1000, forUser: target.username });
       } catch { /* trùng mã (hiếm) → sinh lại */ }
     }
     res.status(500).json({ error: 'code_failed' });
@@ -221,12 +276,13 @@ export function mountGatewayLogin(app, { db, requireAuth, jwtSecret, publicUrl }
   app.post('/api/v1/gateway/login/code', pwLimit, pwNet, (req, res) => {
     const code = normalizeUserCode(req.body?.code);
     if (!code) return res.status(400).json({ error: 'code_required' });
-    const row = db.prepare("SELECT id, user_id FROM gateway_logins WHERE user_code = ? AND kind = 'code' AND status = 'approved' AND expires_at > ?").get(code, Date.now());
+    const row = db.prepare("SELECT id, user_id, kind FROM gateway_logins WHERE user_code = ? AND kind IN ('code', 'claimcode') AND status = 'approved' AND expires_at > ?").get(code, Date.now());
     const user = row ? db.prepare('SELECT id, username, token_version, disabled FROM users WHERE id = ?').get(row.user_id) : null;
     if (!user || user.disabled || isDashboardAdmin(user)) return res.status(401).json({ error: 'invalid_code' });
     // đổi trạng thái nguyên tử: mã chỉ dùng được MỘT lần
     if (!db.prepare("UPDATE gateway_logins SET status = 'used' WHERE id = ? AND status = 'approved'").run(row.id).changes) return res.status(401).json({ error: 'invalid_code' });
-    const token = signToken({ uid: user.id, tv: user.token_version | 0, scope: 'gateway_register' }, jwtSecret, REG_TOKEN_SEC);
+    const scope = row.kind === 'claimcode' ? 'gateway_claim' : 'gateway_register';
+    const token = signToken({ uid: user.id, tv: user.token_version | 0, scope }, jwtSecret, REG_TOKEN_SEC);
     audit(db, 'gateway_board_code', { userId: user.id, ip: clientIp(req) });
     res.json({ status: 'approved', token, expiresIn: REG_TOKEN_SEC, user: user.username, uid: user.id });
   });
@@ -239,16 +295,16 @@ export function mountGatewayLogin(app, { db, requireAuth, jwtSecret, publicUrl }
     const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '');
     let payload = null;
     try { payload = m ? verifyToken(m[1], jwtSecret) : null; } catch { payload = null; }
-    if (!payload || payload.scope !== 'gateway_register' || !payload.uid) return res.status(401).json({ error: 'unauthorized' });
+    if (!payload || !['gateway_register', 'gateway_claim'].includes(payload.scope) || !payload.uid) return res.status(401).json({ error: 'unauthorized' });
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(payload.uid);
     if (!user || user.disabled) return res.status(user?.disabled ? 403 : 401).json({ error: user?.disabled ? 'account_disabled' : 'unauthorized' });
     if ((payload.tv | 0) !== (user.token_version | 0)) return res.status(401).json({ error: 'session_revoked' });
     // Thiết bị báo mất trộm (admin khoá theo mã phần cứng): không đăng ký / không chuyển chủ được
     if (isHwBlocked(db, hwOfPubkey(req.body?.pubkey))) return res.status(BLOCKED.status).json({ error: BLOCKED.error });
-    noteFactoryCert(db, req.body, { userId: user.id, ip: clientIp(req), via: 'register' });   // docs/FACTORY-CERT.md
-    if (factoryCertDenied(db, req.body)) return res.status(CERT_REQUIRED.status).json({ error: CERT_REQUIRED.error });
     // Gateway này đang thuộc tài khoản KHÁC → không chuyển ngay: tạo YÊU CẦU ĐỔI CHỦ chờ chủ cũ duyệt (Face ID/TOTP) hoặc hết hạn chờ (gatewayTransfer.js).
     const prev = findForeignPairing(db, user, req.body || {});
+    // quyền kích hoạt chỉ nhận board chưa thuộc ai; đổi chủ phải dùng mã ghép đã xác thực (và nhấn BOOT)
+    if (prev && payload.scope === 'gateway_claim') return res.status(409).json({ error: 'already_owned' });
     if (prev) {
       const chk = checkTransferRequest(db, user, req.body || {});
       if (chk.error) return res.status(chk.status || 400).json(chk);
@@ -287,8 +343,6 @@ export function mountGatewayLogin(app, { db, requireAuth, jwtSecret, publicUrl }
   app.post('/api/v1/gateway/rebind', regLimit, (req, res) => {
     const user = regUser(req, res); if (!user) return;
     if (isHwBlocked(db, hwOfPubkey(req.body?.pubkey))) return res.status(BLOCKED.status).json({ error: BLOCKED.error });
-    noteFactoryCert(db, req.body, { userId: user.id, ip: clientIp(req), via: 'rebind' });
-    if (factoryCertDenied(db, req.body)) return res.status(CERT_REQUIRED.status).json({ error: CERT_REQUIRED.error });
     const r = rebindForUser(db, user, req.body || {});
     if (r.error) return res.status(r.status || 400).json(r);
     res.json(r);

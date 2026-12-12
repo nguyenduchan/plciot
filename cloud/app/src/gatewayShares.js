@@ -4,7 +4,8 @@
  * Chủ gateway mời theo số điện thoại, người được mời bấm đồng ý → gateway hiện trong tài khoản họ. Chủ bỏ người đó (hoặc họ tự rời,
  * gateway đổi chủ) → gateway biến mất ngay, người kia không phải xác nhận gì.
  *
- * Người được chia sẻ CHỈ XEM (số liệu, lịch sử, cảnh báo): không điều khiển, không đổi tên / logic / cập nhật / hỗ trợ từ xa.
+ * Người được chia sẻ luôn XEM được (số liệu, lịch sử, cảnh báo); ĐIỀU KHIỂN chỉ khi chủ cho (alert_members.can_control, đọc trực tiếp nên
+ * đổi là có hiệu lực ngay). Không bao giờ được đổi tên / cài đặt / logic / cập nhật / hỗ trợ từ xa.
  * Nguồn sự thật là alert_members: syncShares() đối chiếu và chỉ đụng tới những quyền do chính nó đã cấp (bảng gateway_shares),
  * nên tài khoản vốn đã có gateway (chủ, thành viên nhà máy, tự quét tem) giữ nguyên quyền.
  */
@@ -27,6 +28,20 @@ export function isShared(db, userId, site, device) {
   try {
     return Boolean(db.prepare('SELECT 1 FROM gateway_shares WHERE user_id = ? AND site = ? AND device = ?').get(userId, site, device));
   } catch { return false; }   // DB chưa có bảng
+}
+
+/** Người được chia sẻ có được chủ cho ĐIỀU KHIỂN không (gateway đổi chủ / đã rời → không). */
+export function mayControlShare(db, userId, site, device) {
+  try {
+    return Boolean(db.prepare(`SELECT 1 FROM alert_members m JOIN hardware_devices h ON h.site = m.site AND h.device = m.device AND h.claimed_by = m.owner_id
+      WHERE m.user_id = ? AND m.site = ? AND m.device = ? AND m.state = 'accepted' AND m.can_control = 1`).get(userId, site, device));
+  } catch { return false; }
+}
+/** Thành viên đã được chủ TẮT "nhận cảnh báo" trên gateway này. */
+export function mutedMembers(db, site, device) {
+  try {
+    return new Set(db.prepare("SELECT user_id AS id FROM alert_members WHERE site = ? AND device = ? AND state = 'accepted' AND can_alert = 0 AND user_id != owner_id").all(site, device).map((r) => r.id));
+  } catch { return new Set(); }
 }
 
 const quiet = (fn, fallback) => { try { return fn(); } catch { return fallback; } };

@@ -9,7 +9,7 @@ import { openDb } from './db.js';
 import './securityAdapter.js';
 import { resolveBundleRoot, safeJoin, listBundleFiles } from './bundle.js';
 import { startBundleSync, syncBundles, ensureUserBundleFresh } from './bundleSync.js';
-import { registryItems, detectFolders, ignoredFolders, addItem, updateItem, removeItem, solutionVersion } from './solutions.js';
+import { registryItems, detectFolders, ignoredFolders, addItem, updateItem, removeItem, solutionVersion, userBundlePlan, listSolutions as listSolutionDirs } from './solutions.js';
 import { startMqttIngest, startHistoryPurge } from './mqttIngest.js';
 import { queryTelemetry, queryTelemetryRows, queryEvents, historyStats } from './historyStore.js';
 import {
@@ -513,6 +513,14 @@ app.get('/.well-known/assetlinks.json', (_req, res) => {
 });
 
 if (fs.existsSync(SHELL_DIR)) {
+  // Trình duyệt không chạy service worker (tải lại "cứng", chế độ riêng tư, webview): bản khai + file giao diện mẫu lấy thẳng từ máy chủ.
+  // Đây là cấu hình giao diện dùng chung, không có dữ liệu người dùng.
+  const solutionFiles = () => userBundlePlan(SHELL_DIR, listSolutionDirs(WEBAPP_SRC, 'webapp').map((s) => s.id));
+  app.get('/solutions.json', (_req, res) => res.set('Cache-Control', 'no-cache').json(solutionFiles().manifest || {}));
+  app.get(/^\/sol\/[a-z][a-z0-9_]{0,23}\//, (req, res, next) => {
+    const file = solutionFiles().files.get(req.path.slice(1));   // chỉ file có trong danh sách: không đi ra ngoài thư mục được
+    return file ? res.set('Cache-Control', 'no-cache').sendFile(file.abs) : next();
+  });
   app.use(express.static(SHELL_DIR, {
     index: false,
     etag: true,

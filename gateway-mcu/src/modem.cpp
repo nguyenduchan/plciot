@@ -1180,10 +1180,10 @@ bool modemTakeLocalFault() { const bool f = s_localFault; s_localFault = false; 
 String modemTakeFault() { const MLock l; String w = s_faultWhy; s_faultWhy = ""; return w; }
 uint32_t modemSockATxAt() { return s_txAtA; }
 void modemUpNote() { if (s_linkReady && s_upAt == 0U) { const uint32_t t = millis(); s_upAt = t != 0U ? t : 1U; } }
+namespace { uint32_t s_dumpAt = 0; }   // chỉ thread cloud
 void modemTraceDump() {
-  static uint32_t s_last = 0;   // chỉ thread cloud gọi
-  if (s_last != 0U && millis() - s_last < kModemTraceGapMs) { return; }
-  s_last = millis() != 0U ? millis() : 1U;
+  if (s_dumpAt != 0U && millis() - s_dumpAt < kModemTraceGapMs) { return; }
+  s_dumpAt = millis() != 0U ? millis() : 1U;
   s_traceWanted = true;
 }
 void modemDevLoss(int txPct, int rxPct) { s_lossTx = constrain(txPct, 0, 50); s_lossRx = constrain(rxPct, 0, 50); }

@@ -6,7 +6,12 @@
   const LOGIN = /^adminplc\./.test(location.hostname) ? 'admin-login.html' : 'login.html';   // tên miền admin có trang đăng nhập riêng
   let session = null;
   try { session = JSON.parse(localStorage.getItem('session')); } catch { /* chưa đăng nhập */ }
-  if (!session?.token ) { location.replace(LOGIN); return; }
+  // link / QR do board tự tạo: …/gateway-login.html#claim=<khoá> (sau dấu # nên không vào nhật ký server)
+  const claim = (/^#claim=([A-Za-z0-9_-]{20,64})$/.exec(location.hash) || [])[1] || '';
+  if (!session?.token ) {
+    if (claim) localStorage.setItem('pendingClaim', JSON.stringify({ c: claim, at: Date.now() }));
+    location.replace(LOGIN); return;
+  }
   const code = (new URLSearchParams(location.search).get('code') || '').replace(/\s/g, '');
   const focusTransfer = (new URLSearchParams(location.search).get('transfer') || '').trim();
   const rawApi = (m, p, b) => window.Security.api(m, p, b);
@@ -72,7 +77,30 @@
     await loadTransfers();
   }
 
+  // board chưa lên mạng thì server chưa biết nó: hỏi lại mỗi 5 giây cho tới khi thấy
+  async function loadClaim() {
+    const r = await rawApi('POST', '/api/v1/gateway/login/claim/info', { claim });
+    if (r.status === 401) { localStorage.setItem('pendingClaim', JSON.stringify({ c: claim, at: Date.now() })); location.replace(LOGIN); return; }
+    if (!r.ok) {
+      $('#claim-info').textContent = 'Chưa thấy bộ điều khiển. Hãy cấp điện và nối mạng cho nó (Wi-Fi, dây mạng hoặc 4G) — trang này tự nhận ra. Nếu nó đã thuộc một tài khoản thì link không còn dùng được.';
+      setTimeout(loadClaim, 5000); return;
+    }
+    $('#claim-info').textContent = `Đã thấy bộ điều khiển, mã máy ${r.body.hw}. Chỉ thêm nếu đây đúng là máy của bạn.`;
+    $('#claim-ok').hidden = false;
+  }
+  $('#claim-ok').addEventListener('click', async () => {
+    $('#claim-ok').disabled = true; msg('');
+    const r = await rawApi('POST', '/api/v1/gateway/login/claim/approve', { claim });
+    if (!r.ok) {
+      msg(r.body?.error === 'admin_cannot_claim' ? 'Tài khoản quản trị không nhận bộ điều khiển được.' : errText(r.body?.error), 'err');
+      $('#claim-ok').disabled = false; return;
+    }
+    $('#claim-ok').hidden = true; $('#claim-go').hidden = false;
+    msg('Đã nhận. Bộ điều khiển tự gắn vào tài khoản trong khoảng một phút (cần đang bật điện và có mạng).', 'ok');
+  });
+
   async function boot() {
+    if (claim) { localStorage.removeItem('pendingClaim'); $('#claim').hidden = false; document.querySelector('h1').textContent = 'Thêm bộ điều khiển'; await loadClaim(); return; }
     await loadTransfers().catch(() => {});
     if (!code) { $('#mk').hidden = false; return; }   // không kèm mã từ app → trang tạo mã kết nối
     if (!/^\d{8}$/.test(code)) { msg('Liên kết thiếu mã đăng nhập.', 'err'); return; }
@@ -94,7 +122,7 @@
   }
 
   // Admin tạo mã cho người khác: xem đúng người đó (admin-who.js, chỉ có trên trang quản trị) rồi mới có nút Tạo mã
-  if (/^(adminplc\.|localhost$|127\.)/.test(location.hostname)) { const s = document.createElement('script'); s.src = 'admin-who.js?v=20261212a'; document.head.appendChild(s); }
+  if (/^(adminplc\.|localhost$|127\.)/.test(location.hostname)) { const s = document.createElement('script'); s.src = 'admin-who.js?v=20261208w'; document.head.appendChild(s); }
   let whoT = null; let whoSeq = 0;
   $('#mk-user').addEventListener('input', () => {
     clearTimeout(whoT); const my = ++whoSeq; $('#mk-out').hidden = true;

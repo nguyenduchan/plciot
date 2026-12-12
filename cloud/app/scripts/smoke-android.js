@@ -106,11 +106,11 @@ await run(at, 5);
 ok(sent.length === 1 && sent[0].data.urgent === '0' && sent[0].data.canAck === '0', 'cảnh báo chủ chưa chọn: một tin thường');
 
 at += 86_400_000; sent.length = 0;
-ok(s.services.setPrefs(owner, 's', 'g1', { android: false }).ok, 'chủ tắt app Android cho gateway');
+ok(s.services.setUserPrefs(owner, { android: false }).ok, 'chủ tắt app Android cho mọi gateway');
 s.createEvent({ site: 's', device: 'g1', eventId: 'e3', key: 'a.v', text: 'x', station: 'Bơm' }, at);
 await run(at, 2);
 ok(sent.length === 0 && s.info('s', 'g1').android === false, 'đã tắt thì không gửi');
-s.services.setPrefs(owner, 's', 'g1', { android: true });
+s.services.setUserPrefs(owner, { android: true });
 
 reply = { status: 404, body: { error: { details: [{ errorCode: 'UNREGISTERED' }] } } };
 ok((await s.android.test(owner)).error === 'android_not_linked' && !s.android.status(owner).linked, 'app đã gỡ → tự bỏ liên kết');

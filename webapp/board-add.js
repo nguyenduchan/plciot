@@ -84,7 +84,7 @@
       });
     } catch { return { Ok: false, Msg: 'Không kết nối được máy chủ.' }; }
     let j = {}; try { j = await r.json(); } catch { /* */ }
-    if (!r.ok) return { Ok: false, Msg: j.error === 'not_mcu' ? 'Gateway này không phải board Waveshare.' : j.error === 'not_owner' ? 'Chỉ chủ gateway mới thêm được thiết bị.' : window.ErrText?.(j.error, r.status) || 'Lỗi.' };
+    if (!r.ok) return { Ok: false, NotMcu: j.error === 'not_mcu', Msg: j.error === 'not_mcu' ? 'Gateway này không phải board Waveshare.' : j.error === 'not_owner' ? 'Chỉ chủ gateway mới thêm được thiết bị.' : window.ErrText?.(j.error, r.status) || 'Lỗi.' };
     let b = {}; try { b = JSON.parse(j.body || '{}'); } catch { /* */ }
     if (b.Err === 'gateway_offline') return { Ok: false, Msg: 'Board đang mất kết nối với cloud nên chưa đọc / sửa được. Kiểm tra nguồn và mạng (4G) của board, chờ board trực tuyến rồi thử lại.' };
     if (j.status === 504) return { Ok: false, Msg: 'Board không trả lời — board đang mất mạng hoặc chưa cập nhật firmware có tính năng này.' };
@@ -94,7 +94,7 @@
     return b;
   }
   const mut = async (method, path, body) => { const j = await m(method, path, { Rev: S?.Rev, ...body }); if (j.Ok) await refresh(); return j; };
-  async function refresh() { const j = await m('GET', '/api/m/state'); if (j.Ok) S = j; else { S = null; toast(j.Msg || 'Không đọc được board', 'bad'); } return j; }
+  async function refresh() { const j = await m('GET', '/api/m/state'); if (j.Ok) S = j; else { S = null; if (!j.NotMcu) toast(j.Msg || 'Không đọc được board', 'bad'); } return j; }
   function toast(t, k) {
     const e = box && $('.toast', box); if (!e) return;
     e.textContent = t; e.className = `toast ${k || ''}`; e.style.display = 'block';
@@ -156,9 +156,17 @@
     if (!gw) { main.innerHTML = '<p class="muted">Chưa có gateway. Cần gateway Waveshare đã gắn vào tài khoản.</p>'; return; }
     const j = await refresh();
     if (!box) return;
+    const title = (window.DevicesUi?.getDashboard?.()?.devices || []).find((x) => x.childId === child && `${x.gw?.site}/${x.gw?.device}` === gw)?.title;
+    $('.tabs', box).hidden = Boolean(j.NotMcu);
+    if (j.NotMcu) {   // gateway PC / mua sẵn: thiết bị khai ngoài webapp, ở đây chỉ đặt cảnh báo
+      main.innerHTML = '<p class="muted">Gateway này không phải board Waveshare: thiết bị khai trong phần mềm gateway, ở đây chỉ đặt được cảnh báo.</p>';
+      if (child) alertSheet(child, title);
+      return;
+    }
     if (!j.Ok) {
       main.innerHTML = `<p class="muted">${esc(j.Msg || 'Chưa đọc được board.')}</p><button type="button" class="pri big" id="ba-retry">Thử lại</button>`;
       $('#ba-retry', main).onclick = () => load(child);
+      if (child) alertSheet(child, title);
       return;
     }
     loadNames();
@@ -166,7 +174,7 @@
     if (d && d.Kind === 'dio') { tab('io'); if (d.Ch) dioSheet(d.Ch > 0 ? 'do' : 'di', Math.abs(d.Ch)); return; }
     tab(d ? 'rs' : TAB);
     if (d?.Kind === 'rs485') devSheet(child);
-    else if (child) toast(d ? 'Thiết bị này không sửa được trên webapp (cài bằng GatewayApp).' : 'Board không có thiết bị này.', 'bad');
+    else if (child) alertSheet(child, d?.Title);
   }
 
   function valsHtml(d) {
@@ -390,6 +398,7 @@
     $('#scancel', sh).onclick = closeSheet;
     $('#sprobe', sh).onclick = () => testRead();
     $('#ssave', sh).onclick = saveReg;
+    withAlerts($('#ssave', sh));
     sh.querySelectorAll('[data-w]').forEach((b) => { b.onclick = () => testWrite(+b.dataset.w, b.dataset.v ?? $(`[data-wv="${b.dataset.w}"]`, sh).value); });
   }
   const sheetOpen = () => Boolean(box) && $('#ba-sheet', box).className.includes('open');
@@ -410,6 +419,7 @@
   async function saveReg() {
     const bad = regErr(); if (bad) return toast(bad, 'bad');
     const mine = F; const btn = $('#ssave', box); btn.disabled = true; btn.textContent = 'Đang lưu…';
+    if (!await saveAlerts()) { if (F === mine) sheetReg(); return; }
     const j = await mut('POST', '/api/m/device', { Custom: toTpl(), Unit: F.unit, Title: F.title.trim(), Child: F.child || undefined });
     if (!box || F !== mine) return;
     if (!j.Ok) { if (j.Suggest) F.unit = j.Suggest; toast(j.Msg || j.Err || 'Không lưu được', 'bad'); return sheetReg(); }
@@ -469,7 +479,9 @@
       const j = await m('POST', '/api/m/probe', { Template: F.tpl, Unit: F.unit });
       $('#pp2', sh).innerHTML = `<div class="probe"><span class="dot ${j.Ok ? 'on' : 'bad'}"></span>${j.Ok ? (j.Items || []).map((x) => (x.Value !== undefined ? `${esc(x.Label)}: <b>${fmt(x.Value)}</b> ${esc(x.Unit)}` : `${esc(x.Label)}: ${esc(x.Err)}`)).join('<br>') : esc(j.Msg || j.Err || 'Không đọc được')}</div>`;
     });
+    withAlerts($('#ssave', sh));
     $('#ssave', sh).onclick = async () => {
+      if (!await saveAlerts()) return;
       const j = await mut('POST', '/api/m/device', { Template: F.tpl, Unit: F.unit, Title: F.title.trim(), Show: F.show, Child: F.child || undefined });
       if (!j.Ok) { if (j.Suggest) F.unit = j.Suggest; toast(j.Msg || j.Err, 'bad'); return sheetDev(); }
       closeSheet(); toast(j.Msg || 'Đã lưu — bấm "Đọc thử" để kiểm tra đấu dây', j.Msg ? '' : 'ok'); draw();
@@ -528,13 +540,36 @@
     const sh = $('#ba-sheetIn', box);
     sh.querySelectorAll('[data-ic]').forEach((b) => { b.onclick = () => { F.icon = b.dataset.ic; sh.querySelectorAll('[data-ic]').forEach((x) => { x.className = x === b ? 'sel' : ''; }); }; });
     $('#dcancel', sh).onclick = closeSheet;
+    withAlerts($('#dsave', sh));
     $('#dsave', sh).onclick = async () => {
+      if (!await saveAlerts()) return;
       const j = await mut('POST', '/api/m/dio', { Kind: F.kind, Ch: F.ch, Title: $('#dn', sh).value.trim(), Icon: F.icon, Fb: F.kind === 'do' ? +$('#fb', sh).value : 0, Nc: $('#nc', sh).value === '1', On: F.kind === 'do' ? $('#on', sh).value.trim() : undefined, Off: F.kind === 'do' ? $('#off', sh).value.trim() : undefined, Child: F.child || undefined });
       if (!j.Ok) return toast(j.Msg || j.Err, 'bad');
       closeSheet(); toast(j.Queued ? j.Msg : 'Đã lưu', 'ok'); draw(); window.DevicesUi?.load?.().catch(() => {});
     };
   }
 
+  /* Khung "Cảnh báo" (alert-limits.js) chèn trước hàng nút của hộp Sửa thiết bị; bấm Lưu là lưu cả cảnh báo (lưu ở máy chủ, không cần board). */
+  function withAlerts(saveBtn) {
+    const acts = saveBtn?.closest('.acts');
+    if (!acts || !window.AlertLimits) return;
+    if (!F.child) { acts.insertAdjacentHTML('beforebegin', '<p class="muted">🔔 Cảnh báo: lưu thiết bị trước, rồi mở lại (⚙) để đặt.</p>'); return; }
+    if (F.alert?.child !== F.child) F.alert = { child: F.child, node: window.AlertLimits.section(gw, F.child) };
+    acts.before(F.alert.node);
+  }
+  async function saveAlerts() {
+    const err = F.alert ? await F.alert.node.save() : '';
+    if (err) toast(err, 'bad');
+    return !err;
+  }
+  /** Thiết bị không sửa được ở đây (hoặc chưa đọc được board) vẫn đặt được cảnh báo. */
+  function alertSheet(child, title) {
+    F = { child };
+    openSheet(`<h3>${esc(title || child)}</h3><div class="acts" style="margin-top:16px"><button type="button" id="acancel">Đóng</button><button type="button" class="pri" id="asave">Lưu cảnh báo</button></div>`);
+    withAlerts($('#asave', box));
+    $('#acancel', box).onclick = closeSheet;
+    $('#asave', box).onclick = async () => { if (await saveAlerts()) { closeSheet(); toast('Đã lưu', 'ok'); } };
+  }
   function close() { const was = Boolean(box); box?.remove(); box = null; F = {}; if (was) document.dispatchEvent(new Event('plc-board-changed')); }
   /** key = "site/device"; child (tuỳ chọn) = mở thẳng phần sửa của thiết bị đó. */
   function open(key, child) {

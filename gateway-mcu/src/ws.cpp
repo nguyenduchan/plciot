@@ -115,7 +115,7 @@ bool WsClient::openDirect(NetworkClientSecure& tls, const String& host, const St
   if (tls_->connect(IPAddress(127, 0, 0, 1), viaPort, host.c_str(), nullptr, nullptr, nullptr) == 0) { err = "không nối được TLS tới VPS"; return false; }
   bool pinned = false;
   for (int from = 0; from < static_cast<int>(pins.length()) && !pinned;) {
-    int comma = pins.indexOf(',', from);
+    int comma = pins.indexOf(',', static_cast<unsigned>(from));
     if (comma < 0) { comma = static_cast<int>(pins.length()); }
     const String one = strRange(pins, from, comma);
     pinned = one.length() == 64U && tls_->verify(one.c_str(), nullptr);
@@ -304,7 +304,7 @@ int WsClient::read(uint8_t* buf, size_t size) {
 }
 
 int WsClient::peek() {
-  if (available() <= 0) { return -1; }
+  if (available() <= 0 || rxPos_ >= sizeof rx_) { return -1; }
   return rx_[rxPos_];
 }
 

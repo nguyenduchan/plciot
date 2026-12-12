@@ -5,7 +5,7 @@
 //   GET  /api/challenge                 → {Nonce, Hw}           (thử thách ngẫu nhiên, dùng một lần, 60 giây; không cần đồng hồ)
 //   POST /api/login {Pubkey,Nonce,Sig,Name[,WebToken]}          Sig = ký "admin-login|<Hw board>|<Nonce>" bằng khoá PC
 //        PC đã ghép → vào ngay, bất cứ lúc nào (kể cả board OFFLINE hoàn toàn)
-//        chưa ghép → ghép nếu: đang trong CỬA SỔ CÀI ĐẶT (nhấn BOOT; tự mở sau cấp điện CHỈ khi board mới tinh — apiFactoryFresh — có mặt cạnh board, chạy được offline)
+//        chưa ghép → ghép nếu: đang trong CỬA SỔ CÀI ĐẶT (nhấn BOOT; tự mở sau cấp điện CHỈ khi board chưa có chủ — apiUnclaimed — có mặt cạnh board, chạy được offline)
 //                              hoặc có WebToken (đăng nhập webapp, OTP) và server xác nhận tài khoản đó sở hữu board (cần Internet)
 //        còn lại → 403 not_paired
 //   → {Ok, Token, Paired}; mọi yêu cầu sau gửi "Authorization: Bearer <Token>".
@@ -25,6 +25,7 @@ HttpServer s_https(API_PORT, true);
 HttpServer s_http(STATUS_PORT, false);
 NetworkUDP s_udp;
 uint32_t s_windowUntil = 0;
+bool s_windowRemote = false;   // cửa sổ đang mở do chủ trạm bấm trên webapp
 struct Session { String token; uint32_t last = 0; String pk; };
 std::vector<Session> s_sessions;
 struct Nonce { String v; uint32_t at = 0; };
@@ -45,6 +46,8 @@ void err(const String& e, int status = 400) {
 }
 bool body(JsonDocument& d) { if (!q_ || deserializeJson(d, q_->body)) { err("bad_json"); return false; } return true; }
 bool windowOpen() { return static_cast<int32_t>(s_windowUntil - millis()) > 0; }
+/// Cửa sổ mở TẠI BOARD (nhấn BOOT / board chưa có chủ lúc cấp điện), không phải chủ trạm mở từ webapp. Chỉ loại này được ghép PC admin / đổi tài khoản.
+bool windowAtBoard() { return windowOpen() && !s_windowRemote; }
 String hex(const uint8_t* p, size_t n) { return hexStr(p, n, true); }
 
 String s_sessionPk;   // khoá PC của phiên đang xử lý (authed() đặt)
@@ -124,7 +127,7 @@ void hChallenge() {
   for (auto it = s_nonces.begin(); it != s_nonces.end();) { if (now - it->at > kNonceTtlMs) { it = s_nonces.erase(it); } else { ++it; } }
   if (s_nonces.size() >= 8) { s_nonces.erase(s_nonces.begin()); }
   s_nonces.push_back({hex(r, sizeof r), now});
-  JsonDocument d; d["Nonce"] = s_nonces.back().v; d["Hw"] = idHw(); d["Window"] = windowOpen();
+  JsonDocument d; d["Nonce"] = s_nonces.back().v; d["Hw"] = idHw(); d["Window"] = windowAtBoard();
   String s; serializeJson(d, s); send(200, s);
 }
 
@@ -151,7 +154,7 @@ void hLogin() {
   // không cần gì từ PC cũ (bán/chuyển board). Board ĐANG CÓ CHỦ (PC quản trị khác) → PC lạ = người mới: phải đồng ý XOÁ dữ liệu chủ cũ
   // (Wipe=true; thiếu → wipe_required để GatewayApp hỏi trước) — không lộ cấu hình/nhật ký/chương trình của chủ cũ. Giữ mạng + khoá danh tính.
   bool wiped = false;
-  if (st != 2 && windowOpen()) {
+  if (st != 2 && windowAtBoard()) {
     if (activeAdmins() > 0) {
       if (!(d["Wipe"] | false)) { err("wipe_required", 409); return; }
       storeWipeOwner(); wiped = true;
@@ -413,7 +416,7 @@ void hRoot() {
   row("Mã phần cứng", idHw() + " (dấu nhận dạng khi GatewayApp kết nối)");
   { const int act = activeAdmins(); JsonDocument ad; loadAdmins(ad); const int all = static_cast<int>(ad.as<JsonArray>().size()); row("PC quản trị", String(act) + " đang dùng" + (all > act ? ", " + String(all - act) + " đang chờ" : String(""))); }
   row("Phiên bản", FW_VERSION);
-  row("Ghép PC mới", windowOpen() ? "đang mở (GatewayApp → \"Kết nối Waveshare\")" : "nhấn nút BOOT trên board để mở 10 phút, hoặc đăng nhập webapp trong GatewayApp");
+  row("Ghép PC mới", windowAtBoard() ? "đang mở (GatewayApp → \"Kết nối Waveshare\")" : "nhấn nút BOOT trên board để mở 10 phút, hoặc đăng nhập webapp trong GatewayApp");
   h += "</table><p style='color:#666'>Cài đặt bằng GatewayApp (HTTPS cổng " + String(API_PORT) + ").</p>";
   if (mobileEnabled() && !g_locked) {
     const String u = "https://" + netIp().toString() + (API_PORT == 443 ? String("") : ":" + String(API_PORT)) + "/m";
@@ -562,6 +565,9 @@ void dispatchRaw(const HttpRequest& q, HttpResponse& r) {   // NOLINT(misc-no-re
     String resp; const int st = apiRpc(d["m"] | "GET", d["p"] | "", d["b"] | "", d["adm"] | "", d["appr"] | "", resp);
     r.json(st, resp); return;
   }
+  // thay cho lệnh {sys:"setup_begin"} server ký (chủ trạm mở cài đặt từ webapp)
+  // flawfinder: ignore — chỉ xét biến có đặt hay không, chỉ có ở bản giả lập
+  if (q.path == "/sim/remote-open" && getenv("SIM_RPC_TEST")) { r.json(apiOpenWindowRemote(SETUP_WINDOW_MS) ? 200 : 423, "{}"); return; }   // NOLINT(concurrency-mt-unsafe): chỉ bản giả lập
 #endif
   if (mobileHandle(q, r)) { return;   // trang cài đặt điện thoại /m + /api/m/* (tự kiểm HTTPS, phiên KTV/PC, đã tắt hay chưa)
   }
@@ -600,8 +606,19 @@ bool udpLoop() {
 
 void apiCloseWindow() { if (windowOpen()) { logf("Đóng cửa sổ cài đặt tại chỗ"); } s_windowUntil = 0; }
 
+/// Chủ trạm mở cài đặt tại chỗ từ webapp. Đang có cửa sổ mở tại board thì giữ nguyên (không hạ quyền người đang đứng cạnh).
+bool apiOpenWindowRemote(uint32_t ms) {
+  if (g_locked) { return false; }
+  if (windowAtBoard()) { return true; }
+  s_windowRemote = true;
+  s_windowUntil = millis() + ms;
+  logf("Chủ trạm mở cài đặt tại chỗ %u giây từ webapp", static_cast<unsigned>(ms / 1000));
+  return true;
+}
+
 void apiOpenWindow(uint32_t ms) {
   if (g_locked) { logf("Thiết bị bị khoá — nút BOOT không mở ghép PC"); return; }
+  s_windowRemote = false;
   s_windowUntil = millis() + ms;
   logf("Mở ghép PC admin %u giây — GatewayApp → \"Kết nối Waveshare\" (HTTPS %s:%d, mã phần cứng %s)",
        static_cast<unsigned>(ms / 1000), netIp().toString().c_str(), API_PORT, idHw().c_str());
@@ -637,24 +654,26 @@ int apiRpc(const String& method, const String& path, const String& body, const S
   return r.code;
 }
 
+bool apiTryTake() { return xSemaphoreTakeRecursive(s_apiMx, pdMS_TO_TICKS(0)) == pdTRUE; }
+void apiGive() { xSemaphoreGiveRecursive(s_apiMx); }
 bool apiStarted() { return s_started; }
 bool apiAdminToken(const String& a) { return tokenOk(a); }
 String apiRpcCaller() { return s_rpcAdm; }
 bool apiWindowOpen() { return windowOpen(); }
+bool apiWindowAtBoard() { return windowAtBoard(); }
 void apiApplyChange(const char* why) { applyChange(why); }
 
-/// Board MỚI TINH (từ xưởng / vừa giữ BOOT 10 s): chưa ghép PC, chưa gắn tài khoản, chưa có thiết bị, chưa "Hoàn tất lắp đặt".
-bool apiFactoryFresh() {
-  bool pack = false; { const Lock l; pack = !g_cfg.pack.empty(); }
+/// Board CHƯA CÓ CHỦ: chưa gắn tài khoản và chưa ghép PC quản trị (đã khai thiết bị hay chưa không tính).
+bool apiUnclaimed() {
   String id; { const Lock l; id = g_cfg.mqttId; }   // đã gắn tài khoản = có mqttId (16 hex) server cấp
-  return activeAdmins() == 0 && id.length() != 16 && !pack && mobileEnabled();
+  return activeAdmins() == 0 && id.length() != 16 && mobileEnabled();
 }
 
 void apiBegin() {
   // Mất điện có lại = chạy BÌNH THƯỜNG: KHÔNG tự mở cửa sổ cài đặt (ghép PC / KTV đăng nhập / Wi-Fi cài đặt) — người lạ rút điện cắm lại
-  // không vào được. Chỉ board mới tinh mở sẵn 10 phút sau khi cấp điện (lắp lần đầu); board đã lắp: nhấn BOOT tại chỗ (hoặc chủ board
-  // xác nhận bằng webapp). Trước đây mọi board chưa ghép PC đều mở — board lắp bằng điện thoại (không có PC) mở lại sau MỖI lần mất điện.
-  if (apiFactoryFresh()) { logf("Board mới (chưa lắp đặt): mở cửa sổ cài đặt 10 phút sau khi cấp điện"); apiOpenWindow(SETUP_WINDOW_MS); }
+  // không vào được. Chỉ board chưa có chủ mở sẵn 10 phút sau mỗi lần cấp điện; board đã có chủ: nhấn BOOT tại chỗ, hoặc chủ trạm mở từ
+  // webapp. Trước đây mọi board chưa ghép PC đều mở — board lắp bằng điện thoại (không có PC) mở lại sau MỖI lần mất điện.
+  if (apiUnclaimed()) { logf("Board chưa có chủ: mở cửa sổ cài đặt 10 phút sau khi cấp điện"); apiOpenWindow(SETUP_WINDOW_MS); }
   else { logf("Khởi động bình thường — cài đặt tại chỗ: nhấn BOOT trên board (mở 10 phút)"); }
 }
 

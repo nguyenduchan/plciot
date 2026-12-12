@@ -16,6 +16,7 @@ export function initServiceTables(db) {
       site TEXT NOT NULL, device TEXT NOT NULL, owner_id INTEGER NOT NULL, telegram INTEGER NOT NULL, zalo INTEGER NOT NULL, voice INTEGER NOT NULL, sms INTEGER NOT NULL, updated_at INTEGER NOT NULL,
       PRIMARY KEY (site, device)
     );
+    CREATE TABLE IF NOT EXISTS alert_user_services (user_id INTEGER PRIMARY KEY, telegram INTEGER NOT NULL, bark INTEGER NOT NULL, android INTEGER NOT NULL, updated_at INTEGER NOT NULL);
   `);
   const have = new Set(db.prepare('PRAGMA table_info(alert_services)').all().map((c) => c.name));
   for (const c of ['bark', 'android']) if (!have.has(c)) db.exec(`ALTER TABLE alert_services ADD COLUMN ${c} INTEGER NOT NULL DEFAULT 1`);
@@ -35,20 +36,19 @@ export function createAlertServices(db) {
     return { ok: true, switches: switches() };
   }
 
-  /** Lựa chọn của chủ hiện tại trên gateway (gateway đổi chủ → về mặc định). */
-  function prefs(site, device) {
-    const row = db.prepare('SELECT * FROM alert_services WHERE site = ? AND device = ?').get(site, device);
-    if (!row || row.owner_id !== ownerOf(site, device)) return Object.fromEntries(SERVICES.map((s) => [s, true]));
-    return Object.fromEntries(SERVICES.map((s) => [s, Boolean(row[s])]));
+  /** Kênh chủ tài khoản chọn — dùng CHUNG cho mọi gateway của họ; chưa đặt = bật. (Bảng alert_services cũ theo từng gateway không còn đọc.) */
+  function userPrefs(userId) {
+    const row = userId ? db.prepare('SELECT * FROM alert_user_services WHERE user_id = ?').get(userId) : null;
+    return Object.fromEntries(SERVICES.map((s) => [s, row ? Boolean(row[s]) : true]));
   }
-  function setPrefs(ownerId, site, device, input = {}, now = Date.now()) {
-    if (ownerOf(site, device) !== ownerId) return { error: 'forbidden', status: 403 };
-    const next = prefs(site, device);
+  function setUserPrefs(userId, input = {}, now = Date.now()) {
+    const next = userPrefs(userId);
     for (const s of SERVICES) if (typeof input[s] === 'boolean') next[s] = input[s];
-    db.prepare(`INSERT OR REPLACE INTO alert_services (site, device, owner_id, ${SERVICES.join(', ')}, zalo, voice, sms, updated_at) VALUES (?, ?, ?, ${SERVICES.map(() => '?').join(', ')}, 0, 0, 0, ?)`)
-      .run(site, device, ownerId, ...SERVICES.map((s) => (next[s] ? 1 : 0)), now);
+    db.prepare(`INSERT OR REPLACE INTO alert_user_services (user_id, ${SERVICES.join(', ')}, updated_at) VALUES (?, ${SERVICES.map(() => '?').join(', ')}, ?)`)
+      .run(userId, ...SERVICES.map((s) => (next[s] ? 1 : 0)), now);
     return { ok: true, prefs: next };
   }
+  const prefs = (site, device) => userPrefs(ownerOf(site, device));
 
   /** Kênh được phép chạy trên gateway lúc này (chưa xét máy chủ đã cấu hình hay chưa). */
   function active(site, device) {
@@ -57,7 +57,7 @@ export function createAlertServices(db) {
     return Object.fromEntries(SERVICES.map((s) => [s, sys[s] && mine[s]]));
   }
 
-  return { switches, setSwitch, prefs, setPrefs, active };
+  return { switches, setSwitch, prefs, userPrefs, setUserPrefs, active };
 }
 
 export function mountAlertAdmin(app, { db, requireAuth, requireAdmin, reauth, adminWrite }) {

@@ -1,7 +1,7 @@
 'use strict';
 /**
- * Cài đặt → Thông tin tài khoản → "Đăng nhập bằng Google": liên kết Google (và Telegram / Facebook nếu server bật) vào tài khoản đang
- * dùng, hoặc gỡ (server: cloud/app/src/easyLogin.js). Cũng hoàn tất liên kết khi vừa quay về — trên index.html hoặc, nếu app đã
+ * Cài đặt → Thông tin tài khoản: mục "Đăng nhập bằng Google" (và Facebook nếu server bật) và mục "Liên kết Telegram" riêng — liên kết vào tài
+ * khoản đang dùng, hoặc gỡ (server: cloud/app/src/easyLogin.js). Cũng hoàn tất liên kết khi vừa quay về — trên index.html hoặc, nếu app đã
  * khoá trong lúc ở trang Google, trên login.html.
  */
 (function () {
@@ -21,7 +21,7 @@
   };
   const $ = (s) => document.querySelector(s);
   const text = (code) => MSG[code] || window.Security?.errText?.(code) || `Có lỗi (${code}). Thử lại.`;
-  const say = (t) => { const m = $('#li-msg'); if (m) m.textContent = t; };
+  const say = (t, tg) => { const m = $(tg ? '#tg-msg' : '#li-msg'); if (m) m.textContent = t; };
   const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
   /* ---------- Telegram: dùng chung cho trang đăng nhập (easy-login.js) và Cài đặt ---------- */
@@ -75,7 +75,7 @@
 
   /** Cài đặt: ô nhập mã liên kết Telegram, ngay dưới danh sách. */
   function showLinkPanel() {
-    const list = $('#li-list'); const saved = tgSaved();
+    const list = $('#tg-list'); const saved = tgSaved();
     $('#li-tg')?.remove();
     if (!list || !saved?.link) return;
     const host = document.createElement('div'); host.id = 'li-tg';
@@ -84,9 +84,9 @@
       const r = await tgVerify(code, saved);
       if (!r.ok) {
         if (r.body.error === 'telegram_expired') { tgClear(); host.remove(); }
-        return say(text(r.body.error));
+        return say(text(r.body.error), true);
       }
-      tgClear(); say(linkedText(r.body));
+      tgClear(); say(linkedText(r.body), true);
       return load();
     });
   }
@@ -109,10 +109,10 @@
   }
 
   async function link(provider) {
-    say('');
+    say(''); say('', true);
     if (provider === 'telegram') {
       const r = await tgBegin((challenge) => window.withReauth('POST', '/api/account/identities/telegram/start', { challenge }), true);
-      return r.ok ? showLinkPanel() : say(text(r.body.error));
+      return r.ok ? showLinkPanel() : say(text(r.body.error), true);
     }
     const secret = b64u(crypto.getRandomValues(new Uint8Array(32)));
     sessionStorage.setItem('oauth-secret', secret);
@@ -123,10 +123,11 @@
   }
 
   async function unlink(provider) {
-    if (!await window.IosUI.confirm(`Gỡ liên kết ${NAME[provider]}? Sau đó không đăng nhập bằng ${NAME[provider]} vào tài khoản này được nữa.`)) return;
+    if (!await window.askRisky(`Gỡ liên kết ${NAME[provider]}? Sau đó không đăng nhập bằng ${NAME[provider]} vào tài khoản này được nữa.`)) return;
     const r = await window.withReauth('POST', '/api/account/identities/remove', { provider });
-    if (!r.ok) return say(text(r.body.error));
-    say(`Đã gỡ liên kết ${NAME[provider]}.`);
+    const tg = provider === 'telegram';
+    if (!r.ok) return say(text(r.body.error), tg);
+    say(`Đã gỡ liên kết ${NAME[provider]}.`, tg);
     return load();
   }
 
@@ -139,8 +140,10 @@
       if (!mine.ok) return;
       const have = new Map((mine.body.identities || []).map((i) => [i.provider, i]));
       const ways = ['telegram', 'google', 'facebook', 'phone'].filter((p) => cfg[p] || have.has(p));
-      box.hidden = !ways.length;
-      list.replaceChildren(...ways.map((p) => {
+      const tg = $('#tg-sec'); const tgList = $('#tg-list');
+      box.hidden = !ways.some((p) => p !== 'telegram');
+      if (tg && ways.includes('telegram')) tg.hidden = false;   // alert-settings.js cũng mở mục này khi server bật cảnh báo Telegram
+      const row1 = (p) => {
         const i = have.get(p);
         const row = document.createElement('div'); row.className = 'row'; row.style.alignItems = 'center';
         const info = document.createElement('span'); info.style.flex = '1';
@@ -150,7 +153,9 @@
         b.onclick = () => (i ? unlink(p) : link(p));
         row.append(info, b);
         return row;
-      }));
+      };
+      list.replaceChildren(...ways.filter((p) => p !== 'telegram').map(row1));
+      tgList?.replaceChildren(...ways.filter((p) => p === 'telegram').map(row1));
       showLinkPanel();
     } catch { /* mất mạng: giữ nguyên */ }
   }

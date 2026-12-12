@@ -38,14 +38,15 @@ Kênh: thông báo app (web push), app Android, Bark (iPhone), Telegram.
 - **Mời theo số:** chủ nhập số, đặt quyền, gửi lời mời. Server chỉ giữ HMAC + 3 số cuối (30 ngày), trả lời giống nhau dù số có tài khoản hay chưa. Chỉ tài khoản đã xác nhận đúng số thấy lời mời.
 - Người được mời: đồng ý / từ chối / chặn; sau đó thôi nhận / bỏ chặn, theo từng gateway. Vừa từ chối: lời mời mới chỉ hiện sau 24 giờ.
 - Quyền chủ đặt: bấm “Đã nhận”, tạm tắt. Người nhận chỉ xem, không điều khiển, không đổi cài đặt.
-- Chủ tự thêm mình không cần lời mời. Tối đa 3 người (kể cả lời mời đang chờ), 10 lời mời / chủ / ngày (`ALERT_INVITES_PER_DAY`).
+- Chủ tự thêm mình không cần lời mời. Số thành viên mời được theo gói của từng gateway (`tagPlans.plans.*.members` tính cả chủ: Miễn phí 1 = không mời được, Cơ bản / Lưu trữ 5 = mời 4, Lưu trữ 100 = không giới hạn; hạ gói thì người đã vào vẫn ở lại), 10 lời mời / chủ / ngày (`ALERT_INVITES_PER_DAY`).
 - Rời / chặn / bị bỏ có hiệu lực cả với cảnh báo đang chạy. Gateway đổi chủ → bỏ người nhận và lời mời, giữ lựa chọn chặn.
 - Gateway chỉ gửi **sự kiện** (HTTPS ký khoá máy). Số mà GatewayApp bản cũ gửi kèm bị bỏ qua.
 
 ## Gateway được chia sẻ (`cloud/app/src/gatewayShares.js`)
 
+- **Mời bằng mã QR / link, không dùng số điện thoại** (thông tin cá nhân): chủ đặt quyền → tạo mã (một lần, 24 giờ, `alert_links` chỉ giữ mã băm) → người được mời quét bằng nút QR / mở link, xem quyền rồi xin vào → chủ thấy tên tài khoản và đồng ý. Số điện thoại chỉ còn dùng để liên kết Telegram nhận cảnh báo.
 - Người được mời **đồng ý** → gateway cùng thiết bị hiện trong tài khoản họ. Chủ bỏ, họ rời / chặn / tự gỡ gateway, gateway đổi chủ, chủ gỡ gateway hoặc xoá tài khoản → **biến mất ngay**.
-- Quyền: **chỉ xem** (số liệu, lịch sử, cảnh báo). Không điều khiển (server trả `view_only_share`, broker không cho ghi `cmd`), không đổi tên, logic / hẹn giờ, firmware, khởi động lại, báo mất, hỗ trợ từ xa. "Đã nhận" / tạm tắt theo quyền trong lời mời.
+- Quyền chủ đặt cho từng **thành viên** (Cài đặt gateway → **Thành viên**): luôn **giám sát** (số liệu, lịch sử, cảnh báo); **điều khiển** chỉ khi chủ cho (`alert_members.can_control`, mặc định không — server kiểm ở `/api/control/cmd`, đổi là có hiệu lực ngay, broker vẫn không cho ghi `cmd`); **nhận cảnh báo** bật / tắt (`can_alert`). Không bao giờ được: đổi tên, logic / hẹn giờ, firmware, khởi động lại, báo mất, hỗ trợ từ xa, cài đặt thiết bị.
 - Tài khoản vốn đã có gateway (thành viên nhà máy, tự quét tem) không bị đổi quyền.
 - Bảng `gateway_shares` (schema v20); `syncShares()` đối chiếu với `alert_members` sau mỗi thay đổi và mỗi giờ. Test: `node cloud/app/scripts/smoke-gateway-share.js`.
 

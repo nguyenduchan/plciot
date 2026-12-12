@@ -237,11 +237,6 @@ std::vector<uint8_t> fromB64u(const String& s);
 String sha256Hex(const uint8_t* p, size_t n);
 String fingerprint();                            // XXXX-XXXX (để người duyệt đối chiếu)
 
-// factory.cpp: chứng chỉ xuất xưởng (docs/FACTORY-CERT.md). ArduinoJson phải được include trước gw.h ở nơi gọi factoryCertSet.
-String factoryCertJson();                        // "" = chưa có
-void factoryCertDrop();
-String factoryCertSet(JsonVariantConst cert);    // "" = đã lưu; bad_cert | not_my_key | save_failed
-
 // ---------------------------------------------------------------- io.cpp: DI/DO, LED, còi, nút BOOT
 void ioBegin();
 uint8_t ioDi();                                  // DI đã lọc rung (task nền lấy mẫu 2 ms; xem io.cpp)
@@ -289,6 +284,9 @@ uint32_t ioDoLastChange(int ch);                // millis lần đổi trạng t
 void ioLed(uint8_t r, uint8_t g, uint8_t b);
 void ioBeep(int ms);
 void ioLoop();                                   // nút BOOT (main)
+#ifdef FW_DEV_PUBKEY2
+void ioBootVirtual(uint32_t ms);                 // bản dev: coi như BOOT được giữ ms (test tự động qua USB); gọi từ task nào cũng được
+#endif
 bool ioButtonBusy();                             // nút BOOT đang giữ: main thức dày hơn để đo thời gian giữ
 void ioTick();                                   // main, mỗi kIoTickMs: kiểm TCA9554 + safetyTick + offlineTick
 
@@ -409,7 +407,16 @@ size_t backfillPending();
 // ---------------------------------------------------------------- api.cpp: API LAN cho GatewayApp + tìm thiết bị UDP
 bool apiAdminToken(const String& authHeader);    // header "Bearer <token>" là phiên của PC quản trị đã đăng nhập
 String apiRpcCaller();                           // yêu cầu đang xử lý đến từ GatewayAdmin qua relay: tên máy ("" = LAN)
-bool apiWindowOpen();                            // đang trong cửa sổ cài đặt tại chỗ (nhấn BOOT / board mới)
+bool apiWindowOpen();                            // đang trong cửa sổ cài đặt tại chỗ (nhấn BOOT / chưa có chủ / chủ mở từ webapp)
+bool apiWindowAtBoard();                         // cửa sổ mở tại board (không phải từ webapp)
+bool apiOpenWindowRemote(uint32_t ms);           // chủ trạm mở từ webapp; false = board đang bị khoá
+bool apiTryTake();                               // giữ khoá API nếu đang rảnh (không chờ)
+void apiGive();
+// ---------------------------------------------------------------- claim.cpp: kích hoạt board chưa có chủ (mã lấy trước / link + QR)
+void claimTick();                                // thread cloud
+void claimSetCode(const String& code);
+void claimState(JsonObject account);             // CodeSaved, Msg, ClaimUrl, Qr — CHỈ cho người đứng cạnh board
+void claimForget();
 void apiApplyChange(const char* why);            // lưu g_raw → áp dụng → đọc lại → nối lại cloud, tăng g_rev
 // mobile.cpp: TRANG CÀI ĐẶT BẰNG ĐIỆN THOẠI cho kỹ thuật viên (https://<IP>/m) — RS485 theo mẫu thiết bị từ server + DI/DO + đọc/ghi thử.
 // Phiên "kỹ thuật viên": nhấn BOOT, chỉ chạm được thiết bị RS485/DI/DO (không thấy cloud/logic/PC quản trị). Tắt hẳn khi chạy thật (NVS m_off).
@@ -424,7 +431,7 @@ void cloudRequestGoingDown(const char* st);      // main: nhờ thread cloud bá
 bool cloudGoingDownDone();             // cloud.cpp: sắp khởi động lại → status "rebooting" + ngắt MQTT GỌN (không bắn "offline" oan)                           // đang lắp đặt (nhấn BOOT / có KTV đăng nhập) → phát Wi-Fi cài đặt PLCIOT-xxxx
 void mobileSetEnabled(bool on, const String& by);
 void apiBegin();
-bool apiFactoryFresh();                          // board mới tinh: chưa PC, chưa tài khoản, chưa thiết bị, chưa hoàn tất lắp đặt
+bool apiUnclaimed();                             // board chưa có chủ: chưa PC quản trị, chưa tài khoản
 bool apiLoop();                                  // true = vừa phục vụ một kết nối / gói (thread lan không ngủ lâu)
 bool apiStarted();                               // cổng HTTPS/HTTP + tìm thiết bị đã mở (đường nạp firmware qua LAN còn dùng được)
 void apiCloseWindow();                           // kết thúc cài đặt tại chỗ (KTV bấm "Chạy bình thường")
@@ -541,7 +548,6 @@ bool evNextAlert(String& out);                   // cảnh báo bảo mật ch�
 void evAlertSent();
 int httpsGet(const String& url, String& resp);
 int httpsGetOnCloud(const String& url, String& resp);   // cloud.cpp: như httpsGet nhưng chạy trên task cloud (core 1) — dùng từ task lan
-String cloudFactoryCertFetch();                 // cloud.cpp: xin lại chứng chỉ xuất xưởng từ server ("" = đã lưu) — gọi từ main / task lan
 int httpsPostOnCloud(const String& path, const String& body, String& resp);   // như httpsPost nhưng task cloud chạy (gọi từ task lan)
 void cloudRunPendingGet();
 int httpsPost(const String& path, const String& body, String& resp);   // cloud.cpp: POST JSON tới <server>/<path> (không token)

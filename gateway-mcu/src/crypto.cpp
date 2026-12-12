@@ -68,7 +68,7 @@ size_t rawToDer(const uint8_t raw[64], uint8_t* out) {
   return i;
 }
 
-/// Khoá danh tính suy từ khoá eFuse của chip: xoá sạch flash vẫn ra đúng khoá cũ (docs/FACTORY-CERT.md). false = sinh ngẫu nhiên.
+/// Khoá danh tính suy từ khoá eFuse của chip: xoá sạch flash vẫn ra đúng khoá cũ (docs/BOARD-SECRETS.md). false = sinh ngẫu nhiên.
 bool deriveIdentity() {
 #ifndef GW_SIM
   uint8_t d[32];
@@ -122,10 +122,12 @@ void cryptoBegin() {
   if (!ok) {
     mbedtls_pk_setup(&s_pk, mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY));
     const bool derived = !keep && deriveIdentity();
+    // cppcheck-suppress knownConditionTrueFalse ; bản giả lập: deriveIdentity luôn false, board thật thì không
     if (!derived) { mbedtls_ecp_gen_key(MBEDTLS_ECP_DP_SECP256R1, mbedtls_pk_ec(s_pk), rng, nullptr); }
     uint8_t buf[256];
     const int n = mbedtls_pk_write_key_der(&s_pk, buf, sizeof buf);   // ghi vào CUỐI bộ đệm
     if (n > 0 && !keep) { secretSet("gw_key", b64u(buf + sizeof buf - static_cast<size_t>(n), static_cast<size_t>(n))); }
+    // cppcheck-suppress knownConditionTrueFalse ; như trên
     logf("Khoá danh tính ECDSA P-256: %s", derived ? "suy từ khoá eFuse của chip" : "sinh ngẫu nhiên");
   }
   uint8_t buf[160];

@@ -350,6 +350,25 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
    * Chỉ board Waveshare (gateway PC là máy tính — khởi động lại bằng cách khác).
    */
   /**
+   * Chủ trạm MỞ CÀI ĐẶT TẠI CHỖ từ webapp: {gw} — thợ cài đặt không phải mở tủ nhấn BOOT. Mở quyền cho người ở gần board nên cần cùng mức
+   * xác thực với khởi động lại (Face ID / TOTP). Phiên mở kiểu này không ghép PC / đổi tài khoản được (firmware chặn).
+   */
+  app.post('/api/v1/gateway/setup-begin', requireAuth, limit, (req, res) => {
+    const gw = typeof req.body?.gw === 'string' ? req.body.gw.trim() : '';
+    const g = mine(req, gw);
+    if (!g || g.shared) return out(res, 403, { error: g ? 'view_only_share' : 'forbidden_gateway' });
+    const cl = db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(g.site, g.device);
+    if (kindOf(cl?.version) !== 'mcu') return out(res, 400, { error: 'not_mcu' });
+    if (!fwAtLeast(cl.version, FW_MIN.remoteSetup)) return out(res, 409, { error: 'fw_too_old', min: FW_MIN.remoteSetup });
+    const a = authorize(req);
+    if (a.error) { audit(db, 'control_denied', { userId: req.user.id, ip: clientIp(req), detail: `gateway_setup_begin ${a.reason || a.error}` }); return out(res, a.status || 401, a); }
+    const by = String(req.user.username || `user${req.user.id}`).slice(0, 40);
+    notifyGateway(db, g.site, g.device, 'setup_begin', { by, id: `sb-${crypto.randomBytes(6).toString('hex')}` });
+    audit(db, 'gateway_setup_begin', { userId: req.user.id, ip: clientIp(req), detail: `${g.site}/${g.device}` });
+    res.json({ ok: true });
+  });
+
+  /**
    * Chủ trạm KẾT THÚC CÀI ĐẶT TẠI CHỖ từ webapp: {gw}. Ai đó đã nhấn BOOT (board phát Wi-Fi cài đặt, KTV đăng nhập được) mà không cài nữa →
    * board về chạy bình thường ngay (đóng cửa sổ, huỷ phiên KTV, tắt Wi-Fi cài đặt). Lệnh chỉ THU HẸP quyền nên không cần Face ID/TOTP.
    */
@@ -441,7 +460,7 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
     const events = [];
     const key = `${g.site}/${g.device}`;
     for (const r of db.prepare(`SELECT ts, event, detail FROM audit_log
-        WHERE (event IN ('ota_approve', 'ota_cancel', 'ota_relay', 'ota_mqtt', 'gateway_reboot', 'gateway_setup_end', 'logic_propose', 'logic_approve', 'logic_reject', 'logic_timer', 'logic_user', 'radmin_rpc', 'radmin_consent_on', 'radmin_consent_off', 'gateway_lost_report'))
+        WHERE (event IN ('ota_approve', 'ota_cancel', 'ota_relay', 'ota_mqtt', 'gateway_reboot', 'gateway_setup_begin', 'gateway_setup_end', 'logic_propose', 'logic_approve', 'logic_reject', 'logic_timer', 'logic_user', 'radmin_rpc', 'radmin_consent_on', 'radmin_consent_off', 'gateway_lost_report'))
           AND (detail LIKE ? OR detail LIKE ?) ORDER BY ts DESC LIMIT 60`).all(`% ${key} %`, `%${key}%`)) {
       events.push({ ts: Number(r.ts), src: 'server', type: r.event, text: r.detail });
     }

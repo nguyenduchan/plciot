@@ -115,11 +115,12 @@
     put(tab.querySelector('[data-alm="alerts"]'), `Cảnh báo${count(alerts)}`);
     put(tab.querySelector('[data-alm="events"]'), `Sự kiện${count(events)}`);
     put($('alm-act'), window.IndAlarms?.activeHtml() || '');
-    put($('alm-list'), !alerts ? waiting : alerts.length ? alerts.map((i) => row(i, i.urgent ? '🔴' : '⚠')).join('') : '<p class="muted">Chưa có cảnh báo nào của gateway này.</p>');
+    const none = '<p class="muted">Chưa có gateway nào.</p>';
+    put($('alm-list'), !g ? none : !alerts ? waiting : alerts.length ? alerts.map((i) => row(i, i.urgent ? '🔴' : '⚠')).join('') : '<p class="muted">Chưa có cảnh báo nào của gateway này.</p>');
     const log = window.IndAlarms?.sessionHtml() || '';
     $('alm-session').hidden = !log;
     put($('alm-log'), log);
-    put($('alm-events'), !events ? waiting : events.length ? events.map((i) => row(i, 'ℹ')).join('') : '<p class="muted">Chưa có sự kiện nào của gateway này.</p>');
+    put($('alm-events'), !g ? none : !events ? waiting : events.length ? events.map((i) => row(i, 'ℹ')).join('') : '<p class="muted">Chưa có sự kiện nào của gateway này.</p>');
   }
 
   /** pending-updates.js báo số việc chờ của gateway đang chọn: chấm vàng ở mục Thông báo và tab Cập nhật firmware. */

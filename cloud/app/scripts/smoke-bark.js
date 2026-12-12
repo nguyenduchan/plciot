@@ -76,11 +76,11 @@ await run(at, 5);
 ok(sent.length === 1 && sent[0].level === 'active' && !sent[0].call, 'cảnh báo chủ chưa chọn: một tin thường, không đổ chuông');
 
 at += 86_400_000; sent.length = 0;
-ok(s.services.setPrefs(owner, 's', 'g1', { bark: false }).ok, 'chủ tắt Bark cho gateway');
+ok(s.services.setUserPrefs(owner, { bark: false }).ok, 'chủ tắt Bark cho mọi gateway');
 s.createEvent({ site: 's', device: 'g1', eventId: 'e3', key: 'a.v', text: 'x', station: 'Bơm' }, at);
 await run(at, 2);
 ok(sent.length === 0 && s.info('s', 'g1').bark === false, 'đã tắt thì không gửi');
-s.services.setPrefs(owner, 's', 'g1', { bark: true });
+s.services.setUserPrefs(owner, { bark: true });
 
 s.bark.unlink(owner);
 ok(!s.bark.status(owner).linked && s.audience('s', 'g1').length === 0, 'bỏ liên kết');

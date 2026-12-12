@@ -6,6 +6,7 @@
  * Khoá VAPID: env VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY, hoặc tự sinh một lần và lưu DATA_DIR/vapid.json.
  * VAPID subject dùng URL của app (https), không dùng email.
  */
+import { mutedMembers } from './gatewayShares.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import webpush from 'web-push';
@@ -124,7 +125,8 @@ export function usersOfGateway(db, site, device) {
 
 export async function pushToGatewayUsers(db, site, device, payload) {
   let sent = 0;
-  for (const id of usersOfGateway(db, site, device)) sent += (await pushToUser(db, id, payload)).sent;
+  const muted = mutedMembers(db, site, device);   // thành viên bị tắt "nhận cảnh báo"
+  for (const id of usersOfGateway(db, site, device).filter((u) => !muted.has(u))) sent += (await pushToUser(db, id, payload)).sent;
   return sent;
 }
 

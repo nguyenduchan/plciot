@@ -46,7 +46,17 @@
       <div class="muted">Dùng một lần, đến ${until}. Nhấn BOOT trên board → tab <b>Tài khoản</b> → nhập mã.</div>`;
     timers.set(host, setTimeout(() => { if (host.isConnected && host.getClientRects().length) showCode(host); }, r.expiresIn * 1000 + 1000));
   }
-  window.PairCode = { show: showCode };
+  /** THÊM BỘ ĐIỀU KHIỂN mới mua: mã kích hoạt 24 giờ (không cần Face ID — chỉ nhận được board chưa thuộc ai), hoặc quét ảnh QR của board bằng nút trên cùng (qr-scan.js). */
+  async function showActivate(host) {
+    host.innerHTML = '<span class="muted">Đang lấy mã…</span>';
+    const r = await api('POST', '/api/v1/gateway/connect-code', { claimOnly: true, reuse: true }).catch(() => null);
+    const code = r?.ok
+      ? `<div class="muted">Mã kích hoạt</div><div style="font-size:30px;font-weight:700;letter-spacing:4px;user-select:all">${esc(r.body.code)}</div>
+         <div class="muted">Dùng một lần, trong 24 giờ. Cấp điện cho bộ điều khiển → nối Wi-Fi <b>PLCIOT-…</b> → tab <b>Tài khoản</b> → nhập mã này.</div>`
+      : `<div class="muted">${esc(r ? S.errText(r.body.error) : 'Không kết nối được máy chủ.')}</div>`;
+    host.innerHTML = `${code}<div class="muted" style="margin-top:10px">Đã lưu ảnh QR hoặc link của bộ điều khiển? Bấm biểu tượng <b>quét QR</b> ở thanh trên cùng.</div>`;
+  }
+  window.PairCode = { show: showCode, activate: showActivate };
 
   async function load() {
     body.innerHTML = '<span class="muted">Đang tải…</span>';

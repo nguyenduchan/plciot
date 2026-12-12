@@ -37,7 +37,8 @@ board ──GET /api/v1/device-templates?since=<rev> (304 nếu không đổi)�
 
 - Chỉ qua **HTTPS** (chứng chỉ tự ký của board → trình duyệt cảnh báo một lần, bấm *Nâng cao → Tiếp tục*). Cổng 80: trang trạng thái có nút
   "📱 Cài đặt bằng điện thoại" dẫn sang HTTPS; `/api/m/*` qua cổng 80 bị từ chối.
-- **Nhấn nút BOOT** trên board (cửa sổ cài đặt 10 phút). **Mất điện có lại = chạy bình thường**, KHÔNG tự mở cửa sổ; chỉ board mới tinh (chưa ghép PC, chưa gắn tài khoản, chưa có thiết bị, chưa hoàn tất — `apiFactoryFresh`) mở sẵn 10 phút sau khi cấp điện. Giữ BOOT lúc cắm điện = chế độ nạp USB của chip (không chạy firmware) → nhập tên → **phiên kỹ thuật viên**
+- **Nhấn nút BOOT** trên board (cửa sổ cài đặt 10 phút). **Board đã có chủ: mất điện có lại = chạy bình thường**, KHÔNG tự mở cửa sổ. **Board chưa có chủ** (chưa gắn tài khoản, chưa ghép PC quản trị — `apiUnclaimed`; đã khai thiết bị hay chưa không tính) mở 10 phút sau MỖI lần cấp điện.
+- **Chủ trạm mở từ webapp** (từ `mcu-0.7.0`, thợ khỏi mở tủ): Cài đặt → Gateway → **🔧 Mở cài đặt tại chỗ (10 phút)** → `POST /api/v1/gateway/setup-begin` (cần Face ID/TOTP) → lệnh ký `{sys:"setup_begin"}`; board phải đang online. Phiên mở kiểu này cài thiết bị như thường nhưng **KHÔNG gắn sang tài khoản khác và không ghép PC** (phải nhấn BOOT). Giữ BOOT lúc cắm điện = chế độ nạp USB của chip (không chạy firmware) → nhập tên → **phiên kỹ thuật viên**
   (tối đa 3, rảnh 30 phút thì hết). Khác ghép PC: KHÔNG xoá dữ liệu chủ cũ, nhưng phạm vi hẹp — chỉ `/api/m/*`: cổng RS485, thiết bị RS485/DI/DO, đọc/ghi thử.
   Không thấy/đổi cloud, chương trình logic, PC quản trị, mạng, firmware, nhật ký (`/api/config`… trả 401).
 - Mỗi lần kỹ thuật viên đăng nhập → cảnh báo đỏ về điện thoại chủ trạm (`sec.tech_login`); mọi thay đổi ghi nhật ký sự kiện kèm tên kỹ thuật viên.
@@ -55,6 +56,26 @@ Giản lược "Đăng ký" của GatewayApp — điện thoại KHÔNG nhập m
 - Chỉ KTV tại chỗ (không qua GatewayAdmin). "▶ Chạy bình thường" khi chưa gắn tài khoản → hỏi lại.
 - Cài đặt chuyên sâu (logic biên, cloud, mạng, cấu hình field tự do): GatewayApp (LAN) và GatewayAdmin (từ xa) như cũ.
 
+## Kích hoạt board chưa có chủ (điện thoại không có internet)
+
+Đang nối hotspot của board thì điện thoại không mở được trang nào khác, nên tab "Tài khoản" của board CHƯA CÓ CHỦ đưa hai cách làm được ngay:
+
+1. **Mã lấy trước**: trên webapp (lúc còn mạng) vào **Cài đặt → Gateway → Thêm bộ điều khiển** → mã 8 số, một lần, 24 giờ. Gõ vào trang board;
+   board lưu lại (NVS, mã hoá), lên mạng thì tự gửi `POST /api/v1/gateway/login/code` rồi đăng ký. Mất điện vẫn còn mã.
+2. **QR / link của board**: board tự tạo `deviceCode` (chỉ nằm trong board) + `claim` (nằm trong link `…/gateway-login.html#claim=…`), không cần
+   mạng. Lưu ảnh QR vào điện thoại (hoặc chép link, chụp màn hình), tự dùng hoặc gửi cho chủ. Lên mạng board gửi
+   `POST /api/v1/gateway/login/claim` (ký bằng khoá board), chủ mở link, đăng nhập, bấm **Thêm vào tài khoản**; board hỏi `login/poll` rồi đăng ký.
+   Link dùng được chừng nào board chưa có chủ (server giữ 30 ngày, board gửi lại mỗi lần khởi động); xoá cấu hình board (giữ BOOT 10 s) thì link cũ chết.
+
+Ba tình huống: **tự cài** (lấy mã trước, hoặc lưu QR); **kỹ thuật viên cài giúp** (gõ mã của chủ, hoặc gửi chủ ảnh QR); **cài sẵn rồi gửi khách**
+(KHÔNG gắn vào tài khoản mình, in ảnh QR bỏ vào hộp — khách cấp điện rồi quét).
+
+Bảo vệ: hai đường này không đòi Face ID / Authenticator vì token chỉ có quyền `gateway_claim` — đăng ký board **chưa thuộc ai**; board đã có chủ thì
+server trả `already_owned`, không xem / chuyển được gateway nào. Ai thấy ảnh QR của board chưa có chủ đều nhận được nó (như mã dán trong hộp);
+người cầm board nhấn BOOT và gắn bằng mã ghép thường để lấy lại. Link không hiện qua relay hay phiên chủ trạm mở từ webapp.
+Trên webapp, mọi mã QR quét ở MỘT nút trên thanh trên cùng (`webapp/qr-scan.js`: camera, ảnh đã lưu, dán link) — tự phân biệt thêm bộ điều khiển, đăng nhập máy tính, duyệt gateway.
+Test: `node cloud/app/scripts/smoke-activation.js`, `tools/mobile_setup_test.py`.
+
 ## GatewayAdmin cài cùng kỹ thuật viên (📱 Cài đặt hiện trường)
 
 GatewayAdmin → chọn board → **📱 Cài đặt hiện trường** (`tools/GatewayAdmin/FieldSetupForm.cs`): thấy đúng những gì KTV đang cài (cổng, thiết bị RS485,
@@ -69,7 +90,7 @@ DI/DO + trạng thái, giá trị, KTV nào đang đăng nhập, ai sửa gần 
 ## Kết thúc cài đặt → chạy bình thường
 
 - KTV bấm **▶ Chạy bình thường (kết thúc cài đặt)** (hộp xác nhận vẽ trong trang — cửa sổ "đăng nhập mạng" không hiện `confirm()`): giữ cấu hình đã lưu, bật lại vòng đọc,
-  đóng cửa sổ BOOT, huỷ mọi phiên KTV → Wi-Fi cài đặt tắt sau vài giây. Trang KHÔNG bị khoá: **lần sau nhấn BOOT là vào lại cài đặt** (không cần PC/GatewayAdmin).
+  đóng cửa sổ BOOT, huỷ mọi phiên KTV → Wi-Fi cài đặt tắt sau vài giây. Trang KHÔNG bị khoá: **lần sau nhấn BOOT (hoặc mở từ webapp) là vào lại cài đặt** (không cần PC/GatewayAdmin).
 - Đã nhấn BOOT mà không cài nữa → về bình thường bằng: **khởi động lại board** (mất điện có lại không tự mở cài đặt), hoặc chủ trạm bấm **⏹ Kết thúc cài đặt** trên webapp
   (Cài đặt → Gateway hiện "🔧 Đang cài đặt tại chỗ" khi board báo `lan.active`) → `POST /api/v1/gateway/setup-end` → lệnh ký `{sys:"setup_end"}` (không cần TOTP: chỉ thu hẹp quyền).
 - **Khoá hẳn** trang điện thoại (BOOT cũng không mở) chỉ khi chủ/admin chủ động: PC quản trị `PUT /api/mobile {"Enabled":false}` hoặc GatewayAdmin → 📱 Cài đặt hiện trường → ⏻.

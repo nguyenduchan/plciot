@@ -62,20 +62,20 @@ body.ui-simple .set-tabs button{white-space:normal;line-height:1.2;min-width:0;m
 
 /* cài đặt cảnh báo (alert-settings.js) */
 #alert-call-panel[hidden]{display:none}
-#alert-call-panel .al-gw{border-top:.5px solid var(--hair,#8884);padding:12px 0}
-#alert-call-panel .al-check{display:flex;align-items:center;gap:12px}
-#alert-call-panel .al-go{display:block;text-align:center;padding:14px;margin:8px 0;border-radius:12px;background:#007aff;color:#fff;font-weight:600;text-decoration:none}
-#alert-call-panel .al-warn{color:#ff3b30;font-weight:600;margin:4px 0}
-#alert-call-panel .al-level{width:100%;margin:2px 0 10px}
-#alert-call-panel .al-open{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:12px;background:#ff3b301a;margin:8px 0}
-#alert-call-panel .al-open button{flex:none}
-#alert-call-panel .al-who{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:12px;background:#8881;margin:8px 0}
-#alert-call-panel .al-who .row{margin:0}
-#alert-call-panel .al-who .row button{white-space:nowrap;flex:0 0 auto;width:auto}
-#alert-call-panel .al-perms{display:flex;flex-wrap:wrap;gap:14px;flex:1 1 100%}
-#alert-call-panel .al-perms label{display:flex;align-items:center;gap:6px;margin:0}
+.al-root .al-gw{border-top:.5px solid var(--hair,#8884);padding:12px 0}
+.al-root .al-check,#ctl-sec .al-check{display:flex;align-items:center;gap:12px}
+.al-root .al-go{display:block;text-align:center;padding:14px;margin:8px 0;border-radius:12px;background:#007aff;color:#fff;font-weight:600;text-decoration:none}
+.al-root .al-warn{color:#ff3b30;font-weight:600;margin:4px 0}
+.al-root .al-level{width:100%;margin:2px 0 10px}
+.al-root .al-open{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:12px;background:#ff3b301a;margin:8px 0}
+.al-root .al-open button{flex:none}
+.al-root .al-who{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:12px;background:#8881;margin:8px 0}
+.al-root .al-who .row{margin:0}
+.al-root .al-who .row button{white-space:nowrap;flex:0 0 auto;width:auto}
+.al-root .al-perms{display:flex;flex-wrap:wrap;gap:14px;flex:1 1 100%}
+.al-root .al-perms label{display:flex;align-items:center;gap:6px;margin:0}
 #alert-invite-bar{position:fixed;left:12px;right:12px;top:calc(env(safe-area-inset-top,0px) + 8px);z-index:60;max-width:520px;margin:0 auto;padding:12px 16px;border:0;border-radius:14px;background:#007aff;color:#fff;font:600 15px system-ui,sans-serif;box-shadow:0 6px 24px #0004;cursor:pointer}
-#alert-call-panel .row{flex-wrap:wrap;gap:8px;margin:8px 0}
+.al-root .row{flex-wrap:wrap;gap:8px;margin:8px 0}
 
 /* ======================= Trang Thiết bị kiểu iPhone: thanh chọn gọn, một dòng trạng thái, danh sách nhóm, công tắc gạt ======================= */
 /* thanh chọn gateway: chỉ tên + chấm trạng thái */

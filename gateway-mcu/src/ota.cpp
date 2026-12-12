@@ -409,7 +409,7 @@ String hostOfUrl(const String& url) {
 /// Kênh phát hành: "" = chính thức (releases/mcu), "dev" = bản thử (releases/mcu-dev) — chỉ bản build dev.
 // flawfinder: ignore — chuỗi hằng / chuỗi ArduinoJson luôn kết thúc \0
 String chq() {
-  String q = strlen(FW_CHANNEL) ? String("?ch=") + FW_CHANNEL : String("");
+  String q = strlen(FW_CHANNEL) ? String("?ch=") + FW_CHANNEL : String("");   // flawfinder: ignore — chuỗi hằng
   if (s_want.length()) { q += (q.length() ? "&v=" : "?v=") + s_want; }
   return q;
 }
@@ -525,8 +525,8 @@ void rollbackNow() {
 
 bool otaImagePending() {
   Preferences p;   // handle riêng, đóng ngay: secretsBoot() có thể xoá cả phân vùng NVS sau lời gọi này (không dùng nvs() giữ mở)
-  const bool open = p.begin("ota", false);
-  const String tried = open && p.isKey("try") ? p.getString("try", "") : String("");
+  const bool opened = p.begin("ota", false);
+  const String tried = opened && p.isKey("try") ? p.getString("try", "") : String("");
   p.end();
   if (tried.length() && tried == FW_VERSION) { return true; }
 #ifndef GW_SIM

@@ -1,21 +1,25 @@
 /**
- * NGƯỜI NHẬN CẢNH BÁO — docs/ALERTS.md.
+ * THÀNH VIÊN CỦA GATEWAY + NGƯỜI NHẬN CẢNH BÁO — docs/ALERTS.md.
  *
- *  - Mỗi tài khoản chỉ khai SỐ CỦA CHÍNH MÌNH (một số). Xác nhận số bằng cách chia sẻ danh thiếp cho bot Telegram
- *    (alertTelegram.js).
- *  - Chủ gateway (người quản lý) nhập SỐ + đặt quyền rồi GỬI LỜI MỜI. Số nhập vào chỉ là "địa chỉ" của lời mời: server giữ mã băm
- *    + 3 số cuối. Chỉ tài khoản đã XÁC NHẬN đúng số ấy mới thấy lời mời và tự đồng ý / từ chối / chặn; khi đó mới thành người
- *    nhận. Chủ không biết số nào đã có tài khoản (luôn chỉ "đã gửi"). Chủ tự thêm mình thì không cần mời.
- *  - Quyền chủ đặt: bấm "Đã nhận", tạm tắt cảnh báo. Đồng ý thì gateway vào tài khoản người đó ở chế độ CHỈ XEM (gatewayShares.js); không điều khiển.
- *  - Chặn theo từng gateway: lời mời sau đó của gateway ấy không hiện nữa cho tới khi chính người đó bỏ chặn.
- *  - Quyền nhận xét tại LÚC GỬI: rời / chặn / đổi số là có hiệu lực ngay, kể cả với cảnh báo đang chạy.
+ *  - KHÔNG mời theo số điện thoại (số điện thoại là thông tin cá nhân). Chủ gateway đặt quyền rồi TẠO MÃ MỜI (QR / link, dùng MỘT lần,
+ *    hết hạn sau 24 giờ). Người được mời quét / mở link khi đã đăng nhập, xem quyền rồi xin vào; chủ thấy tên tài khoản và XÁC NHẬN thì mới
+ *    thành thành viên (link bị chuyển tiếp nhầm người cũng không tự vào được). Server chỉ giữ mã băm của mã mời.
+ *  - Quyền chủ đặt cho từng thành viên: điều khiển (mặc định KHÔNG), nhận cảnh báo (mặc định có), bấm "Đã nhận", tạm tắt cảnh báo. Vào rồi
+ *    thì gateway hiện trong tài khoản (gatewayShares.js): luôn giám sát được; chỉ điều khiển khi chủ cho. Cài đặt gateway / logic vẫn chỉ của chủ.
+ *  - Số điện thoại chỉ còn một việc: tài khoản khai SỐ CỦA CHÍNH MÌNH để liên kết Telegram nhận cảnh báo (alertTelegram.js).
+ *  - Quyền nhận xét tại LÚC GỬI: rời / bị bỏ là có hiệu lực ngay, kể cả với cảnh báo đang chạy.
  */
+import crypto from 'node:crypto';
+import { inviteLimit } from './tagPlans.js';
+
+/** Số thành viên mời được khi gói theo gateway đang TẮT (tagPlans.enabled=false). Đang bật thì theo `members` của gói. */
+/** Số thành viên mời được khi gói theo gateway đang TẮT (tagPlans.enabled=false). Đang bật thì theo `members` của gói. */
 export const MAX_RECIPIENTS = 3;
 /** Đổi lời xác nhận ở webapp/alert-settings.js (CONSENT_PHONE / CONSENT_JOIN) thì đổi phiên bản này. */
-export const ALERT_CONSENT_VERSION = '2026-12-08';
+export const ALERT_CONSENT_VERSION = '2026-12-12';
 
-const REINVITE_MS = 86_400_000;       // vừa từ chối: lời mời mới của gateway đó chỉ hiện lại sau chừng này
-const INVITE_TTL = 30 * 86_400_000;
+const LINK_TTL = 86_400_000;           // mã mời chưa ai dùng
+const REQUEST_TTL = 7 * 86_400_000;    // đã xin vào, chờ chủ xác nhận
 const num = (v, d) => (Number.isFinite(Number(v)) && String(v ?? '') !== '' ? Number(v) : d);
 
 export function initAlertPeopleTables(db) {
@@ -40,7 +44,20 @@ export function initAlertPeopleTables(db) {
     CREATE INDEX IF NOT EXISTS idx_alert_members_user ON alert_members (user_id);
     CREATE TABLE IF NOT EXISTS alert_otp_sends (phone_hmac TEXT NOT NULL, user_id INTEGER NOT NULL, ip TEXT NOT NULL, ts INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_alert_otp_sends_ts ON alert_otp_sends (ts);
+    CREATE TABLE IF NOT EXISTS alert_links (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, site TEXT NOT NULL, device TEXT NOT NULL, owner_id INTEGER NOT NULL, token_hash TEXT NOT NULL,
+      can_ack INTEGER NOT NULL, can_snooze INTEGER NOT NULL, can_control INTEGER NOT NULL, can_alert INTEGER NOT NULL,
+      state TEXT NOT NULL, claimed_by INTEGER, created_at INTEGER NOT NULL, claimed_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_alert_links_token ON alert_links (token_hash);
+    CREATE INDEX IF NOT EXISTS idx_alert_links_gw ON alert_links (site, device, state);
   `);
+  for (const table of ['alert_members']) {
+    const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+    if (!have.has('can_control')) db.exec(`ALTER TABLE ${table} ADD COLUMN can_control INTEGER NOT NULL DEFAULT 0`);
+    if (!have.has('can_alert')) db.exec(`ALTER TABLE ${table} ADD COLUMN can_alert INTEGER NOT NULL DEFAULT 1`);
+  }
+  db.exec('DELETE FROM alert_invites');   // lời mời theo số điện thoại (đã bỏ): không giữ lại mã băm số của ai
 }
 
 const mask = (p) => `${p.slice(0, 3)}xxxx${p.slice(-3)}`;
@@ -49,7 +66,6 @@ const mask = (p) => `${p.slice(0, 3)}xxxx${p.slice(-3)}`;
  * crypt: { seal, unseal, hmac(label, text), normalizePhone, secretOk() } (alertCalls.js)
  */
 export function createAlertPeople(db, { env = process.env, crypt }) {
-  const invitesPerDay = num(env.ALERT_INVITES_PER_DAY, 10);
   const ownerOf = (site, device) => db.prepare('SELECT h.claimed_by AS id FROM hardware_devices h JOIN users u ON u.id = h.claimed_by AND u.disabled = 0 WHERE h.site = ? AND h.device = ?').get(site, device)?.id ?? null;
   const phoneRow = (userId) => db.prepare('SELECT * FROM alert_phones WHERE user_id = ?').get(userId);
   const phoneOf = (row) => (row ? crypt.unseal(row.phone_enc) : null);
@@ -98,130 +114,147 @@ export function createAlertPeople(db, { env = process.env, crypt }) {
     return Boolean(phone) && phoneKey(userId) === crypt.hmac('own', phone);
   }
 
-  /* ---------- người quản lý (chủ gateway) mời theo số điện thoại ---------- */
-  /** Người đã trả lời (của chủ hiện tại). Không có số, chỉ 3 số cuối mà chính chủ đã nhập khi mời. */
+  /* ---------- thành viên ---------- */
+  /** Thành viên hiện tại (của chủ hiện tại). */
   function list(site, device) {
     const owner = ownerOf(site, device);
     if (!owner) return [];
-    return db.prepare(`SELECT m.user_id AS userId, u.username, m.state, m.can_ack AS ack, m.can_snooze AS snooze, m.tail, p.verified_at AS v FROM alert_members m
-      JOIN users u ON u.id = m.user_id AND u.disabled = 0 LEFT JOIN alert_phones p ON p.user_id = m.user_id
-      WHERE m.site = ? AND m.device = ? AND m.owner_id = ? ORDER BY m.pos, m.invited_at`).all(site, device, owner)
-      .map((r) => ({ userId: r.userId, username: r.username, tail: r.tail || '', state: r.state, ack: Boolean(r.ack), snooze: Boolean(r.snooze), verified: Boolean(r.v), self: r.userId === owner }));
-  }
-  const accepted = (site, device) => list(site, device).filter((m) => m.state === 'accepted');
-  /** Lời mời chủ đã gửi, chưa ai trả lời (không cho biết số đó đã có tài khoản hay chưa). */
-  function sent(site, device, now = Date.now()) {
-    const owner = ownerOf(site, device);
-    if (!owner) return [];
-    return db.prepare("SELECT id, tail, can_ack AS ack, can_snooze AS snooze, created_at AS at FROM alert_invites WHERE site = ? AND device = ? AND owner_id = ? AND state = 'open' AND created_at > ? ORDER BY id")
-      .all(site, device, owner, now - INVITE_TTL).map((r) => ({ ...r, ack: Boolean(r.ack), snooze: Boolean(r.snooze) }));
+    return db.prepare(`SELECT m.user_id AS userId, u.username, m.can_ack AS ack, m.can_snooze AS snooze, m.can_control AS control, m.can_alert AS alert FROM alert_members m
+      JOIN users u ON u.id = m.user_id AND u.disabled = 0
+      WHERE m.site = ? AND m.device = ? AND m.owner_id = ? AND m.state = 'accepted' ORDER BY m.pos, m.invited_at`).all(site, device, owner)
+      .map((r) => ({ userId: r.userId, username: r.username, state: 'accepted', ack: Boolean(r.ack), snooze: Boolean(r.snooze), control: Boolean(r.control), alert: Boolean(r.alert), self: r.userId === owner }));
   }
 
-  /** Người được nhận NGAY LÚC NÀY: đã đồng ý và đã xác nhận số. */
-  const recipients = (site, device) => list(site, device).filter((m) => m.state === 'accepted' && m.verified)
-    .slice(0, MAX_RECIPIENTS).map((m) => ({ u: m.userId, name: m.username }));
+  /** Người được nhận cảnh báo NGAY LÚC NÀY: thành viên đang bật "nhận cảnh báo". */
+  const recipients = (site, device) => list(site, device).filter((m) => m.alert || m.self)
+    .map((m) => ({ u: m.userId, name: m.username }));
 
-  /** false = người này không còn được nhận (rời, chặn, đổi số, khoá tài khoản, gateway đổi chủ). */
+  /** false = người này không còn được nhận (rời, bị bỏ, khoá tài khoản, gateway đổi chủ). */
   const isRecipient = (site, device, userId) => recipients(site, device).some((r) => r.u === userId);
 
-  const perms = ({ ack, snooze }) => ({ ack: ack === false ? 0 : 1, snooze: snooze === true ? 1 : 0 });
+  const perms = ({ ack, snooze, control, alert }) => ({ ack: ack === false ? 0 : 1, snooze: snooze === true ? 1 : 0, control: control === true ? 1 : 0, alert: alert === false ? 0 : 1 });
   const nextPos = (site, device) => (db.prepare('SELECT MAX(pos) AS p FROM alert_members WHERE site = ? AND device = ?').get(site, device).p || 0) + 1;
-  function putMember(site, device, userId, ownerId, state, p, tail, invitedAt, now) {
-    db.prepare(`INSERT OR REPLACE INTO alert_members (site, device, user_id, owner_id, state, can_ack, can_snooze, tail, pos, invited_at, responded_at, consent_version)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(site, device, userId, ownerId, state, p.ack, p.snooze, tail, nextPos(site, device), invitedAt, now, state === 'accepted' ? ALERT_CONSENT_VERSION : null);
+  function putMember(site, device, userId, ownerId, p, invitedAt, now) {
+    db.prepare(`INSERT OR REPLACE INTO alert_members (site, device, user_id, owner_id, state, can_ack, can_snooze, can_control, can_alert, tail, pos, invited_at, responded_at, consent_version)
+      VALUES (?, ?, ?, ?, 'accepted', ?, ?, ?, ?, '', ?, ?, ?, ?)`).run(site, device, userId, ownerId, p.ack, p.snooze, p.control, p.alert, nextPos(site, device), invitedAt, now, ALERT_CONSENT_VERSION);
   }
-  const full = (site, device, now) => accepted(site, device).length + sent(site, device, now).length >= MAX_RECIPIENTS;
+  /** Số thành viên mời được ngoài chủ, theo gói của gateway (null = không giới hạn). Chủ tự thêm mình không tính. */
+  const memberLimit = (site, device) => inviteLimit(db, site, device, MAX_RECIPIENTS);
+  // hạ gói: người đã vào vẫn ở lại, chỉ không mời / duyệt thêm
+  const full = (site, device) => {
+    const limit = memberLimit(site, device);
+    return limit !== null && list(site, device).filter((m) => !m.self).length >= limit;
+  };
 
-  /**
-   * input = { phone, ack, snooze }              → gửi lời mời
-   *       | { self: true, ... }                 → chủ tự thêm mình
-   *       | { userId, ... }                     → đổi quyền người đã nhận
-   * `notify`: tài khoản cần được báo đẩy (chỉ dùng trong server, KHÔNG trả cho chủ).
-   */
+  /** input = { self: true } → chủ tự thêm mình · { userId, ... } → đổi quyền một thành viên. */
   function invite(ownerId, site, device, input, now = Date.now()) {
     if (ownerOf(site, device) !== ownerId) return { error: 'forbidden', status: 403 };
     const p = perms(input);
     const target = input.self === true ? ownerId : Number.isInteger(input.userId) ? input.userId : null;
-    if (target !== null) {
-      const old = member(site, device, target);
-      if (old?.owner_id === ownerId && old.state === 'accepted') {
-        db.prepare('UPDATE alert_members SET can_ack = ?, can_snooze = ? WHERE site = ? AND device = ? AND user_id = ?').run(p.ack, p.snooze, site, device, target);
-        return { ok: true, state: 'accepted' };
-      }
-      if (target !== ownerId) return { error: 'not_found', status: 404 };
-      if (full(site, device, now)) return { error: 'too_many', status: 409 };
-      putMember(site, device, ownerId, ownerId, 'accepted', { ...p, ack: 1, snooze: 1 }, phoneOf(phoneRow(ownerId))?.slice(-3) || '', now, now);
+    if (target === null) return { error: 'bad_request', status: 400 };
+    const old = member(site, device, target);
+    if (old?.owner_id === ownerId && old.state === 'accepted') {
+      db.prepare('UPDATE alert_members SET can_ack = ?, can_snooze = ?, can_control = ?, can_alert = ? WHERE site = ? AND device = ? AND user_id = ?').run(p.ack, p.snooze, p.control, p.alert, site, device, target);
       return { ok: true, state: 'accepted' };
     }
-    const phone = crypt.normalizePhone(input.phone);
-    if (!phone) return { error: 'phone_invalid', status: 400 };
-    if (!crypt.secretOk()) return { error: 'alerting_disabled', status: 503 };
-    const h = crypt.hmac('own', phone);
-    if (phoneRow(ownerId)?.phone_hmac === h) return invite(ownerId, site, device, { ...input, self: true }, now);
-    if (db.prepare('SELECT COUNT(*) AS n FROM alert_invites WHERE owner_id = ? AND created_at > ?').get(ownerId, now - 86_400_000).n >= invitesPerDay) return { error: 'invite_limit', status: 429 };
-    const same = db.prepare("SELECT id FROM alert_invites WHERE site = ? AND device = ? AND owner_id = ? AND phone_hmac = ? AND state = 'open' AND created_at > ?").get(site, device, ownerId, h, now - INVITE_TTL);
-    if (!same && full(site, device, now)) return { error: 'too_many', status: 409 };
-    // mời lại cùng số: thay lời mời cũ (đặt lại quyền), vẫn tính vào hạn mức ngày
-    db.prepare("UPDATE alert_invites SET state = 'closed' WHERE site = ? AND device = ? AND phone_hmac = ? AND state = 'open'").run(site, device, h);
-    const id = Number(db.prepare(`INSERT INTO alert_invites (site, device, owner_id, phone_hmac, tail, voice, sms, can_ack, can_snooze, state, created_at)
-      VALUES (?, ?, ?, ?, ?, 0, 1, ?, ?, 'open', ?)`).run(site, device, ownerId, h, phone.slice(-3), p.ack, p.snooze, now).lastInsertRowid);
-    const who = db.prepare('SELECT a.user_id AS id FROM alert_phones a JOIN users u ON u.id = a.user_id AND u.disabled = 0 WHERE a.phone_hmac = ? AND a.verified_at IS NOT NULL').get(h);
-    return { ok: true, state: 'sent', inviteId: id, notify: who && invitations(who.id, now).some((i) => i.inviteId === id) ? who.id : null };
+    if (target !== ownerId) return { error: 'not_found', status: 404 };
+    putMember(site, device, ownerId, ownerId, { ...p, ack: 1, snooze: 1 }, now, now);
+    return { ok: true, state: 'accepted' };
+  }
+
+  /* ---------- mã mời (QR / link) ---------- */
+  const tokenHash = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+  const asPerms = (r) => ({ ack: Boolean(r.can_ack), snooze: Boolean(r.can_snooze), control: Boolean(r.can_control), alert: Boolean(r.can_alert) });
+  const usernameOf = (id) => db.prepare('SELECT username FROM users WHERE id = ?').get(id)?.username || '';
+
+  /** Mỗi gateway một mã còn mở: tạo mã mới thì mã cũ hết dùng được. Mã gốc chỉ trả về một lần này. */
+  function createLink(ownerId, site, device, input = {}, now = Date.now()) {
+    if (ownerOf(site, device) !== ownerId) return { error: 'forbidden', status: 403 };
+    if (full(site, device)) return { error: 'too_many', status: 409 };
+    const p = perms(input);
+    const token = crypto.randomBytes(16).toString('base64url');
+    db.prepare("UPDATE alert_links SET state = 'closed' WHERE site = ? AND device = ? AND state = 'open'").run(site, device);
+    db.prepare(`INSERT INTO alert_links (site, device, owner_id, token_hash, can_ack, can_snooze, can_control, can_alert, state, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`).run(site, device, ownerId, tokenHash(token), p.ack, p.snooze, p.control, p.alert, now);
+    return { ok: true, token, expiresAt: now + LINK_TTL };
+  }
+  function cancelLink(ownerId, site, device) {
+    if (ownerOf(site, device) !== ownerId) return { error: 'forbidden', status: 403 };
+    db.prepare("UPDATE alert_links SET state = 'closed' WHERE site = ? AND device = ? AND state = 'open'").run(site, device);
+    return { ok: true };
+  }
+
+  /** Mã còn dùng được với tài khoản này, hoặc lý do không. */
+  function findLink(userId, token, now) {
+    const row = db.prepare("SELECT * FROM alert_links WHERE token_hash = ? AND state = 'open' AND created_at > ?").get(tokenHash(token), now - LINK_TTL);
+    if (!row || ownerOf(row.site, row.device) !== row.owner_id) return { error: 'link_invalid', status: 404 };
+    if (row.owner_id === userId) return { error: 'link_own_gateway', status: 409 };
+    const m = member(row.site, row.device, userId);
+    if (m?.owner_id === row.owner_id && m.state === 'accepted') return { error: 'link_already_member', status: 409 };
+    return { row };
+  }
+  /** Người được mời xem trước: gateway nào, của ai, quyền gì. */
+  function previewLink(userId, token, now = Date.now()) {
+    const { row, ...err } = findLink(userId, token, now);
+    return row ? { ok: true, site: row.site, device: row.device, owner: usernameOf(row.owner_id), ...asPerms(row) } : err;
+  }
+  /** Xin vào: mã dùng đúng một lần; chủ còn phải xác nhận. */
+  function claimLink(userId, token, now = Date.now()) {
+    const { row, ...err } = findLink(userId, token, now);
+    if (!row) return err;
+    const n = db.prepare("UPDATE alert_links SET state = 'claimed', claimed_by = ?, claimed_at = ? WHERE id = ? AND state = 'open'").run(userId, now, row.id).changes;
+    return n ? { ok: true, ownerId: row.owner_id, site: row.site, device: row.device } : { error: 'link_invalid', status: 404 };
+  }
+  /** Người đang chờ chủ gateway xác nhận. */
+  function requests(site, device, now = Date.now()) {
+    const owner = ownerOf(site, device);
+    if (!owner) return [];
+    return db.prepare(`SELECT l.*, u.username FROM alert_links l JOIN users u ON u.id = l.claimed_by AND u.disabled = 0
+      WHERE l.site = ? AND l.device = ? AND l.owner_id = ? AND l.state = 'claimed' AND l.claimed_at > ? ORDER BY l.id`).all(site, device, owner, now - REQUEST_TTL)
+      .map((r) => ({ id: r.id, username: r.username, ...asPerms(r) }));
+  }
+  /** Mã đang mở của gateway (không trả được mã gốc: chỉ để chủ biết còn hạn). */
+  function openLink(site, device, now = Date.now()) {
+    const owner = ownerOf(site, device);
+    const row = owner && db.prepare("SELECT created_at FROM alert_links WHERE site = ? AND device = ? AND owner_id = ? AND state = 'open' AND created_at > ?").get(site, device, owner, now - LINK_TTL);
+    return row ? { expiresAt: row.created_at + LINK_TTL } : null;
+  }
+  function answerLink(ownerId, site, device, id, accept, now = Date.now()) {
+    if (ownerOf(site, device) !== ownerId) return { error: 'forbidden', status: 403 };
+    const row = db.prepare("SELECT * FROM alert_links WHERE id = ? AND site = ? AND device = ? AND owner_id = ? AND state = 'claimed' AND claimed_at > ?").get(id, site, device, ownerId, now - REQUEST_TTL);
+    if (!row) return { error: 'not_found', status: 404 };
+    if (accept && full(site, device)) return { error: 'too_many', status: 409 };
+    db.transaction(() => {
+      db.prepare("UPDATE alert_links SET state = 'closed' WHERE id = ?").run(row.id);
+      if (accept) putMember(site, device, row.claimed_by, ownerId, { ack: row.can_ack, snooze: row.can_snooze, control: row.can_control, alert: row.can_alert }, row.created_at, now);
+    })();
+    return { ok: true, userId: row.claimed_by, accepted: Boolean(accept) };
   }
 
   /** Chủ bỏ một người. Dấu "đã chặn" là của người bị mời nên chủ không xoá được. */
   function remove(ownerId, site, device, userId) {
     if (ownerOf(site, device) !== ownerId) return { error: 'forbidden', status: 403 };
-    const n = db.prepare("DELETE FROM alert_members WHERE site = ? AND device = ? AND user_id = ? AND owner_id = ? AND state != 'blocked'").run(site, device, userId, ownerId).changes;
+    const n = db.prepare('DELETE FROM alert_members WHERE site = ? AND device = ? AND user_id = ? AND owner_id = ?').run(site, device, userId, ownerId).changes;
     return n ? { ok: true } : { error: 'not_found', status: 404 };
   }
 
-  function cancel(ownerId, site, device, inviteId) {
-    if (ownerOf(site, device) !== ownerId) return { error: 'forbidden', status: 403 };
-    const n = db.prepare("UPDATE alert_invites SET state = 'closed' WHERE id = ? AND site = ? AND device = ? AND owner_id = ? AND state = 'open'").run(inviteId, site, device, ownerId).changes;
-    return n ? { ok: true } : { error: 'not_found', status: 404 };
+  /* ---------- phía thành viên ---------- */
+  /** Gateway của người khác mà tài khoản này là thành viên. */
+  function invitations(userId) {
+    return db.prepare("SELECT * FROM alert_members WHERE user_id = ? AND owner_id != ? AND state = 'accepted' ORDER BY invited_at DESC").all(userId, userId)
+      .filter((r) => ownerOf(r.site, r.device) === r.owner_id)
+      .map((r) => ({ site: r.site, device: r.device, state: 'accepted', ...asPerms(r), owner: usernameOf(r.owner_id) }));
   }
+  /** Yêu cầu xin vào của mình đang chờ chủ xác nhận. */
+  const waiting = (userId, now = Date.now()) => db.prepare("SELECT * FROM alert_links WHERE claimed_by = ? AND state = 'claimed' AND claimed_at > ? ORDER BY id DESC").all(userId, now - REQUEST_TTL)
+    .filter((r) => ownerOf(r.site, r.device) === r.owner_id).map((r) => ({ site: r.site, device: r.device, owner: usernameOf(r.owner_id) }));
 
-  /* ---------- người được mời ---------- */
-  /** Lời mời gửi tới số ĐÃ XÁC NHẬN của tài khoản + gateway đang nhận / đã chặn (không gồm gateway của chính mình). */
-  function invitations(userId, now = Date.now()) {
-    const nameOfUser = (id) => db.prepare('SELECT username FROM users WHERE id = ?').get(id)?.username || '';
-    const mine = phoneRow(userId);
-    const pending = !mine?.verified_at ? [] : db.prepare("SELECT * FROM alert_invites WHERE phone_hmac = ? AND state = 'open' AND created_at > ? AND owner_id != ? ORDER BY id DESC").all(mine.phone_hmac, now - INVITE_TTL, userId)
-      .filter((r) => {
-        if (ownerOf(r.site, r.device) !== r.owner_id) return false;
-        const m = member(r.site, r.device, userId);
-        if (!m) return true;
-        if (m.state === 'blocked') return false;
-        if (m.owner_id !== r.owner_id) return true;
-        return m.state === 'declined' && r.created_at - m.responded_at >= REINVITE_MS;
-      })
-      .map((r) => ({ inviteId: r.id, site: r.site, device: r.device, state: 'pending', ack: Boolean(r.can_ack), snooze: Boolean(r.can_snooze), owner: nameOfUser(r.owner_id) }));
-    const joinedOrBlocked = db.prepare("SELECT * FROM alert_members WHERE user_id = ? AND owner_id != ? AND state IN ('accepted','blocked') ORDER BY invited_at DESC").all(userId, userId)
-      .filter((r) => r.state === 'blocked' || ownerOf(r.site, r.device) === r.owner_id)
-      .map((r) => ({ site: r.site, device: r.device, state: r.state, ack: Boolean(r.can_ack), snooze: Boolean(r.can_snooze), owner: nameOfUser(r.owner_id) }));
-    return [...pending, ...joinedOrBlocked];
-  }
-
-  const FROM = { leave: ['accepted'], block: ['accepted'], unblock: ['blocked'] };
-  const TO = { accept: 'accepted', decline: 'declined', leave: 'declined', block: 'blocked' };
-  /** Trả lời: lời mời đang chờ (accept | decline | block) hoặc gateway đang nhận / đã chặn (leave | block | unblock). */
-  function respond(userId, site, device, action, now = Date.now()) {
-    if (!Object.hasOwn(TO, action) && action !== 'unblock') return { error: 'bad_request', status: 400 };
-    const invite_ = invitations(userId, now).find((i) => i.inviteId && i.site === site && i.device === device);
-    if (invite_ && ['accept', 'decline', 'block'].includes(action)) {
-      const row = db.prepare('SELECT * FROM alert_invites WHERE id = ?').get(invite_.inviteId);
-      if (action === 'accept' && accepted(site, device).length >= MAX_RECIPIENTS) return { error: 'too_many', status: 409 };
-      db.transaction(() => {
-        db.prepare("UPDATE alert_invites SET state = 'closed' WHERE site = ? AND device = ? AND phone_hmac = ? AND state = 'open'").run(site, device, row.phone_hmac);
-        putMember(site, device, userId, row.owner_id, TO[action], { ack: row.can_ack, snooze: row.can_snooze }, row.tail, row.created_at, now);
-      })();
-      return { ok: true, ownerId: row.owner_id };
-    }
+  /** Thành viên tự rời. */
+  function respond(userId, site, device, action) {
+    if (action !== 'leave') return { error: 'bad_request', status: 400 };
     const m = member(site, device, userId);
-    if (!m || m.owner_id === userId || !FROM[action]?.includes(m.state)) return { error: 'not_found', status: 404 };
-    if (action === 'unblock') db.prepare('DELETE FROM alert_members WHERE site = ? AND device = ? AND user_id = ?').run(site, device, userId);
-    else db.prepare('UPDATE alert_members SET state = ?, responded_at = ?, consent_version = NULL WHERE site = ? AND device = ? AND user_id = ?').run(TO[action], now, site, device, userId);
+    if (!m || m.owner_id === userId || m.state !== 'accepted') return { error: 'not_found', status: 404 };
+    db.prepare('DELETE FROM alert_members WHERE site = ? AND device = ? AND user_id = ?').run(site, device, userId);
     return { ok: true, ownerId: m.owner_id };
   }
 
@@ -235,17 +268,14 @@ export function createAlertPeople(db, { env = process.env, crypt }) {
   const joined = (userId) => db.prepare("SELECT site, device, owner_id FROM alert_members WHERE user_id = ? AND state = 'accepted'").all(userId)
     .filter((r) => ownerOf(r.site, r.device) === r.owner_id).map(({ site, device }) => ({ site, device }));
 
-  /** Gateway đổi chủ / mất chủ: bỏ danh sách cũ, giữ lựa chọn "chặn" của từng người. */
+  /** Gateway đổi chủ / mất chủ: bỏ danh sách cũ; dọn mã mời đã cũ. */
   function purge(now = Date.now()) {
-    db.prepare('DELETE FROM alert_invites WHERE created_at < ?').run(now - INVITE_TTL);
+    db.prepare('DELETE FROM alert_links WHERE created_at < ?').run(now - REQUEST_TTL - LINK_TTL);
     db.prepare('DELETE FROM alert_otp_sends WHERE ts < ?').run(now - 86_400_000);
-    for (const r of db.prepare("SELECT id, site, device, owner_id FROM alert_invites WHERE state = 'open'").all()) {
-      if (ownerOf(r.site, r.device) !== r.owner_id) db.prepare('DELETE FROM alert_invites WHERE id = ?').run(r.id);
-    }
-    for (const r of db.prepare("SELECT DISTINCT site, device, owner_id FROM alert_members WHERE state != 'blocked'").all()) {
-      if (ownerOf(r.site, r.device) !== r.owner_id) db.prepare("DELETE FROM alert_members WHERE site = ? AND device = ? AND owner_id = ? AND state != 'blocked'").run(r.site, r.device, r.owner_id);
+    for (const r of db.prepare('SELECT DISTINCT site, device, owner_id FROM alert_members').all()) {
+      if (ownerOf(r.site, r.device) !== r.owner_id) db.prepare('DELETE FROM alert_members WHERE site = ? AND device = ? AND owner_id = ?').run(r.site, r.device, r.owner_id);
     }
   }
 
-  return { myPhone, setPhone, markVerified, phoneKey, isMyPhone, list, sent, recipients, isRecipient, invite, remove, cancel, invitations, respond, rights, joined, purge };
+  return { myPhone, setPhone, markVerified, phoneKey, isMyPhone, list, recipients, isRecipient, invite, remove, memberLimit, createLink, cancelLink, previewLink, claimLink, requests, openLink, answerLink, waiting, invitations, respond, rights, joined, purge };
 }

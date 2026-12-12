@@ -15,11 +15,14 @@
 .sb>summary{cursor:pointer;padding:14px 16px;font-weight:600}.sb>summary small{display:block;font-weight:400;color:var(--mut)}
 .sb-body{padding:0 12px 12px}.sb h4{margin:14px 4px 6px;font-size:15px}
 .sb button.sb-i{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;margin:6px 0;padding:12px;text-align:left;background:transparent;border:1px solid var(--line);border-radius:10px;color:var(--fg);box-shadow:none}
-.sb button.sb-i b{font-weight:500;text-align:right;overflow-wrap:anywhere}.sb button.sb-i.none b{color:var(--mut);font-weight:400}
+.sb button.sb-i b{font-weight:500;text-align:right;overflow-wrap:anywhere}.sb button.sb-i.none b{color:var(--mut);font-weight:400;white-space:nowrap;flex:none}
 .sb-sheet{position:fixed;inset:0;z-index:900;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center}
 .sb .sb-sol{display:block;margin:4px 4px 0}.sb .sb-sol select{display:block;width:100%;margin-top:4px}
 .sb-in{width:100%;max-width:640px;max-height:88vh;overflow:auto;background:var(--card);color:var(--fg);border-radius:18px 18px 0 0;padding:16px 16px calc(24px + env(safe-area-inset-bottom,0px))}
 .sb-in h3{margin:0 0 4px}.sb-in label{display:block;margin:12px 0 4px;color:var(--mut);font-size:13px}.sb-in select{width:100%}
+.sb .sb-row{display:flex;align-items:center;gap:12px}.sb .sb-row>.sb-i{flex:1;min-width:0}.sb .sb-row>h4{flex:1}
+.sb .sb-row>input{flex:none;margin:0}.sb .sb-row.off>.sb-i,.sb .sb-row.off>span,.sb .sb-row.off>h4{opacity:.45}
+.sb .sb-row>span{flex:1;padding:12px 0}.sb .sb-hint{display:block;margin:8px 4px 0;color:var(--mut)}
 .sb-in .sb-acts{display:flex;gap:8px;margin-top:14px}.sb-in .sb-acts button{flex:1}.sb-msg{color:var(--bad);margin-top:8px}`;
 
   async function call(method, path, body) {
@@ -62,19 +65,43 @@
     addCss();
     let data = null; let open = null; let seq = 0;
 
+    /** Mục ẩn được của giao diện (chỉ chủ gateway, khi giao diện đã nạp): khoá → tên. */
+    function hideable() {
+      if (!io.setHidden || !data.solution) return null;
+      const spec = window.SolMulti?.spec(data.solution);
+      return (spec && window.IndustryEngine?.parts(spec)) || null;
+    }
+    const isOff = (key) => (data.hidden || []).includes(key);
+    const toggle = (key, label) => `<input type="checkbox" data-hide="${esc(key)}" aria-label="Hiện ${esc(label)} trên màn giám sát" title="Hiện trên màn giám sát"${isOff(key) ? '' : ' checked'}>`;
+    /** Một dòng có công tắc ẩn / hiện (key = '' hoặc không ẩn được → chỉ có nội dung). */
+    const row = (key, label, html) => `<div class="sb-row${key && isOff(key) ? ' off' : ''}">${html}${key ? toggle(key, label) : ''}</div>`;
+
     function render(err) {
       if (!data) { el.innerHTML = err ? `<p class="sb-msg">${esc(err)}</p>` : ''; return; }
       const all = data.positions.flatMap((p) => p.slots.map((s) => [p, s]));
       const done = all.filter(([p, s]) => refOf(data, p, s)).length;
       const isOpen = open ?? done === 0;
+      const parts = hideable();
+      const keys = new Set(parts ? [...parts.metrics, ...parts.devices].map((x) => x.key) : []);
+      const has = (key) => (keys.has(key) ? key : '');
+      // chỉ số tính bằng công thức và các khối không gắn phần cứng được: chỉ có công tắc
+      const slotIds = new Set(data.positions.flatMap((p) => p.slots.map((s) => `m:${s.id}`)));
+      const others = parts ? [...parts.metrics.filter((x) => !slotIds.has(x.key)), ...parts.blocks] : [];
       el.innerHTML = `<details class="sb"${isOpen && data.solution ? ' open' : ''}><summary>Giao diện mẫu${data.title ? `: ${esc(data.title)}` : ''}<small>${all.length ? `Đã gắn ${done}/${all.length} mục. Bấm vào mục để chọn thiết bị.` : 'Chọn giao diện rồi gắn thiết bị thật vào.'}</small></summary><div class="sb-body">
         <label class="sb-sol">Giao diện<select><option value="">Cơ bản</option>${data.solutions.map((x) => `<option value="${esc(x.id)}"${x.id === data.solution ? ' selected' : ''}>${esc(x.title)}</option>`).join('')}</select></label>
         <div class="sb-msg" role="alert">${esc(err || '')}</div>
-        ${data.positions.map((p) => `<h4>${esc(p.title)}</h4>${p.slots.map((s) => {
+        ${parts ? '<small class="sb-hint">Công tắc: hiện / ẩn trên màn giám sát. Cùng một chỉ số ở nhiều thiết bị thì đổi cùng lúc. Cảnh báo vẫn chạy.</small>' : ''}
+        ${data.positions.map((p) => `${row(has(`d:${p.id}`), p.title, `<h4>${esc(p.title)}</h4>`)}${p.slots.map((s) => {
           const ref = refOf(data, p, s); const f = data.fields.find((x) => x.ref === ref);
-          return `<button type="button" class="sb-i${ref ? '' : ' none'}" data-pos="${esc(p.id)}" data-slot="${esc(s.id)}"><span>${esc(s.label)}${s.unit ? ` (${esc(s.unit)})` : ''}</span><b>${ref ? esc(f ? `${f.device} — ${f.label}` : ref) : 'Chưa gắn ›'}</b></button>`;
-        }).join('')}`).join('')}</div></details>`;
+          return row(has(`m:${s.id}`), s.label, `<button type="button" class="sb-i${ref ? '' : ' none'}" data-pos="${esc(p.id)}" data-slot="${esc(s.id)}"><span>${esc(s.label)}${s.unit ? ` (${esc(s.unit)})` : ''}</span><b>${ref ? esc(f ? `${f.device} — ${f.label}` : ref) : 'Chưa gắn ›'}</b></button>`);
+        }).join('')}`).join('')}
+        ${others.length ? `<h4>Mục khác trên màn giám sát</h4>${others.map((x) => row(x.key, x.label, `<span>${esc(x.label)}</span>`)).join('')}` : ''}</div></details>`;
       el.querySelector('details').ontoggle = (e) => { open = e.target.open; };
+      el.querySelectorAll('[data-hide]').forEach((c) => { c.onchange = async () => {
+        const off = new Set(data.hidden || []);
+        if (c.checked) off.delete(c.dataset.hide); else off.add(c.dataset.hide);
+        try { await io.setHidden([...off]); data.hidden = [...off]; render(); } catch (x) { render(x.message); }
+      }; });
       el.querySelector('.sb-sol select').onchange = async (e) => {
         const sel = e.target; sel.disabled = true;
         try {
@@ -126,7 +153,7 @@
     }
 
     reload();
-    return { reload };
+    return { reload, redraw: () => { if (data) render(); } };
   }
   window.SolPanel = { mount: panel };
 
@@ -174,6 +201,10 @@
       window.DevicesUi?.load?.().catch(() => {});   // gateway có bảng gắn mới → giao diện mẫu dựng lại
       return true;
     },
+    setHidden: async (hidden) => {
+      must(await call('PUT', '/api/v1/gateway/hidden', { site: gw.site, device: gw.device, hidden }));
+      window.DevicesUi?.load?.().catch(() => {});   // giao diện mẫu dựng lại theo lựa chọn mới
+    },
     channel: channelRef,
     addDevice: () => window.BoardAdd?.open(`${gw.site}/${gw.device}`),
   };
@@ -188,6 +219,7 @@
     if (grid && hostEl.nextSibling !== grid) grid.before(hostEl);
   }
   document.addEventListener('plc-sol-dom', place);
+  document.addEventListener('plc-sol-spec', () => mine?.redraw());   // giao diện vừa nạp xong: vẽ ô ẩn / hiện
 
   document.addEventListener('plc-gw-active', (e) => {
     const g = e.detail?.gw || null;

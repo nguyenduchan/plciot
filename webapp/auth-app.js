@@ -1,9 +1,7 @@
 'use strict';
-/* Trang đăng nhập dùng cùng bảng màu với app: kiểu "Đơn giản" (mặc định) trừ khi người dùng đã chọn kiểu Vận hành. */
+/* Trang đăng nhập dùng cùng kiểu giao diện với app (chỉ còn một kiểu). */
 (function () {
-  let pro = false;
-  try { pro = (JSON.parse(localStorage.getItem('cfg')) || {}).uiMode === 'pro'; } catch {}
-  const apply = () => document.body && document.body.classList.toggle('ui-simple', !pro);
+  const apply = () => document.body && document.body.classList.add('ui-simple');
   if (document.body) apply(); else document.addEventListener('DOMContentLoaded', apply);
 }());
 window.AuthApp = {
@@ -35,6 +33,14 @@ window.AuthApp = {
     if (doc && summary.privacyUrl) doc.href = summary.privacyUrl;
   },
 };
+/* Hỏi Có/Không trước thao tác quan trọng (thay cho đăng nhập lại). Người dùng tắt được ở Cài đặt → Đăng nhập & bảo mật; nhớ theo máy. */
+const ASK_KEY = 'askConfirm';
+window.askRisky = async (text, options) => (localStorage.getItem(ASK_KEY) === '0' ? true : window.IosUI.confirm(text, options));
+const askBox = document.querySelector('#ask-risky');
+if (askBox) {
+  askBox.checked = localStorage.getItem(ASK_KEY) !== '0';
+  askBox.onchange = () => { try { localStorage.setItem(ASK_KEY, askBox.checked ? '1' : '0'); } catch { /* */ } };
+}
 async function withReauth(method, path, body) {
   let result = await window.Security.api(method, path, body);
   if (result.body.error === 'step_up_required' && await window.Security.unlock(result.body)) {
@@ -44,13 +50,14 @@ async function withReauth(method, path, body) {
 }
 const wipeHistory = document.querySelector('#wp-go');
 if (wipeHistory) wipeHistory.onclick = async () => {
-  if (!await window.IosUI.confirm('Xoá toàn bộ lịch sử trên máy chủ? Không thể hoàn tác.')) return;
+  if (!await window.askRisky('Xoá toàn bộ lịch sử trên máy chủ? Không thể hoàn tác.')) return;
   const result = await withReauth('POST', '/api/account/data/wipe', {});
   const message = document.querySelector('#acct-msg');
   if (message) message.textContent = result.ok ? `Đã xoá ${result.body.deleted} bản ghi.` : window.Security.errText(result.body.error);
 };
 const dataExport = document.querySelector('#data-export');
 if (dataExport) dataExport.onclick = async () => {
+  if (!await window.askRisky('Tải toàn bộ dữ liệu cá nhân của bạn về máy này?')) return;
   const result = await withReauth('GET', '/api/account/data/export');
   const message = document.querySelector('#acct-msg');
   if (!result.ok) {

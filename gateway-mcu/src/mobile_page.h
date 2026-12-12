@@ -76,7 +76,7 @@ async function refresh(){const j=await api('GET','/api/m/state');if(j.Ok)S=j;
 function tab(t){TAB=t;for(const k of['wi','ac','4g'])$('tb-'+k).className=t===k?'sel':'';render()}
 function render(){if(!S)return;$('main').innerHTML=TAB==='wi'?wiHtml():TAB==='4g'?mdHtml():acHtml()}
 function renderLive(){if(!S)return;
-  if(TAB==='ac'){if(!$('ac'))$('main').innerHTML=acHtml();return}   // ô đăng nhập đang hiện thì không vẽ lại (mất chữ đang gõ)
+  if(TAB==='ac'){const a=S.Account||{};if(!$('ac')||(a.Registered&&$('curl')))$('main').innerHTML=acHtml();else if($('acmsg'))$('acmsg').innerHTML=claimMsg(a);return}   // ô đăng nhập đang hiện thì không vẽ lại (mất chữ đang gõ)
   if(TAB==='4g'){const e=$('mdlive');if(e)e.innerHTML=mdLive();const b=$('mdsv');if(b)b.disabled=!!(S.Modem||{}).Busy;return}   // chỉ vẽ lại phần trạng thái: không đè ô đang gõ
   }
 const devs=k=>S.Devices.filter(d=>d.Kind===k);
@@ -154,9 +154,28 @@ function acHtml(){const a=S.Account||{};
   const form=`<label>Mã ghép (8 số)</label><input id="ac" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="1234 5678" style="font-size:28px;letter-spacing:4px;text-align:center">
    <p><button class="pri big" onclick="acLogin()">Gắn gateway vào tài khoản</button></p>
    <p class="muted"><b>Lấy mã:</b> mở webapp (đăng nhập như bình thường) → <b>Cài đặt → Hỗ trợ từ xa → bật cho phép</b>, mã ghép hiện ngay đó. Mã dùng một lần, hết hạn sau 10 phút. Nên tạo mã trước, rồi mới nối Wi-Fi của board. Wi-Fi cài đặt của board không có mật khẩu nên <b>không gõ mật khẩu ở đây</b>; board cần internet (tab Wi-Fi / dây / 4G) để đổi mã.</p>`;
+  if(!a.Registered&&a.ClaimUrl)return claimHtml(a)+netHtml();
   return`<div class="card"><h3>Gắn vào tài khoản</h3>${a.Registered?`<p><span class="dot on"></span>Đã gắn tài khoản · <b>${esc(a.Site)}/${esc(a.Device)}</b> · Cloud: ${esc(S.Cloud)}</p>
    <p class="muted">Gắn sang tài khoản khác: nhập mã của tài khoản đó (chủ cũ phải đồng ý trên webapp).</p>${form}`:
    `<p class="muted">Board chưa gắn tài khoản nào nên chưa lên webapp.</p>${form}`}</div>${netHtml()}`}
+// ---------------- kích hoạt board chưa có chủ: lưu mã lấy trước, hoặc đưa QR / link cho chủ (không cần mạng lúc này)
+// ảnh PNG (không phải SVG) để giữ tay lên là lưu được vào điện thoại, mở lại lúc nào cũng được khi board chưa có chủ
+function qrImg(q){if(!q||!q.length)return'';const n=q.length,s=10,m=4*s,w=n*s+2*m,c=document.createElement('canvas');c.width=w;c.height=w+50;
+  const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.fillStyle='#000';
+  q.forEach((r,y)=>{for(let x=0;x<n;x++)if(r[x]==='1')g.fillRect(m+x*s,m+y*s,s,s)});
+  g.font='bold 20px sans-serif';g.textAlign='center';g.fillText('Thêm bộ điều khiển PLCIOT',w/2,w+6);g.font='16px sans-serif';g.fillText('Quét mã này khi có internet',w/2,w+30);
+  const u=c.toDataURL('image/png');
+  return`<img src="${u}" alt="QR thêm bộ điều khiển" style="width:100%;max-width:260px;display:block;margin:8px auto">
+  <p><a href="${u}" download="plciot-qr.png" style="display:block;text-align:center">Lưu ảnh QR</a></p><p class="muted">Không lưu được thì giữ tay lên ảnh, hoặc chụp màn hình.</p>`}
+function claimMsg(a){return a.Msg?esc(a.Msg):a.CodeSaved?'Đã lưu mã — board lên mạng là tự gắn.':''}
+function claimHtml(a){return`<div class="card"><h3>Có mã kích hoạt</h3><p class="muted">Lấy trước trên webapp: <b>Cài đặt → Gateway → Thêm bộ điều khiển</b> (dùng trong 24 giờ). Chưa cần mạng.</p>
+  <input id="ac" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="1234 5678" style="font-size:28px;letter-spacing:4px;text-align:center">
+  <p><button class="pri big" onclick="acSave()">Lưu mã</button></p><p id="acmsg" class="muted">${claimMsg(a)}</p></div>
+  <div class="card"><h3>Chưa có mã: lưu QR để thêm sau</h3><p class="muted">Lưu ảnh (tự dùng) hoặc gửi cho chủ. Khi có internet thì quét, đăng nhập và bấm <b>Thêm vào tài khoản</b>. Ảnh dùng được tới khi board có chủ; ai thêm trước thì nhận board.</p>${qrImg(a.Qr)}
+  <input id="curl" readonly value="${esc(a.ClaimUrl)}" onclick="this.select()"><p><button style="width:100%" onclick="acCopy()">Chép link</button></p></div>`}
+async function acSave(){const c=$('ac').value.replace(/\D/g,'');if(c.length!==8){toast('Nhập đủ mã 8 chữ số','bad');return}
+  const j=await api('POST','/api/m/account/code',{Code:c});toast(j.Msg||j.Err,j.Ok?'ok':'bad');if(j.Ok){$('ac').value='';await refresh();renderLive()}}
+function acCopy(){const i=$('curl');i.select();i.setSelectionRange(0,999);toast(document.execCommand('copy')?'Đã chép link':'Giữ vào ô link để chép',  'ok')}
 async function acLogin(){const c=$('ac').value.replace(/\D/g,'');if(c.length!==8){toast('Nhập đủ mã 8 chữ số','bad');return}
   toast('Đang gắn…');const j=await api('POST','/api/m/account/login',{Code:c});
   if($('ac'))$('ac').value='';await refresh();render();toast(j.Ok?(j.Msg||'Đã gắn tài khoản '+j.User):(j.Msg||j.Err),j.Ok?'ok':'bad')}

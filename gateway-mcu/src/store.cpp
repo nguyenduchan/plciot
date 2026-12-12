@@ -48,7 +48,7 @@ String sealedName(const char* k) { return String("s.") + k; }   // NVS: tên t�
 
 String secretGet(const char* key) {
   if (!isSecretKey(key)) { return s_nvs.getString(key, ""); }
-  const String plain = s_nvs.isKey(key) ? s_nvs.getString(key, "") : String("");
+  String plain = s_nvs.isKey(key) ? s_nvs.getString(key, "") : String("");
   const String sk = sealedName(key);
   // Wi-Fi: bản chữ thường còn đó là do firmware cũ vừa ghi (mới hơn). Khoá danh tính / mật khẩu MQTT: bản mã luôn thắng.
   if (!s_nvs.isKey(sk.c_str()) || (plain.length() && !strcmp(key, "wifi_pass"))) { return plain; }
@@ -147,6 +147,7 @@ void wipeOwnerData() {
   for (const char* f : {"/offline.json", "/offline.tmp", "/events.log", "/events.old", "/bf0.q", "/bf1.q", "/bf.pos"}) { LittleFS.remove(f); }
   modemForget();
   secretSet("cloud_pw", "");
+  claimForget();   // link / mã kích hoạt cũ chết theo dữ liệu chủ cũ
   apiForgetAdmins();   // mọi PC admin phải ghép lại (nhấn BOOT)
   defaults();
   storeSave();

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
-import { setSolutionsContext, setGatewaySolution, setGatewayBinds, gatewayBinds, solutionSlots } from '../src/gatewaySolution.js';
+import { setSolutionsContext, setGatewaySolution, setGatewayBinds, gatewayBinds, solutionSlots, setOwnerHidden, gatewayHidden } from '../src/gatewaySolution.js';
 
 setSolutionsContext(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../webapp'));
 const db = new Database(':memory:');
@@ -23,4 +23,12 @@ setGatewaySolution(db, 's', 'g', 'water');
 assert.deepEqual(gatewayBinds(db, 's', 'g'), { p1: 'pump1.on' }, 'đặt lại cùng kiểu giữ bảng gắn');
 setGatewaySolution(db, 's', 'g', 'pumpstn');
 assert.deepEqual(gatewayBinds(db, 's', 'g'), {}, 'đổi kiểu giao diện thì bỏ bảng gắn');
+// ẩn / hiện mục của giao diện mẫu
+assert.deepEqual(setOwnerHidden(db, 's', 'g', 'pumpstn', ['m:flow', 'd:p1', 'm:flow']).hidden, ['d:p1', 'm:flow']);
+assert.equal(setOwnerHidden(db, 's', 'g', 'pumpstn', ['x:flow']).error, 'invalid_hidden');
+assert.equal(setOwnerHidden(db, 's', 'g', '', []).error, 'no_solution');
+setGatewaySolution(db, 's', 'g', 'pumpstn');
+assert.equal(gatewayHidden(db, 's', 'g').length, 2, 'đặt lại cùng kiểu giữ mục ẩn');
+setGatewaySolution(db, 's', 'g', 'water');
+assert.deepEqual(gatewayHidden(db, 's', 'g'), [], 'đổi kiểu giao diện thì hiện lại hết');
 console.log('OK smoke-gateway-binds');

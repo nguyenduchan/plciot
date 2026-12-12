@@ -14,12 +14,28 @@ export const cleanSolution = (v) => {
 
 export function migrateGatewaySolutions(db) {
   db.exec('CREATE TABLE IF NOT EXISTS gateway_solutions (site TEXT NOT NULL, device TEXT NOT NULL, solution TEXT NOT NULL DEFAULT \'\', PRIMARY KEY (site, device))');
-  if (!db.prepare("PRAGMA table_info('gateway_solutions')").all().some((c) => c.name === 'binds')) db.exec('ALTER TABLE gateway_solutions ADD COLUMN binds TEXT');
+  const cols = new Set(db.prepare("PRAGMA table_info('gateway_solutions')").all().map((c) => c.name));
+  for (const c of ['binds', 'hidden']) if (!cols.has(c)) db.exec(`ALTER TABLE gateway_solutions ADD COLUMN ${c} TEXT`);
 }
 
 /* ---------- Gắn thiết bị của gateway vào vị trí của giao diện mẫu: { <mã chỉ số>: "<thiết bị>.<field>" }. Chỉ đổi cách hiển thị. ---------- */
 export function gatewayBinds(db, site, device) {
   try { migrateGatewaySolutions(db); return JSON.parse(db.prepare('SELECT binds FROM gateway_solutions WHERE site = ? AND device = ?').get(site, device)?.binds || '{}'); } catch { return {}; }
+}
+
+/* ---------- Mục của giao diện mẫu chủ gateway đã ẨN: "m:<chỉ số>", "d:<thiết bị mẫu>", "b:<khối>". Chỉ đổi cách hiển thị (cảnh báo vẫn chạy). ---------- */
+export function gatewayHidden(db, site, device) {
+  try { migrateGatewaySolutions(db); return JSON.parse(db.prepare('SELECT hidden FROM gateway_solutions WHERE site = ? AND device = ?').get(site, device)?.hidden || '[]'); } catch { return []; }
+}
+const HIDDEN_RE = /^[mdb]:[^\u0000-\u001f]{1,80}$/;
+export function setOwnerHidden(db, site, device, solution, hidden) {
+  if (!solution) return { error: 'no_solution', status: 409 };
+  if (!Array.isArray(hidden) || hidden.length > 200 || hidden.some((k) => typeof k !== 'string' || !HIDDEN_RE.test(k))) return { error: 'invalid_hidden', status: 400 };
+  const clean = [...new Set(hidden)].sort();
+  migrateGatewaySolutions(db);
+  db.prepare('INSERT INTO gateway_solutions (site, device, solution, hidden) VALUES (?, ?, ?, ?) ON CONFLICT(site, device) DO UPDATE SET hidden = excluded.hidden')
+    .run(site, device, solution, JSON.stringify(clean));
+  return { ok: true, hidden: clean };
 }
 
 /** Vị trí gắn được của một giao diện: mọi chỉ số đọc trực tiếp (chỉ số tính bằng công thức thì không). */
@@ -116,7 +132,7 @@ export function setGatewaySolution(db, site, device, solution) {
   if (s === null) return { error: 'invalid_solution', status: 400 };
   const before = gatewaySolution(db, site, device);
   if (!s) db.prepare('DELETE FROM gateway_solutions WHERE site = ? AND device = ?').run(site, device);
-  else db.prepare('INSERT INTO gateway_solutions (site, device, solution) VALUES (?, ?, ?) ON CONFLICT(site, device) DO UPDATE SET binds = CASE WHEN solution = excluded.solution THEN binds ELSE NULL END, solution = excluded.solution').run(site, device, s);
+  else db.prepare('INSERT INTO gateway_solutions (site, device, solution) VALUES (?, ?, ?) ON CONFLICT(site, device) DO UPDATE SET binds = CASE WHEN solution = excluded.solution THEN binds ELSE NULL END, hidden = CASE WHEN solution = excluded.solution THEN hidden ELSE NULL END, solution = excluded.solution').run(site, device, s);
   if (before !== s) { try { onSolutionChanged?.(db, site, device, s); } catch (e) { console.error('solution changed hook', e.message); } }
   return { ok: true, solution: s, changed: before !== s };
 }

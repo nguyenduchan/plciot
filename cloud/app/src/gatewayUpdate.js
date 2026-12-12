@@ -1,3 +1,4 @@
+import { FW_MIN, fwAtLeast } from './fwReq.js';
 import { recordGatewayKind } from './gatewayLicense.js';
 import fs from 'fs';
 import path from 'path';
@@ -64,6 +65,11 @@ export function recordGatewayLan(db, site, device, lan) {
     db.prepare(`INSERT INTO gateway_clients (site, device, version, first_seen, last_seen, lan, lan_at) VALUES (?, ?, NULL, ?, ?, ?, ?)
       ON CONFLICT(site, device) DO UPDATE SET lan = excluded.lan, lan_at = excluded.lan_at`).run(site, device, Date.now(), Date.now(), JSON.stringify(c), Date.now());
   } catch { /* chỉ để hiện cho tiện — không làm hỏng việc nhận cấu hình */ }
+}
+/** Board đủ mới để chủ trạm mở cài đặt tại chỗ từ webapp (POST /api/v1/gateway/setup-begin). */
+export function canRemoteSetup(db, site, device) {
+  const v = String(db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(site, device)?.version || '');
+  return v.startsWith('mcu') && fwAtLeast(v, FW_MIN.remoteSetup);
 }
 /** {wifi, eth, setup, at} hoặc null (chưa báo / báo quá 30 ngày). */
 export function gatewayLan(db, site, device) {

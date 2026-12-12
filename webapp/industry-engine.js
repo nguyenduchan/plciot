@@ -128,6 +128,23 @@ if (typeof module !== 'undefined') module.exports = IndExpr;
  * Dùng đúng luồng số liệu của bản cơ bản (DevicesUi.onTelemetry, d.<thiết bị>.<field>, schema 2). Đăng nhập, quét QR, cài đặt, chat, gói… là mã bản cơ bản.
  * Mã này giống hệt ở mọi giải pháp (tools/solution-kit/industry.js → solutions/<id>/webapp/industry.js bằng tools/solution-kit/gen.mjs). */
 window.IndustryEngine = (function () {
+/* Khoá của một khối (để ẩn) và danh sách mục ẩn được của một giao diện (sol-bind.js vẽ ô chọn). */
+const blockKey = (b) => `${b.type}:${b.metric || b.title || ''}`.slice(0, 70);
+const BLOCK_NAMES = { tiles: 'Thẻ theo thiết bị', tanks: 'Bồn theo thiết bị', trend: 'Biểu đồ xu hướng', alarms: 'Ô cảnh báo', line: 'Dây chuyền', ring: 'Vòng chỉ số', plan: 'Mặt bằng', pid: 'Sơ đồ quy trình', schedule: 'Lịch vận hành', elevator: 'Thang máy', map: 'Bản đồ', andon: 'Bảng Andon', progress: 'Kế hoạch / thực tế', wind: 'Hướng gió' };
+function parts(S) {
+  const blocks = [...(S?.overview || []), ...(S?.tabs || []).flatMap((t) => t.blocks || [])];
+  const M = new Map((S?.metrics || []).map((m) => [m.id, m.label || m.id]));
+  const used = new Set(blocks.flatMap((b) => [...(b.items || []).map((x) => (typeof x === 'string' ? x : x.actual)), ...(b.subs || []), b.main, b.metric, b.state, b.value, b.sub, b.speed, b.dir]));
+  const groups = new Map();
+  for (const b of blocks) if (BLOCK_NAMES[b.type]) groups.set(`b:${blockKey(b)}`, b.type === 'trend' ? `Biểu đồ: ${b.title || M.get(b.metric) || b.metric}` : b.title || BLOCK_NAMES[b.type]);
+  const perDevice = blocks.some((b) => ['tiles', 'tanks', 'line', 'andon', 'plan', 'elevator', 'map'].includes(b.type));
+  return {
+    metrics: [...M].filter(([id]) => used.has(id)).map(([id, label]) => ({ key: `m:${id}`, label })),
+    devices: perDevice ? Object.entries(S.demo?.devices || {}).map(([id, d]) => ({ key: `d:${id}`, label: d.title || id })) : [],
+    blocks: [...groups].map(([key, label]) => ({ key, label })),
+  };
+}
+
 const STORE = {};   // trạng thái cảnh báo theo gateway: giữ nguyên khi chuyển tab gateway (gắn/gỡ giao diện)
 function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<id>) — chỉ nhận số liệu + thiết bị của gateway đó; unmount() dọn sạch để gắn giải pháp khác
   const GW = (opts && opts.base) || '';
@@ -144,6 +161,9 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
 
   const $ = (s, r = ROOT) => r.querySelector(s);
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  // chủ gateway ẩn bớt mục (sol-bind.js): chỉ số, thiết bị mẫu, khối. Chỉ ẩn hiển thị, cảnh báo vẫn tính đủ.
+  const HIDE = new Set((opts && opts.hidden) || []);
+  const shown = (id) => !HIDE.has(`m:${id}`);
   const num = (x) => { const n = Number(x); return x != null && x !== '' && typeof x !== 'boolean' && Number.isFinite(n) ? n : null; };
   const fmt = (v, d) => (v == null ? '—' : (d == null ? (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2)) : v.toFixed(d)).replace(/\.0+$/, ''));
   const STALE_MS = 30000;
@@ -199,7 +219,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   // Khối liệt kê THEO THIẾT BỊ chỉ gồm thiết bị có field GẮN vào khối đó (tên field trùng khoá chỉ số) — thiết bị khác của gateway
   // (vd. động cơ phụ trong giải pháp thủy sản) không chen vào danh sách ao, nó hiện thành widget riêng ở khung thiết bị
   const hasAny = (id, ms) => { const r = devs.get(id); return !!r && ms.some((m) => m && (m.expr || m.bind || m.fed ? own(r, m) != null : keyList(m).some(([k]) => k in r.v))); };
-  const idsFor = (b, ms) => [...devs.keys()].filter((id) => (!b.only || b.only.includes(id)) && (!ms.filter(Boolean).length || hasAny(id, ms)));
+  const idsFor = (b, ms) => [...devs.keys()].filter((id) => !HIDE.has(`d:${id}`) && (!b.only || b.only.includes(id)) && (!ms.filter(Boolean).length || hasAny(id, ms)));
   function value(m, recs) {
     if (m.expr) return calc(m, (x) => value(x, recs), (k) => { let v = null; for (const r of recs) { const n = num(r.v[k]); if (n != null) v = n; } return v; });
     const xs = [];
@@ -355,12 +375,12 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   function bTiles(b) {
     const main = mget(b.main), subs = (b.subs || []).map(mget);
     const ids = idsFor(b, [main, ...subs]);
-    if (!ids.length) return '<p class="muted">Chưa có thiết bị. Thêm thiết bị bằng mã QR ở tab Thiết bị.</p>';
+    if (!ids.length) return '<p class="muted">Chưa có số liệu. Gắn thiết bị vào mục ở tab Thiết bị → Giao diện mẫu.</p>';
     return `<div class="it-grid">` + ids.map((id) => {
       const r = devs.get(id), v = own(r, main), lv = main.lv ? stateLevel(main, v) : level(main, v);
       const off = gone(r);
       return `<div class="it ${off ? 'offl' : lv}"><div class="it-h"><b>${esc(titleOf(id))}</b><i></i></div>`
-        + `<div class="it-v">${qi(main, 'it-ic')}${esc(stateText(main, v))} ${unitOf(main)}</div><div class="it-l">${esc(main.label)}</div>`
+        + (shown(main.id) ? `<div class="it-v">${qi(main, 'it-ic')}${esc(stateText(main, v))} ${unitOf(main)}</div><div class="it-l">${esc(main.label)}</div>` : '')
         // chỉ số phụ: icon nói lên đại lượng (nhãn đầy đủ khi rê chuột) + số — gọn trên điện thoại, giống GatewayApp
         + (subs.length ? '<div class="it-s">' + subs.map((s) => { const sv = own(r, s); return `<span class="${level(s, sv)}" title="${esc(s.label)}">${qi(s, 'qi-in')}<b>${esc(stateText(s, sv))}</b>${s.unit ? ' ' + esc(s.unit) : ''}</span>`; }).join('') + '</div>' : '')
         + '</div>';
@@ -381,7 +401,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   // vòng lớn (OEE…) + các vòng phụ
   function bRing(b) {
     const m = mget(b.main);
-    return `<div class="irg"><div class="irg-m">${gaugeSvg(m, val(b.main))}<span>${qi(m, 'qi-in')}${esc(m.label)}</span></div>`
+    return (shown(b.main) ? `<div class="irg"><div class="irg-m">${gaugeSvg(m, val(b.main))}<span>${qi(m, 'qi-in')}${esc(m.label)}</span></div>` : '<div>')
       + `<div class="irg-s">` + (b.subs || []).map((id) => `<div>${gaugeSvg(mget(id), val(id), true)}<span>${qi(mget(id), 'qi-in')}${esc(mget(id).label)}</span></div>`).join('') + '</div></div>';
   }
 
@@ -396,7 +416,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   function bPlan(b) {
     const W = b.w || 100, H = b.h || 60, main = mget(b.main);
     const rooms = (b.rooms || []).map((r) => `<rect class="pl-room" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="1.2"/><text class="pl-lbl" x="${r.x + 1.6}" y="${r.y + 3.6}">${esc(r.label)}</text>`).join('');
-    const marks = (b.markers || []).map((k) => {
+    const marks = (b.markers || []).filter((k) => !HIDE.has(`d:${k.dev}`)).map((k) => {
       const rec = devs.get(k.dev), v = rec ? own(rec, main) : null, lv = main.lv ? stateLevel(main, v) : level(main, v);
       const off = gone(rec);
       return `<g class="pl-m ${off ? 'offl' : lv}"><circle cx="${k.x}" cy="${k.y}" r="3.4"/><text class="pl-v" x="${k.x}" y="${k.y + 1.1}" text-anchor="middle">${esc(stateText(main, v))}</text>`
@@ -481,7 +501,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   };
   function bMap(b) {
     const la = b.lat || 'lat', lo = b.lon || 'lon', st = b.state ? mget(b.state) : null, sp = b.speed ? mget(b.speed) : null;
-    const ids = [...devs.keys()].filter((id) => num(devs.get(id).v[la]) != null && num(devs.get(id).v[lo]) != null);
+    const ids = [...devs.keys()].filter((id) => !HIDE.has(`d:${id}`) && num(devs.get(id).v[la]) != null && num(devs.get(id).v[lo]) != null);
     if (!ids.length) return '<p class="muted">Chưa có xe nào gửi vị trí (field lat, lon).</p>';
     for (const id of ids) trail(devs.get(id), la, lo);
     const pts = ids.flatMap((id) => devs.get(id).trail || []);
@@ -532,7 +552,21 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
 
 
   const BLOCK = { kpis: bKpis, gauges: bGauges, tank: bTank, tanks: bTanks, state: bState, bars: bBars, trend: bTrend, tiles: bTiles, line: bLine, ring: bRing, alarms: bAlarms, plan: bPlan, pid: bPid, schedule: bSchedule, elevator: bElevator, map: bMap, andon: bAndon, progress: bProgress, wind: bWind };
-  const renderBlocks = (blocks) => (blocks || []).map((b) => {
+  /** Khối sau khi bỏ mục đã ẩn; null = không còn gì để vẽ. */
+  const visible = (b) => {
+    if (HIDE.has(`b:${blockKey(b)}`)) return null;
+    if (b.type === 'trend') return shown(b.metric) ? b : null;
+    if (b.type === 'tanks' && !shown(b.main)) return null;
+    if (b.type === 'ring' && !shown(b.main) && !(b.subs || []).some(shown)) return null;
+    const out = { ...b };
+    if (b.subs) out.subs = b.subs.filter(shown);
+    if (b.items) {
+      out.items = b.items.filter((x) => shown(typeof x === 'string' ? x : x.actual));
+      if (!out.items.length) return null;
+    }
+    return out;
+  };
+  const renderBlocks = (blocks) => (blocks || []).map(visible).filter(Boolean).map((b) => {
     let h = ''; try { h = BLOCK[b.type] ? BLOCK[b.type](b) : ''; } catch (e) { console.warn('industry', b.type, e); }
     return `<section class="ib-blk b-${esc(b.type)}${b.span ? ' span' : ''}">${b.title ? `<h3>${esc(b.title)}</h3>` : ''}${h}</section>`;
   }).join('');
@@ -584,7 +618,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     const ov = uniq(S.overview), cut = ov.map((b) => b.type).lastIndexOf('state') + 1 || ov.length;
     $('#ind-body').innerHTML = renderBlocks(ov.slice(0, cut));
     $('#ind-more').innerHTML = renderBlocks(ov.slice(cut)) + reqBox()
-      + (S.tabs || []).map((t) => { const bl = uniq(t.blocks); return bl.length ? `<h3 class="ib-sub" style="margin-top:18px">${svgI(t.icon)}${esc(t.title || t.label)}</h3>${renderBlocks(bl)}` : ''; }).join('');
+      + (S.tabs || []).map((t) => { const bl = uniq(t.blocks); const html = renderBlocks(bl); return html ? `<h3 class="ib-sub" style="margin-top:18px">${svgI(t.icon)}${esc(t.title || t.label)}</h3>${html}` : ''; }).join('');
     const st = $('#ind-st'), gw = gwState(), n = active().length;
     const down = { connecting: 'Đang kết nối…', plc_fault: '▲ PLC mất liên lạc', updating: '⟳ Đang cập nhật firmware', rebooting: '⟳ Đang khởi động lại', nodata: '▲ Không có dữ liệu', offline: '▲ Mất liên lạc' }[gw];
     const fresh = lastTs && Date.now() - lastTs < GONE_MS;
@@ -603,7 +637,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     nav.insertBefore(b, nav.querySelector('button[data-tab="alm"]') || setBtn); btns[id] = b;
     b.onclick = () => showMine(id);
   };
-  mkTab('devs', '<div class="panel"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Thiết bị <small id="dv-gw" class="muted" style="font-weight:400;font-size:14px"></small></h2><button id="dv-add" class="primary fit">＋ Thêm thiết bị</button></div><div id="dv-sum" class="ik-grid c3"></div><div id="sol-slot"></div><div id="dv-list" class="dv-list"></div><div id="dv-req"></div></div>');
+  mkTab('devs', '<div class="panel"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h2 style="margin:0;min-width:0">Thiết bị <small id="dv-gw" class="muted" style="font-weight:400;font-size:14px"></small></h2><span style="display:flex;gap:6px;align-items:center"><button type="button" id="dv-bell" class="gw-bell" title="Cảnh báo của gateway" aria-label="Cảnh báo của gateway" hidden>🔔</button><button id="dv-add" class="primary fit" style="white-space:nowrap">＋ Thêm thiết bị</button></span></div><div id="dv-sum" class="ik-grid c3"></div><div id="sol-slot"></div><div id="dv-list" class="dv-list"></div><div id="dv-req"></div></div>');
   mkBtn('devs', 'Thiết bị', 'device');
   $('#dv-add').onclick = () => { if (window.DevicesUi?.openModal) window.DevicesUi.openModal(); };
   if (!HL) document.dispatchEvent(new Event('plc-sol-dom'));   // sol-bind.js đặt khung "Giao diện mẫu" vào #sol-slot
@@ -614,6 +648,9 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   const LABEL = {}; for (const m of Object.values(M)) for (const [k] of keyList(m)) LABEL[k] = m;
   function drawDevices() {
     $('#dv-gw').textContent = window.DevicesUi?.activeName?.() || '';   // cả mục chỉ nói về gateway đang mở
+    const bell = $('#dv-bell'); const own = window.DevicesUi?.activeOwnKey?.() || '';
+    $('#dv-add').hidden = Boolean(window.DevicesUi?.activeShared?.());   // thành viên không thêm thiết bị vào gateway của người khác
+    bell.hidden = !own; bell.dataset.gw = own; bell.dataset.title = $('#dv-gw').textContent;
     const listed = new Map();
     for (const d of (window.DevicesUi?.getDashboard?.()?.devices || [])) if (!GW || d.gw?.base === GW) listed.set(d.childId, d);
     const ids = new Set([...listed.keys(), ...[...devs.keys()].filter((id) => !devs.get(id).fed)]), now = Date.now();   // thiết bị mẫu được cấp số liệu không phải thiết bị thật
@@ -739,7 +776,14 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
   }, 1500);
   drawOverview();
 
+  // vừa dựng lại (đổi bảng gắn, đổi giao diện) khi đang đứng ở tab của giao diện: mở lại đúng tab đó, không để màn trắng
+  if (!HL && window.__indReopen) { const t = window.__indReopen; window.__indReopen = null; if (MINE[t]) showMine(t); }
+
+  /** Đổi mục ẩn: vẽ lại tại chỗ, không dựng lại giao diện (giữ nguyên màn đang xem và vị trí cuộn). */
+  function setHidden(list) { HIDE.clear(); for (const k of list || []) HIDE.add(k); redraw(); }
+
   function unmount() {
+    if (!HL) window.__indReopen = Object.keys(MINE).find((id) => !MINE[id].hidden) || null;
     dead = true;
     clearInterval(timer);
     document.removeEventListener('visibilitychange', onVis);
@@ -756,9 +800,9 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     if (!HL) document.dispatchEvent(new Event('plc-sol-dom'));   // tab Thiết bị của giao diện đã gỡ: khung về lại chỗ cũ
     if (!HL) delete document.documentElement.dataset.ind;
   }
-  return { unmount };
+  return { unmount, setHidden };
 }
-return { mount };
+return { mount, parts };
 })();
 if (!window.PLCIOT_MULTI && window.INDUSTRY) window.IndustryEngine.mount(window.INDUSTRY);   // bản một giải pháp (cũ): tự chạy; bản nhiều gateway: sol-multi.js gắn theo tab
 

@@ -50,11 +50,11 @@ async function fire() {
 
 ok((await fire()).tg === 1, 'mặc định: Telegram bật, không cần gói nào');
 ok(s.serviceView('s', 'g1').list.map((x) => x.id).join() === 'telegram,bark,android', 'chỉ có ba kênh miễn phí');
-ok(s.services.setPrefs(owner + 1, 's', 'g1', { telegram: false }).error === 'forbidden', 'không phải chủ: không đổi được');
-ok(s.services.setPrefs(owner, 's', 'g1', { telegram: false }).ok, 'chủ tắt Telegram');
+ok(s.services.setUserPrefs(owner + 1, { telegram: false }).ok && s.services.prefs('s', 'g1').telegram === true, 'người khác tắt kênh của họ: gateway mình không đổi');
+ok(s.services.setUserPrefs(owner, { telegram: false }).ok, 'chủ tắt Telegram');
 let x = await fire();
 ok(x.tg === 0 && x.r.reason === 'no_channel', 'đã tắt thì không gửi');
-s.services.setPrefs(owner, 's', 'g1', { telegram: true });
+s.services.setUserPrefs(owner, { telegram: true });
 s.services.setSwitch('telegram', false);
 x = await fire();
 ok(x.tg === 0 && s.serviceView('s', 'g1').list[0].available === false, 'quản trị tắt toàn hệ thống');

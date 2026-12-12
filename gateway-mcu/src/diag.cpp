@@ -52,7 +52,7 @@ struct DiagLock {
 template <size_t N> void put(std::array<char, N>& dst, const char* src) {
   size_t n = src != nullptr ? strnlen(src, N) : 0;
   if (n >= N) { n = N - 1; while (n > 0 && (static_cast<uint8_t>(src[n]) & 0xC0U) == 0x80U) { n--; } }
-  if (n > 0) { memcpy(dst.data(), src, n); }
+  if (n > 0) { memcpy(dst.data(), src, n); }   // flawfinder: ignore — n <= N - 1 ở dòng trên, dst dài N
   dst[n] = 0;
 }
 int64_t epochNow() { const time_t t = time(nullptr); return t > 1700000000 ? static_cast<int64_t>(t) : 0; }

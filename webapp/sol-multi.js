@@ -28,8 +28,8 @@ window.PLCIOT_MULTI = true;   // báo cho engine: không tự chạy bản một
   const unmountOne = (base) => { const i = inst.get(base); if (i) { try { i.h?.unmount(); } catch (e) { console.warn('sol unmount', e); } inst.delete(base); } };
   let engineP = null;   // engine + CSS chung của mọi giải pháp: một bản ở shell, nạp lười khi có gateway dùng giải pháp
   const ensureEngine = () => engineP || (engineP = (async () => {
-    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'industry.css?v=20261211basic'; document.head.appendChild(l);
-    return window.IndustryEngine ? true : loadJs('industry-engine.js?v=20261211gwsc');
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'industry.css?v=20261212fit'; document.head.appendChild(l);
+    return window.IndustryEngine ? true : loadJs('industry-engine.js?v=20261212keep');
   })());
   const BASIC = '_basic';
   specs[BASIC] = { basic: true };
@@ -47,7 +47,8 @@ window.PLCIOT_MULTI = true;   // báo cho engine: không tự chạy bản một
   }
   async function run(all, active, my) {
     if (my !== token) return;
-    const man = await loadManifest();
+    let man = await loadManifest();
+    if (all.some((g) => g.solution && !man[g.solution])) { manifest = null; loading = null; man = await loadManifest(); }   // vừa đổi giao diện / lần trước tải hỏng: hỏi lại
     if (my !== token) return;
     const want = new Map();   // base → id
     const cur = active?.base || '';
@@ -58,18 +59,26 @@ window.PLCIOT_MULTI = true;   // báo cho engine: không tự chạy bản một
     }
     if (!all.length) want.set('', BASIC);   // chưa có gateway: vẫn đủ tab
     const bindsOf = (base) => all.find((g) => g.base === base)?.binds || {};   // thiết bị gắn vào vị trí của giao diện mẫu
-    for (const base of [...inst.keys()]) if (want.get(base) !== inst.get(base).id || JSON.stringify(bindsOf(base)) !== inst.get(base).binds) unmountOne(base);   // gateway mất / đổi giải pháp / đổi bảng gắn
+    const hiddenOf = (base) => all.find((g) => g.base === base)?.hidden || [];   // mục chủ gateway đã ẩn
+    const lookOf = (base) => JSON.stringify(bindsOf(base));
+    for (const base of [...inst.keys()]) if (want.get(base) !== inst.get(base).id || lookOf(base) !== inst.get(base).look) unmountOne(base);   // gateway mất / đổi giải pháp / đổi bảng gắn
     const am = active?.solution && man[active.solution] ? man[active.solution] : null;
     setCss(am?.css || []);
     const t = themeMeta(); if (t && baseTheme) t.content = (am && am.themeColor) || baseTheme;
     // gỡ engine đầy đủ cũ nếu không còn là gateway đang chọn, rồi dựng lại ở chế độ ngầm
     for (const [base, i] of [...inst]) if (i.full !== (base === cur)) unmountOne(base);
     for (const [base, id] of want) {
+      const cur0 = inst.get(base);
+      if (cur0) {   // chỉ đổi mục ẩn: cập nhật tại chỗ
+        const hid = JSON.stringify(hiddenOf(base));
+        if (cur0.hid !== hid) { cur0.hid = hid; cur0.h?.setHidden?.(hiddenOf(base)); }
+      }
       if (inst.has(base)) continue;
       if (!(await ensureSpec(id, man[id], my))) { if (my !== token) return; continue; }
       if (my !== token || !window.IndustryEngine) return;
       const full = base === cur;
-      inst.set(base, { id, full, binds: JSON.stringify(bindsOf(base)), h: window.IndustryEngine.mount(specs[id], { base, headless: !full, binds: bindsOf(base) }) });
+      inst.set(base, { id, full, look: lookOf(base), hid: JSON.stringify(hiddenOf(base)), h: window.IndustryEngine.mount(specs[id], { base, headless: !full, binds: bindsOf(base), hidden: hiddenOf(base) }) });
+      document.dispatchEvent(new Event('plc-sol-spec'));
     }
   }
 
@@ -79,6 +88,6 @@ window.PLCIOT_MULTI = true;   // báo cho engine: không tự chạy bản một
   });
   // chưa có gateway nào thì không có 'plc-gw-active' → dựng bản cơ bản sau khi trang nạp xong
   window.addEventListener('load', () => { if (!token) queue = queue.then(() => run([], null, 0)).catch((err) => console.warn('sol-multi', err)); });
-  window.SolMulti = { title: (id) => (id && manifest?.[id]?.title) || '' };
+  window.SolMulti = { spec: (id) => specs[id] || null, title: (id) => (id && manifest?.[id]?.title) || '' };
   loadManifest();
 })();

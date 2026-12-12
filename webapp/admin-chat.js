@@ -229,7 +229,7 @@
         el('b', `${online ? '🟢' : '⚪'} ${g.name || '(chưa đặt tên)'}`),
         el('span', g.purpose ? `Chức năng: ${g.purpose}` : 'Chức năng: chưa khai', g.purpose ? '' : 'miss'),
         el('span', g.address ? `📍 ${g.address}` : '📍 Chưa có địa chỉ', g.address ? '' : 'miss'),
-        el('small', `ID ${g.device} · ${g.site}${g.shared ? ' · được chia sẻ, chỉ xem' : ''} · ${online ? 'đang trực tuyến' : 'ngoại tuyến'} · dữ liệu gần nhất: ${ago(g.lastTelemetryAt)}`),
+        el('small', `ID ${g.device} · ${g.site}${g.shared ? ' · thành viên' : ''} · ${online ? 'đang trực tuyến' : 'ngoại tuyến'} · dữ liệu gần nhất: ${ago(g.lastTelemetryAt)}`),
         el('small', g.devices.length ? `Thiết bị: ${g.devices.join(', ')}` : 'Chưa có thiết bị'),
       );
       const acts = el('div', null, 'gwc-acts');

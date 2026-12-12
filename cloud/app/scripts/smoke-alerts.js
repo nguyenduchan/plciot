@@ -35,12 +35,14 @@ const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve:
 const spki = publicKey.export({ type: 'spki', format: 'der' }).toString('base64url');
 db.prepare("INSERT INTO users (id, username, password_hash, folder_path, role) VALUES (11,'chu','x','f','operator'), (12,'khac','x','f','operator'), (21,'an','x','f','operator'), (22,'binh','x','f','operator'), (31,'moi','x','f','operator')").run();
 const cols = db.prepare('PRAGMA table_info(hardware_devices)').all();
+const { setGatewayPlan, clearTagCache } = await import('../src/tagPlans.js');
 const addHw = (device) => {
   const row = { site: 's1', device, claimed_by: 11, gw_pubkey: spki, activated_hw: parsePubkey(spki).hw };
   for (const c of cols) if (c.notnull && c.dflt_value == null && !c.pk && !(c.name in row)) row[c.name] = /INT/i.test(c.type) ? 0 : `${c.name}-${device}`;
   for (const c of cols) if (c.pk && !(c.name in row) && !/INT/i.test(c.type)) row[c.name] = `${c.name}-${device}`;
   const k = Object.keys(row);
   db.prepare(`INSERT INTO hardware_devices (${k.join(',')}) VALUES (${k.map(() => '?').join(',')})`).run(...k.map((x) => row[x]));
+  setGatewayPlan(db, 's1', device, { plan: 'basic' });   // mời thành viên cần gói có hơn 1 người dùng
 };
 for (let i = 1; i <= 13; i++) addHw(`g${i}`);
 
@@ -68,15 +70,19 @@ const link = async (who, service = s) => {
 for (const who of [An, Binh]) { s.people.setPhone(who.id, { phone: who.phone, consent: true }); await link(who); }
 ok(s.people.myPhone(21).verified && s.people.myPhone(22).verified, 'chia sẻ số cho bot → số được xác nhận');
 
-/** Đặt danh sách người nhận của một gateway: mời rồi người đó đồng ý. */
+const join = (svc, owner, site, device, userId, rights = {}) => {
+  const link = svc.people.createLink(owner, site, device, rights);
+  if (link.error) return link;
+  const claim = svc.people.claimLink(userId, link.token);
+  if (claim.error) return claim;
+  return svc.people.answerLink(owner, site, device, svc.people.requests(site, device).at(-1).id, true);
+};
+/** Đặt danh sách người nhận của một gateway: xin vào bằng mã mời rồi chủ đồng ý. */
 const crew = (device, list, owner = 11) => {
   db.prepare('DELETE FROM alert_members WHERE device = ?').run(device);
   for (const [who, rights = {}] of list) {
-    db.prepare('DELETE FROM alert_invites').run();   // không đụng hạn mức mời trong ngày
-    const inv = s.people.invite(owner, 's1', device, { phone: who.phone, ...rights });
-    if (inv.error) throw new Error(`invite ${device}: ${inv.error}`);
-    const answer = s.people.respond(who.id, 's1', device, 'accept');
-    if (answer.error) throw new Error(`accept ${device}: ${answer.error}`);
+    const r = who.id === owner ? s.people.invite(owner, 's1', device, { self: true }) : join(s, owner, 's1', device, who.id, rights);
+    if (r.error) throw new Error(`join ${device}: ${r.error}`);
   }
 };
 const state = (id) => db.prepare('SELECT state, reason, recipients_enc FROM alert_events WHERE id = ?').get(id);
@@ -165,7 +171,6 @@ db.prepare('DELETE FROM alert_fallback').run();
 reset();
 const G = await import('../src/gatewayConfig.js');
 const { migrateUserDevices } = await import('../src/userDevices.js');
-const { setGatewayPlan, clearTagCache } = await import('../src/tagPlans.js');
 migrateUserDevices(db);
 G.applyGatewayConfig(db, { site: 's1', device: 'g7', payload: { gw: 'g7', devices: [{ id: 'bon', name: 'Bồn', fields: [{ key: 'muc', lbl: 'Mức', widget: 'gauge', low: 10, high: 90 }] }] } });
 db.prepare("INSERT OR IGNORE INTO user_devices (id, user_id, site, gateway_device, child_id, type, title, created_at) VALUES ('dv7', 11, 's1', 'g7', 'bon', 'dynamic', 'Bồn', 1)").run();
@@ -254,27 +259,33 @@ server.close();
   ok(p.ok && p.phone.masked === '091xxxx333' && p.phone.verified === false, 'lưu số, chưa xác nhận');
   ok(!JSON.stringify(db.prepare('SELECT * FROM alert_phones').all()).includes(num), 'số của tài khoản được mã hoá trong DB');
 
-  ok((await api(moi, 's1/g13/members', { phone: num })).error === 'forbidden', 'không phải chủ: không mời được');
-  ok((await api(owner, 's1/g13/members', { phone: '19001234' })).error === 'phone_invalid', 'mời: chỉ số di động VN');
-  const nobody = await api(owner, 's1/g13/members', { phone: '0977000111' });
-  const some = await api(owner, 's1/g13/members', { phone: num, ack: true });
-  ok(some.state === 'sent' && JSON.stringify(some) === JSON.stringify(nobody), 'mời theo số: trả lời giống nhau dù số có tài khoản hay không');
-  ok(!JSON.stringify(db.prepare('SELECT * FROM alert_invites').all()).includes('0977000111'), 'số được mời chỉ lưu mã băm + 3 số cuối');
-  ok((await api(moi, 'settings')).me.invites.length === 0, 'số chưa xác nhận: chưa thấy lời mời');
-  ok(svc5.people.recipients('s1', 'g13').length === 0, 'mới mời → không ai nhận');
-
   await link(Moi, svc5);
-  const inv = await api(moi, 'settings');
-  ok(inv.me.phone.verified && inv.me.invites[0]?.state === 'pending' && !inv.gateways.some((g) => g.device === 'g13'), 'xác nhận xong: thấy lời mời, chưa thấy gateway');
-  ok(svc5.people.recipients('s1', 'g13').length === 0, 'chưa đồng ý → không nhận');
-  ok((await api(moi, 'me/gateways/s1/g13', { action: 'accept' })).ok && svc5.people.recipients('s1', 'g13').length === 1, 'đồng ý → thành người nhận');
+  ok((await api(moi, 's1/g13/link', {})).error === 'forbidden', 'không phải chủ: không tạo được mã mời');
+  ok((await api(owner, 's1/g13/members', { phone: num })).error === 'bad_request', 'không còn mời theo số điện thoại');
+  const made = await api(owner, 's1/g13/link', { ack: true });
+  ok(made.ok && made.token.length >= 20 && !JSON.stringify(db.prepare('SELECT * FROM alert_links').all()).includes(made.token), 'tạo mã mời; DB chỉ giữ mã băm');
+  ok((await api(owner, 'me/link/preview', { token: made.token })).error === 'link_own_gateway', 'chủ không dùng mã của mình');
+  const look = await api(moi, 'me/link/preview', { token: made.token });
+  ok(look.ok && look.owner === 'chu' && look.control === false, 'người được mời xem trước: của ai, quyền gì');
+  ok((await api(moi, 'me/link/claim', { token: made.token })).ok && svc5.people.recipients('s1', 'g13').length === 0, 'xin vào: chủ chưa đồng ý thì chưa là thành viên');
+  ok((await api(moi, 'me/link/claim', { token: made.token })).error === 'link_invalid', 'mã dùng một lần');
+  ok((await api(moi, 'settings')).me.waiting.some((w) => w.device === 'g13'), 'người xin vào thấy đang chờ chủ xác nhận');
+  const req = svc5.people.requests('s1', 'g13')[0];
+  ok(req.username === 'moi', 'chủ thấy tên tài khoản người xin vào');
+  ok(svc5.people.answerLink(moi, 's1', 'g13', req.id, true).error === 'forbidden', 'người khác không duyệt được');
+  ok((await api(owner, 's1/g13/link/answer', { id: req.id, accept: true })).ok && svc5.people.recipients('s1', 'g13').length === 1, 'chủ đồng ý → thành thành viên');
 
   const shown = (await api(owner, 'settings')).gateways.find((g) => g.device === 'g13');
-  ok(shown.people[0].username === 'moi' && shown.people[0].tail === '333' && shown.sent.length === 1 && !JSON.stringify(shown).includes(num), 'chủ thấy người đã nhận + lời mời đang chờ, không thấy số đầy đủ');
+  ok(shown.people[0].username === 'moi' && shown.requests.length === 0 && !JSON.stringify(shown).includes(num), 'chủ thấy thành viên, không thấy số của họ');
   const mineView = (await api(moi, 'settings')).gateways.find((g) => g.device === 'g13');
-  ok(mineView && mineView.owner === false && mineView.member === false && mineView.points.length === 0 && mineView.people.length === 0 && mineView.services === null, 'người nhận chỉ xem cảnh báo');
+  ok(mineView && mineView.owner === false && mineView.member === false && mineView.points.length === 0 && mineView.people.length === 0 && !mineView.services, 'người nhận chỉ xem cảnh báo');
   ok((await api(moi, 's1/g13/settings', { keys: [] })).error === 'forbidden' && (await api(moi, 's1/g13/snooze', { minutes: 60 })).error === 'forbidden', 'không được cấp quyền: không đổi cài đặt / tạm tắt');
-  await api(owner, 's1/g13/members', { userId: moi, ack: true, snooze: true });
+  ok(shown.people[0].control === false && shown.people[0].alert === true, 'mặc định: thành viên không điều khiển, có nhận cảnh báo');
+  await api(owner, 's1/g13/members', { userId: moi, ack: true, snooze: true, control: true, alert: false });
+  const { mayControlShare, mutedMembers } = await import('../src/gatewayShares.js');
+  ok(mayControlShare(db, moi, 's1', 'g13') && mutedMembers(db, 's1', 'g13').has(moi) && svc5.people.recipients('s1', 'g13').length === 0, 'chủ cho điều khiển + tắt nhận cảnh báo');
+  svc5.people.invite(owner, 's1', 'g13', { userId: moi, ack: true, snooze: true });
+  ok(!mayControlShare(db, moi, 's1', 'g13') && svc5.people.recipients('s1', 'g13').length === 1, 'đặt lại: chỉ giám sát, nhận cảnh báo');
   ok((await api(moi, 's1/g13/snooze', { minutes: 60 })).ok && (await api(moi, 's1/g13/snooze', { minutes: 0 })).ok, 'chủ cấp quyền tạm tắt → làm được');
   await api(owner, 's1/g13/settings', { station: 'Trại cá', keys: ['ao.oxy'], offline: true });
   n = sent.length;
@@ -303,20 +314,20 @@ server.close();
   reset(); n = sent.length;
   const t6 = t5 + 7_200_000;
   const a6 = svc5.gatewayAlert('s1', 'g13', { key: 'ao.oxy', level: 'low', text: 'Oxy thấp 2.0' }, t6, t6);
-  await api(moi, 'me/gateways/s1/g13', { action: 'block' });
+  await api(moi, 'me/gateways/s1/g13', { action: 'leave' });
   await svc5.tick(t6 + 61_000);
-  ok(a6.state === 'open' && alerts(n).length === 0, 'chặn giữa chừng: cảnh báo đang chờ cũng không gửi');
-  await api(owner, 's1/g13/members', { phone: num });
-  ok((await api(moi, 'settings')).me.invites.every((i) => i.state === 'blocked'), 'đã chặn: lời mời mới không hiện');
-  ok((await api(owner, 's1/g13/members/remove', { userId: moi })).error === 'not_found', 'chủ không xoá được dấu chặn');
+  ok(a6.state === 'open' && alerts(n).length === 0, 'rời giữa chừng: cảnh báo đang chờ cũng không gửi');
   ok((await api(owner, 's1/g13/test', {})).error === 'no_recipient', 'không còn người nhận');
-  await api(moi, 'me/gateways/s1/g13', { action: 'unblock' });
-  await api(owner, 's1/g13/members', { phone: num });
-  ok((await api(moi, 'me/gateways/s1/g13', { action: 'decline' })).ok, 'từ chối');
-  await api(owner, 's1/g13/members', { phone: num });
-  ok((await api(moi, 'settings')).me.invites.length === 0, 'vừa từ chối: lời mời mới chưa hiện trong 24 giờ');
-  for (const i of (await api(owner, 'settings')).gateways.find((g) => g.device === 'g13').sent) await api(owner, 's1/g13/members/cancel', { inviteId: i.id });
-  ok((await api(owner, 'settings')).gateways.find((g) => g.device === 'g13').sent.length === 0, 'chủ huỷ lời mời');
+  const again = svc5.people.createLink(owner, 's1', 'g13');
+  svc5.people.claimLink(moi, again.token);
+  svc5.people.answerLink(owner, 's1', 'g13', svc5.people.requests('s1', 'g13')[0].id, false);
+  ok(svc5.people.list('s1', 'g13').length === 0 && svc5.people.requests('s1', 'g13').length === 0, 'chủ từ chối → không vào');
+  const old = svc5.people.createLink(owner, 's1', 'g13');
+  const fresh = svc5.people.createLink(owner, 's1', 'g13');
+  ok(svc5.people.previewLink(moi, old.token).error === 'link_invalid' && svc5.people.previewLink(moi, fresh.token).ok, 'tạo mã mới thì mã cũ hết dùng');
+  ok(svc5.people.previewLink(moi, fresh.token, Date.now() + 25 * 3_600_000).error === 'link_invalid', 'mã hết hạn sau 24 giờ');
+  svc5.people.cancelLink(owner, 's1', 'g13');
+  ok(svc5.people.previewLink(moi, fresh.token).error === 'link_invalid', 'chủ huỷ mã');
 
   ok((await api(owner, 's1/g13/members', { self: true })).state === 'accepted', 'chủ tự thêm mình: không cần lời mời');
   await api(owner, 'me/phone', { phone: chu.phone, consent: true });
@@ -328,11 +339,14 @@ server.close();
   await api(moi, 'me/phone', { phone: chu.phone, consent: true });
   svc5.people.markVerified(moi);
   ok((await api(owner, 'settings')).me.phone.verified === false, 'số được xác nhận ở tài khoản khác → tài khoản cũ mất xác nhận');
-  for (const phone of ['0912345678', '0987654321']) await api(owner, 's1/g13/members', { phone });
-  ok((await api(owner, 's1/g13/members', { phone: '0966000222' })).error === 'too_many', 'tối đa 3 người (kể cả lời mời đang chờ)');
-  let blockedByLimit = false;
-  for (let i = 0; i < 12 && !blockedByLimit; i++) blockedByLimit = (await api(owner, 's1/g13/members', { phone: '0912345678' })).error === 'invite_limit';
-  ok(blockedByLimit, 'giới hạn số lời mời mỗi ngày');
+  for (const id of [moi, 21, 22, 12]) join(svc5, owner, 's1', 'g13', id);
+  // gói Cơ bản: 5 người dùng kể cả chủ → mời được 4; chủ tự thêm mình không tính
+  ok(svc5.people.list('s1', 'g13').length === 5 && svc5.people.createLink(owner, 's1', 'g13').error === 'too_many', 'đủ 4 thành viên theo gói Cơ bản');
+  ok((await api(owner, 'settings')).gateways.find((g) => g.device === 'g13').memberLimit === 4, 'webapp nhận giới hạn theo gói');
+  setGatewayPlan(db, 's1', 'g13', { plan: 'factory' });
+  ok(svc5.people.memberLimit('s1', 'g13') === null && svc5.people.createLink(owner, 's1', 'g13').ok, 'Lưu trữ 100: không giới hạn');
+  setGatewayPlan(db, 's1', 'g13', { plan: 'trial' });
+  ok(svc5.people.createLink(owner, 's1', 'g13').error === 'too_many' && svc5.people.list('s1', 'g13').length === 5, 'Miễn phí: không mời thêm, người đã vào vẫn ở lại');
   srv.close();
 }
 
@@ -362,6 +376,33 @@ server.close();
   const jobs = db.prepare("SELECT COUNT(*) AS n FROM alert_jobs WHERE event_id IN (" + made.map((e) => e.id).join() + ") AND state != 'cancelled'").get().n;
   ok(texts.length === 10 && jobs === 10, 'mỗi việc gửi đúng một lần');
   ok(!db.prepare("SELECT 1 FROM alert_jobs WHERE state = 'sending'").get(), 'không còn việc kẹt ở trạng thái đang gửi');
+}
+{
+  /* ---- ngưỡng chủ gateway tự đặt trên webapp: server so với telemetry ---- */
+  const { migrateGatewayConfigs } = await import('../src/gatewayConfig.js');
+  migrateGatewayConfigs(db);
+  db.prepare("INSERT INTO gateway_configs (tenant_id, site, device, rev, hash, devices, updated_at) VALUES ('default', 's1', 'g13', 1, 'h', ?, 0)")
+    .run(JSON.stringify([{ id: 'tank', name: 'Bồn', fields: [{ key: 'level', lbl: 'Mức nước', widget: 'tank', unit: '%' }, { key: 'run', lbl: 'Bơm', widget: 'toggle', writable: true }] }]));
+  const lim = mk();
+  const count = () => db.prepare("SELECT COUNT(*) AS n FROM alert_events WHERE device = 'g13'").get().n;
+  const before = count(); const n0 = () => count() - before;
+  ok(lim.limitFields('s1', 'g13', 'tank').map((f) => f.key).join() === 'tank.level', 'chỉ số đo đặt được ngưỡng (không gồm đầu ra điều khiển)');
+  ok(lim.setLimit('s1', 'g13', { key: 'tank.run', high: 1 }).error === 'bad_key' && lim.setLimit('s1', 'g13', { key: 'tank.level', low: 90, high: 20 }).error === 'bad_value', 'từ chối khoá lạ / thấp không nhỏ hơn cao');
+  ok(lim.setLimit('s1', 'g13', { key: 'tank.level', low: 20, high: 90, level: 'normal' }).ok && lim.webSettings('s1', 'g13').data.keys.includes('tank.level') && lim.webSettings('s1', 'g13').data.levels['tank.level'] === 'normal', 'đặt ngưỡng: được chọn gửi theo mức đã chọn');
+  const t0 = Date.now();
+  lim.observe('s1', 'g13', { tank: { level: 50 } }, t0);
+  ok(n0() === 0, 'trong ngưỡng: không báo');
+  lim.observe('s1', 'g13', { tank: { level: 95 } }, t0 + 1000);
+  lim.observe('s1', 'g13', { tank: { level: 96 } }, t0 + 2000);
+  ok(n0() === 1 && db.prepare("SELECT level FROM alert_events WHERE device = 'g13' ORDER BY id DESC").get().level === 'high', 'vượt ngưỡng cao: đúng một cảnh báo');
+  lim.observe('s1', 'g13', { tank: { level: 10 } }, t0 + 3000);
+  ok(n0() === 2, 'xuống dưới ngưỡng thấp: báo loại thấp');
+  db.prepare("UPDATE gateway_configs SET devices = ? WHERE device = 'g13'").run(JSON.stringify([{ id: 'tank', name: 'Bồn', fields: [{ key: 'level', lbl: 'Mức nước', widget: 'tank', unit: '%' }, { key: 'door', lbl: 'Cửa', widget: 'kpi', min: 0, max: 1 }] }]));
+  ok(lim.limitFields('s1', 'g13', 'tank').find((f) => f.key === 'tank.door').onOff && lim.setLimit('s1', 'g13', { key: 'tank.door', high: 0.5 }).ok, 'đầu vào bật/tắt: nhận ra và đặt "báo khi bật"');
+  lim.observe('s1', 'g13', { tank: { door: 1 } }, t0 + 4000);
+  const door = db.prepare("SELECT * FROM alert_events WHERE device = 'g13' AND key = 'tank.door'").get();
+  ok(door?.text.endsWith('đang bật') && A.messages(door).type === 'tín hiệu đang bật', 'lời cảnh báo nói "đang bật", không nói ngưỡng');
+  ok(lim.setLimit('s1', 'g13', { key: 'tank.level', low: '', high: '' }).ok && !lim.userLimits('s1', 'g13').has('tank.level') && !lim.webSettings('s1', 'g13').data.keys.includes('tank.level'), 'bỏ cả hai ô: xoá ngưỡng');
 }
 db.close?.();
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* Windows giữ file */ }

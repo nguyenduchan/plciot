@@ -16,11 +16,12 @@
 <link rel="apple-touch-icon" href="icon-180.png?v=3">
 <link rel="stylesheet" href="vendor/uPlot.min.css">
 <link rel="stylesheet" href="vendor/gridstack.min.css">
-<link rel="stylesheet" href="style.css?v=20261212scn">
-<link rel="stylesheet" href="ios-app.css?v=20261211fbdi">
+<link rel="stylesheet" href="style.css?v=20261212ui">
+<link rel="stylesheet" href="ios-app.css?v=20261212ask">
 <link rel="stylesheet" href="ios-ui.css?v=20261203splash">
 <link rel="stylesheet" href="pc.css?v=20261211top">
 <script src="inapp.js?v=20261209cog5"></script>
+<script src="join.js?v=20261212"></script>
 <script src="theme.js?v=20261203t"></script>
 <div id="msg-view" class="chat-view" hidden role="dialog" aria-label="Chi tiết thông báo">
   <div class="chat-head"><b id="msg-title"></b><button type="button" class="fit" id="msg-close" aria-label="Đóng">✕</button></div>
@@ -57,7 +58,7 @@
     <input type="file" id="support-file" accept="image/png,image/jpeg,image/*" hidden>
   </div>
 </div>
-<script src="errors.js?v=20261204share"></script>
+<script src="errors.js?v=20261212mem"></script>
 <script src="ios-ui.js?v=20261203splash"></script>
 <script src="oauth-return.js?v=20261203g"></script>
 <script src="security/session.js"></script>
@@ -89,7 +90,7 @@
   <div class="content">
     <header>
       <h1 id="title">Tổng quan</h1>
-      <span class="hdr-r"><button type="button" id="user-set-open" class="chat-fab" aria-label="Cài đặt tài khoản" title="Cài đặt tài khoản"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></button><span id="pill" class="pill off">■ Mất kết nối</span></span>
+      <span class="hdr-r"><button type="button" id="qr-open" class="chat-fab" aria-label="Quét mã QR" title="Quét mã QR"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M8 8h3v3H8zM13 8h3v3h-3zM8 13h3v3H8zM13 13h.01M16 13v.01M13 16h3v-.01"/></svg></button><button type="button" id="user-set-open" class="chat-fab" aria-label="Cài đặt tài khoản" title="Cài đặt tài khoản"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></button><span id="pill" class="pill off">■ Mất kết nối</span></span>
     </header>
     <div id="alarm-bar" class="alarm-bar comm" role="status" aria-live="polite"><span class="ab-i" aria-hidden="true">■</span><span class="ab-t">Đang kết nối…</span></div>
 
@@ -101,7 +102,7 @@
         <div class="panel span phone-flush" id="dev-panel">
           <div class="dev-head">
             <h2>Thiết bị</h2>
-            <button type="button" id="dev-add" class="primary dev-add-btn" aria-label="Thêm thiết bị RS485 vào board Waveshare"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM20 14v.01M14 20v.01M17 20h4v-3"/></svg><span>Thêm</span></button>
+            <button type="button" id="dev-add" class="primary dev-add-btn" aria-label="Thêm thiết bị RS485 vào board Waveshare"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Thêm</span></button>
           </div>
           <div id="dev-grid" class="dev-grid"></div>
         </div>
@@ -159,8 +160,7 @@
           <div class="seg"><button id="m-auto">Tự động</button><button id="m-man">Thủ công</button></div>
           <p class="muted" id="ctrl-hint"></p>
         </div>
-        <div class="panel"><h2>Điều khiển đầu ra</h2><div id="switches" class="switches"></div>
-          <p class="muted" id="name-hint" hidden>Đầu ra hiện theo địa chỉ. <a href="#" id="name-link" onclick="return false">Đặt tên thiết bị</a> để dễ nhận biết.</p></div>
+        <div class="panel"><h2>Điều khiển đầu ra</h2><div id="switches" class="switches"></div></div>
       </section>
 
       <section id="tab-rep" class="tab" hidden>
@@ -201,7 +201,6 @@
         <div class="set-tabs" role="tablist" aria-label="Cài đặt">
           <button type="button" role="tab" data-sub="acct" class="on">Thông tin tài khoản</button>
           <button type="button" role="tab" data-sub="ui">Giao diện</button>
-          <button type="button" role="tab" data-sub="plan">Gói dịch vụ</button>
         </div>
         <div id="gw-stash" hidden>
         <div class="panel form" id="gw-cfg" style="margin-top:12px">
@@ -211,6 +210,16 @@
             <p class="muted">Logic chạy ngay trên gateway (cả khi mất mạng). Quản trị viên đề xuất thay đổi (kể cả script) theo yêu cầu của bạn — chỉ áp dụng khi bạn bấm duyệt. Hẹn giờ và cài đặt tự động: bấm ⏰ cạnh nút điều khiển.</p>
             <div id="gl-body" class="muted"></div>
             <p class="muted" id="gl-msg"></p>
+          </details>
+          <details class="sec" id="plan-sec">
+            <summary>Gói dịch vụ</summary>
+            <p class="muted" id="sub-info"></p>
+            <div id="plan-table" class="plan-table"></div>
+            <div class="row"><button type="button" class="primary" id="plan-copy">Chat để mua</button></div>
+          </details>
+          <details class="sec" id="gwal-sec" hidden>
+            <summary>Thành viên</summary>
+            <div id="gwal-body" class="al-root"></div>
           </details>
           <details class="sec" id="sh-sec">
             <summary>Phiên bản &amp; cập nhật</summary>
@@ -275,12 +284,21 @@
             <summary>Đăng nhập bằng Google</summary>
             <p class="muted">Liên kết để lần sau bấm "Đăng nhập bằng Google" là vào đúng tài khoản này.</p>
             <div id="li-list"></div>
-            <style>#li-tg{display:flex;flex-direction:column;gap:10px}#li-tg .tg-open{display:block;text-align:center;padding:14px;border-radius:12px;background:#229ed9;color:#fff;font-weight:600;text-decoration:none}</style>
             <p class="muted" id="li-msg" role="status"></p>
           </details>
 
+          <details class="sec" id="tg-sec" hidden>
+            <summary>Telegram</summary>
+            <p class="muted"><b>Đăng nhập</b>: vào đúng tài khoản này bằng mã do bot Telegram gửi.</p>
+            <div id="tg-list"></div>
+            <style>#li-tg{display:flex;flex-direction:column;gap:10px}#li-tg .tg-open{display:block;text-align:center;padding:14px;border-radius:12px;background:#229ed9;color:#fff;font-weight:600;text-decoration:none}</style>
+            <p class="muted" id="tg-msg" role="status"></p>
+            <div id="tg-alert" class="al-root"></div>
+          </details>
+
           <details class="sec" id="ctl-sec" hidden>
-            <summary>Xác thực điều khiển</summary>
+            <summary>Đăng nhập &amp; bảo mật</summary>
+            <label class="al-check"><input type="checkbox" id="ask-risky" checked> <span>Hỏi lại Có/Không trước thao tác quan trọng (xoá, gỡ, đăng xuất mọi máy)</span></label>
             <p id="ctl-state" class="muted"></p>
             <div id="ctl-list"></div>
             <div class="row"><button id="ctl-pk-add" class="primary">Thêm vân tay / Face ID</button><button id="ctl-totp-add" class="fit">Bật Authenticator</button></div>
@@ -320,19 +338,12 @@
           </details>
           <p class="muted" id="acct-msg"></p>
         </div>
-        <div class="panel form" id="pc-login-panel">
+        <div class="panel form" id="pc-login-panel" hidden>
           <h2>Máy tính đã đăng nhập</h2>
-          <p class="muted">Mở trang đăng nhập trên máy tính, quét mã QR bằng ứng dụng này rồi nhập 4 số hiện trên màn hình máy tính. Đăng xuất từng máy ngay tại đây.</p>
-          <div class="row"><button type="button" class="primary" id="pc-scan">Quét QR đăng nhập máy tính</button></div>
+          <p class="muted">Máy tính đang vào tài khoản này bằng mã QR. Máy lạ hoặc quên đăng xuất thì đăng xuất ngay tại đây.</p>
           <div id="pc-sessions"></div>
         </div>
-        <div class="panel form" id="alert-call-panel" hidden></div>
-        <div class="panel form" id="push-panel">
-          <h2>Thông báo</h2>
-          <p class="muted">Cảnh báo khi thiết bị vượt ngưỡng hoặc mất kết nối.</p>
-          <button type="button" id="push-on">Bật cảnh báo</button> <button type="button" id="push-off" hidden>Tắt</button> <button type="button" id="push-test" hidden>Gửi thử</button>
-          <p class="muted" id="push-msg"></p>
-        </div>
+        <div class="panel form al-root" id="alert-call-panel" hidden></div>
         <div class="panel form" style="margin-top:12px">
           <div class="row"><button id="logout" type="button">Đăng xuất</button></div>
         </div>
@@ -353,28 +364,6 @@
           <div class="row"><button id="app-update-check" type="button" class="fit">Kiểm tra cập nhật</button></div>
           <p class="muted" id="app-update-msg" role="status"></p>
         </div>
-        <div class="panel form" id="uimode-panel" style="margin-top:12px">
-          <h2>Kiểu giao diện</h2>
-          <label><select id="uiMode" aria-label="Kiểu giao diện"><option value="simple">Điện thoại</option><option value="pro">Kỹ thuật (SCADA)</option></select></label>
-          <div class="pro-only">
-          <label>Máy chủ MQTT<input id="url" placeholder="wss://plc-mqtt.dieukhientudong.net" autocapitalize="off" autocorrect="off"></label>
-          <label>Tên đăng nhập<input id="user" autocapitalize="off" autocorrect="off"></label>
-          <label>Mật khẩu<input id="pass" type="password"></label>
-          <label>Mã nhà máy<input id="site" autocapitalize="off"></label>
-          <label>Mã thiết bị<input id="dev" autocapitalize="off"></label>
-          <label>Tên đầu vào X0–X7 (cách nhau bằng dấu phẩy)<input id="inNames"></label>
-          <label>Tên đầu ra Y0–Y7<input id="outNames"></label>
-          <label>Tốc độ tối đa băng tải (sp/phút)<input id="maxRate" type="number" min="1" inputmode="numeric"></label>
-          <label>Khoảng cách 2 sản phẩm (cm, 0 = ẩn)<input id="pitchCm" type="number" min="0" inputmode="decimal"></label>
-          <h2>Lưu dữ liệu trên thiết bị</h2>
-          <label>Giữ dữ liệu theo phút (ngày)<input id="keepMinDays" type="number" min="1" max="3650" inputmode="numeric"></label>
-          <label>Giữ dữ liệu theo giờ (ngày)<input id="keepHourDays" type="number" min="1" max="3650" inputmode="numeric"></label>
-          <label>Giới hạn dung lượng (MB, 0 = không giới hạn)<input id="maxMB" type="number" min="0" inputmode="numeric"></label>
-          <p class="muted" id="storage-info"></p>
-          <div class="row"><button id="storage-clear" type="button" class="danger">Xoá dữ liệu trên thiết bị</button></div>
-          <div class="row"><button id="save" class="primary">Lưu &amp; kết nối</button></div>
-          </div>
-        </div>
         <details class="panel sec-card" id="ic-panel" style="margin-top:12px">
           <summary>Kiểu hiển thị thiết bị</summary>
           <h3 style="margin:4px 0 6px;font-size:14px">Hình thiết bị</h3>
@@ -385,20 +374,6 @@
           <div class="ic-swatches" id="ic-colors"></div>
           <p class="muted"><a href="icons-preview.html">Xem tất cả icon →</a></p>
         </details>
-        <div class="panel form pro-only" id="q-panel" style="margin-top:12px">
-          <h2>Truy vấn dữ liệu PLC</h2>
-          <p class="muted" style="margin-top:0">Chỉ đọc, địa chỉ 0–299.</p>
-          <div class="row"><input id="q-a" type="number" min="0" max="299" inputmode="numeric" placeholder="Địa chỉ, ví dụ 100"><input id="q-n" type="number" min="1" max="20" value="4" inputmode="numeric" style="max-width:84px" aria-label="Số lượng"><button id="q-go" class="fit primary">Đọc</button></div>
-          <div id="q-out" class="muted"></div>
-        </div>
-        </div>
-        <div class="set-pane" data-pane="plan" hidden>
-        <div class="panel" id="sub-panel" style="margin-top:12px" hidden>
-          <h2>Gói dịch vụ</h2>
-          <p class="muted" id="sub-info"></p>
-          <div id="plan-table" class="plan-table"></div>
-          <div class="row"><button type="button" class="primary" id="plan-copy">Chat để mua</button></div>
-                  </div>
         </div>
       </section>
     </main>
@@ -415,11 +390,11 @@
 <script src="dash.js?v=20261203ui"></script>
 <script src="security/device-proof.js"></script>
 <script src="security/debug-trace.js"></script>
-<script src="security/security-client.js"></script>
-<script src="auth-app.js?v=20261209cog5"></script>
+<script src="security/security-client.js?v=20261212ask"></script>
+<script src="auth-app.js?v=20261212ask"></script>
 <script src="control.js?v=20261125u"></script>
-<script src="site.js?v=20261203ui"></script>
-<script src="push.js"></script>
+<script src="site.js?v=20261212ask"></script>
+<script src="push.js?v=20261212auto"></script>
 <script src="metric-icons.js?v=20261125c"></script>
 <script src="icons.js?v=20261203ios"></script>
 <script src="icons-pid.js?v=2"></script>
@@ -429,33 +404,35 @@
 <script src="icons-real.js?v=3"></script>
 <script src="chat-image.js?v=2"></script>
 <script src="support.js?v=20261211msg"></script>
-<script src="alert-settings.js?v=20261210alm"></script>
+<script src="alert-limits.js?v=20261212ui"></script>
+<script src="alert-settings.js?v=20261212lim2"></script>
 <script src="notif.js?v=20261211badge2"></script>
-<script src="alarm-tab.js?v=20261211badge2"></script>
+<script src="alarm-tab.js?v=20261212ui2"></script>
 <script src="offline-watch.js?v=20261208a"></script>
-<script src="account-login.js?v=20261205tg"></script>
+<script src="account-login.js?v=20261212ask"></script>
 <script src="account-contact.js?v=20261208a"></script>
 <script src="plan-ranges.js?v=20261208w"></script>
-<script src="plan.js?v=20261208w"></script>
-<script src="settings-tabs.js?v=20261209cog"></script>
+<script src="plan.js?v=20261212gw"></script>
+<script src="settings-tabs.js?v=20261212plan"></script>
 <script src="export-data.js?v=20261118a"></script>
 <script src="viewing.js?v=20261125b"></script>
-<script src="sol-multi.js?v=20261211gwsc"></script>
-<script src="sol-bind.js?v=3"></script>
-<script src="pc-approve.js?v=20261206a"></script>
+<script src="sol-multi.js?v=20261212keep"></script>
+<script src="sol-bind.js?v=20261212row2"></script>
+<script src="pc-approve.js?v=20261212hide"></script>
+<script src="qr-scan.js?v=20261212ui"></script>
 <script src="pc.js?v=20261207b"></script>
-<script src="devices.js?v=20261212pair"></script>
-<script src="board-add.js?v=16"></script>
+<script src="devices.js?v=20261212hid3"></script>
+<script src="board-add.js?v=20261212ui2"></script>
 <script src="gw-scope.js?v=1"></script>
 <script src="lost.js?v=20261209cog"></script>
-<script src="remote-support.js?v=20261212pair"></script>
+<script src="remote-support.js?v=20261212scan"></script>
 <script src="ota-progress.js?v=20261211msg"></script>
 <script src="fw-select.js?v=20261212a"></script>
 <script src="system-history.js?v=20261212fw"></script>
-<script src="sim-4g.js?v=20261212cal1"></script>
+<script src="sim-4g.js?v=20261212rem"></script>
 <script src="gateway-logic.js?v=20261212fw"></script>
 <script src="pending-updates.js?v=20261212fw"></script>
-<script src="app.js?v=20261212scn"></script>
+<script src="app.js?v=20261212ui2"></script>
 <script src="security/account.js"></script>
 <script src="back-nav.js?v=5"></script>
 </body>

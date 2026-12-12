@@ -49,7 +49,7 @@ bool deriveKey() {
   if (!esp_efuse_get_key_dis_read(blk)) { return false; }   // khoá còn đọc được thì không có giá trị bảo vệ
   const auto id = static_cast<hmac_key_id_t>(static_cast<int>(blk) - static_cast<int>(EFUSE_BLK_KEY0));
   s_hmacId = id;
-  return esp_hmac_calculate(id, kKdfLabel, strlen(kKdfLabel), s_key) == ESP_OK;
+  return esp_hmac_calculate(id, kKdfLabel, strlen(kKdfLabel), s_key) == ESP_OK;   // flawfinder: ignore — chuỗi hằng
 }
 
 /// enc = true: in → nonce|bản mã|thẻ. enc = false: ngược lại. aad = tên mục (không tráo bản mã giữa các mục được).
@@ -59,7 +59,7 @@ bool gcm(bool enc, const char* aad, const uint8_t* in, size_t n, uint8_t* nonce,
   const auto done = defer([&] { mbedtls_gcm_free(&c); });
   if (mbedtls_gcm_setkey(&c, MBEDTLS_CIPHER_ID_AES, s_key, kKeyLen * 8U) != 0) { return false; }
   const auto* a = reinterpret_cast<const uint8_t*>(aad);
-  const size_t al = strlen(aad);
+  const size_t al = strlen(aad);   // flawfinder: ignore — aad là tên mục (chuỗi hằng / c_str)
   if (enc) { return mbedtls_gcm_crypt_and_tag(&c, MBEDTLS_GCM_ENCRYPT, n, nonce, kNonceLen, a, al, in, out, kTagLen, tag) == 0; }
   return mbedtls_gcm_auth_decrypt(&c, n, nonce, kNonceLen, a, al, tag, kTagLen, in, out) == 0;
 }

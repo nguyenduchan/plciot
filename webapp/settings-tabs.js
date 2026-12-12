@@ -1,10 +1,10 @@
 'use strict';
-/* Cài đặt chỉ còn phần chung của người dùng: Thông tin tài khoản · Giao diện · Gói dịch vụ. Cài đặt riêng từng gateway (thông tin, logic, cập nhật, hỗ trợ từ xa, 4G, báo mất, gỡ) ở nút ⚙ của gateway (devices.js). Nhớ tab đang xem trên máy này. */
+/* Cài đặt chỉ còn phần chung của người dùng: Thông tin tài khoản · Giao diện. Cài đặt riêng từng gateway (gói dịch vụ, thông tin, logic, cập nhật, hỗ trợ từ xa, 4G, báo mất, gỡ) ở nút ⚙ của gateway (devices.js). Nhớ tab đang xem trên máy này. */
 (function () {
   const bar = document.querySelector('.set-tabs');
   if (!bar) return;
   const KEY = 'setTab';
-  const names = ['acct', 'ui', 'plan'];
+  const names = ['acct', 'ui'];
   function show(name, { remember = true } = {}) {
     if (!names.includes(name)) name = 'acct';
     bar.querySelectorAll('button[data-sub]').forEach((b) => { const on = b.dataset.sub === name; b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
