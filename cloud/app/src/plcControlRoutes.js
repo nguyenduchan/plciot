@@ -8,6 +8,7 @@ import { rateLimit, clientIp, audit, enrollState, checkControlSession, factorSum
 import { canControl } from './roles.js';
 import { edgeSince } from './plcProof.js';
 import { publishCmd } from './controlPublisher.js';
+import { traceStart, traceReport } from './cmdTrace.js';
 import { isOpsOpen } from './opsFlags.js';
 import { plcControlConfig, validateCmd, validateChildCmd } from './plcCommands.js';
 import { listUserDevices } from './userDevices.js';
@@ -54,8 +55,9 @@ export function mountPlcControl(app, { db, requireAuth, security }) {
     return true;
   }
 
-  async function dispatch(user, cmd, via, ip, toggleMs = 0) {
+  async function dispatch(user, cmd, via, ip, toggleMs = 0, tIn = Date.now()) {
     const t0 = Date.now();
+    traceStart(cmd.id, { mqttId: publishOpts(user).mqttId, userId: user.id, tIn });
     await publishCmd(user.notify_site, user.notify_device, cmd, publishOpts(user));
     if (toggleMs && cmd.key != null) toggleRecord(guardArgs(user, cmd, toggleMs));
     const ms = Date.now() - t0;
@@ -63,6 +65,13 @@ export function mountPlcControl(app, { db, requireAuth, security }) {
     // ghi audit SAU khi lệnh đã đi (không nằm trên đường trễ của lệnh)
     setImmediate(() => audit(db, 'control_cmd', { userId: user.id, ip, detail: `${via} ${cmd.op || 'w'} ${cmd.key ? `${cmd.child}.${cmd.key}` : `a=${cmd.a}`} ${cmd.v ?? cmd.n ?? ''}` }));
   }
+
+  // thời gian từng đoạn của lệnh vừa gửi (chẩn đoán độ trễ — cmdTrace.js); webapp gửi kèm số đo của nó để cùng vào một dòng log
+  app.get('/api/control/trace/:id', requireAuth, (req, res) => {
+    const v = traceReport(String(req.params.id), req.user.id, req.query);
+    if (!v) return out(res, 404, { error: 'not_found' });
+    res.json(v);
+  });
 
   app.post('/api/control/cmd', requireAuth, cmdLimit, async (req, res) => {
     if (!isOpsOpen('remote_control_open')) {
@@ -156,7 +165,7 @@ export function mountPlcControl(app, { db, requireAuth, security }) {
     // kiểm lại ngay trước khi phát: hai lệnh song song cùng qua bước kiểm đầu (xác thực xen giữa)
     if (v.write && tooFast(res, tu, v.cmd, v.toggleMs)) return;
     try {
-      await dispatch(tu, v.cmd, via, ip, v.toggleMs);
+      await dispatch(tu, v.cmd, via, ip, v.toggleMs, tIn);
     } catch (e) {
       return out(res, 503, { error: 'mqtt_unavailable' });
     }

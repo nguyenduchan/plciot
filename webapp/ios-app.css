@@ -128,6 +128,7 @@ body.ui-simple .dev-card .dev-widgets .dw-toggle.cool,body.ui-simple .dev-card .
 body.ui-simple.stale .dev-card .dev-widgets .dw-toggle{opacity:.5}
 body.ui-simple .dev-card .dw-trust{float:none;margin:0;padding:0;background:transparent;font-size:0}
 body.ui-simple .dev-card .dw-trust svg{width:16px;height:16px}
+body.ui-simple .dev-card .dw-trust.ok{padding:2px 8px 2px 6px;background:#22a05a24;font-size:12px}
 body.ui-simple .dev-card .dw-star{font-size:17px;min-height:28px;background:transparent;color:#c7c7cc}
 body.ui-simple .dev-card .dw-star.on{color:#ff9f0a}
 body.ui-simple .dev-card .dw-timer{min-height:26px;border:0;background:var(--fill);font-size:13px}

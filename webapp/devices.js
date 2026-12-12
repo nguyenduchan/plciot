@@ -134,11 +134,11 @@
     const t0 = st === 'sending' || !prev?.t0 ? now : prev.t0;
     const ms = st === 'sending' ? { sending: 0 } : { ...(prev?.ms || {}) };
     ms[st] = now - t0;
-    const cur = { dev, w, ...(prev || {}), ...extra, st, t: now, t0, ms };
+    const cur = { dev, w, ...(prev || {}), ...extra, st, t: now, t0, ms }; if (st === 'sending') delete cur.legs;
     cmdSt.set(k, cur);
     if (st === 'acked' && w.fb) setTimeout(() => { const c = cmdSt.get(k); if (c && c.st === 'acked' && c.t === cur.t) cmdSet(dev, w, 'mismatch'); }, FB_WAIT_MS);
     if (CMD_FINAL.has(st)) {   // trạng thái chỉ hiện trong lúc điều khiển rồi tự mờ đi và ẩn: thành công 3 giây, lỗi 10 giây
-      const hold = st === 'confirmed' || st === 'done' ? 3000 : 10000;
+      const hold = 10000;   // đủ lâu để đọc thời gian từng đoạn
       setTimeout(() => { const c = cmdSt.get(k); if (c && c.t === cur.t) { c.fading = true; render(); } }, hold - 450);
       setTimeout(() => { const c = cmdSt.get(k); if (c && c.t === cur.t) { cmdSt.delete(k); render(); } }, hold);
     }
@@ -156,6 +156,12 @@
       if (raw != null && raw !== '' && ((Number(raw) === 1 || raw === true) ? 1 : 0) === c.want) cmdSet(c.dev, c.w, 'confirmed', { reached: 3 });
     }
   }
+  /** Tên đầu vào phản hồi để hiện cho người dùng: "DI1" (đọc từ nhãn / khoá của field fb), không rõ số thì lấy nhãn. */
+  function fbName(dev, w) {
+    const src = dev.widgets.find((x) => x.bind === w.fb);
+    const m = /\bDI\s?(\d+)/i.exec(src?.label || '') || /^di(\d+)$/i.exec(w.fb);
+    return m ? `DI${m[1]}` : (src?.label || w.fb);
+  }
   const lab = (w, b) => (b ? (w.onText || 'Bật') : (w.offText || 'Tắt'));
   function cmdHtml(dev, w) {
     const c = cmdSt.get(holdKey(dev, w)); if (!c) return '';
@@ -163,18 +169,18 @@
     const T = {
       sending: ['wait', `Đang gửi lệnh ${what}…`],
       sent: ['wait', 'Đã gửi tới máy chủ — chờ gateway nhận…'],
-      acked: w.fb ? ['wait', `Gateway đã ghi lệnh — chờ cảm biến xác nhận ${what}…`] : ['wait', 'Gateway đã ghi lệnh…'],
-      confirmed: ['ok', `✔ Đã thực hiện ${what} — cảm biến xác nhận`],
+      acked: w.fb ? ['wait', `Gateway đã ghi lệnh — chờ ${esc(fbName(dev, w))} xác nhận ${what}…`] : ['wait', 'Gateway đã ghi lệnh…'],
+      confirmed: ['ok', `✔ Đã thực hiện ${what} — ${esc(fbName(dev, w))} xác nhận`],
       // Thiết bị không có đầu vào xác nhận: chỉ biết gateway đã ghi lệnh → trung tính (không xanh "thành công"), nút Thiết bị vẽ viền rỗng
       done: ['note', `Gateway đã ghi lệnh ${what}. Thiết bị này không có tín hiệu xác nhận nên chưa kiểm chứng được trạng thái thực.`],
       rejected: ['bad', `✖ Thiết bị từ chối, không có gì thay đổi. ${esc(window.ErrText(c.err || 'bad_command'))}`],
       noreply: ['bad', '✖ Không thành công — gateway không phản hồi. Trạng thái điều khiển không đổi.'],
-      mismatch: ['bad', '⚠ Gateway đã ghi lệnh nhưng cảm biến chưa đổi theo — kiểm tra relay / dây / cảm biến'],
+      mismatch: ['bad', `⚠ Gateway đã ghi lệnh nhưng ${esc(fbName(dev, w))} chưa đổi theo — kiểm tra relay / dây / cảm biến`],
       failed: ['bad', `✖ Lệnh chưa gửi được, thiết bị không thay đổi. ${esc(c.err || '')}`],
     }[c.st] || ['wait', ''];
     // Đường đi của lệnh: Bạn → Cloud → Gateway → Thiết bị → (Cảm biến). Nút đã qua = xanh, đang chờ = vàng nhấp nháy, gói tin dừng ở đây = đỏ, chưa tới = xám.
     // `at` = nút mà gói tin đang ở / bị kẹt. Gateway trả ack = đã ghi xuống thiết bị; "rejected" là thiết bị từ chối nên kẹt ở nút Thiết bị.
-    const steps = ['Bạn', 'Cloud', 'Gateway', 'Thiết bị'].concat(w.fb ? ['Cảm biến'] : []);
+    const steps = ['Bạn', 'Cloud', 'Gateway', 'Thiết bị'].concat(w.fb ? [fbName(dev, w)] : []);
     const bad = T[0] === 'bad';
     const at = { sending: 1, failed: 1, sent: 2, noreply: 2, rejected: 3, acked: 4, mismatch: 4, done: steps.length, confirmed: steps.length }[c.st] ?? 1;
     // thời gian (ms) tính từ lúc bấm: node đã qua = lúc nhận được xác nhận ở bước đó; node kẹt = lúc phát hiện lỗi; node đang chờ chưa có số
@@ -189,18 +195,18 @@
     const total = final && m[c.st] != null ? ` <b class="dw-total">· Tổng ${m[c.st]} ms</b>` : '';
     const items = steps.map((n, i) => `<li class="${c.st === 'done' && i === at - 1 ? 'open' : i < at ? 'done' : i === at ? (bad ? 'err' : 'active') : ''}"${i === at && !bad ? ' aria-current="step"' : ''}><i></i><span>${esc(n)}</span>${msText(i)}</li>`).join('');
     const where = bad && steps[at] ? `<div class="dw-where">Gói tin dừng tại <b>${esc(steps[at])}</b></div>` : '';
-    return `<div class="dw-cmd ${T[0]}${c.fading ? ' out' : ''}" role="${bad ? 'alert' : 'status'}"><ol class="dw-steps">${items}</ol>${where}<div class="dw-cmdtxt">${T[1]}${total}</div></div>`;
+    return `<div class="dw-cmd ${T[0]}${c.fading ? ' out' : ''}" role="${bad ? 'alert' : 'status'}"><ol class="dw-steps">${items}</ol>${where}<div class="dw-cmdtxt">${T[1]}${total}</div>${legsHtml(c.legs)}</div>`;
   }
   /** Dòng cảm biến tĩnh (khi không có lệnh nào đang hiện): trạng thái thật so với trạng thái lệnh gần nhất. */
   function fbHtml(dev, w, cmdOn) {
     if (!w.fb) return '';
     const raw = val(dev, w.fb);
     // Đang có lệnh: vẫn hiện số đo cảm biến (không ẩn) nhưng chưa kết luận khớp/lệch — việc đó do đường trạng thái lệnh báo
-    if (cmdSt.has(holdKey(dev, w))) return raw == null || raw === '' ? '' : `<div class="dw-fb idle" role="status"><i class="lamp"></i>Cảm biến: ${esc(lab(w, Number(raw) === 1 || raw === true))}</div>`;
-    if (raw == null || raw === '') return `<div class="dw-fb idle" role="status"><i class="lamp"></i>Phản hồi <code>${esc(w.fb)}</code>: chưa có tín hiệu</div>`;
+    if (cmdSt.has(holdKey(dev, w))) return raw == null || raw === '' ? '' : `<div class="dw-fb idle" role="status"><i class="lamp"></i>Phản hồi ${esc(fbName(dev, w))}: ${esc(lab(w, Number(raw) === 1 || raw === true))}</div>`;
+    if (raw == null || raw === '') return `<div class="dw-fb idle" role="status"><i class="lamp"></i>Phản hồi ${esc(fbName(dev, w))}: chưa có tín hiệu</div>`;
     const fbOn = Number(raw) === 1 || raw === true;
-    if (fbOn === cmdOn) return `<div class="dw-fb ok" role="status"><i class="lamp on"></i>Cảm biến xác nhận: ${esc(lab(w, fbOn))}</div>`;
-    return `<div class="dw-fb bad" role="alert"><i class="lamp"></i>⚠ Lệnh ${esc(lab(w, cmdOn))} nhưng cảm biến báo ${esc(lab(w, fbOn))} — kiểm tra relay / dây / cảm biến</div>`;
+    if (fbOn === cmdOn) return `<div class="dw-fb ok" role="status"><i class="lamp on"></i>${esc(fbName(dev, w))} xác nhận: ${esc(lab(w, fbOn))}</div>`;
+    return `<div class="dw-fb bad" role="alert"><i class="lamp"></i>⚠ Lệnh ${esc(lab(w, cmdOn))} nhưng ${esc(fbName(dev, w))} báo ${esc(lab(w, fbOn))} — kiểm tra relay / dây / cảm biến</div>`;
   }
 
   /** Widget kèm dòng cảnh báo (notif.js) ở phía dưới, nếu cảm biến này đang báo lỗi. */
@@ -270,7 +276,7 @@
       const busy = inFlight(dev, w);   // lệnh chưa được gateway trả lời: công tắc đứng giữa, bấm thêm không gửi lại
       // Huy hiệu độ tin cậy: có đầu vào phản hồi (cảm biến / tiếp điểm) = lệnh được kiểm chứng bằng tín hiệu thật; không có = chỉ biết gateway đã ghi lệnh
       const trust = w.fb
-        ? '<span class="dw-trust ok" title="Có tín hiệu phản hồi: lệnh được kiểm chứng bằng đầu vào thật"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg>Có xác nhận</span>'
+        ? `<span class="dw-trust ok" title="Lệnh được kiểm chứng bằng tín hiệu phản hồi ${esc(fbName(dev, w))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg>Phản hồi ${esc(fbName(dev, w))}</span>`
         : '<span class="dw-trust" title="Không có tín hiệu phản hồi: chỉ biết gateway đã ghi lệnh"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="dash" d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/></svg>Không xác nhận</span>';
       // ⏰ hẹn giờ bật/tắt (chạy trên board, cả khi mất mạng) — chỉ đầu ra DO của board Waveshare (gateway-logic.js biết DO nào)
       const tm = c.key != null && window.GwLogic?.timerOf(gwKey(dev), dev.childId, c.key);
@@ -412,6 +418,30 @@
   // "chưa phản hồi" thay vì để nút tự nhảy về giá trị cũ không lời giải thích.
   const ACK_WAIT_MS = 8000;
   const awaiting = new Map();              // id lệnh → { dev, w, prev, timer }
+  // THỜI GIAN TỪNG ĐOẠN của lệnh (chẩn đoán độ trễ): server ghép số của nó với mốc board gửi kèm phản hồi; webapp gửi số đo của mình để
+  // cả chuỗi nằm trong một dòng log `[lat]` trên server. Hỏi trễ 1,5 s để kịp có số "board chờ modem" (đi sau phản hồi).
+  const LEGS = [['webNetMs', 'Webapp↔Cloud'], ['boardMs', 'Board ghi và tạo phản hồi'], ['upMs', 'Board→Cloud']];
+  function legsHtml(v) {
+    if (!v) return '';
+    const parts = LEGS.filter(([k]) => v[k] != null).map(([k, n]) => `${n} <b>${v[k]} ms</b>${k === 'upMs' && v.modemMs != null ? ` (chờ modem ${v.modemMs} ms)` : ''}`);
+    const extra = [v.errMs != null ? `chia chiều đi / về sai số ±${v.errMs} ms` : '', v.resent ? `server gửi lại ${v.resent} lần` : ''].filter(Boolean).join(' · ');
+    const go = v.toBoardMs != null ? `<b>Webapp → Gateway ${v.toBoardMs} ms</b> (Webapp→Cloud ${v.webUpMs} · Cloud→Board ${v.downMs})<br>` : '';
+    return parts.length || go ? `<div class="dw-legs">${go}${parts.join(' · ')}${extra ? `<br><small>${extra}</small>` : ''}</div>` : '';
+  }
+  function fetchLegs(id, p) {
+    const k = holdKey(p.dev, p.w);
+    const c0 = cmdSt.get(k);
+    if (!c0?.t0) return;
+    const total = Date.now() - c0.t0;
+    const http = c0.ms?.sent;
+    setTimeout(async () => {
+      const r = await api('GET', `/api/control/trace/${encodeURIComponent(id)}?total=${total}${http != null ? `&http=${http}` : ''}`).catch(() => null);
+      if (!r?.ok) return;
+      console.log('[lat]', id, JSON.stringify(r.data));
+      const c = cmdSt.get(k);
+      if (c && c.t0 === c0.t0) { c.legs = r.data; render(); }
+    }, 1500);
+  }
   function revert(p) {
     clearHold(p.dev, p.w);
     live[lk(p.dev)] = { ...live[lk(p.dev)], [p.w.bind]: p.prev };
@@ -437,6 +467,7 @@
   function onAck(a) {
     const p = a && awaiting.get(String(a.id)); if (!p) return;
     clearTimeout(p.timer); awaiting.delete(String(a.id));
+    fetchLegs(String(a.id), p);
     if (a.ok) {
       const c = cmdSt.get(holdKey(p.dev, p.w));
       if (c && c.st === 'confirmed') return;                 // telemetry về trước ack: đã xác nhận bằng cảm biến rồi
@@ -570,7 +601,7 @@
   }
   /**
    * Tab Cài đặt (thanh dưới cùng) = cài đặt RIÊNG TỪNG GATEWAY, vẽ thẳng trong trang (không cửa sổ / nút phụ): chọn gateway rồi
-   * thông tin (tên, chức năng, địa chỉ), cài đặt tại chỗ, logic, cập nhật, hỗ trợ từ xa, Mạng 4G, báo mất, gỡ gateway.
+   * thông tin (tên, chức năng, địa chỉ), logic, cập nhật, hỗ trợ từ xa, Mạng 4G, báo mất, gỡ gateway.
    * Cài đặt tài khoản ở biểu tượng người dùng góc trên bên phải (tab ẩn `set`).
    * Các khung logic / cập nhật / hỗ trợ từ xa / 4G / báo mất do module riêng vẽ theo id; ở đây chỉ chuyển khung vào trang
    * và báo `plc-gw-scope` (window.GwScope = "site/device") để chúng chỉ hiện đúng gateway này.
@@ -599,7 +630,6 @@
     mk('Thông tin', true).innerHTML = '<div class="gw-m-info"></div>';
     const info = m.querySelector('.gw-m-info');
     const lan = g.lan && (g.lan.wifi || g.lan.eth) ? g.lan : null;
-    const lanIp = lan ? (lan.wifi || lan.eth) : '';
     const view = () => {
       const g2 = gwList().find((x) => x.key === key) || g;
       info.innerHTML = `
@@ -612,7 +642,7 @@
         <div class="gw-set-act">
           ${g2.shared ? '' : '<button type="button" class="fit gw-ren" title="Tên, chức năng, địa chỉ nơi lắp (ID không đổi)">✎ Sửa thông tin</button>'}
           ${g2.lan?.active ? '<button type="button" class="fit gw-setup-end">⏹ Kết thúc cài đặt</button>' : ''}
-          ${lan ? `<a class="fit gw-local" href="https://${esc(lanIp)}/m" target="_blank" rel="noopener" title="Điện thoại phải cùng mạng với board; đăng nhập cần nhấn BOOT trên board. Hoặc nhấn BOOT rồi bắt Wi-Fi PLCIOT-… của board.">📱 Mở cài đặt tại chỗ</a>` : ''}</div>`;
+          </div>`;
       info.querySelector('.gw-ren')?.addEventListener('click', () => editInfo(g2));
       info.querySelector('.gw-setup-end')?.addEventListener('click', async (e) => {
         const b = e.currentTarget; b.disabled = true;
@@ -667,21 +697,21 @@
     document.dispatchEvent(new CustomEvent('plc-gw-scope', { detail: { key } }));
   }
   window.GwSettings = { open: openGwModal, close: closeGwModal };
-  /** Tab Cài đặt: ô chọn gateway + nội dung cài đặt của gateway đó (vẽ khi tab đang hiện; telemetry vẽ lại không đụng tới trang). */
+  /** Tab Cài đặt: luôn là gateway đang mở; ô chọn đổi chính gateway đang mở (vẽ khi tab đang hiện; telemetry vẽ lại không đụng tới trang). */
   function renderGwSettings() {
     const host = $('#gw-set-list'); const tab = $('#tab-gwset');
     if (!host || !tab || tab.hidden) return;
     const l = gwList();
     if (!l.length) {
       if (mountedGw) closeGwModal();
-      host.__h = ''; host.innerHTML = '<p class="muted">Chưa có gateway. Gắn gateway: nhấn BOOT trên board, mở trang cài đặt của board → tab <b>Tài khoản</b> và nhập mã ghép (tạo ở biểu tượng người dùng → Kết nối gateway).</p>';
+      if (host.__h !== 'none') { host.__h = 'none'; host.innerHTML = '<p class="muted">Chưa có gateway. Gắn gateway bằng mã ghép bên dưới.</p><div class="gw-pair"></div>'; window.PairCode?.show(host.querySelector('.gw-pair')); }
       return;
     }
-    const want = l.some((g) => g.key === mountedGw) ? mountedGw : (currentGw()?.key || l[0].key);
+    const want = currentGw().key;
     const html = `<label class="gw-pick">Gateway<select>${l.map((g) => `<option value="${esc(g.key)}"${g.key === want ? ' selected' : ''}>${esc(g.name || g.device)} · ${esc(g.device)}${g.shared ? ' (chia sẻ)' : ''}</option>`).join('')}</select></label>`;
     if (host.__h !== html) {
       host.__h = html; host.innerHTML = html;
-      host.querySelector('select').onchange = (e) => openGwModal(e.target.value);
+      host.querySelector('select').onchange = (e) => openPoint(e.target.value);
     }
     if (mountedGw !== want) openGwModal(want);
   }
@@ -1038,7 +1068,7 @@
     return hit || cards[0] || host;
   }
 
-  window.DevicesUi = { load, onConfig, onTelemetry, onAck, openModal, openPoint, getDashboard: () => dashboard, catchUp, render: () => render(),
+  window.DevicesUi = { fbName, load, onConfig, onTelemetry, onAck, openModal, openPoint, getDashboard: () => dashboard, catchUp, render: () => render(),
     activeBase: () => currentGw()?.base || '', activeName: () => currentGw()?.name || currentGw()?.device || '', activeLink: () => linkName(currentGw()?.base), onLink };   // topic gốc gw/<mqttId> của tab gateway đang chọn
 
   document.addEventListener('DOMContentLoaded', () => {

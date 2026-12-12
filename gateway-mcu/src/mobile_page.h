@@ -153,7 +153,7 @@ async function mdRun(op){const j=await api('POST','/api/m/modem/run',{Op:op});if
 function acHtml(){const a=S.Account||{};
   const form=`<label>Mã ghép (8 số)</label><input id="ac" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="1234 5678" style="font-size:28px;letter-spacing:4px;text-align:center">
    <p><button class="pri big" onclick="acLogin()">Gắn gateway vào tài khoản</button></p>
-   <p class="muted"><b>Lấy mã:</b> mở webapp (đăng nhập như bình thường) → <b>biểu tượng người dùng (góc trên phải) → Kết nối gateway → Tạo mã ghép gateway</b>. Mã dùng một lần, hết hạn sau 10 phút. Nên tạo mã trước, rồi mới nối Wi-Fi của board. Wi-Fi cài đặt của board không có mật khẩu nên <b>không gõ mật khẩu ở đây</b>; board cần internet (tab Wi-Fi / dây / 4G) để đổi mã.</p>`;
+   <p class="muted"><b>Lấy mã:</b> mở webapp (đăng nhập như bình thường) → <b>Cài đặt → Hỗ trợ từ xa → bật cho phép</b>, mã ghép hiện ngay đó. Mã dùng một lần, hết hạn sau 10 phút. Nên tạo mã trước, rồi mới nối Wi-Fi của board. Wi-Fi cài đặt của board không có mật khẩu nên <b>không gõ mật khẩu ở đây</b>; board cần internet (tab Wi-Fi / dây / 4G) để đổi mã.</p>`;
   return`<div class="card"><h3>Gắn vào tài khoản</h3>${a.Registered?`<p><span class="dot on"></span>Đã gắn tài khoản · <b>${esc(a.Site)}/${esc(a.Device)}</b> · Cloud: ${esc(S.Cloud)}</p>
    <p class="muted">Gắn sang tài khoản khác: nhập mã của tài khoản đó (chủ cũ phải đồng ý trên webapp).</p>${form}`:
    `<p class="muted">Board chưa gắn tài khoản nào nên chưa lên webapp.</p>${form}`}</div>${netHtml()}`}

@@ -149,6 +149,11 @@ Cơ chế: [PROTOCOL.md](PROTOCOL.md) mục *Hàng đợi ưu tiên và chống 
 - **Crash đã sửa (09/12/2026):** hàm báo lỗi UART gọi `logf` trên `uart_event_task` (stack 2 KB) → tràn stack, hỏng heap, board khởi động lại ở task bất kỳ (watchdog `wifi`, assert heap ở `modem`, panic `lan`). Nay hàm đó chỉ đếm, task modem ghi nhật ký. Lỗi UART thường xảy ra lúc board ghi flash.
 - **Giới hạn còn lại:** đang truyền hai chiều nhiều (nạp script 5,5 KB liên tục + lệnh mỗi 1,5 s) thì RS485 bán song công va chạm, phiên TLS đứt nhiều lần liền; cài đặt từ xa có thể hết giờ (504) và lệnh quá 10 s bị bỏ. Nâng `kModemBridgeQuietMs` 20 → 80 ms không cải thiện rõ.
 
+## Chẩn đoán cầu 4G (11/12/2026)
+- Mọi tin QoS 1 (ack, cảnh báo, rpcr, gửi bù) được đo thời gian từ lần phát đầu tới khi có PUBACK.
+- PUBACK về sau hơn 2 s, phải gửi lại sau 10 s, hoặc nối cloud qua 4G hỏng: board in **nhật ký cầu** (48 sự kiện khung gần nhất, cách nhau ít nhất 10 s) ra cổng USB: `T` phát khung, `r` phát lại, `R` nhận khung, `E` modem báo lỗi (kèm mã), `S` byte lạc ngoài khung, `B` khung hỏng; `a` = socket MQTT, `b` = socket HTTPS.
+- Bản dev, qua USB: `{"cmd":"modem.status"}` → `TxFrames`, `RxFrames`, `ErrFrames`, `Ack {N, Le1s, Le3s, Le10s, Gt10s, MaxMs, Resent}`; `{"cmd":"dev.probe","N":60,"Ms":2000}` gửi gói thử QoS 1 (ack mang id lạ, server bỏ qua) để đo đường truyền mà không đóng cắt đầu ra.
+
 ## Tài liệu hãng nói gì
 
 | Chức năng | Modem có? | Cách làm trong firmware |
@@ -286,3 +291,36 @@ Nút **Khôi phục gốc modem rồi cấu hình lại** (khung Trạng thái) 
 - Chạy tay modem giả: `python tools\dr502_sim.py --port 5487` + gw-sim với `SIM_RS485_TCP=127.0.0.1:5487`.
 - **Không kiểm được**: dạng trả lời thật của modem, thời gian khởi động lại, độ nhạy thời gian của `+++`, UART/RS485 thật, đăng ký mạng,
   SMS tới 191 trên 4G, nội dung tin của Viettel, APN trên SIM thật.
+
+## Hai đường lên cloud qua 4G (thẳng VPS + Cloudflare)
+
+- Qua 4G board ưu tiên **MQTTS thẳng tới VPS** (socket C của modem → `MQTT_PUBLIC_HOST:48263`, ghim dấu vân tay chứng chỉ). Địa chỉ và dấu vân tay
+  do server cấp (`mqtt.mqtts`, `pins`), board hỏi cấu hình qua HTTPS. Wi-Fi / dây vẫn đi WSS qua Cloudflare.
+- Lý do: đo 2026-12-11 trên SIM Viettel, đường tới Cloudflare (colo SIN) thỉnh thoảng trễ 1–5 s và hỏng bắt tay TLS vài phút; đường thẳng tới VPS
+  cùng lúc đó trung vị 88 ms, tối đa 182 ms.
+- Dự phòng: đường thẳng hỏng thì nối Cloudflare ngay; hỏng 1–2 lần thì 2 phút sau thử lại, hỏng 3 lần liền thì 30 phút sau (`consts.h` `kDirect*`).
+- Socket C còn mang phiên TLS cũ (board vừa khởi động lại) thì lượt bắt tay đầu hỏng → chờ `kDirectReopenMs` rồi bắt tay lại một lần.
+- **Không đụng khung RS485:** phản hồi của VPS về sau ~0,1 s, trùng lúc board phát khung kế → mất byte, phiên đứt (5 phút rớt 4 lần). Socket C
+  chờ phản hồi tối đa `kModemDirectReplyMs` rồi mới phát tiếp (sau sửa: 5 phút, 30 lệnh, 0 lần rớt, tổng trung vị 348 ms, tối đa 779 ms).
+- **Socket A (Cloudflare) tắt khi đi đường thẳng** (tiết kiệm data nền): Cloudflare đóng kết nối TCP không có gói nào sau đúng 15 s, modem chờ
+  `SOCKRSTIM` ≥ 10 s rồi nối lại → socket rảnh tốn data liên tục mà board không đếm được. Đường thẳng hỏng 3 lần → board bật socket A
+  (`modemForceCloudflare`, modem lưu cấu hình + khởi động lại ≈ 12 s; đo: mất đường thẳng → lên Cloudflare ≈ 32 s). Đường thẳng ổn lại
+  `kDirectStableMs` thì tắt A (một lần khởi động lại modem nữa). Kiểm tra modem nối chưa hỏi `SOCKCLK` khi A tắt. Socket B (HTTPS) vẫn bật.
+
+### Cổng thẳng chỉ nhận IP Việt Nam
+
+Chạy trên VPS: `bash cloud/scripts/update-vn-ips.sh` (tải bảng cấp phát APNIC, nạp danh sách VN vào volume `/persist`, khởi động lại HAProxy);
+`--off` để tắt. Chưa nạp danh sách thì cổng nhận mọi nguồn. Lọc áp cho mọi cổng mqtts 48263–48278 (cả board đời cũ và gateway PC). Đường
+Cloudflare không lọc. Lọc theo nước chỉ giảm dò quét từ nước ngoài, không chống được tấn công từ trong nước.
+
+## Chờ và thử lại khi server bận
+
+- Nối MQTT hỏng thường: chờ 2 s, gấp đôi mỗi lần, ±50% ngẫu nhiên, trần 30 s; hỏng liền 8 lần thì trần nâng lên 2 phút (`kMqttBackoff*`, `kMqttSlowAfter`).
+- Server **trả lời là bận** (WebSocket bị từ chối 429/502/503/504/520–524, CONNACK 3, hoặc HTTPS trả các mã đó): chờ 30 s, gấp đôi mỗi lần,
+  tối đa 5 phút, cộng ngẫu nhiên tới 50%, và theo `Retry-After` nếu server gửi (`kBusy*`). Lúc này board không đổi đường mạng, không khởi động
+  lại modem, không tính là đường thẳng hỏng, và không thử cả hai đường tới cùng một broker.
+- HTTPS nền (hỏi lại cấu hình) dừng tới hết hạn chờ; chu kỳ hỏi lại có thêm ±10% ngẫu nhiên. Gửi bù dữ liệu sau khi nối lại chờ ngẫu nhiên 0–30 s.
+- Phiên đứt trước `kMqttStableMs` (60 s) không đặt lại bộ đếm lùi dần.
+- Thử trên board (bản dev): `{"cmd":"dev.busy","N":3,"RetryAfter":0}` — 3 lần nối kế tiếp bị giả lập "server bận"; chờ đo được 39 s, 66 s, 168 s rồi nối lại.
+- Chưa làm: tải firmware qua HTTPS (`ota.cpp`) vẫn tự thử lại sau 1 phút, chưa theo Retry-After.
+

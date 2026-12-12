@@ -603,7 +603,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     nav.insertBefore(b, nav.querySelector('button[data-tab="alm"]') || setBtn); btns[id] = b;
     b.onclick = () => showMine(id);
   };
-  mkTab('devs', '<div class="panel"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Thiết bị</h2><button id="dv-add" class="primary fit">＋ Thêm thiết bị</button></div><div id="dv-sum" class="ik-grid c3"></div><div id="sol-slot"></div><div id="dv-list" class="dv-list"></div><div id="dv-req"></div></div>');
+  mkTab('devs', '<div class="panel"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Thiết bị <small id="dv-gw" class="muted" style="font-weight:400;font-size:14px"></small></h2><button id="dv-add" class="primary fit">＋ Thêm thiết bị</button></div><div id="dv-sum" class="ik-grid c3"></div><div id="sol-slot"></div><div id="dv-list" class="dv-list"></div><div id="dv-req"></div></div>');
   mkBtn('devs', 'Thiết bị', 'device');
   $('#dv-add').onclick = () => { if (window.DevicesUi?.openModal) window.DevicesUi.openModal(); };
   if (!HL) document.dispatchEvent(new Event('plc-sol-dom'));   // sol-bind.js đặt khung "Giao diện mẫu" vào #sol-slot
@@ -613,6 +613,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
 
   const LABEL = {}; for (const m of Object.values(M)) for (const [k] of keyList(m)) LABEL[k] = m;
   function drawDevices() {
+    $('#dv-gw').textContent = window.DevicesUi?.activeName?.() || '';   // cả mục chỉ nói về gateway đang mở
     const listed = new Map();
     for (const d of (window.DevicesUi?.getDashboard?.()?.devices || [])) if (!GW || d.gw?.base === GW) listed.set(d.childId, d);
     const ids = new Set([...listed.keys(), ...[...devs.keys()].filter((id) => !devs.get(id).fed)]), now = Date.now();   // thiết bị mẫu được cấp số liệu không phải thiết bị thật
@@ -623,11 +624,19 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
       const faults = Object.entries(v).some(([k, x]) => /^(fault|alarm|err|error)/i.test(k) && Number(x) > 0);
       const lvBad = Object.keys(v).some((k) => LABEL[k] && level(LABEL[k], own(rec, LABEL[k])) === 'bad');
       if (on) online++; if (faults || lvBad) bad++;
+      // Đầu ra có tín hiệu phản hồi (DI): ghi rõ tên đầu vào, thay khoá thô "on" / "fb" bằng nhãn và chữ Bật / Tắt
+      const outs = (meta?.widgets || []).filter((w) => w.kind === 'toggle');
+      const fbs = outs.filter((w) => w.fb).map((w) => window.DevicesUi.fbName(meta, w));
       const items = Object.entries(v).filter(([k, x]) => num(x) != null && !/^(fault|alarm|err|error)/i.test(k)).slice(0, 6).map(([k, x]) => {
+        const out = outs.find((w) => w.bind === k || w.fb === k);
+        if (out) {
+          const label = out.fb === k ? `Phản hồi ${window.DevicesUi.fbName(meta, out)}` : 'Đầu ra';
+          return `<div class="ik"><span>${esc(label)}</span><b>${esc(num(x) === 1 ? out.onText || 'Bật' : out.offText || 'Tắt')}</b></div>`;
+        }
         const m = LABEL[k]; const n = num(x) * (m ? keyList(m).find(([kk]) => kk === k)[1] : 1);
-        return `<div class="ik ${m ? level(m, n) : ''}"><span>${esc(m?.label || k)}</span><b>${esc(m ? stateText(m, n) : fmt(n))}</b> ${m ? unitOf(m) : ''}</div>`;
+        return `<div class="ik ${m ? level(m, n) : ''}"><span>${esc(m?.label || meta?.widgets?.find((w) => w.bind === k)?.label || k)}</span><b>${esc(m ? stateText(m, n) : fmt(n))}</b> ${m ? unitOf(m) : ''}</div>`;
       }).join('');
-      return `<div class="dv${faults || lvBad ? ' bad' : ''}"><div class="dv-h"><span class="dv-i">${devIcon(meta, id)}</span><div><b>${esc(meta?.title || titleOf(id))}</b><small><code>${esc(id)}</code></small></div>`
+      return `<div class="dv${faults || lvBad ? ' bad' : ''}"><div class="dv-h"><span class="dv-i">${devIcon(meta, id)}</span><div><b>${esc(meta?.title || titleOf(id))}</b><small><code>${esc(id)}</code>${fbs.length ? ` · Dùng phản hồi ${esc(fbs.join(', '))}` : ''}</small></div>`
         + `<span class="dv-s ${faults || lvBad ? 'bad' : on ? 'on' : 'off'}">${faults || lvBad ? '▲ Cảnh báo' : on ? '● Trực tuyến' : gwState() !== 'online' ? '■ Mất kết nối' : '■ Chưa có dữ liệu'}</span>${editBtn(meta)}</div>${items ? `<div class="ik-grid">${items}</div>` : ''}</div>`;
     });
     $('#dv-sum').innerHTML = `<div class="ik"><span>Thiết bị</span><b>${ids.size}</b></div><div class="ik ok"><span>Trực tuyến</span><b>${online}</b></div><div class="ik ${bad ? 'bad' : ''}"><span>Cảnh báo</span><b>${bad}</b></div>`;

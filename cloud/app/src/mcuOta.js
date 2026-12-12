@@ -9,6 +9,7 @@
  *   3. Mọi bước ghi nhật ký: server (audit_log: ota_approve, radmin_*), board (cảnh báo sec.* → mqtt_events kind alert).
  * Tải firmware công khai: file là chương trình đã ký, không chứa cấu hình/khoá; board không cài bản sai chữ ký.
  */
+import { traceBoardTx } from './cmdTrace.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { audit, clientIp, rateLimit } from '@plciot/security';
@@ -23,6 +24,10 @@ import { simIngest } from './simRelay.js';
 import { netIngest } from './netUsage.js';
 import { dropIngest } from './gatewayDrops.js';
 import crypto from 'node:crypto';
+import { isFwHidden, listFwHidden, setFwHidden, isFwLts, setFwLts } from './fwHidden.js';
+import { FW_CHANGELOG } from './fwChangelog.js';
+import { FW_MIN, fwAtLeast, fwCompare, scriptMinFw, logicMinFw, highestReq } from './fwReq.js';
+import { currentLogic } from './gatewayLogic.js';
 
 export const OTA_WINDOW_SEC = 15 * 60;
 const FILE_RE = /^firmware-[0-9A-Za-z._-]{1,32}\.bin$/;
@@ -30,15 +35,92 @@ const FILE_RE = /^firmware-[0-9A-Za-z._-]{1,32}\.bin$/;
 /** Kênh phát hành: "" (chính thức, releases/mcu) | "dev" (bản thử cho board build dev, releases/mcu-dev — firmware dev tin thêm khoá ký dev). */
 export const channelOf = (v) => (String(v || '') === 'dev' || /-dev$/.test(String(v || '')) ? 'dev' : '');
 
-export function readMcuRelease(releasesDir, channel = '') {
+const channelDir = (releasesDir, channel) => path.join(releasesDir, channel === 'dev' ? 'mcu-dev' : 'mcu');
+function readEntry(dir, metaFile) {
   try {
-    const dir = path.join(releasesDir, channel === 'dev' ? 'mcu-dev' : 'mcu');
-    const m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+    const m = JSON.parse(fs.readFileSync(path.join(dir, metaFile), 'utf8'));
     if (!/^[0-9A-Za-z._-]{1,32}$/.test(String(m.version)) || !FILE_RE.test(String(m.file)) || !/^[0-9a-f]{64}$/.test(String(m.sha256)) || !m.sig) return null;
     const bin = path.join(dir, m.file);
     if (!fs.existsSync(bin)) return null;
-    return { version: m.version, sha256: m.sha256, sig: String(m.sig), size: fs.statSync(bin).size, builtAt: m.builtAt || null, notes: String(m.notes || ''), bin };
+    const lines = (a) => (Array.isArray(a) ? a.map((x) => String(x).slice(0, 200)).filter(Boolean).slice(0, 30) : []);
+    const own = { added: lines(m.changes?.added), fixed: lines(m.changes?.fixed) };
+    const log = own.added.length || own.fixed.length ? own : FW_CHANGELOG[m.version] || own;
+    return { version: m.version, sha256: m.sha256, sig: String(m.sig), size: fs.statSync(bin).size, builtAt: m.builtAt || null, notes: String(m.notes || ''), added: log.added, fixed: log.fixed, bin };
   } catch { return null; }
+}
+
+/** Bản đang PHÁT HÀNH của kênh (manifest.json). */
+export const readMcuRelease = (releasesDir, channel = '') => readEntry(channelDir(releasesDir, channel), 'manifest.json');
+
+/** Mọi phiên bản server còn giữ của một kênh: bản đang phát hành trước, rồi mới → cũ (firmware-<v>.json cạnh mỗi file .bin). */
+export function listMcuReleases(releasesDir, channel = '') {
+  const dir = channelDir(releasesDir, channel);
+  let files = [];
+  try { files = fs.readdirSync(dir).filter((f) => /^firmware-[0-9A-Za-z._-]{1,32}\.json$/.test(f)); } catch { return []; }
+  const pub = readMcuRelease(releasesDir, channel);
+  const rest = files.map((f) => readEntry(dir, f)).filter((r) => r && r.version !== pub?.version)
+    .sort((a, b) => String(b.builtAt || '').localeCompare(String(a.builtAt || '')) || b.version.localeCompare(a.version, 'en', { numeric: true }));
+  return pub ? [pub, ...rest] : rest;
+}
+
+/**
+ * Bản được đưa cho người dùng / board: bản đang phát hành; nếu quản trị đã ẩn (lỗi) thì bản mới nhất còn tốt TRƯỚC nó (không bao giờ lấy bản
+ * ký sau bản đang phát hành). Không còn bản nào → null. Trang quản trị dùng listMcuReleases để thấy tất cả.
+ */
+export function offeredRelease(db, releasesDir, channel = '') {
+  const pub = readMcuRelease(releasesDir, channel);
+  if (!pub || !isFwHidden(db, pub.version)) return pub;
+  return listMcuReleases(releasesDir, channel).find((r) => String(r.builtAt || '') <= String(pub.builtAt || '') && !isFwHidden(db, r.version)) || null;
+}
+
+/** Một bản cụ thể còn trong kho và chưa bị ẩn (bản chủ trạm đã chọn / duyệt), hoặc null. */
+export function releaseByVersion(db, releasesDir, channel, version) {
+  if (!version || isFwHidden(db, version)) return null;
+  return listMcuReleases(releasesDir, channel).find((r) => r.version === version) || null;
+}
+
+/** Bản chủ trạm chọn được: bản mới nhất đang đưa ra + các bản LTS cũ hơn nó. */
+export function selectableReleases(db, releasesDir, channel = '') {
+  const latest = offeredRelease(db, releasesDir, channel);
+  if (!latest) return [];
+  const lts = listMcuReleases(releasesDir, channel)
+    .filter((r) => r.version !== latest.version && isFwLts(db, r.version) && !isFwHidden(db, r.version) && String(r.builtAt || '') <= String(latest.builtAt || ''));
+  return [latest, ...lts];
+}
+
+/** Mức firmware mà thứ ĐANG CHẠY trên gateway đòi hỏi (script đang áp dụng, bảng logic) → { min, why } | null. */
+export function gatewayRequirement(db, site, device) {
+  const list = [];
+  try {
+    const last = db.prepare(`SELECT script_id AS id, ver FROM gateway_script_applies
+      WHERE site = ? AND device = ? AND result IN ('ok', 'gỡ script') ORDER BY id DESC LIMIT 1`).get(site, device);
+    if (last?.id) {
+      const req = scriptMinFw(db.prepare('SELECT src FROM logic_script_versions WHERE script_id = ? AND ver = ?').get(last.id, last.ver)?.src);
+      if (req) list.push({ ...req, why: `script đang chạy (${req.why})` });
+    }
+  } catch { /* chưa có bảng script */ }
+  try {
+    const req = logicMinFw(currentLogic(db, site, device)?.program);
+    if (req) list.push({ ...req, why: `logic đang chạy (${req.why})` });
+  } catch { /* chưa có bảng logic */ }
+  return highestReq(list);
+}
+
+/** Các lựa chọn phiên bản của một board; blocked = lý do không chọn được ('' = chọn được). */
+function choicesFor(db, releasesDir, site, device, current) {
+  const list = selectableReleases(db, releasesDir, channelOf(current));
+  const need = gatewayRequirement(db, site, device);
+  return list.map((r, i) => {
+    let blocked = '';
+    if (r.version !== current) {
+      if (i > 0 && !fwAtLeast(current, FW_MIN.selectVersion)) blocked = `Board đang chạy bản cũ nên chỉ cài được bản mới nhất. Chọn bản khác được từ ${FW_MIN.selectVersion}.`;
+      else if (need && !fwAtLeast(r.version, need.min)) blocked = `Cần ${need.min} trở lên cho ${need.why}.`;
+    }
+    return {
+      version: r.version, builtAt: r.builtAt, added: r.added, fixed: r.fixed, notes: r.notes,
+      latest: i === 0, lts: isFwLts(db, r.version), current: r.version === current, older: fwCompare(r.version, current) < 0, blocked,
+    };
+  });
 }
 
 // ------------------------------------------------------------------ TIẾN ĐỘ cập nhật (thanh % trên webapp)
@@ -113,7 +195,9 @@ function activeApproval(db, key) {
       WHERE a.event = 'ota_approve' AND a.detail LIKE ? ORDER BY a.ts DESC LIMIT 1`).get(`${key} %`);
   const until = ap ? Number(ap.ts) + OTA_WINDOW_SEC * 1000 : 0;
   if (!ap || until <= Date.now()) return null;
-  return { at: Number(ap.ts), until, by: ap.username || '', to: / → (\S+) /.exec(String(ap.detail))?.[1] || '' };
+  const to = / → (\S+) /.exec(String(ap.detail))?.[1] || '';
+  if (isFwHidden(db, to)) return null;   // bản đã duyệt bị ẩn vì lỗi: lần duyệt hết hiệu lực
+  return { at: Number(ap.ts), until, by: ap.username || '', to };
 }
 const versionOf = (db, site, device) => db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(site, device)?.version || null;
 
@@ -152,6 +236,8 @@ export async function onFwRequest(db, mqttId, buf, { publish = publishSigned, re
   }
   // Quản lý 4G: kết quả lệnh modem_at / modem_sms hoặc báo hằng ngày — lưu nguyên văn cho webapp (simRelay.js)
   if (q?.q === 'sim') return simIngest(db, dev, q);
+  // thời gian phản hồi lệnh chờ trong board trước khi lên modem 4G (cmdTrace.js)
+  if (q?.q === 'lat') return traceBoardTx(mqttId, q);
   // bộ đếm byte theo đường mạng, 15 phút một lần (netUsage.js)
   if (q?.q === 'net') return netIngest(db, dev, q);
   // lý do rớt kết nối lần trước (board báo ngay khi nối lại) — chỉ để chẩn đoán, admin xem ở thẻ gateway (gatewayDrops.js)
@@ -165,9 +251,9 @@ export async function onFwRequest(db, mqttId, buf, { publish = publishSigned, re
     if (p?.sentAt && p.rebootAt && v === p.from) otaNoteRollback(dev.site, dev.device);
     return;
   }
-  const rel = readMcuRelease(releasesDir, channelOf(q?.ch));
-  if (!rel) return send({ t: 'err', e: 'no_release' });
   const key = `${dev.site}/${dev.device}`;
+  const rel = targetRelease(db, releasesDir, key, channelOf(q?.ch));
+  if (!rel) return send({ t: 'err', e: 'no_release' });
   if (isCancelled(key) && (q?.q === 'info' || q?.q === 'get')) return send({ t: 'err', e: 'cancelled' });   // bản board cũ chưa hiểu ota_cancel: dừng ở đây
   if (q?.q === 'info') {
     if (!r.audited || now - r.audited > 600_000) {   // mỗi board ghi lịch sử tối đa 1 lần / 10 phút (board hỏi lại mỗi phút / mỗi 30 s khi kiểm tra sức khoẻ)
@@ -198,6 +284,13 @@ export async function onFwRequest(db, mqttId, buf, { publish = publishSigned, re
   }
 }
 
+/** Bản board này phải nhận: bản chủ trạm đã duyệt (còn hạn) hoặc đang tải dở, không có thì bản mới nhất. */
+function targetRelease(db, releasesDir, key, channel) {
+  const p = progress.get(key);
+  const want = activeApproval(db, key)?.to || (p && !p.cancelledAt && !p.newAt && !p.failAt ? p.to : '');
+  return (want && releaseByVersion(db, releasesDir, channel, want)) || offeredRelease(db, releasesDir, channel);
+}
+
 /** Loại gateway theo phiên bản gateway báo lên (board: "mcu-…"). */
 const kindOf = (version) => (String(version || '').startsWith('mcu') ? 'mcu' : 'pc');
 
@@ -209,14 +302,17 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
   const out = (res, st, b) => res.status(st).json(b);
   const mine = (req, gw) => gatewaysOfUser(db, req.user).find((g) => `${g.site}/${g.device}` === gw);
 
+  // ?v= : board (mcu-0.6.10+) hỏi đúng bản chủ trạm đã chọn; không có thì bản mới nhất
+  const asked = (req) => (req.query.v ? releaseByVersion(db, releasesDir, channelOf(req.query.ch), String(req.query.v)) : offeredRelease(db, releasesDir, channelOf(req.query.ch)));
+
   app.get('/api/v1/mcu-firmware', (req, res) => {
-    const r = readMcuRelease(releasesDir, channelOf(req.query.ch));
+    const r = asked(req);
     if (!r) return out(res, 404, { error: 'no_release' });
     res.json({ version: r.version, size: r.size, sha256: r.sha256, sig: r.sig, builtAt: r.builtAt, notes: r.notes });
   });
 
   app.get('/api/v1/mcu-firmware/download', (req, res) => {
-    const r = readMcuRelease(releasesDir, channelOf(req.query.ch));
+    const r = asked(req);
     if (!r) return out(res, 404, { error: 'no_release' });
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Length', String(r.size));
@@ -224,20 +320,25 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
     fs.createReadStream(r.bin).on('error', () => res.destroy()).pipe(res);
   });
 
-  /** Chủ trạm cho phép cập nhật 15 phút. Thân: {gw:"site/device"}. */
+  /** Chủ trạm cho phép cập nhật 15 phút. Thân: {gw:"site/device", version?} (version: bản chọn trong danh sách, bỏ trống = mới nhất). */
   app.post('/api/v1/ota/approve', requireAuth, limit, async (req, res) => {
     const gw = typeof req.body?.gw === 'string' ? req.body.gw.trim() : '';
     const g = mine(req, gw);
     if (!g || g.shared) return out(res, 403, { error: g ? 'view_only_share' : 'forbidden_gateway' });
     const cl = db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(g.site, g.device);
     if (kindOf(cl?.version) !== 'mcu') return out(res, 400, { error: 'not_mcu' });
-    const rel = readMcuRelease(releasesDir, channelOf(cl?.version));   // board build dev ("…-dev") tải kênh dev
-    if (!rel) return out(res, 404, { error: 'no_release' });
-    if (cl?.version === rel.version) return out(res, 409, { error: 'already_latest', version: rel.version });   // webapp đã ẩn nút; chặn cả gọi thẳng API
+    const choices = choicesFor(db, releasesDir, g.site, g.device, cl?.version);   // board build dev ("…-dev") dùng kênh dev
+    if (!choices.length) return out(res, 404, { error: 'no_release' });
+    const wanted = typeof req.body?.version === 'string' ? req.body.version.trim() : '';
+    const rel = wanted ? choices.find((c) => c.version === wanted) : choices[0];
+    if (!rel) return out(res, 409, { error: 'version_not_offered' });
+    if (rel.current) return out(res, 409, { error: 'already_latest', version: rel.version });   // webapp đã ẩn nút; chặn cả gọi thẳng API
+    if (rel.blocked) return out(res, 409, { error: 'fw_blocked', message: rel.blocked });
     const a = authorize(req);
     if (a.error) { audit(db, 'control_denied', { userId: req.user.id, ip: clientIp(req), detail: `ota_approve ${a.reason || a.error}` }); return out(res, a.status || 401, a); }
     const by = String(req.user.username || `user${req.user.id}`).slice(0, 40);
-    if (isCancelled(`${g.site}/${g.device}`)) progress.delete(`${g.site}/${g.device}`);   // Tiếp tục sau khi hủy: tải lại từ đầu
+    const prev = progress.get(`${g.site}/${g.device}`);
+    if (prev && (prev.cancelledAt || prev.to !== rel.version)) progress.delete(`${g.site}/${g.device}`);   // tiếp tục sau khi hủy / đổi bản: tải lại từ đầu
     notifyGateway(db, g.site, g.device, 'ota_allow', { ttl: OTA_WINDOW_SEC, by, ver: rel.version, id: `oa-${crypto.randomBytes(6).toString('hex')}` });
     audit(db, 'ota_approve', { userId: req.user.id, ip: clientIp(req), detail: `${g.site}/${g.device} ${cl?.version || '?'} → ${rel.version} (${OTA_WINDOW_SEC / 60} phút)` });
     res.json({ ok: true, until: Date.now() + OTA_WINDOW_SEC * 1000, version: rel.version });
@@ -293,14 +394,14 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
     const dev = db.prepare('SELECT site, device FROM devices WHERE mqtt_id = ?').get(id);
     if (!dev) return out(res, 404, { error: 'unknown_gateway' });
     if (/^mcu-[0-9A-Za-z._-]{1,28}$/.test(ver)) recordGatewayClient(db, dev.site, dev.device, { 'x-gateway-version': ver });
-    const rel = readMcuRelease(releasesDir, channelOf(ver));
-    const release = rel ? { version: rel.version, size: rel.size, sha256: rel.sha256, sig: rel.sig } : null;
     const key = `${dev.site}/${dev.device}`;
-    const ap = db.prepare("SELECT ts, user_id FROM audit_log WHERE event = 'ota_approve' AND detail LIKE ? ORDER BY ts DESC LIMIT 1").get(`${key} %`);
-    const left = ap ? Math.floor((Number(ap.ts) + OTA_WINDOW_SEC * 1000 - Date.now()) / 1000) : 0;
+    const rel = targetRelease(db, releasesDir, key, channelOf(ver));
+    const release = rel ? { version: rel.version, size: rel.size, sha256: rel.sha256, sig: rel.sig } : null;
+    const ap = activeApproval(db, key);
+    const left = ap ? Math.floor((ap.until - Date.now()) / 1000) : 0;
     if (left < 30 || isCancelled(key)) return out(res, 404, { error: 'not_approved', release });
-    const by = String(db.prepare('SELECT username FROM users WHERE id = ?').get(ap.user_id)?.username || 'chủ trạm').slice(0, 40);
-    const packet = signCmd(id, withSchema({ sys: 'ota_allow', ttl: left, by, nonce, ts: Date.now() }));
+    const by = String(ap.by || 'chủ trạm').slice(0, 40);
+    const packet = signCmd(id, withSchema({ sys: 'ota_allow', ttl: left, by, nonce, ver: release?.version, ts: Date.now() }));
     audit(db, 'ota_relay', { ip: clientIp(req), detail: `${key} ${ver || '?'} → ${release?.version || '?'} (qua gateway PC, còn ${Math.ceil(left / 60)} phút)` });
     res.json({ ok: true, packet, ttl: left, release });
   });
@@ -311,7 +412,7 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
     const g = mine(req, gw);
     if (!g || g.shared) return out(res, 403, { error: g ? 'view_only_share' : 'forbidden_gateway' });
     const version = versionOf(db, g.site, g.device);
-    const rel = readMcuRelease(releasesDir, channelOf(version));
+    const rel = targetRelease(db, releasesDir, `${g.site}/${g.device}`, channelOf(version));
     if (!rel) return out(res, 404, { error: 'no_release' });
     if (!cancelUpdate(db, g, rel, version)) return out(res, 409, { error: 'not_cancellable' });
     const by = String(req.user.username || `user${req.user.id}`).slice(0, 40);
@@ -336,7 +437,7 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
     if (!g) return out(res, 403, { error: 'forbidden_gateway' });
     const cl = db.prepare('SELECT version, last_seen AS lastSeen FROM gateway_clients WHERE site = ? AND device = ?').get(g.site, g.device);
     const kind = kindOf(cl?.version);
-    const rel = kind === 'mcu' ? readMcuRelease(releasesDir, channelOf(cl?.version)) : null;   // đúng kênh của board (dev / chính thức)
+    const rel = kind === 'mcu' ? offeredRelease(db, releasesDir, channelOf(cl?.version)) : null;   // đúng kênh của board (dev / chính thức)
     const events = [];
     const key = `${g.site}/${g.device}`;
     for (const r of db.prepare(`SELECT ts, event, detail FROM audit_log
@@ -356,10 +457,12 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
     // Đã cho phép (≤ 15 phút) đúng bản mới này mà board chưa báo phiên bản mới → webapp hiện "đang chờ board cài", KHÔNG hiện lại nút duyệt
     let pending = null;
     const ap = activeApproval(db, key);
-    if (updateAvailable && ap?.to === rel.version && !isCancelled(key)) pending = { at: ap.at, until: ap.until, by: ap.by };
+    if (ap?.to && cl?.version && ap.to !== cl.version && !isCancelled(key)) pending = { at: ap.at, until: ap.until, by: ap.by, to: ap.to };
     res.json({
       site: g.site, device: g.device, kind, version: cl?.version || null, lastSeen: cl?.lastSeen || null,
-      release: rel ? { version: rel.version, builtAt: rel.builtAt, notes: rel.notes } : null,
+      release: rel ? { version: rel.version, builtAt: rel.builtAt, notes: rel.notes, added: rel.added, fixed: rel.fixed } : null,
+      choices: kind === 'mcu' ? choicesFor(db, releasesDir, g.site, g.device, cl?.version) : [],
+      minFw: kind === 'mcu' ? gatewayRequirement(db, g.site, g.device) : null,
       updateAvailable, pending,
       progress: kind === 'mcu' ? otaState(key, cl?.version || null, ap) : null,
       events: events.slice(0, 100),
@@ -369,13 +472,56 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
 
 /**
  * ADMIN (phiên web hoặc khoá máy GatewayAdmin): tổng quan OTA mọi board — bản phát hành từng kênh, bản board đang chạy, chủ trạm đã duyệt
- * chưa (cửa sổ 15 phút). CHỈ ĐỌC: admin không duyệt thay chủ, không đẩy firmware (cần chữ ký nhà phát triển + chủ trạm bấm duyệt).
+ * chưa (cửa sổ 15 phút). Admin không duyệt thay chủ, không đẩy firmware (cần chữ ký nhà phát triển + chủ trạm bấm duyệt); việc duy nhất admin
+ * GHI được là ẨN / hiện lại một phiên bản lỗi — chỉ thu hẹp thứ người dùng cài được.
  * Giờ board KHÔNG cần admin chỉnh: board tự hỏi server qua MQTT (fwq q:"time"), gói giờ ký cmd1 + nonce; nguồn giờ xem ở /api/state → TimeSource.
  */
 export function mountOtaAdmin(app, { db, admin, releasesDir }) {
+  /** Bản vừa ẩn mà chủ trạm đã duyệt và board chưa tải xong: bảo board dừng, ghi vào lịch sử của chủ trạm. Trả số board bị dừng. */
+  function stopUpdates(version) {
+    const latest = new Map();   // "site/device" → bản của lần duyệt MỚI NHẤT còn hạn
+    for (const r of db.prepare("SELECT detail FROM audit_log WHERE event = 'ota_approve' AND ts > ? ORDER BY ts DESC").all(Date.now() - OTA_WINDOW_SEC * 1000)) {
+      const hit = /^(\S+) .* → (\S+) /.exec(String(r.detail));
+      if (hit && !latest.has(hit[1])) latest.set(hit[1], hit[2]);
+    }
+    let n = 0;
+    for (const [key, to] of latest) {
+      const p = progress.get(key);
+      const [site, device] = key.split('/');
+      if (to !== version || p?.sentAt || p?.newAt || versionOf(db, site, device) === version) continue;   // đã tải đủ / đã chạy: không dừng được
+      progress.delete(key);
+      notifyGateway(db, site, device, 'ota_cancel', { by: 'quản trị', id: `oc-${crypto.randomBytes(6).toString('hex')}` });
+      audit(db, 'ota_cancel', { detail: `${key} dừng cập nhật: firmware ${version} đã bị quản trị gỡ vì lỗi` });
+      n++;
+    }
+    return n;
+  }
+
+  /** Ẩn / hiện lại một phiên bản firmware. Thân: {version, hidden, reason}. */
+  app.post('/api/v1/radmin/ota/hide', admin.limit, admin.requireAdminAny, admin.writeGuard, (req, res) => {
+    const version = typeof req.body?.version === 'string' ? req.body.version.trim() : '';
+    if (!/^[0-9A-Za-z._-]{1,32}$/.test(version) || typeof req.body?.hidden !== 'boolean') return res.status(400).json({ error: 'bad_request' });
+    const reason = String(req.body.reason || '').trim().slice(0, 300);
+    setFwHidden(db, version, req.body.hidden, { by: req.radmin.label, reason });
+    const stopped = req.body.hidden ? stopUpdates(version) : 0;
+    audit(db, req.body.hidden ? 'fw_hide' : 'fw_unhide', { userId: req.user?.id, ip: clientIp(req), detail: `${version} (${req.radmin.label})${reason ? `: ${reason}` : ''}` });
+    res.json({ ok: true, stopped, hidden: listFwHidden(db) });
+  });
+
+  /** Đánh dấu / bỏ đánh dấu LTS. Thân: {version, lts}. */
+  app.post('/api/v1/radmin/ota/lts', admin.limit, admin.requireAdminAny, admin.writeGuard, (req, res) => {
+    const version = typeof req.body?.version === 'string' ? req.body.version.trim() : '';
+    if (!/^[0-9A-Za-z._-]{1,32}$/.test(version) || typeof req.body?.lts !== 'boolean') return res.status(400).json({ error: 'bad_request' });
+    if (req.body.lts && !['', 'dev'].some((ch) => listMcuReleases(releasesDir, ch).some((r) => r.version === version))) return res.status(404).json({ error: 'no_release' });
+    setFwLts(db, version, req.body.lts, { by: req.radmin.label });
+    audit(db, req.body.lts ? 'fw_lts' : 'fw_unlts', { userId: req.user?.id, ip: clientIp(req), detail: `${version} (${req.radmin.label})` });
+    res.json({ ok: true });
+  });
+
   app.get('/api/v1/radmin/ota', admin.limit, admin.requireAdminAny, (req, res) => {
     const rels = { stable: readMcuRelease(releasesDir, ''), dev: readMcuRelease(releasesDir, 'dev') };
-    const pub = (r) => (r ? { version: r.version, size: r.size, builtAt: r.builtAt, notes: r.notes, signed: Boolean(r.sig) } : null);
+    const pub = (r) => (r ? { version: r.version, size: r.size, builtAt: r.builtAt, notes: r.notes, added: r.added, fixed: r.fixed, signed: Boolean(r.sig), hidden: isFwHidden(db, r.version), lts: isFwLts(db, r.version) } : null);
+    const offered = { stable: offeredRelease(db, releasesDir, ''), dev: offeredRelease(db, releasesDir, 'dev') };
     const rows = db.prepare(`SELECT d.site, d.device, g.version, g.last_seen AS lastSeen FROM devices d
       JOIN gateway_clients g ON g.site = d.site AND g.device = d.device WHERE d.mqtt_id IS NOT NULL AND d.mqtt_id != '' AND g.version LIKE 'mcu%'
       ORDER BY g.last_seen DESC`).all();
@@ -383,20 +529,21 @@ export function mountOtaAdmin(app, { db, admin, releasesDir }) {
     // số lượng rất lớn: chỉ liệt kê khi có từ khoá q (mặc định tối đa 30); luôn trả tổng và số board có bản mới
     const q = String(req.query.q || '').trim().toLowerCase();
     const lim = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
-    const updatable = rows.filter((r) => { const rel = rels[channelOf(r.version) === 'dev' ? 'dev' : 'stable']; return rel && rel.version !== r.version; }).length;
+    const updatable = rows.filter((r) => { const rel = offered[channelOf(r.version) === 'dev' ? 'dev' : 'stable']; return rel && rel.version !== r.version; }).length;
     const terms = q.split(/\s+/).filter(Boolean);
     const pickRows = !req.radmin?.web ? rows : terms.length ? rows.filter((r) => terms.every((t) => `${r.site}/${r.device} ${r.version}`.toLowerCase().includes(t))) : [];
     const boards = pickRows.slice(0, req.radmin?.web ? lim : 5000).map((r) => {
       const ch = channelOf(r.version) === 'dev' ? 'dev' : 'stable';
-      const rel = rels[ch];
+      const rel = offered[ch];   // bản đang ẩn không tính là "có bản mới"
       const ap = db.prepare(`SELECT a.ts, u.username FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
         WHERE a.event = 'ota_approve' AND a.detail LIKE ? ORDER BY a.ts DESC LIMIT 1`).get(`${r.site}/${r.device} %`);
       const until = ap ? Number(ap.ts) + OTA_WINDOW_SEC * 1000 : 0;
       return {
-        site: r.site, device: r.device, version: r.version, lastSeen: r.lastSeen, channel: ch, latest: rel?.version || null,
+        site: r.site, device: r.device, version: r.version, lastSeen: r.lastSeen, channel: ch, latest: rel?.version || null, latestHidden: Boolean(rels[ch] && !rel), runningHidden: isFwHidden(db, r.version),
         updateAvailable: Boolean(rel && rel.version !== r.version), approval: until > now ? { by: ap.username || '', until } : null,
       };
     });
-    res.json({ releases: { stable: pub(rels.stable), dev: pub(rels.dev) }, windowSec: OTA_WINDOW_SEC, total: rows.length, updatable, matched: pickRows.length, boards });
+    const all = (ch) => listMcuReleases(releasesDir, ch).map((r) => ({ ...pub(r), published: r.version === rels[ch || 'stable']?.version, offered: r.version === offered[ch || 'stable']?.version }));
+    res.json({ releases: { stable: pub(rels.stable), dev: pub(rels.dev) }, versions: { stable: all(''), dev: all('dev') }, hidden: listFwHidden(db), windowSec: OTA_WINDOW_SEC, total: rows.length, updatable, matched: pickRows.length, boards });
   });
 }

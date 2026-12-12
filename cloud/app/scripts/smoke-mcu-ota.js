@@ -58,7 +58,7 @@ const call = (user, method, p, b) => fetch(base + p, { method, headers: { 'conte
   .then(async (r) => ({ status: r.status, j: await r.json().catch(() => null), r }));
 
 ok((await call('', 'GET', '/api/v1/mcu-firmware')).status === 404, 'chưa có bản phát hành → 404');
-execFileSync(process.execPath, [path.join(here, 'sign-mcu-firmware.js'), 'sign', bin, 'mcu-0.4.0', '--notes', 'Sửa lỗi X', '--out', path.join(rel, 'mcu')], { env, stdio: 'ignore' });
+execFileSync(process.execPath, [path.join(here, 'sign-mcu-firmware.js'), 'sign', bin, 'mcu-0.4.0', '--notes', 'Sửa lỗi X', '--fixed', 'Lỗi X', '--out', path.join(rel, 'mcu')], { env, stdio: 'ignore' });
 const meta = await call('', 'GET', '/api/v1/mcu-firmware');
 ok(meta.status === 200 && meta.j.version === 'mcu-0.4.0' && meta.j.size === 70_000 && meta.j.notes === 'Sửa lỗi X', 'thông tin bản mới (công khai)');
 const sha = crypto.createHash('sha256').update(fs.readFileSync(bin)).digest('hex');

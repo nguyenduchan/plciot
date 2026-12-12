@@ -4,6 +4,8 @@
  *   - Cài đặt → "Logic điều khiển gateway": BẢNG logic đang chạy trên từng gateway (chỉ xem) + đề xuất của quản trị viên
  *     (hàng thay đổi tô màu) → chủ trạm DUYỆT (Face ID / TOTP như lệnh điều khiển) hoặc TỪ CHỐI. SCRIPT (board, server logicScripts.js,
  *     docs/GATEWAY-SCRIPT.md) cũng hiện ở đây: mô tả + testcase + mã → duyệt / từ chối. Lịch sử đề xuất nằm ở mục Thông báo (system-history.js).
+ *   - KỊCH BẢN (server logicScenarios.js): chủ trạm chọn một bảng logic hoặc script đã soạn sẵn rồi áp dụng. Danh sách có bản sao trên máy
+ *     này (localStorage "scn:…") để xem khi không nối được server.
  *   - ⏰ cạnh nút bật/tắt (devices.js): chủ trạm tự cài HẸN GIỜ, và "Tự động" (theo ngưỡng / chu kỳ / tự tắt sau) trong giới hạn
  *     quản trị viên cho phép (Allow, maxon) — phần DUY NHẤT webapp sửa được.
  */
@@ -27,8 +29,13 @@
     script_test_failed: 'Script không còn đạt kiểm tra với thiết bị hiện tại — báo quản trị viên.',
     script_rejected: 'Gateway từ chối script — báo quản trị viên.',
     script_rev_conflict: 'Script trên gateway vừa thay đổi. Tải lại rồi thử lại.',
+    scenario_not_found: 'Kịch bản này không còn. Tải lại rồi chọn lại.',
+    scenario_partial: 'Gateway mới đổi được một phần — bấm áp dụng lại.',
+    script_unsupported: 'Gateway cần cập nhật phần mềm mới chạy được kịch bản script.',
   });
   const esc = (t) => S.escHtml(String(t ?? ''));
+  /** Script đòi firmware cao hơn bản board đang chạy → câu báo (và không cho bấm duyệt / áp dụng). */
+  const fwShort = (fw) => (fw && !fw.ok ? `Cần firmware ${fw.min} trở lên (board đang chạy ${fw.current}). Cập nhật ở Cài đặt → Phiên bản & cập nhật.` : '');
   const when = (ts) => (ts ? new Date(ts).toLocaleString('vi-VN') : '—');
   const DAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 
@@ -103,8 +110,9 @@
         <div class="muted" style="margin:4px 0">Script tự điều khiển đầu ra thật. Giới hạn thiết bị, điều kiện bảo vệ và liên động ở bảng logic vẫn áp dụng.</div>
         <div class="muted">Đã chạy thử đạt: ${tests.map(esc).join(' · ')}</div>
         ${code('Xem mã script', p.src)}${code('Xem testcase', p.tests)}`}
+        ${fwShort(p.fw) ? `<div style="color:var(--bad,#c33);margin-top:6px">${esc(fwShort(p.fw))}</div>` : ''}
         ${sc.canDecide ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
-          <button class="primary fit" data-sc-ok="${esc(gw)}" data-id="${p.id}">Duyệt script</button>
+          <button class="primary fit" data-sc-ok="${esc(gw)}" data-id="${p.id}"${fwShort(p.fw) ? ' disabled' : ''}>Duyệt script</button>
           <button class="fit" data-sc-no="${esc(gw)}" data-id="${p.id}">Từ chối</button>
         </div>
         <div class="muted" style="margin-top:4px">Gateway phải đang có mạng; áp dụng ngay, không khởi động lại.</div>` : '<div class="muted">Chỉ chủ gateway duyệt được.</div>'}
@@ -113,10 +121,75 @@
     return `${prop}${run}`;
   }
 
+  // ------------------------------------------------------------------ kịch bản: chọn trong danh sách, bản gốc ở server, bản sao trên máy
+  const scn = new Map();      // "site/device" → {body, at, stale}
+  const picked = new Map();   // "site/device" → id đang chọn trong ô
+  const scnKey = (gw) => `scn:${LS.get('session', null)?.userId ?? ''}:${gw}`;
+
+  async function fetchScn(gw) {
+    let r = null;
+    try { r = await api('GET', `/api/v1/gateway-scenarios?gw=${encodeURIComponent(gw)}`); } catch { /* mất mạng */ }
+    if (r?.ok) { LS.set(scnKey(gw), { at: Date.now(), body: r.body }); scn.set(gw, { body: r.body }); return; }
+    const old = r?.status === 403 ? null : LS.get(scnKey(gw), null);
+    if (old) scn.set(gw, { ...old, stale: true }); else scn.delete(gw);
+  }
+
+  function scnDetail(gw) {
+    const x = scn.get(gw);
+    const s = x?.body.scenarios.find((i) => i.id === picked.get(gw));
+    if (!s) return '';
+    const tests = [...String(s.tests || '').matchAll(/^\s*test\s+(.+)$/gim)].map((m) => m[1].trim());
+    const view = s.kind === 'script'
+      ? `<div class="muted">Script tự điều khiển đầu ra thật. Điều kiện bảo vệ và liên động của bảng logic vẫn áp dụng.</div>
+         ${tests.length ? `<div class="muted">Đã chạy thử đạt: ${tests.map(esc).join(' · ')}</div>` : ''}${code('Xem mã script', s.src)}`
+      : `<div class="muted">${s.changed.length ? 'Hàng tô màu = khác bản đang chạy:' : 'Bảng logic của kịch bản:'}</div>${table(s.rows, s.changed)}`;
+    const why = x.stale ? 'Đang không kết nối được server — chỉ xem.' : !x.body.canApply ? 'Chỉ chủ gateway áp dụng được.' : s.active ? 'Gateway đang chạy kịch bản này.' : fwShort(s.fw);
+    return `${s.note ? `<div style="margin:4px 0">${esc(s.note)}</div>` : ''}${view}
+      <div style="margin-top:6px">${why ? `<span class="muted">${esc(why)}</span>` : `<button class="primary fit" data-scn-ok="${esc(gw)}">Áp dụng kịch bản</button>`}</div>`;
+  }
+
+  function scnPart(gw) {
+    const x = scn.get(gw);
+    if (!x) return '';
+    const list = x.body.scenarios;
+    if (!list.length) return '<div class="muted gl-scn">Chưa có kịch bản nào. Quản trị viên soạn theo yêu cầu của bạn.</div>';
+    if (!list.some((s) => s.id === picked.get(gw))) picked.set(gw, list.find((s) => s.active)?.id ?? 0);
+    const opt = (s) => `<option value="${s.id}"${s.id === picked.get(gw) ? ' selected' : ''}>${esc(s.name)} · ${s.kind === 'script' ? 'Script' : 'Bảng logic'}${s.active ? ' ✔ đang chạy' : ''}</option>`;
+    return `<div class="gl-scn">
+      <label class="gl-scn-pick"><b>Kịch bản</b><select data-scn-sel="${esc(gw)}"><option value="0">— chọn kịch bản —</option>${list.map(opt).join('')}</select></label>
+      ${x.stale ? `<div class="muted">Bản lưu trên máy này, lúc ${esc(when(x.at))}.</div>` : ''}
+      <div data-scn-detail="${esc(gw)}">${scnDetail(gw)}</div></div>`;
+  }
+
+  function wireScn() {
+    body.querySelectorAll('[data-scn-sel]').forEach((el) => el.addEventListener('change', () => {
+      const gw = el.dataset.scnSel;
+      picked.set(gw, Number(el.value));
+      el.closest('.gl-scn').querySelector('[data-scn-detail]').innerHTML = scnDetail(gw);
+    }));
+  }
+  document.getElementById('gl-body')?.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-scn-ok]');
+    if (!b) return;
+    const gw = b.dataset.scnOk;
+    const s = scn.get(gw)?.body.scenarios.find((i) => i.id === picked.get(gw));
+    if (!s) return;
+    if (!await window.IosUI.confirm(`Chuyển gateway ${nameOf(gw)} sang kịch bản "${s.name}"?\n\nGateway chỉ chạy một chương trình: bảng logic hoặc script đang chạy sẽ được thay (kể cả khi mất mạng). Hẹn giờ của bạn giữ nguyên.`)) return;
+    b.disabled = true; msg('Đang gửi xuống gateway…');
+    const r = await withStepUp('POST', '/api/v1/gateway-scenarios/apply', { gw, id: s.id }, 'Xác nhận đổi kịch bản gateway');
+    b.disabled = false;
+    if (!r.ok) {
+      msg(r.body.error === 'cancelled' ? 'Đã huỷ.' : r.body.message ? `${S.errText(r.body.error)} (${r.body.message})` : S.errText(r.body.error), true);
+      if (r.body.error !== 'scenario_partial') return;
+    } else msg(`Gateway ${nameOf(gw)} đang chạy kịch bản "${s.name}".`);
+    await loadSection(); window.DevicesUi?.render?.();
+  });
+
   function card(L, sc) {
     const gw = `${L.site}/${L.device}`;
     const script = scriptPart(gw, sc);
-    if (!L.current && !L.pending && !script && L.kind !== 'mcu') return '';   // gateway PC bản cũ (chưa báo logic): bỏ qua
+    const scen = scn.get(gw)?.body.scenarios.length || L.current ? scnPart(gw) : '';
+    if (!L.current && !L.pending && !script && !scen && L.kind !== 'mcu') return '';   // gateway PC bản cũ (chưa báo logic): bỏ qua
     const cur = L.current;
     const p = L.pending;
     const prop = p ? `<div class="gl-prop">
@@ -132,6 +205,7 @@
       </div>` : '';
     return `<div style="border-top:1px solid var(--line,#333);padding:10px 0">
       <div><b>${esc(nameOf(gw))}</b> <span class="muted">· ID ${esc(L.device)} ${cur ? `· bản ${cur.rev} · cập nhật ${esc(when(cur.updatedAt))}` : '· chưa nhận được logic từ gateway'}</span></div>
+      ${scen}
       ${prop}
       ${script}
       ${cur ? `<div class="muted" style="margin-top:6px">Đang chạy:</div>${table(cur.rows)}` : ''}
@@ -144,16 +218,19 @@
   async function loadSection() {
     if (!body) return;
     body.innerHTML = '<span class="muted">Đang tải…</span>';
-    const g = await api('GET', '/api/v1/remote-support');
-    if (!g.ok) { body.textContent = ''; return msg(S.errText(g.body.error), true); }
+    let g = null;
+    try { g = await api('GET', '/api/v1/remote-support'); } catch { /* mất mạng */ }
+    if (!g?.ok) return offlineList(g);
     keepNames(g.body.gateways);
+    LS.set(scnKey('*'), g.body.gateways || []);
     const rs = await Promise.all((g.body.gateways || []).filter(inScope).map((x) => fetchLogic(`${x.site}/${x.device}`)));
     const html = (await Promise.all(rs.filter((r) => r.ok).map(async (r) => {
-      const sc = await api('GET', `/api/v1/gateway-script?gw=${encodeURIComponent(`${r.body.site}/${r.body.device}`)}`);
+      const key = `${r.body.site}/${r.body.device}`;
+      const [sc] = await Promise.all([api('GET', `/api/v1/gateway-script?gw=${encodeURIComponent(key)}`), fetchScn(key)]);
       return card(r.body, sc.ok ? sc.body : null);
     }))).join('');
     body.innerHTML = html || '<span class="muted">Chưa có gateway nào báo logic (cần firmware board 0.3.9+ hoặc phần mềm gateway PC mới).</span>';
-    wireScript();
+    wireScript(); wireScn();
     body.querySelectorAll('[data-gl-ok]').forEach((b) => b.addEventListener('click', async () => {
       const gw = b.dataset.glOk;
       if (!await window.IosUI.confirm(`Áp dụng logic mới cho gateway ${nameOf(gw)}?\n\nCác hàng tô màu sẽ thay đổi cách gateway tự bật/tắt thiết bị (kể cả khi mất mạng).`)) return;
@@ -172,6 +249,16 @@
       msg('Đã từ chối đề xuất.');
       loadSection();
     }));
+  }
+  /** Không nối được server: chỉ hiện danh sách kịch bản đã lưu trên máy này (xem, không áp dụng). */
+  async function offlineList(g) {
+    const gws = LS.get(scnKey('*'), []).filter(inScope);
+    keepNames(gws);
+    await Promise.all(gws.map((x) => fetchScn(`${x.site}/${x.device}`)));
+    body.innerHTML = gws.map((x) => `${x.site}/${x.device}`).filter((gw) => scn.get(gw)?.body.scenarios.length)
+      .map((gw) => `<div style="border-top:1px solid var(--line,#333);padding:10px 0"><b>${esc(nameOf(gw))}</b>${scnPart(gw)}</div>`).join('');
+    wireScn();
+    msg(g ? S.errText(g.body.error) : 'Không kết nối được server.', true);
   }
   function wireScript() {
     body.querySelectorAll('[data-sc-ok]').forEach((b) => b.addEventListener('click', async () => {

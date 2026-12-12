@@ -44,7 +44,30 @@ export function initSimTables(db) {
       site TEXT NOT NULL, device TEXT NOT NULL, ts INTEGER NOT NULL, reply TEXT NOT NULL, days TEXT,
       PRIMARY KEY (site, device)
     );
+    CREATE TABLE IF NOT EXISTS sim_check_log (
+      site TEXT NOT NULL, device TEXT NOT NULL, ts INTEGER NOT NULL, reply TEXT NOT NULL, days TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_sim_check_log ON sim_check_log(site, device, ts);
   `);
+  // bản đang có trước khi có sổ: đưa vào làm mốc đầu để lần kiểm tra sau đã so được
+  db.exec(`INSERT INTO sim_check_log (site, device, ts, reply, days)
+    SELECT c.site, c.device, c.ts, c.reply, c.days FROM sim_check c
+    WHERE NOT EXISTS (SELECT 1 FROM sim_check_log l WHERE l.site = c.site AND l.device = c.device)`);
+}
+
+const KEEP_CHECKS = 20;
+/** Các lần nhà mạng trả lời KTTK (cũ trước) — webapp so hai lần để biết board đo thấp hơn nhà mạng bao nhiêu. */
+function logCheck(db, dev, ts, reply, days) {
+  db.prepare('INSERT INTO sim_check_log (site, device, ts, reply, days) VALUES (?, ?, ?, ?, ?)').run(dev.site, dev.device, ts, reply, days);
+  db.prepare(`DELETE FROM sim_check_log WHERE site = ? AND device = ? AND ts NOT IN
+    (SELECT ts FROM sim_check_log WHERE site = ? AND device = ? ORDER BY ts DESC LIMIT ${KEEP_CHECKS})`).run(dev.site, dev.device, dev.site, dev.device);
+}
+const parseDays = (t) => { try { return JSON.parse(t || '[]'); } catch { return []; } };
+export function simCheckOf(db, site, device) {
+  const r = db.prepare('SELECT ts, reply, days FROM sim_check WHERE site = ? AND device = ?').get(site, device);
+  const history = db.prepare('SELECT ts, reply, days FROM sim_check_log WHERE site = ? AND device = ? ORDER BY ts').all(site, device)
+    .map((x) => ({ ts: x.ts, reply: x.reply, days: parseDays(x.days) }));
+  return { last: r ? { ts: r.ts, reply: r.reply, days: parseDays(r.days) } : null, history };
 }
 
 function save(db, dev, id, bodyObj, now) {
@@ -61,8 +84,11 @@ export function simIngest(db, dev, q, now = Date.now()) {
   const { q: _q, ...rest } = q;
   clearPending(dev.site, dev.device, id);
   if (q.sms && typeof q.sms.reply === 'string' && q.sms.text === CHECK_SMS.text) {   // trả lời KTTK: giữ bản mới nhất riêng (kết quả chung bị đẩy ra sau 20 lần board báo)
+    const reply = q.sms.reply.slice(0, 600);
+    const days = JSON.stringify(Array.isArray(q.days) ? q.days.slice(-16) : []);
     db.prepare(`INSERT INTO sim_check (site, device, ts, reply, days) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(site, device) DO UPDATE SET ts = excluded.ts, reply = excluded.reply, days = excluded.days`).run(dev.site, dev.device, now, q.sms.reply.slice(0, 600), JSON.stringify(Array.isArray(q.days) ? q.days.slice(-16) : []));
+      ON CONFLICT(site, device) DO UPDATE SET ts = excluded.ts, reply = excluded.reply, days = excluded.days`).run(dev.site, dev.device, now, reply, days);
+    logCheck(db, dev, now, reply, days);
   }
   save(db, dev, id, rest, now);
 }
@@ -144,9 +170,7 @@ export function mountSimRelay(app, { db, requireAuth }) {
   app.get('/api/v1/sim/check', requireAuth, limit, (req, res) => {
     const g = own(req, req.query.gw);
     if (!g) return out(res, 403, { error: 'forbidden_gateway' });
-    const r = db.prepare('SELECT ts, reply, days FROM sim_check WHERE site = ? AND device = ?').get(g.site, g.device);
-    let days = []; try { days = JSON.parse(r?.days || '[]'); } catch { /* */ }
-    res.json({ last: r ? { ts: r.ts, reply: r.reply, days } : null });
+    res.json(simCheckOf(db, g.site, g.device));
   });
 
   app.get('/api/v1/sim/results', requireAuth, limit, (req, res) => {

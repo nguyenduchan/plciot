@@ -18,6 +18,7 @@ import { noteStatusChange, dupConfig } from './dupDetect.js';
 import { applyGatewayConfig } from './gatewayConfig.js';
 import { recordGatewayLan } from './gatewayUpdate.js';
 import { onGatewayAck } from './controlPublisher.js';
+import { traceAck } from './cmdTrace.js';
 import { planTelemetryMinMs } from './entitlements.js';
 import { gatewayEntitlement, touchGatewayActive, lapseAbandonedLicenses, storedChildren } from './gatewayLicense.js';
 import { createTeleAggregator } from './aggregate.js';
@@ -148,7 +149,7 @@ export function startMqttIngest(db) {
       const parsed = resolveIngestTopic(db, t);
       if (!parsed) return;
       const { site, device, kind } = parsed;
-      if (kind === 'ack') { onGatewayAck(parsed.mqttId, buf); simNoteAck(db, parsed, buf); }   // board đã trả lời: ngừng phát lại lệnh; modem_* bị từ chối thì ghi lỗi cho webapp
+      if (kind === 'ack') { traceAck(parsed.mqttId, buf); onGatewayAck(parsed.mqttId, buf); simNoteAck(db, parsed, buf); }   // board đã trả lời: ngừng phát lại lệnh; modem_* bị từ chối thì ghi lỗi cho webapp
       if (kind === 'rpcr') { onRpcReply(parsed.mqttId, buf); return; }   // trả lời cài đặt từ xa: không lưu, chỉ chuyển cho yêu cầu đang chờ
       if (kind === 'fwq') { onFwRequest(db, parsed.mqttId, buf); return; }   // board hỏi firmware qua MQTT (HTTPS hỏng): không lưu
       if (kind === 'status') noteGatewayStatus(parsed.mqttId, buf.toString());

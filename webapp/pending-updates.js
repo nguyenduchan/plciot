@@ -63,8 +63,10 @@
         const p = H.ok ? H.body.progress : null;
         if (p && p.phase !== 'done' && p.phase !== 'cancelled' && H.body.version !== p.to && newer(p.to, p.from || H.body.version)) {
           next.push({ type: 'ota-wait', gw, version: p.to, from: p.from || (H.body.version === p.to ? '' : H.body.version), progress: p });
+        } else if (H.ok && H.body.kind === 'mcu' && H.body.pending) {
+          if (newer(H.body.pending.to, H.body.version)) next.push({ type: 'ota-wait', gw, version: H.body.pending.to, from: H.body.version });
         } else if (H.ok && H.body.kind === 'mcu' && H.body.updateAvailable && H.body.release && newer(H.body.release.version, H.body.version)) {
-          next.push({ type: H.body.pending ? 'ota-wait' : 'ota', gw, version: H.body.release.version, from: H.body.version, notes: H.body.release.notes, builtAt: H.body.release.builtAt });
+          next.push({ type: 'ota', gw, version: H.body.release.version, from: H.body.version, choices: H.body.choices });
         }
       }));
       // việc về điều khiển trước, firmware sau cùng
@@ -86,9 +88,9 @@
     const ver = `${esc(i.from || '?')} → ${esc(i.version)}`;
     if (i.type === 'ota-wait') return `<div class="pu-it"><span class="pu-k">FIRMWARE</span><b>Cập nhật ${i.from ? ver : esc(i.version)}</b>
       ${i.progress && window.OtaProgress ? `<div data-otap="${esc(i.gw)}"></div>` : '<small>Board đang tự tải và cài, sẽ khởi động lại (~20 giây).</small>'}</div>`;
-    return `<div class="pu-it" data-otainfo="1" style="cursor:pointer" title="Xem nội dung thay đổi"><span class="pu-k">FIRMWARE</span><b>Có bản mới: ${ver}</b>
-      <small>Thay phần mềm của board, không phải duyệt logic hay script.${i.notes ? ` ${esc(String(i.notes).slice(0, 140))}` : ''} <u>Xem thay đổi</u></small>
-      <div class="pu-r"><button type="button" class="primary fit" data-ota="1">Cho phép cập nhật firmware</button></div></div>`;
+    return `<div class="pu-it"><span class="pu-k">FIRMWARE</span><b>Có bản mới: ${ver}</b>
+      <small>Thay phần mềm của board, không phải duyệt logic hay script.</small>
+      ${window.FwSelect?.html(i.gw, i.choices, i.from, { open: false }) || ''}</div>`;
   }
 
   function draw() {
@@ -111,15 +113,7 @@
 
   bar.addEventListener('click', async (e) => {
     const b = e.target.closest('button');
-    if (!b) {
-      if (!e.target.closest('[data-otainfo]')) return;
-      const it = items.find((x) => x.gw === shownGw && x.type === 'ota'); if (!it) return;
-      const d = it.builtAt ? new Date(it.builtAt).toLocaleString('vi-VN') : '';
-      return window.IosUI.alert(`Firmware ${it.from || '?'} → ${it.version}${d ? `
-Phát hành: ${d}` : ''}
-
-${String(it.notes || '').trim() || 'Chưa có mô tả thay đổi cho bản này.'}`);
-    }
+    if (!b) return;
     const gw = shownGw; const name = nameOf(gw);
     const find = (type) => items.find((i) => i.gw === gw && i.type === type);
     const done = async (m) => { await window.IosUI.alert(m); await load(); window.DevicesUi?.render?.(); };
@@ -141,10 +135,10 @@ ${String(it.notes || '').trim() || 'Chưa có mô tả thay đổi cho bản nà
       const r = await api('POST', `/api/v1/gateway-${script ? 'script' : 'logic'}/reject`, { gw, id: Number(b.dataset.sno || b.dataset.lno) });
       return r.ok ? done('Đã từ chối đề xuất.') : failed(r);
     }
-    if (b.dataset.ota) {
-      const i = find('ota'); if (!i) return;
-      if (!await window.IosUI.confirm(`Cho phép ${name} cài FIRMWARE ${i.version} (đang chạy ${i.from})?\n\nBạn hủy giữa chừng được. Các đầu ra được TẮT trong lúc khởi động lại (~20 giây); bản mới lỗi thì tự quay về bản cũ.`)) return;
-      const r = await send('/api/v1/ota/approve', { gw }, 'Xác nhận cho phép cập nhật firmware');
+    if (b.dataset.fwOk) {
+      const i = find('ota'); const c = window.FwSelect.choice(gw); if (!i || !c) return;
+      if (!await window.IosUI.confirm(window.FwSelect.confirmText(name, c, i.from))) return;
+      const r = await send('/api/v1/ota/approve', { gw, version: c.version }, 'Xác nhận cho phép cập nhật firmware');
       return r.ok ? done(`Đã cho phép cài ${r.body.version} — board sẽ tự cài trong vài phút.`) : failed(r);
     }
   });

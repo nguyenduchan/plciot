@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Smoke: GET /api/v1/radmin/ota (admin web xem OTA, chỉ đọc) — người thường bị chặn, thấy bản phát hành + trạng thái duyệt của chủ trạm. */
+/** Smoke: /api/v1/radmin/ota (admin web xem OTA, ẩn bản lỗi) — người thường bị chặn, thấy bản phát hành + trạng thái duyệt của chủ trạm. */
 import fs from 'fs'; import os from 'os'; import path from 'path'; import express from 'express';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'plc-ota-'));
 process.env.APP_JWT_SECRET = 'x'.repeat(32); process.env.DATA_DIR = tmp;
@@ -29,4 +29,24 @@ ok(r.s === 200 && r.j.releases.stable.version === 'mcu-0.5.0' && r.j.releases.de
 ok(r.j.boards.length === 1 && r.j.boards[0].updateAvailable && r.j.boards[0].latest === 'mcu-0.5.0' && r.j.boards[0].approval === null, 'board mcu-0.4.0: có bản mới, chủ chưa duyệt');
 db.prepare(`INSERT INTO audit_log (ts, event, user_id, detail) VALUES (?, 'ota_approve', (SELECT id FROM users WHERE username='usr'), 's1/b1 mcu-0.4.0 → mcu-0.5.0 (15 phút)')`).run(Date.now());
 r = await get('adm'); ok(r.j.boards[0].approval?.by === 'usr', 'chủ đã duyệt → hiện người duyệt + hạn');
+const hide = (u, body) => fetch(`${base}/api/v1/radmin/ota/hide`, { method: 'POST', headers: { 'x-u': u, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async (x) => ({ s: x.status, j: await x.json().catch(() => ({})) }));
+r = await hide('usr', { version: 'mcu-0.5.0', hidden: true }); ok(r.s === 403, 'người thường không ẩn được');
+r = await hide('adm', { version: '../x y', hidden: true }); ok(r.s === 400, 'tên phiên bản sai → 400');
+ok(O.offeredRelease(db, rel, '')?.version === 'mcu-0.5.0', 'chưa ẩn: người dùng được thấy');
+r = await hide('adm', { version: 'mcu-0.5.0', hidden: true, reason: 'treo RS485' }); ok(r.s === 200 && r.j.stopped === 1 && r.j.hidden[0].reason === 'treo RS485', 'ẩn: dừng cập nhật của board đã duyệt');
+ok(O.offeredRelease(db, rel, '') === null, 'đã ẩn: không đưa cho người dùng / board');
+r = await get('adm');
+ok(r.j.releases.stable.hidden === true && r.j.updatable === 0 && !r.j.boards[0].updateAvailable && r.j.boards[0].latestHidden, 'admin vẫn thấy bản đang ẩn, không tính là bản mới');
+let sent = null;
+await O.onFwRequest(db, 'a1b2c3d4e5f60718', Buffer.from('{"q":"info"}'), { releasesDir: rel, publish: (_id, _k, p) => { sent = JSON.parse(p); } });
+ok(sent?.t === 'err' && sent.e === 'no_release', 'board hỏi qua MQTT → no_release');
+r = await hide('adm', { version: 'mcu-0.5.0', hidden: false }); ok(r.s === 200 && r.j.hidden.length === 0 && O.offeredRelease(db, rel, '')?.version === 'mcu-0.5.0', 'hiện lại: người dùng thấy lại');
+// kho phiên bản: loại bản đang phát hành → đưa bản tốt trước đó; bản ký SAU bản đang phát hành không bao giờ được lấy
+const addVer = (v, at) => { fs.writeFileSync(path.join(rel, 'mcu', `firmware-${v}.bin`), v); fs.writeFileSync(path.join(rel, 'mcu', `firmware-${v}.json`), JSON.stringify({ version: v, file: `firmware-${v}.bin`, sha256: 'b'.repeat(64), sig: 'sig', builtAt: at })); };
+addVer('mcu-0.4.8', 0); addVer('mcu-0.4.9', 0); addVer('mcu-0.6.0', 9);
+r = await get('adm'); ok(r.j.versions.stable.map((x) => x.version).join() === 'mcu-0.5.0,mcu-0.6.0,mcu-0.4.9,mcu-0.4.8' && r.j.versions.stable[0].offered, 'admin thấy mọi phiên bản server giữ');
+await hide('adm', { version: 'mcu-0.5.0', hidden: true });
+ok(O.offeredRelease(db, rel, '')?.version === 'mcu-0.4.9', 'loại bản đang phát hành → bản tốt trước đó');
+await hide('adm', { version: 'mcu-0.4.9', hidden: true });
+ok(O.offeredRelease(db, rel, '')?.version === 'mcu-0.4.8', 'loại tiếp → lùi thêm một bản');
 srv.close(); console.log(fails ? `\n${fails} FAIL` : '\nTẤT CẢ OK'); process.exit(fails ? 1 : 0);

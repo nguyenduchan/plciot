@@ -49,6 +49,10 @@ void handle(const String& line) {
   } else if (cmd == "dev.https") {         // bản dev: {"cmd":"dev.https","Path":"/api/v1/mcu-firmware?ch=dev"}
     String resp; const int st = httpsGetOnCloud(String(SERVER_API_URL) + String(q["Path"] | "/api/v1/mcu-firmware"), resp);
     r["Ok"] = st > 0; r["Status"] = st; r["Bytes"] = resp.length(); r["Err"] = httpsLastError();
+  } else if (cmd == "dev.probe") {         // bản dev: {"cmd":"dev.probe","N":60,"Ms":2000} gửi gói thử QoS 1, xem kết quả ở modem.status → Ack
+    cloudDevProbe(q["N"] | 0, q["Ms"] | 2000); r["Ok"] = true;
+  } else if (cmd == "dev.busy") {          // bản dev: {"cmd":"dev.busy","N":3,"RetryAfter":0} giả lập server bận N lần nối kế tiếp
+    cloudDevBusy(q["N"] | 1, q["RetryAfter"] | 0); r["Ok"] = true;
   } else if (cmd == "dev.loss") {          // bản dev: {"cmd":"dev.loss","Tx":5,"Rx":5} cố ý làm mất % khung trên cầu 4G
     modemDevLoss(q["Tx"] | 0, q["Rx"] | 0); r["Ok"] = true;
   } else if (cmd == "dev.otadry") {

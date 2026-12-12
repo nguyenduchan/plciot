@@ -14,11 +14,11 @@ import { audit, clientIp, rateLimit } from '@plciot/security';
 import { callGateway } from './remoteAdmin.js';
 import { currentLogic } from './gatewayLogic.js';
 import { gatewaysOfUser } from './mqttIds.js';
+import { CAP2_CALL, fwAtLeast, scriptMinFw } from './fwReq.js';
 import { pushToGatewayUsers } from './webPush.js';
 
 export const SCRIPT_CAP = 'script1';
 export const SCRIPT_CAP2 = 'script2';   // hàm đợt 1 (docs/SCRIPT-FIRMWARE-FUNCTIONS.md)
-const CAP2_CALL = /(?<![\w.])(di_rises|di_falls|di_rose|di_fell|di_ms|do_why|do_wait_ms|do_ms|do_pulse|do_ok|age|quality|now_ms)\s*\(/;
 const CAP2_MESSAGE = 'Script dùng hàm mà firmware trên board chưa có — cần cập nhật firmware.';
 
 /** Script gọi hàm cần script2 trong khi board chưa báo năng lực đó → câu báo lỗi, còn lại ''. */
@@ -169,10 +169,21 @@ export function mountLogicScripts(app, { db, admin, requireAuth, security }) {
   }
 
   const capsOf = (dev) => currentLogic(db, dev.site, dev.device)?.caps;
-  /** Chạy testcase theo board này; firmware thiếu hàm script dùng thì không đạt. */
+  const fwOf = (site, device) => db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(site, device)?.version || '';
+  /** Firmware tối thiểu script đòi hỏi so với board này: { min, why, current, ok }. */
+  const fwNeed = (site, device, src) => {
+    const need = scriptMinFw(src);
+    if (!need) return null;
+    const current = fwOf(site, device);
+    return { ...need, current, ok: fwAtLeast(current, need.min) };
+  };
+
+  /** Chạy testcase theo board này; firmware thấp hơn mức script đòi hỏi / thiếu hàm thì không đạt. */
   async function testFor(dev, src, tests, fields) {
+    const need = fwNeed(dev.site, dev.device, src);
+    if (need && !need.ok) return { ok: false, minFw: need.min, error: `Script cần firmware ${need.min} trở lên (${need.why}); board đang chạy ${need.current}. Cập nhật firmware trước.` };
     const missing = missingCap(src, capsOf(dev));
-    return missing ? { ok: false, error: missing } : runScriptTests({ src, tests, fields });
+    return missing ? { ok: false, error: missing } : { ...await runScriptTests({ src, tests, fields }), minFw: need?.min };
   }
 
   /** Đọc script đang chạy + bảng giới hạn thiết bị từ board. */
@@ -307,7 +318,7 @@ export function mountLogicScripts(app, { db, admin, requireAuth, security }) {
     let pending = null;
     if (p) {
       const v = p.scriptId ? versionRow(p.scriptId, p.ver) : null;
-      pending = { ...p, remove: !p.scriptId, src: v?.src || '', tests: v?.tests || '' };
+      pending = { ...p, remove: !p.scriptId, src: v?.src || '', tests: v?.tests || '', fw: fwNeed(g.site, g.device, v?.src) };
     }
     const last = db.prepare(`SELECT script_id AS scriptId, ver, applied_at AS at FROM gateway_script_applies
       WHERE site = ? AND device = ? AND result IN ('ok', 'gỡ script') ORDER BY id DESC LIMIT 1`).get(g.site, g.device);
@@ -368,4 +379,6 @@ export function mountLogicScripts(app, { db, admin, requireAuth, security }) {
     audit(db, 'script_reject', { userId: req.user.id, ip: clientIp(req), detail: `${g.site}/${g.device} #${p.id} (${p.proposed_by})` });
     return res.json({ ok: true });
   });
+
+  return { readBoard, writeBoard, testFor, fwNeed, busy };   // dùng chung với kịch bản (logicScenarios.js)
 }

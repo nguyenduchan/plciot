@@ -9,7 +9,7 @@
 
 class WsClient final : public Client {
  public:
-  explicit WsClient(NetworkClientSecure& tls) : tls_(tls) {}
+  explicit WsClient(NetworkClientSecure& tls) : tls_(&tls), wsTls_(&tls) {}
   ~WsClient() override = default;
   WsClient(const WsClient&) = delete;
   WsClient& operator=(const WsClient&) = delete;
@@ -19,6 +19,14 @@ class WsClient final : public Client {
   /// Mở TLS tới host:port rồi bắt tay WebSocket tại path. Trả true khi server trả 101 + Accept đúng. err = lý do khi lỗi.
   /// viaPort != 0: TCP tới 127.0.0.1:viaPort (cầu modem 4G) — TLS vẫn gửi SNI và kiểm chứng chỉ theo host.
   bool open(const String& host, uint16_t port, const String& path, int32_t timeoutMs, String& err, uint16_t viaPort = 0);   // flawfinder: ignore — open() là bắt tay WebSocket qua TLS, không mở tệp
+
+  /// MQTT thẳng trên TLS (không WebSocket, không Cloudflare) tới broker host:port qua cầu 127.0.0.1:viaPort. Chứng chỉ tự ký của broker
+  /// được GHIM: dấu vân tay SHA-256 phải khớp một mục trong pins ("a,b") trước khi gửi bất cứ gì. tls = phiên TLS riêng cho đường này.
+  bool openDirect(NetworkClientSecure& tls, const String& host, const String& pins, int32_t timeoutMs, String& err, uint16_t viaPort);   // flawfinder: ignore — không mở tệp
+  [[nodiscard]] bool direct() const { return raw_; }
+  [[nodiscard]] int rejectStatus() const { return rejectStatus_; }       // mã HTTP khi server từ chối WebSocket (0 = không phải bị từ chối)
+  [[nodiscard]] uint32_t retryAfterSec() const { return retryAfter_; }   // header Retry-After của lần từ chối (0 = không có)
+  [[nodiscard]] int fd() const { return tls_->fd(); }
 
   // Client (PubSubClient chỉ dùng khi đã mở bằng open(): connected() đúng nên nó không tự gọi connect)
   int connect(IPAddress /*ip*/, uint16_t /*port*/) override { return 0; }
@@ -53,7 +61,12 @@ class WsClient final : public Client {
   void guardStall();                        // đứng giữa một gói quá lâu → đóng (PubSubClient bỏ dở rồi đọc lệch sẽ ghi tràn bộ đệm)
   void noteWhy(const char* code, const String& text);   // ghi lý do đóng (chỉ lý do đầu tiên)
 
-  NetworkClientSecure& tls_;
+  NetworkClientSecure* tls_;          // phiên đang dùng (wsTls_ hoặc phiên đường thẳng)
+  NetworkClientSecure* wsTls_;
+  bool raw_ = false;                  // MQTT thẳng trên TLS: không bóc / dựng khung WebSocket
+  int rejectStatus_ = 0;
+  uint32_t retryAfter_ = 0;
+  void resetRx();
   bool open_ = false;
   const char* whyCode_ = "";
   String whyText_;

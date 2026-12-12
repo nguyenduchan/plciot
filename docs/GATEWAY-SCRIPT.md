@@ -18,6 +18,15 @@ Duyệt cần xác thực như lệnh điều khiển; người được chia s�
 (thiết bị đổi mà không còn đạt → đề xuất lỗi), rồi gửi `PUT /api/script` kèm mã duyệt `appr`. Board mất mạng → đề xuất vẫn chờ.
 Đề xuất mới thay đề xuất đang chờ. Script lưu thành danh sách dùng chung, mỗi lần lưu là một phiên bản.
 
+## Kịch bản (2026-12-12)
+Board chỉ có một chương trình chung, nên mỗi **kịch bản** của một gateway là **một bảng logic hoặc một phiên bản script**.
+- Quản trị viên: `/admin-logic.html` → khung *Kịch bản của gateway này* → lưu bảng logic đang soạn hoặc phiên bản script đang mở (đã đạt testcase). Lưu không gửi gì xuống board.
+- Chủ trạm: webapp → Cài đặt → *Logic điều khiển gateway* → ô **Kịch bản** → xem → **Áp dụng** (xác nhận như lệnh điều khiển, đó là bước duyệt).
+- Áp dụng bảng logic → gửi bảng (giữ hẹn giờ / cài đặt tự động của chủ trạm) rồi gỡ script. Áp dụng script → bỏ luật "khi mất mạng" của bảng, giữ điều kiện / liên động / tự tắt / hẹn giờ, rồi nạp script.
+- Bản gốc ở server (`gateway_scenarios`, schema 41); trình duyệt giữ bản sao (`localStorage` `scn:…`) để xem khi không nối được server.
+- Server `cloud/app/src/logicScenarios.js`; test `node cloud/app/scripts/smoke-logic-scenarios.js`.
+- Đề xuất bảng logic / script kiểu cũ (duyệt từng đề xuất) vẫn giữ nguyên và không tự gỡ chương trình kia.
+
 ## Soạn bằng hàng NẾU – THÌ (2026-12-08)
 Tab **🧩 Giao diện** → **＋ Thêm logic** → loại "Điều khiển (chạy bằng script)" (`webapp/admin-logic-rows.js`); nút **📜 Tạo script từ giao diện**
 sinh mã Berry + testcase rồi đưa sang tab 📜 Berry script (tab này chỉ có mã); firmware không đổi.

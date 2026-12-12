@@ -2,11 +2,13 @@
 //   Ethernet / Wi-Fi: chen vào netif của lwIP, đếm MỌI gói IP vào/ra (gồm tiêu đề IP/TCP, gói gửi lại, DNS, DHCP, ARP và cả truy cập trong LAN).
 //   4G: TCP/IP nằm trong modem, board chỉ thấy luồng byte qua cầu RS485 → modem.cpp cộng thêm tiêu đề gói + ACK + mở phiên (ƯỚC LƯỢNG).
 // Server nhận SỐ CỘNG DỒN của từng ngày (gói mất không mất số); board ghi flash TRƯỚC khi gửi nên sau mất điện số không nhỏ hơn số đã báo.
+// Phần chưa ghi flash giữ thêm trong RTC RAM (cập nhật mỗi kNetHookMs): khởi động lại không mất điện (phần mềm, panic, watchdog) không mất số.
 #include "gw.h"
 #include "consts.h"
 #include <LittleFS.h>
 #include <atomic>
 #ifndef GW_SIM
+#include <esp_attr.h>
 #include <esp_netif.h>
 #include <esp_netif_net_stack.h>
 #include <lwip/netif.h>
@@ -26,7 +28,20 @@ SemaphoreHandle_t s_mx = nullptr;
 std::vector<Day> s_days;                          // giữ bằng NLock (cùng s_seen, s_dirty)
 std::array<uint32_t, kCounters> s_seen{};         // phần của s_cnt đã cộng vào s_days
 bool s_dirty = false;
-uint32_t s_savedAt = 0, s_hookAt = 0;
+uint32_t s_savedAt = 0, s_hookAt = 0, s_collectAt = 0;
+
+// Bản sao 2 ngày gần nhất trong RTC RAM: [dấu, (ngày, 6 bộ đếm) × 2, tổng kiểm]. Mảng uint32 thuần để lúc khởi động KHÔNG bị gán lại.
+constexpr size_t kKeepDays = 2, kKeepRow = kCounters + 1U, kKeepWords = kKeepDays * kKeepRow + 2U;
+#ifdef GW_SIM
+std::array<uint32_t, kKeepWords> s_keep{};
+#else
+RTC_NOINIT_ATTR std::array<uint32_t, kKeepWords> s_keep;
+#endif
+uint32_t keepSum() {   // FNV-1a theo từ: RTC RAM sau khi cấp điện là rác
+  uint32_t h = 2166136261U;
+  for (size_t i = 0; i + 1U < kKeepWords; i++) { h = (h ^ s_keep.at(i)) * 16777619U; }
+  return h;
+}
 
 struct NLock {
   NLock() { lockTake(s_mx, "netmeter"); }
@@ -41,16 +56,49 @@ Day& dayOf(uint32_t day) {
   }
   return s_days.back();
 }
+void keepStore() {   // giữ khoá
+  s_keep.fill(0U);
+  s_keep.at(0) = kNetRtcMagic;
+  const size_t n = s_days.size() < kKeepDays ? s_days.size() : kKeepDays;
+  for (size_t k = 0; k < n; k++) {
+    const Day& d = s_days.at(s_days.size() - n + k);
+    const size_t at = 1U + k * kKeepRow;
+    s_keep.at(at) = d.day;
+    for (size_t i = 0; i < kCounters; i++) { s_keep.at(at + 1U + i) = d.v.at(i); }
+  }
+  s_keep.at(kKeepWords - 1U) = keepSum();
+}
+/// Sau load(): lấy lại phần đếm chưa kịp ghi flash trước khi khởi động lại (số của một ngày chỉ tăng → lấy giá trị lớn hơn).
+void keepRestore() {   // giữ khoá
+  if (s_keep.at(0) != kNetRtcMagic || s_keep.at(kKeepWords - 1U) != keepSum()) { return; }
+  for (size_t k = 0; k < kKeepDays; k++) {
+    const size_t at = 1U + k * kKeepRow;
+    const uint32_t day = s_keep.at(at);
+    if (day == 0U) { continue; }
+    Day* x = nullptr;
+    for (Day& d : s_days) { if (d.day == day) { x = &d; } }
+    if (x == nullptr) {
+      if (!s_days.empty() && s_days.back().day > day) { continue; }
+      x = &dayOf(day);
+    }
+    for (size_t i = 0; i < kCounters; i++) {
+      const uint32_t v = s_keep.at(at + 1U + i);
+      if (v > x->v.at(i)) { x->v.at(i) = v; s_dirty = true; }
+    }
+  }
+}
 /// Cộng byte mới vào ngày hôm nay (giữ khoá). Chưa có giờ thì để lại, tính khi có giờ.
 void collect() {
   if (!timeSynced()) { return; }
   const auto today = static_cast<uint32_t>((nowMs() / 1000 + kVnOffsetSec) / 86400);
+  bool changed = false;
   for (size_t i = 0; i < kCounters; i++) {
     const uint32_t now = s_cnt.at(i).load();
     const uint32_t add = now - s_seen.at(i);
     if (add == 0U) { continue; }
-    dayOf(today).v.at(i) += add; s_seen.at(i) = now; s_dirty = true;
+    dayOf(today).v.at(i) += add; s_seen.at(i) = now; s_dirty = true; changed = true;
   }
+  if (changed) { keepStore(); }
 }
 void putDay(JsonArray a, const Day& d) {
   const JsonArray e = a.add<JsonArray>(); e.add(d.day);
@@ -132,7 +180,7 @@ void hookTick() {
 
 void netMeterBegin() {
   s_mx = xSemaphoreCreateRecursiveMutex();
-  { const NLock l; load(); }
+  { const NLock l; load(); keepRestore(); }
   hookTick();
 }
 
@@ -140,10 +188,13 @@ void netMeterModem(uint32_t tx, uint32_t rx) { s_cnt.at(kLteTx).fetch_add(tx); s
 
 void netMeterLoop() {
   hookTick();
+  if (millis() - s_collectAt < kNetHookMs) { return; }
+  s_collectAt = millis();
+  const NLock l;
+  collect();   // vào RTC RAM ngay, flash thì thưa
   if (millis() - s_savedAt < kNetSaveMs) { return; }
   s_savedAt = millis();
-  const NLock l;
-  collect(); save();
+  save();
 }
 
 void netMeterFlush() { const NLock l; collect(); save(); }

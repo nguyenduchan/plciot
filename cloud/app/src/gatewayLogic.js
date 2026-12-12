@@ -146,7 +146,7 @@ export function changedChannels(a, b) {
 const kindOf = (db, site, device) => (String(db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(site, device)?.version || '').startsWith('mcu') ? 'mcu' : 'pc');
 
 /** Gửi chương trình xuống gateway (rpc PUT /api/offline có mã duyệt; board: base64 thường, gateway PC: gzip). → {ok, rev} | {error, status} */
-async function sendProgram(db, { site, device, program, rev, label, appr }) {
+export async function sendProgram(db, { site, device, program, rev, label, appr }) {
   const dev = db.prepare('SELECT mqtt_id FROM devices WHERE site = ? AND device = ?').get(site, device);
   if (!dev?.mqtt_id) return { error: 'gateway_not_found', status: 404 };
   const body = JSON.stringify({ Rev: rev, TzMin: program.TzMin, Do: program.Do });

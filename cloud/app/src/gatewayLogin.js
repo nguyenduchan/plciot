@@ -167,6 +167,11 @@ export function mountGatewayLogin(app, { db, requireAuth, jwtSecret, publicUrl }
       target = findUserByUsername(db, forUser);
       if (!target || target.disabled) return res.status(404).json({ error: 'user_not_found' });
     }
+    // webapp tự hiện mã khi mở mục (reuse): còn mã của chính mình dùng được thì hiện lại, không sinh thêm
+    if (req.body?.reuse === true && target.id === req.user.id) {
+      const old = db.prepare("SELECT user_code, expires_at FROM gateway_logins WHERE kind = 'code' AND user_id = ? AND status = 'approved' AND expires_at > ? ORDER BY expires_at DESC LIMIT 1").get(target.id, now + 60_000);
+      if (old) return res.json({ ok: true, code: fmt(old.user_code), expiresIn: Math.round((old.expires_at - now) / 1000), forUser: target.username });
+    }
     const open = db.prepare("SELECT COUNT(*) AS n FROM gateway_logins WHERE kind = 'code' AND user_id = ? AND status = 'approved' AND expires_at > ?").get(target.id, now).n;
     if (open >= MAX_CODES_OPEN_PER_USER) return res.status(429).json({ error: 'too_many_codes' });
     for (let i = 0; i < 5; i++) {

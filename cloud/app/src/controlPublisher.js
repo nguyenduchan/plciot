@@ -1,4 +1,5 @@
 import mqtt from 'mqtt';
+import { traceResent, tracePublished } from './cmdTrace.js';
 import { topicOf, withSchema } from './contract.js';
 import { shardOf, allShards, shardUrls } from './shards.js';
 import { signCmd } from './cmdSign.js';
@@ -99,7 +100,7 @@ function retryUntilAck(mqttId, id, resend, delays = RETRY_AT_MS) {
   clearTimeout(unacked.get(key));
   const next = (i) => {
     if (i >= delays.length) { unacked.delete(key); return; }
-    const t = setTimeout(() => { Promise.resolve(resend()).catch((e) => console.error('cmd retry', e.message)); next(i + 1); }, delays[i]);
+    const t = setTimeout(() => { traceResent(id); Promise.resolve(resend()).catch((e) => console.error('cmd retry', e.message)); next(i + 1); }, delays[i]);
     t.unref?.();
     unacked.set(key, t);
   };
@@ -133,5 +134,7 @@ export async function publishCmd(site, device, cmd, opts = {}) {
   if (payload.id && payload.sys !== 'reboot' && opts.mqttId && retryFilter?.(opts.mqttId)) retryUntilAck(opts.mqttId, payload.id, send);
   // lệnh người dùng (và tín hiệu có id cần board trả lời) = mức điều khiển; tín hiệu còn lại = mức giám sát
   const prio = !payload.sys || payload.id ? PRIO.CONTROL : PRIO.MONITOR;
-  return sendQueued(opts.mqttId, prio, send, { commandId: payload.id });
+  const sent = await sendQueued(opts.mqttId, prio, send, { commandId: payload.id });
+  tracePublished(payload.id);
+  return sent;
 }

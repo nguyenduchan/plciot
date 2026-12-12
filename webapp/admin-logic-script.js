@@ -134,7 +134,7 @@ expect do1 on       expect tb.gia_tri 30         expect_reject tb.gia_tri</pre>
   function drawReport(r) {
     if (!r) { $('#sc-report').innerHTML = ''; return; }
     const head = r.error || r.compile;
-    $('#sc-report').innerHTML = `${head ? `<div class="lg-w bad">${esc(head)}</div>` : ''}${(r.tests || []).map((t) => `
+    $('#sc-report').innerHTML = `${r.minFw ? `<p class="help">Script này cần firmware ${esc(r.minFw)} trở lên.</p>` : ''}${head ? `<div class="lg-w bad">${esc(head)}</div>` : ''}${(r.tests || []).map((t) => `
       <details class="sc-t" ${t.ok ? '' : 'open'}><summary>${t.ok ? '✔' : '✖'} ${esc(t.name)}</summary>
       ${t.fails ? `<pre class="sc-fail">${esc(t.fails)}</pre>` : ''}${t.log ? `<pre class="lg-cheat">${esc(t.log)}</pre>` : ''}</details>`).join('')}`;
   }
@@ -220,7 +220,7 @@ expect do1 on       expect tb.gia_tri 30         expect_reject tb.gia_tri</pre>
   $('#sc-src').addEventListener('keydown', (e) => { if (e.key === 'Tab') { e.preventDefault(); e.target.setRangeText('  ', e.target.selectionStart, e.target.selectionEnd, 'end'); sizes(); } });
 
   host.querySelector('.sc-docbar').addEventListener('click', (e) => { const b = e.target.closest('[data-doc]'); if (b) window.LGDocs?.show(b.dataset.doc); });
-  window.LGScript = { readBoard };
+  window.LGScript = { readBoard, current: () => (doc && loaded && !dirty() && loaded.testedOk ? { id: doc.id, ver: loaded.ver } : null) };   // phiên bản đang mở, dùng cho kịch bản
   let shown = false;
   function activate() {
     if (host.hidden) return;

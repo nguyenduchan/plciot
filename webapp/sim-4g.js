@@ -114,6 +114,33 @@
     return packs.find((x) => want && norm(x.name) && (norm(x.name).includes(want) || want.includes(norm(x.name)))) || [...packs].sort((a, b) => b.end - a.end)[0] || null;
   }
 
+  /** Board đo THẤP hơn nhà mạng tính (không thấy gói gửi lại, lưu lượng riêng của modem; mất phần đếm khi khởi động lại): hai lần nhà mạng
+   *  báo trong cùng chu kỳ + cùng gói cho tỷ lệ thật = nhà mạng đã trừ ÷ board đo thêm. Chênh dưới CAL_MIN_MB thì chưa đủ tin (tin báo làm tròn MB). */
+  const CAL_MIN_MB = 10; const CAL_MAX = 3;
+  function calibrate(history, plan, net, cy) {
+    const list = (history || []).filter((r) => dayOfTs(r.ts) >= cy.start).sort((x, y) => x.ts - y.ts)
+      .map((r) => ({ ...r, pk: mainPack(packsOf(r.reply), plan) })).filter((r) => r.pk);
+    const b = list.at(-1); if (!b) return null;
+    let a = b;
+    for (let i = list.length - 2; i >= 0; i -= 1) {   // lùi tới khi đổi gói / nạp thêm
+      if (list[i].pk.name !== b.pk.name || list[i].pk.remain < a.pk.remain) break;
+      a = list[i];
+    }
+    if (a === b) return null;
+    const dayA = dayOfTs(a.ts); const dayB = dayOfTs(b.ts);
+    const snap = (r, d) => (Array.isArray(r.days) ? r.days : []).find((e) => e[0] === d)?.[1];   // bộ đếm của board đúng lúc báo
+    const va = snap(a, dayA) || 0; const vb = snap(b, dayB) || 0;
+    const all = new Map(days4g(net));
+    let board = vb - va;
+    if (dayB > dayA) {
+      board = Math.max(0, (all.get(dayA) || 0) - va) + vb;
+      for (let d = dayA + 1; d < dayB; d += 1) board += all.get(d) || 0;
+    }
+    const carrier = a.pk.remain - b.pk.remain;
+    if (carrier < CAL_MIN_MB * 1048576 || board < 1048576) return null;
+    return { factor: Math.min(CAL_MAX, Math.max(1, carrier / board)), carrier, board, from: a.ts, to: b.ts };
+  }
+
   /** Data đã dùng trong chu kỳ. Mốc đo = hạn mức trừ số nhà mạng báo còn lại (trả lời KTTK) + byte board đếm thêm từ mốc đó;
    *  chưa có mốc thì chỉ ước tính từ byte board đếm. */
   const days4g = (net) => (net?.days || []).filter((x) => x['4g']).map((x) => [x.d, x['4g'][0] + x['4g'][1]]);
@@ -135,7 +162,8 @@
     }
     const a = anchors.sort((x, y) => y.at - x.at)[0] || null;
     if (!m && !a) return null;
-    const used = a ? a.used + Math.max(0, counted - a.counted) * OH : counted * OH;
+    const cal = a ? calibrate(chk.history, plan, net, cy) : null;
+    const used = a ? a.used + Math.max(0, counted - a.counted) * OH * (cal?.factor || 1) : counted * OH;
     const cycleDays = Math.max(1, cy.end - cy.start); const elapsed = Math.min(cycleDays, Math.max(0.25, now / DAY - (cy.start - 7 / 24)));
     const recent = days.filter((x) => x.d > cy.today - 7);
     const avg = a || !recent.length ? used / elapsed : (recent.reduce((s2, x) => s2 + x.b, 0) * OH) / Math.min(7, recent.length);
@@ -143,12 +171,14 @@
     return {
       ts: m ? m.ts : a.at, cy, cycleDays, elapsed, daysLeft, used, quota, left: quota ? Math.max(0, quota - used) : null, pct: quota ? Math.round((used * 100) / quota) : null,
       avg, projected: used + avg * Math.max(0, cycleDays - elapsed), runOut: quota && avg > 0 ? Math.floor((quota - used) / avg) : null,
-      src: a?.src || 'board', at: a?.at || 0, anchor: a,
+      src: a?.src || 'board', at: a?.at || 0, anchor: a, cal,
       days: days.filter((x) => x.d > cy.today - 14).map((x) => ({ d: x.d, b: x.b * OH })), counted, allDays: days, factor: OH,
     };
   }
-  const srcText = (u) => (u.src === 'carrier' ? `Theo số nhà mạng báo lúc ${when(u.at)}, cộng phần board đếm thêm.`
-    : 'Ước tính từ byte board đếm (TCP/IP do modem xử lý nên không đo trực tiếp được). Bấm “Kiểm tra data với nhà mạng” để chỉnh theo số của nhà mạng.');
+  const times = (f) => f.toLocaleString('vi-VN', { maximumFractionDigits: 1 });
+  const srcText = (u) => (u.src !== 'carrier' ? 'Ước tính từ byte board đếm, THƯỜNG THẤP hơn nhà mạng tính (TCP/IP do modem xử lý nên không đo trực tiếp được). Bấm “Kiểm tra data với nhà mạng” để chỉnh theo số của nhà mạng.'
+    : !u.cal ? `Theo số nhà mạng báo lúc ${when(u.at)}, cộng phần board đếm thêm (phần này thường thấp hơn thực tế).`
+      : `Theo số nhà mạng báo lúc ${when(u.at)}, cộng phần board đếm thêm × ${times(u.cal.factor)} (từ ${when(u.cal.from)} đến ${when(u.cal.to)} nhà mạng trừ ${mb(u.cal.carrier)}, board đo ${mb(u.cal.board)}).`);
 
   // ---- giao diện
   const state = new Map();   // gw → { results, store, name, mcu }
@@ -305,13 +335,15 @@
     const days = net?.days || [];
     if (!days.length) return '<div class="sim-topup"><b>Dung lượng theo đường mạng</b><p class="muted" style="margin:6px 0 0">Chưa có số liệu. Board cần firmware mới (mcu-0.6.8 trở lên) và gửi 15 phút một lần.</p></div>';
     const cy = cycleOf(plan?.cycleDay || 1, now);
+    const first4g = days.find((x) => x['4g'])?.d;
+    const partial = first4g > cy.start ? ` Số 4G mới đo từ ${esc(dmy(dayStr(first4g)))} nên cột “Chu kỳ này” còn thiếu các ngày trước đó.` : '';
     const cols = [['Hôm nay', days.filter((x) => x.d === cy.today)], ['Hôm qua', days.filter((x) => x.d === cy.today - 1)], ['Chu kỳ này', days.filter((x) => x.d >= cy.start)]];
     const row = ([k, label]) => `<tr><th>${label}</th>${cols.map(([, d]) => `<td><b>${mb(sumOf(d, k, 0) + sumOf(d, k, 1))}</b><small>↑ ${mb(sumOf(d, k, 0))} ↓ ${mb(sumOf(d, k, 1))}</small></td>`).join('')}</tr>`;
     const perDay = [...days].reverse().slice(0, 31).map((x) => `<tr><th>${esc(dmy(dayStr(x.d)).slice(0, 5))}</th>${LINKS.map(([k]) => `<td>${x[k] ? mb(x[k][0] + x[k][1]) : '—'}</td>`).join('')}</tr>`).join('');
     return `<div class="sim-topup"><b>Dung lượng theo đường mạng</b>
       <table class="sim-net"><tr><th></th>${cols.map(([t]) => `<th>${t}</th>`).join('')}</tr>${LINKS.map(row).join('')}</table>
       <details><summary>Theo từng ngày</summary><table class="sim-net"><tr><th>Ngày</th>${LINKS.map(([, l]) => `<th>${l}</th>`).join('')}</tr>${perDay}</table></details>
-      <p class="muted" style="font-size:12px;margin:6px 0 0">Dây mạng / Wi-Fi: đo mọi gói IP, gồm cả truy cập trong mạng nội bộ. 4G: ước lượng gồm tiêu đề gói. Chu kỳ từ ${esc(dmy(dayStr(cy.start)))}. Cập nhật ${esc(when(net.updatedAt))}.</p></div>`;
+      <p class="muted" style="font-size:12px;margin:6px 0 0">Dây mạng / Wi-Fi: đo mọi gói IP, gồm cả truy cập trong mạng nội bộ. 4G: board ước lượng, THƯỜNG THẤP hơn nhà mạng tính (không thấy gói gửi lại, lưu lượng riêng của modem; mất phần đếm khi board khởi động lại).${partial} Chu kỳ từ ${esc(dmy(dayStr(cy.start)))}. Cập nhật ${esc(when(net.updatedAt))}.</p></div>`;
   }
 
   /** Board có dùng 4G không: không thì ẩn phần SIM / gói cước. */

@@ -16,7 +16,7 @@ Board **chưa gắn tài khoản** (chưa có chủ): PC quản trị đã ghép
 1. Build → ký → đưa lên VPS:
    ```powershell
    cd gateway-mcu; .\build.ps1 -Pio D:\pio\penv\Scripts\pio.exe
-   node ..\cloud\app\scripts\sign-mcu-firmware.js sign .pio\build\waveshare-s3-eth-8di-8do\firmware.bin mcu-0.3.8 --notes "Nội dung thay đổi" --out ..\releases\mcu
+   node ..\cloud\app\scripts\sign-mcu-firmware.js sign .pio\build\waveshare-s3-eth-8di-8do\firmware.bin mcu-0.3.8 --added "Tính năng mới" --fixed "Lỗi đã sửa" --out ..\releases\mcu
    cd ..; .\cloud\scripts\sync-vps.ps1 -SkipGateway
    ```
    Lệnh ký cũng tạo `firmware.bin.json` cạnh file `.bin` — GatewayApp (nút **Firmware…**) đọc file này khi nạp qua LAN.
@@ -121,6 +121,27 @@ Sự cố 2026-11-27 (u15/gw03, board ở nhà, người ở văn phòng): board
 - Server: `audit_log` `ota_approve` (ai duyệt, bản nào → bản nào), `radmin_*` (cài đặt từ xa).
 - Board không có SSH; "truy cập bất thường" = các sự kiện trên.
 
+## Kho phiên bản và loại bản lỗi (admin)
+
+Server giữ MỌI bản đã ký: `releases/mcu[-dev]/firmware-<v>.{bin,json}`; `manifest.json` = bản đang phát hành. Người dùng nhận bản đang phát hành, nếu bản đó bị loại thì bản tốt mới nhất trước nó (webapp báo "bản CŨ HƠN" nếu board đang chạy bản mới hơn, không tự nhắc). Bản cũ từ thư mục sao lưu: `scripts/import-mcu-releases.js`
+
+Quản trị → Hệ thống → Firmware → **Loại bản lỗi này** (`POST /api/v1/radmin/ota/hide {version, hidden, reason}`, bảng `fw_hidden`, `fwHidden.js`).
+
+- Bản đang ẩn: người dùng không thấy "bản mới", không duyệt được; board không lấy được qua HTTPS, MQTT hay gateway PC (`no_release`).
+- Chủ trạm đã duyệt mà board chưa tải xong: server gửi `ota_cancel`, ghi vào lịch sử của chủ trạm. Board đã cài vẫn chạy bản đó (trang admin đánh dấu "đang chạy bản lỗi đã ẩn").
+- Loại không xoá file: **Khôi phục** là dùng lại được. Bản sửa phát hành dưới tên phiên bản mới thì tự hiện.
+
+## Chọn phiên bản (LTS / mới nhất), phiên bản tối thiểu, update log
+
+- Chủ trạm thấy ô **Phiên bản** (Cài đặt → Phiên bản & cập nhật, và tab Cập nhật firmware): bản mới nhất + các bản **LTS** cũ hơn, mỗi bản kèm *Tính năng mới* / *Đã sửa*. Một thành phần dùng chung: `webapp/fw-select.js`.
+- **LTS** do quản trị đánh dấu (Hệ thống → Firmware → *Đánh dấu LTS*, bảng `fw_lts`, `POST /api/v1/radmin/ota/lts`). Bản bị loại vì lỗi thì không chọn được.
+- `POST /api/v1/ota/approve {gw, version}`: bỏ `version` = bản mới nhất. Server đưa xuống board đúng bản đã duyệt (MQTT theo gateway; HTTPS board hỏi `?v=`).
+- Board từ **mcu-0.6.10** nhận `ota_allow.ver` và từ chối cài bản khác bản đã chọn. Board cũ hơn chỉ chọn được bản mới nhất.
+- **Phiên bản tối thiểu** (`cloud/app/src/fwReq.js`, bảng `FW_MIN`): tính từ script và bảng logic đang chạy; script tự khai thêm bằng `# min-fw: mcu-x.y.z`. Bản thấp hơn mức đó không chọn được (kèm lý do); ngược lại script cần mức cao hơn board đang chạy thì không kiểm / gửi / duyệt / áp dụng được.
+- **Update log**: bắt buộc khi ký bản mới: `sign-fw-vps.ps1 … -Added "…" -Fixed "…"` (hoặc `sign-mcu-firmware.js … --added "…" --fixed "…"`), lưu trong manifest (`changes`). Các bản ký trước đó: `cloud/app/src/fwChangelog.js`.
+- Đường qua gateway PC (board slave): GatewayApp tải bản mới nhất, nên chọn LTS qua đường này sẽ không khớp SHA-256 và không cài.
+- Kiểm thử: `node cloud/app/scripts/smoke-fw-select.js`.
+
 ## Kiểm thử
 
 - Server: `node cloud/app/scripts/smoke-mcu-ota.js` (51 kiểm tra, gồm đường chuyển tiếp qua gateway PC, tải qua MQTT, khởi động lại từ xa).
@@ -135,7 +156,7 @@ Sự cố 2026-11-27 (u15/gw03, board ở nhà, người ở văn phòng): board
 
 - Env `waveshare-dev` trong `gateway-mcu/platformio.ini` tin THÊM khoá dev (KHÔNG phải khoá phát hành) và tải bản mới ở `?ch=dev`.
 - **Khoá dev nằm trên VPS** (từ mcu-0.4.16-dev, `FW_DEV_PUBKEY2`): `/root/.plciot/fw-sign-dev.pem`, chỉ root đọc, ngoài container app. PC dev không giữ khoá.
-  - Ký + đưa lên kênh dev: `.\cloud\scripts\sign-fw-vps.ps1 -Bin <firmware.bin> -Version mcu-x.y.z-dev -Notes "…"`. Ký trong container dùng một lần (`--network none`, khoá gắn chỉ đọc); bản trước sao lưu ở `releases/mcu-dev-bak/`.
+  - Ký + đưa lên kênh dev: `.\cloud\scripts\sign-fw-vps.ps1 -Bin <firmware.bin> -Version mcu-x.y.z-dev -Added "…" -Fixed "…"`. Ký trong container dùng một lần (`--network none`, khoá gắn chỉ đọc); bản trước sao lưu ở `releases/mcu-dev-bak/`.
   - Ai có SSH root vào VPS thì phát hành được bản dev. Chiếm root VPS = có cả khoá ký firmware dev lẫn khoá lệnh (`ota_allow`) → cài được firmware tuỳ ý lên **board dev**. Board phát hành không tin khoá này.
   - `FW_DEV_PUBKEY` (khoá cũ ở PC nhà, `~/.plciot/fw-sign-dev.pem`) còn giữ để chuyển tiếp; bỏ khi không dùng nữa.
   - Chuyển board dev đang chạy ở xa sang khoá mới: bản chuyển tiếp 0.4.16-dev ký **một lần** bằng khoá phát hành (chỉ để ở kênh dev, thay ngay bằng 0.4.17-dev do VPS ký) — 2026-11-27.

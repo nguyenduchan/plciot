@@ -151,6 +151,12 @@ const uint32_t kTxPassMaxMs = 2000;          // một lượt txService gửi t�
 const uint32_t kMqttLockMs = 3000;           // task khác chờ khoá MQTT để gửi tối đa ngần này rồi bỏ qua
 const uint32_t kMqttGoingDownLockMs = 2000;  // báo "rebooting" trước khi khởi động lại
 const uint32_t kMqttBackoffMinMs = 2000, kMqttBackoffMaxMs = 30000;   // nối lại: 2 s, gấp đôi mỗi lần, tối đa 30 s (mỗi lần ngẫu nhiên ±50%)
+const uint32_t kMqttBackoffSlowMs = 120000;  // đã hỏng liền kMqttSlowAfter lần (server quá tải / ngừng lâu): trần chờ nâng lên 2 phút
+const int kMqttSlowAfter = 8;
+const uint32_t kMqttStableMs = 60000;        // phiên sống đủ lâu mới coi là ổn: đứt sớm hơn thì vẫn chờ lùi dần, không quay về 2 s
+const uint32_t kBusyMinMs = 30000, kBusyMaxMs = 300000;   // server TRẢ LỜI là bận (429/502/503/504…): chờ 30 s, gấp đôi mỗi lần, tối đa 5 phút (+ ngẫu nhiên tới 50%)
+const uint32_t kBackfillJoinJitterMs = 30000; // vừa nối lại: chờ ngẫu nhiên rồi mới gửi bù dữ liệu — không dồn lên server cùng lúc
+const int kRejectHeaderLines = 40;           // đọc tối đa ngần này dòng header của phản hồi từ chối để tìm Retry-After
 const uint32_t kMqttRejoinMaxMs = 30000;     // mất kết nối giữa chừng: chờ ngẫu nhiên 0–30 s rồi mới nối lại (chống bão nối lại)
 const uint32_t kMqttLocalRejoinMs = 1500;    // đứt do mất byte trên RS485 của chính board: nối lại sớm
 const uint32_t kMqttBootJitterMaxMs = 15000; // khởi động: lần nối đầu chờ ngẫu nhiên 0–15 s (cả khu vực có điện lại cùng lúc)
@@ -216,6 +222,10 @@ const size_t kRelInflight = 8;               // số tin đang chờ PUBACK cùn
 const size_t kRelBulkInflight = 2;           // … trong đó trả lời cài đặt từ xa / gửi bù (việc phụ)
 const uint32_t kRelAckMs = 10000;            // quá hạn chưa có PUBACK → gửi lại
 const uint16_t kRelIdFirst = 0x8000;         // mã gói riêng, không trùng mã subscribe của PubSubClient
+const uint32_t kLatReportMs = 30000;         // chờ phản hồi lệnh lên modem tối đa ngần này rồi thôi báo thời gian
+const uint32_t kLateAckMs = 2000;            // PUBACK về chậm hơn ngần này: ghi nhật ký cầu 4G (docs/MODEM-4G.md "Chẩn đoán")
+const size_t kModemTraceN = 48;              // số sự kiện khung gần nhất giữ lại trên cầu 4G
+const uint32_t kModemTraceGapMs = 10000;     // giữa hai lần in nhật ký cầu
 const size_t kDoneCmdMax = 16;               // ack của các lệnh gần nhất (server phát lại lệnh → trả lại ack)
 // script logic (script.cpp)
 const uint32_t kStackScript = 12 * 1024;
@@ -268,6 +278,7 @@ const size_t kOtaMqChunk = 8192;             // tải qua MQTT: base64 ~11 KB < 
 const size_t kOtaMqChunk4g = 3840;           // 4G: trả lời (base64) lọt trong cửa sổ TCP 5,7 kB của cầu nội bộ
 const uint32_t kOtaMqWaitMs = 15000, kOtaMqWait4gMs = 6000;
 const int kOtaMqTries = 12;
+const uint32_t kOtaMqBackoffMaxMs = 60000;   // đang tải dở: hỏi lại giãn dần (gấp đôi mỗi lần) tới mức này, không bỏ đoạn đã tải — hạn chót là cửa sổ cho phép
 // tải firmware là việc phụ: đang có người điều khiển thì hoãn hỏi đoạn kế (có trần, để vẫn kịp cửa sổ cho phép)
 const uint32_t kOtaYieldAfterCmdMs = 3000, kOtaYieldMaxMs = 5000;
 const uint32_t kOtaReqGapMs = 120;           // server chặn > 100 yêu cầu / 10 s / board
@@ -313,6 +324,7 @@ const size_t kModemSmsToLen = 3, kModemSmsTextMax = 24;   // SMS từ xa: đầu
 const uint32_t kNetReportMs = 900000;        // báo server bộ đếm Ethernet / Wi-Fi / 4G mỗi 15 phút (~200 B)
 const uint32_t kNetSaveMs = 900000;          // ghi flash bộ đếm tối đa 15 phút một lần (khi mất mạng; lúc báo server luôn ghi trước)
 const uint32_t kNetHookMs = 1000;            // kiểm lại việc chen bộ đếm vào netif (netif tạo lại khi tắt/bật Wi-Fi)
+const uint32_t kNetRtcMagic = 0x4E4D5431U;   // dấu "NMT1" của bản sao bộ đếm trong RTC RAM (đổi khi đổi bố cục)
 const size_t kNetDays = 40;                  // giữ bộ đếm 40 ngày gần nhất (webapp tính data theo chu kỳ cước)
 const int64_t kVnOffsetSec = 25200;          // ngày tính theo giờ Việt Nam (UTC+7)
 const uint16_t kEthHeaderBytes = 14;         // trừ tiêu đề khung: chỉ đếm gói IP (như nhà mạng tính)
@@ -365,7 +377,15 @@ const uint32_t kModemSockRetrySec = 10;      // AT+SOCKRSTIM (tối thiểu củ
 const uint32_t kModemLinkWaitMs = 30000;     // chờ socket A nối tới server
 const uint32_t kModemLinkLeadMs = 6000;      // mở đường 4G chỉ khi còn ≤ ngần này tới lượt nối cloud (modem nối socket mất ~4 s; để rảnh lâu bị đóng)
 const uint16_t kModemApiPort = 18884;        // cầu nội bộ cho HTTPS (socket B)
-const uint8_t kModemSockA = 0x61, kModemSockB = 0x62;   // mã socket của giao thức phân phối
+const uint8_t kModemSockA = 0x61, kModemSockB = 0x62, kModemSockC = 0x63;   // mã socket của giao thức phân phối
+const uint16_t kModemDirectPort = 18885;     // cầu nội bộ cho MQTTS thẳng tới VPS (socket C)
+const int kDirectFails = 3;                  // đường thẳng hỏng liên tiếp ngần này → chuyển sang Cloudflare
+const uint32_t kDirectRetryMs = 1800000;     // sau kDirectFails lần hỏng: không thử đường thẳng trong ngần này (kể cả khi phải nối lại)
+const uint32_t kModemDirectReplyMs = 250;       // socket C: sau một khung phát, chờ phản hồi tối đa ngần này rồi mới phát khung kế
+const uint32_t kDirectReopenMs = 2000;          // chờ modem mở lại socket C trước khi bắt tay lần hai
+const uint32_t kDirectQuickBackMs = 120000;      // mới hỏng 1–2 lần (modem chưa nối lại socket…): đang đi Cloudflare ngần này thì thử lại đường thẳng
+const uint32_t kDirectSwitchBackMs = 1800000;    // hỏng đủ kDirectFails lần: đi Cloudflare ngần này rồi mới thử lại
+const uint32_t kDirectStableMs = 60000;      // phiên thẳng đứt sớm hơn ngần này cũng tính là hỏng
 const size_t kModemFrameOverhead = 8;        // đầu gói 3 + dài 2 + socket + cờ + tổng
 const uint32_t kModemPackLen = 1024;         // AT+UARTFL: khung gửi xuống phải ngắn hơn
 const uint32_t kModemFrameGapMs = 80;

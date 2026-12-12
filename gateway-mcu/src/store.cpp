@@ -190,6 +190,7 @@ void storeApply() {
   n.pollMs = max(100, static_cast<int>(c["PollMs"] | 1000));
   n.mobile = c["Mobile"] | "Off";
   n.cloudHost = c["CloudHost"] | ""; n.cloudPort = c["CloudPort"] | CLOUD_DEFAULT_PORT; n.cloudTransport = c["CloudTransport"] | "mqtts";
+  n.cloudPin = c["CloudPinSha256"] | "";
   n.cloudWsHost = c["CloudWsHost"] | ""; n.cloudWsPort = c["CloudWsPort"] | 443; n.cloudWsPath = c["CloudWsPath"] | "";
   n.cloudUser = c["CloudUser"] | CLOUD_DEFAULT_USER; n.cmdKey = c["CloudCmdKey"] | "";
   n.apiUrl = c["CloudApiUrl"] | ""; n.qr = c["GatewayQr"] | "";

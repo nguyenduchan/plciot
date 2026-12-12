@@ -33,12 +33,12 @@ bool isControl(uint8_t op) { return op >= kOpClose; }
 bool WsClient::readLine(String& line, uint32_t deadline) {
   line = "";
   while (static_cast<int32_t>(deadline - millis()) > 0) {
-    if (tls_.available() <= 0) {
-      if (tls_.connected() == 0U) { return false; }
+    if (tls_->available() <= 0) {
+      if (tls_->connected() == 0U) { return false; }
       delay(5);
       continue;
     }
-    const int c = tls_.read();
+    const int c = tls_->read();
     if (c < 0) { continue; }
     if (c == '\n') { return true; }
     if (c != '\r') { line += static_cast<char>(c); }
@@ -50,12 +50,13 @@ bool WsClient::readLine(String& line, uint32_t deadline) {
 // flawfinder: ignore — open() là bắt tay WebSocket qua TLS, không mở tệp
 bool WsClient::open(const String& host, uint16_t port, const String& path, int32_t timeoutMs, String& err, uint16_t viaPort) {
   stop();
+  tls_ = wsTls_; raw_ = false; rejectStatus_ = 0; retryAfter_ = 0;
   int ok = 0;
   if (viaPort != 0U) {
-    tls_.setTimeout(static_cast<uint32_t>(timeoutMs));   // overload dưới đây không nhận hạn chờ (mặc định 30 s > watchdog)
-    ok = tls_.connect(IPAddress(127, 0, 0, 1), viaPort, host.c_str(), nullptr, nullptr, nullptr);
+    tls_->setTimeout(static_cast<uint32_t>(timeoutMs));   // overload dưới đây không nhận hạn chờ (mặc định 30 s > watchdog)
+    ok = tls_->connect(IPAddress(127, 0, 0, 1), viaPort, host.c_str(), nullptr, nullptr, nullptr);
   } else {
-    ok = tls_.connect(host.c_str(), port, timeoutMs);
+    ok = tls_->connect(host.c_str(), port, timeoutMs);
   }
   if (ok == 0) { err = "không nối được TLS (mạng / chứng chỉ / tên miền)"; return false; }
   uint8_t nonce[16] = {};
@@ -65,18 +66,27 @@ bool WsClient::open(const String& host, uint16_t port, const String& path, int32
   if (port != 443U) { req += ":" + String(port); }
   req += "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key +
          "\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: mqtt\r\nUser-Agent: plciot-gw/" FW_VERSION "\r\n\r\n";
-  if (tls_.write(reinterpret_cast<const uint8_t*>(req.c_str()), req.length()) != req.length()) { err = "gửi yêu cầu WebSocket lỗi"; tls_.stop(); return false; }
+  if (tls_->write(reinterpret_cast<const uint8_t*>(req.c_str()), req.length()) != req.length()) { err = "gửi yêu cầu WebSocket lỗi"; tls_->stop(); return false; }
   const uint32_t deadline = millis() + static_cast<uint32_t>(timeoutMs);
   String line;
-  if (!readLine(line, deadline)) { err = "server không trả lời bắt tay WebSocket"; tls_.stop(); return false; }
-  if (!line.startsWith("HTTP/1.1 101")) { err = "server từ chối WebSocket: " + line; tls_.stop(); return false; }
+  if (!readLine(line, deadline)) { err = "server không trả lời bắt tay WebSocket"; tls_->stop(); return false; }
+  if (!line.startsWith("HTTP/1.1 101")) {
+    err = "server từ chối WebSocket: " + line;
+    rejectStatus_ = static_cast<int>(strRange(line, 9, 12).toInt());
+    String h;
+    for (int i = 0; i < kRejectHeaderLines && readLine(h, deadline) && h.length() > 0U; i++) {
+      h.toLowerCase();
+      if (h.startsWith("retry-after:")) { retryAfter_ = static_cast<uint32_t>(strFrom(h, 12).toInt()); }
+    }
+    tls_->stop(); return false;
+  }
   const String want = acceptOf(key);
   bool acceptOk = false;
   size_t total = 0;
   for (;;) {
-    if (!readLine(line, deadline)) { err = "phản hồi bắt tay WebSocket bị cắt"; tls_.stop(); return false; }
+    if (!readLine(line, deadline)) { err = "phản hồi bắt tay WebSocket bị cắt"; tls_->stop(); return false; }
     total += line.length();
-    if (total > kMaxHeaderBytes) { err = "phản hồi bắt tay WebSocket quá dài"; tls_.stop(); return false; }
+    if (total > kMaxHeaderBytes) { err = "phản hồi bắt tay WebSocket quá dài"; tls_->stop(); return false; }
     if (!line.length()) { break; }   // dòng trống: hết header
     const int colon = line.indexOf(':');
     if (colon <= 0) { continue; }
@@ -84,15 +94,47 @@ bool WsClient::open(const String& host, uint16_t port, const String& path, int32
     String val = strFrom(line, colon + 1); val.trim();
     if (name == "sec-websocket-accept") { acceptOk = want.length() > 0U && val == want; }
   }
-  if (!acceptOk) { err = "Sec-WebSocket-Accept sai"; tls_.stop(); return false; }
+  if (!acceptOk) { err = "Sec-WebSocket-Accept sai"; tls_->stop(); return false; }
   open_ = true;
+  resetRx();
+  return true;
+}
+
+void WsClient::resetRx() {
   whyCode_ = ""; whyText_ = ""; rxAt_ = millis(); txAt_ = rxAt_;
   hdrLen_ = 0; hdrNeed_ = 2; left_ = 0; op_ = 0; inFrame_ = false; ctlLen_ = 0; rxLen_ = 0; rxPos_ = 0;
   mqPos_ = 0; mqLeft_ = 0; mqShift_ = 0; ackN_ = 0;
+}
+
+// flawfinder: ignore — openDirect() là bắt tay TLS, không mở tệp
+bool WsClient::openDirect(NetworkClientSecure& tls, const String& host, const String& pins, int32_t timeoutMs, String& err, uint16_t viaPort) {
+  stop();
+  tls_ = &tls; raw_ = true;
+  tls_->setInsecure();   // chứng chỉ tự ký: không có CA — kiểm bằng dấu vân tay ngay dưới
+  tls_->setTimeout(static_cast<uint32_t>(timeoutMs));
+  if (tls_->connect(IPAddress(127, 0, 0, 1), viaPort, host.c_str(), nullptr, nullptr, nullptr) == 0) { err = "không nối được TLS tới VPS"; return false; }
+  bool pinned = false;
+  for (int from = 0; from < static_cast<int>(pins.length()) && !pinned;) {
+    int comma = pins.indexOf(',', from);
+    if (comma < 0) { comma = static_cast<int>(pins.length()); }
+    const String one = strRange(pins, from, comma);
+    pinned = one.length() == 64U && tls_->verify(one.c_str(), nullptr);
+    from = comma + 1;
+  }
+  if (!pinned) { err = "chứng chỉ VPS KHÔNG khớp dấu vân tay đã ghim"; tls_->stop(); return false; }
+  open_ = true;
+  resetRx();
   return true;
 }
 
 bool WsClient::sendFrame(uint8_t opcode, const uint8_t* p, size_t n) {
+  if (raw_) {   // đường thẳng: byte MQTT đi nguyên; khung điều khiển WebSocket không tồn tại
+    if (opcode != kOpBin) { return true; }
+    if (tls_->write(p, n) != n) { noteWhy("tx", "gửi lỗi (socket đóng / hết hạn chờ)"); open_ = false; return false; }
+    txAt_ = millis();
+    modemUpNote();
+    return true;
+  }
   uint8_t mask[4] = {};
   esp_fill_random(mask, sizeof mask);
   size_t k = 0;
@@ -112,12 +154,13 @@ bool WsClient::sendFrame(uint8_t opcode, const uint8_t* p, size_t n) {
   for (size_t i = 0; i < n; i++) {
     tx_[k++] = static_cast<uint8_t>(p[i] ^ mask[i & 3U]);
     if (k == sizeof tx_) {
-      if (tls_.write(tx_, k) != k) { noteWhy("tx", "gửi khung lỗi (socket đóng / hết hạn chờ)"); open_ = false; return false; }
+      if (tls_->write(tx_, k) != k) { noteWhy("tx", "gửi khung lỗi (socket đóng / hết hạn chờ)"); open_ = false; return false; }
       k = 0;
     }
   }
-  if (k > 0U && tls_.write(tx_, k) != k) { noteWhy("tx", "gửi khung lỗi (socket đóng / hết hạn chờ)"); open_ = false; return false; }
+  if (k > 0U && tls_->write(tx_, k) != k) { noteWhy("tx", "gửi khung lỗi (socket đóng / hết hạn chờ)"); open_ = false; return false; }
   txAt_ = millis();
+  modemUpNote();
   return true;
 }
 
@@ -140,17 +183,25 @@ void WsClient::onControl() {
     noteWhy("ws_close", t);
     sendFrame(kOpClose, ctl_, ctlLen_ >= 2U ? 2U : 0U);   // trả lại mã đóng của server
     open_ = false;
-    tls_.stop();
+    tls_->stop();
   }
 }
 
 void WsClient::pump() {
   if (rxPos_ == rxLen_) { rxPos_ = 0; rxLen_ = 0; }
   // có giới hạn số bước mỗi lần gọi: server gửi dồn dập (vd. ping liên tục) không giữ thread cloud mãi trong một lần bóc
-  for (size_t step = 0; step < kWsPumpMaxSteps && open_ && tls_.available() > 0; step++) {
+  for (size_t step = 0; step < kWsPumpMaxSteps && open_ && tls_->available() > 0; step++) {
     rxAt_ = millis();
+    if (raw_) {
+      if (rxPos_ > 0U && rxPos_ < rxLen_) { memmove(rx_, rx_ + rxPos_, rxLen_ - rxPos_); rxLen_ -= rxPos_; rxPos_ = 0; }
+      if (rxLen_ == sizeof rx_) { return; }
+      const int got = tls_->read(rx_ + rxLen_, sizeof rx_ - rxLen_);
+      if (got <= 0) { return; }
+      rxLen_ += static_cast<size_t>(got);
+      continue;
+    }
     if (!inFrame_) {
-      const int c = tls_.read();
+      const int c = tls_->read();
       if (c < 0) { return; }
       hdr_[hdrLen_++] = static_cast<uint8_t>(c);
       if (hdrLen_ == 2U) {
@@ -173,7 +224,7 @@ void WsClient::pump() {
       continue;
     }
     if (isControl(op_)) {
-      const int c = tls_.read();
+      const int c = tls_->read();
       if (c < 0) { return; }
       ctl_[ctlLen_++] = static_cast<uint8_t>(c);
       if (--left_ == 0U) { inFrame_ = false; onControl(); }
@@ -182,10 +233,10 @@ void WsClient::pump() {
     if (rxPos_ > 0U && rxPos_ < rxLen_) { memmove(rx_, rx_ + rxPos_, rxLen_ - rxPos_); rxLen_ -= rxPos_; rxPos_ = 0; }
     const size_t space = sizeof rx_ - rxLen_;
     if (space == 0U) { return; }   // bộ đệm đầy: PubSubClient đọc bớt rồi bóc tiếp
-    const size_t avail = static_cast<size_t>(tls_.available());
+    const size_t avail = static_cast<size_t>(tls_->available());
     size_t n = space < avail ? space : avail;
     if (static_cast<uint64_t>(n) > left_) { n = static_cast<size_t>(left_); }
-    const int r = tls_.read(rx_ + rxLen_, n);
+    const int r = tls_->read(rx_ + rxLen_, n);
     if (r <= 0) { return; }
     rxLen_ += static_cast<size_t>(r);
     left_ -= static_cast<uint64_t>(r);
@@ -263,7 +314,7 @@ void WsClient::stop() {
     sendFrame(kOpClose, kNormal, sizeof kNormal);
   }
   open_ = false;
-  tls_.stop();
+  tls_->stop();
   hdrLen_ = 0; hdrNeed_ = 2; left_ = 0; inFrame_ = false; ctlLen_ = 0; rxLen_ = 0; rxPos_ = 0;
 }
 
@@ -273,6 +324,6 @@ void WsClient::noteWhy(const char* code, const String& text) {
 }
 
 uint8_t WsClient::connected() {
-  if (open_ && tls_.connected() == 0U) { noteWhy("tcp", "TCP/TLS bị đóng, không có khung đóng WebSocket"); open_ = false; }
+  if (open_ && tls_->connected() == 0U) { noteWhy("tcp", "TCP/TLS bị đóng, không có khung đóng WebSocket"); open_ = false; }
   return open_ ? 1U : 0U;
 }

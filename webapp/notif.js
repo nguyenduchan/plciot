@@ -15,7 +15,8 @@
   try { read = { ...read, ...JSON.parse(localStorage.getItem(READ_KEY) || '{}') }; } catch { /* chế độ riêng tư */ }
   const keyOfAlert = (i) => `a${i.id}`;
   const keyOfEvent = (e) => `e${e.site}/${e.device}/${e.at}/${e.label}`;
-  const isUnread = (mk, at) => at > read.until && !read.ids.includes(mk);
+  // read.gw["site/device"] = mốc "Đã đọc hết" của riêng gateway đó (read.until là mốc chung của bản cũ, giữ để tin cũ không đỏ lại)
+  const isUnread = (mk, at, gw) => at > Math.max(read.until, read.gw?.[gw] || 0) && !read.ids.includes(mk);
   const changed = () => document.dispatchEvent(new Event('plc-unread'));
   function saveRead() {
     try { localStorage.setItem(READ_KEY, JSON.stringify(read)); } catch { /* */ }
@@ -26,9 +27,11 @@
     read.ids = [...read.ids, mk].slice(-500);
     saveRead();
   }
-  /** "Đã đọc hết": mọi tin đang có của mọi gateway. */
-  function readAll() {
-    read = { until: Math.max(read.until, ...items.map((i) => i.at), ...systemEvents().map((e) => e.at)), ids: [] };
+  /** "Đã đọc hết": mọi tin đang có của MỘT gateway (gateway đang mở); gateway khác giữ nguyên. */
+  function readAll(site, device) {
+    const list = of(site, device);
+    if (!list?.length) return;
+    read.gw = { ...read.gw, [`${site}/${device}`]: Math.max(...list.map((i) => i.at)) };
     saveRead();
   }
 
@@ -74,8 +77,8 @@
     if (!loaded) return null;
     const mine = (i) => i.site === site && i.device === device;
     return [
-      ...items.filter(mine).map((i) => ({ ...i, status: i.cleared ? 'Đã tắt' : STATE[i.state] || i.state, mk: keyOfAlert(i), unread: isUnread(keyOfAlert(i), i.at) })),
-      ...systemEvents().filter(mine).map((e) => ({ at: e.at, name: e.name, type: e.label, text: e.text ? `${e.label} — ${e.text}` : e.label, detail: e.text, status: 'Sự kiện', state: '', kind: 'event', alert: e.alert, mk: keyOfEvent(e), unread: isUnread(keyOfEvent(e), e.at) })),
+      ...items.filter(mine).map((i) => ({ ...i, status: i.cleared ? 'Đã tắt' : STATE[i.state] || i.state, mk: keyOfAlert(i), unread: isUnread(keyOfAlert(i), i.at, `${site}/${device}`) })),
+      ...systemEvents().filter(mine).map((e) => ({ at: e.at, name: e.name, type: e.label, text: e.text ? `${e.label} — ${e.text}` : e.label, detail: e.text, status: 'Sự kiện', state: '', kind: 'event', alert: e.alert, mk: keyOfEvent(e), unread: isUnread(keyOfEvent(e), e.at, `${site}/${device}`) })),
     ].sort((a, b) => b.at - a.at);
   }
   window.AlertHistory = {

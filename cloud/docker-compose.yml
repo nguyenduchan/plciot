@@ -35,6 +35,8 @@ services:
     mem_limit: ${HAPROXY_MEM_LIMIT:-128m}
     cpus: 1.0
     pids_limit: 64
+    sysctls:   # hàng đợi SYN trong mạng của container (nơi HAProxy nghe); đặt trên host không lan vào đây
+      net.ipv4.tcp_max_syn_backlog: 4096
     user: root
     entrypoint: ["/bin/sh", "/usr/local/etc/haproxy/haproxy-entrypoint.sh"]
     environment:

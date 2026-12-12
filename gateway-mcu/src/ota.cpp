@@ -52,6 +52,7 @@ const char* kEvOld = "/events.old";
 
 uint32_t s_until = 0;            // millis hết cửa sổ duyệt (0 = đóng)
 String s_by;                     // người duyệt
+String s_want;               // bản chủ trạm đã chọn (ota_allow.ver); rỗng = bản mới nhất
 bool s_pullTried = false;        // đã thử tải từ server trong cửa sổ này (thành công / đã là bản mới nhất / board từ chối)
 uint32_t s_pullAt = 0;           // lần thử gần nhất — lỗi mạng thì thử lại mỗi phút trong cửa sổ cho phép
 bool s_pending = false;          // bản đang chạy chờ xác nhận
@@ -136,7 +137,9 @@ void enterSafeState(const char* why) {
 }
 
 // ------------------------------------------------------------------ duyệt
-void otaAllow(uint32_t ttlSec, const String& by) {
+void otaAllow(uint32_t ttlSec, const String& by, const String& want) {
+  s_want = want;
+  for (const char ch : want) { if (isalnum(static_cast<unsigned char>(ch)) == 0 && ch != '.' && ch != '-' && ch != '_') { s_want = ""; break; } }   // đưa vào URL: chỉ ký tự phiên bản
   ttlSec = ttlSec ? min<uint32_t>(ttlSec, kOtaWindowSec) : kOtaWindowSec;
   s_until = millis() + ttlSec * 1000UL; if (!s_until) { s_until = 1; }
   s_by = by.length() ? by : String("chủ trạm"); s_pullTried = false; s_pullAt = 0;
@@ -171,7 +174,7 @@ bool otaAllowRelay(const String& packet, const String& via, String& err) {
   if (deserializeJson(d, plain)) { err = "bad_json"; return false; }
   if (String(d["sys"] | "") != "ota_allow" || String(d["nonce"] | "") != s_nonce) { err = "nonce_mismatch"; return false; }
   s_nonce = "";   // dùng một lần: gói đã ký không phát lại được
-  otaAllow(d["ttl"] | kOtaWindowSec, String(d["by"] | "") + " · qua " + via);
+  otaAllow(d["ttl"] | kOtaWindowSec, String(d["by"] | "") + " · qua " + via, String(d["ver"] | ""));
   return true;
 }
 
@@ -304,6 +307,14 @@ void mqSend() {
   s_mq.due = 0;
   if (!cloudPublishFwq(s)) { logf("OTA MQTT: chưa gửi được yêu cầu (MQTT chưa nối)"); }
 }
+bool mqInJob() { return s_mq.info && !s_mq.dry && !s_mq.health; }
+/// Chờ trả lời trước khi hỏi lại. Đang tải dở: gấp đôi mỗi lần liền không có trả lời (tối đa kOtaMqBackoffMaxMs), ±25% để nhiều board không dồn cùng lúc.
+uint32_t mqWaitMs() {
+  const uint32_t base = cloudVia4g() ? kOtaMqWait4gMs : kOtaMqWaitMs;
+  if (!mqInJob()) { return base; }
+  const uint32_t w = std::min<uint32_t>(base << std::min(s_mq.tries, 4), kOtaMqBackoffMaxMs);
+  return w - w / 4U + (millis() % (w / 2U + 1U));
+}
 /// health = chỉ hỏi thông tin (kiểm tra sức khoẻ bản mới: còn lấy được thông tin firmware từ server không).
 void mqStart(bool health) { s_mq = Mq(); s_mq.on = true; s_mq.health = health; mqSend(); }
 void mqFail(const String& why) {
@@ -324,6 +335,7 @@ void otaOnFw(const uint8_t* p, size_t n) {
     const String ver = d["version"] | ""; const String sha = d["sha256"] | ""; const String sig = d["sig"] | ""; const size_t size = d["size"] | static_cast<size_t>(0);
     if (s_mq.health) { s_mq.on = false; s_srvOk = ver.length() > 0; logf("Kiểm tra sau cập nhật: lấy được thông tin firmware qua MQTT (%s)", ver.c_str()); return; }
     String err;
+    if (!s_mq.dry && s_want.length() && ver != s_want) { s_mq.on = false; evLog("ota_fail", "Server đưa bản " + ver + " khác bản đã chọn " + s_want + " — không cài"); return; }
     if (s_mq.dry) { mbedtls_sha256_init(&s_mq.hash); mbedtls_sha256_starts(&s_mq.hash, 0); s_mq.sha = sha; s_mq.t0 = millis(); }
     else {
       if (ver == FW_VERSION) { s_mq.on = false; evLog("ota_info", "Đã là bản mới nhất (" + ver + ", hỏi qua MQTT)"); return; }
@@ -396,7 +408,11 @@ String hostOfUrl(const String& url) {
 }
 /// Kênh phát hành: "" = chính thức (releases/mcu), "dev" = bản thử (releases/mcu-dev) — chỉ bản build dev.
 // flawfinder: ignore — chuỗi hằng / chuỗi ArduinoJson luôn kết thúc \0
-String chq() { return strlen(FW_CHANNEL) ? String("?ch=") + FW_CHANNEL : String(""); }
+String chq() {
+  String q = strlen(FW_CHANNEL) ? String("?ch=") + FW_CHANNEL : String("");
+  if (s_want.length()) { q += (q.length() ? "&v=" : "?v=") + s_want; }
+  return q;
+}
 struct Dl { String err; bool started = false; };
 esp_err_t dlEvent(esp_http_client_event_t* e) {   // NOLINT(misc-const-correctness): chữ ký do esp_http_client quy định
   if (!e) { return ESP_OK; }
@@ -438,6 +454,7 @@ void pullFromServer() {
   }
   const String ver = m["version"] | ""; const String sha = m["sha256"] | ""; const String sig = m["sig"] | ""; const size_t size = m["size"] | static_cast<size_t>(0);
   if (ver == FW_VERSION) { evLog("ota_info", "Đã là bản mới nhất (" + ver + ")"); return; }
+  if (s_want.length() && ver != s_want) { evLog("ota_fail", "Server đưa bản " + ver + " khác bản đã chọn " + s_want + " — không cài"); return; }
   // Đường chính trên MỌI kênh: tải TỪNG ĐOẠN qua MQTT, board vẫn giám sát / điều khiển (HTTPS đứng chờ cả lần tải nên không làm được).
   // 4G còn bắt buộc: RS485 không có điều khiển luồng, đang ghi flash thì byte tải liên tục bị mất.
   if (cloudVia4g() || s_mqFails < kOtaMqFailMax) {
@@ -626,8 +643,10 @@ void otaLoop() {
     } else if (s_mq.due != 0U) {
       const uint32_t waited = millis() - s_mq.due;
       if (waited >= kOtaReqGapMs && (!cloudControlBusy() || waited >= kOtaYieldMaxMs)) { mqSend(); }
-    } else if (millis() - s_mq.at >= (cloudVia4g() ? kOtaMqWait4gMs : kOtaMqWaitMs)) {
-      if (++s_mq.tries > kOtaMqTries) { mqFail("server không trả lời (" + String(s_mq.info ? "đoạn " + String(static_cast<unsigned>(s_mq.off)) : String("thông tin")) + ")");
+    } else if (millis() - s_mq.at >= mqWaitMs()) {
+      // đang tải dở: KHÔNG bỏ (bỏ là phải tải lại từ byte 0 sau 1 phút) — hỏi lại đúng vị trí, giãn dần; hết cửa sổ cho phép mới dừng (nhánh trên)
+      if (mqInJob()) { if (s_mq.tries < kOtaMqTries) { s_mq.tries++; } if (s_mq.tries == kOtaMqTries / 2) { logf("OTA MQTT: server chưa trả lời đoạn %u — hỏi lại giãn dần", static_cast<unsigned>(s_mq.off)); } mqSend();
+      } else if (++s_mq.tries > kOtaMqTries) { mqFail("server không trả lời (" + String(s_mq.info ? "đoạn " + String(static_cast<unsigned>(s_mq.off)) : String("thông tin")) + ")");
       } else { mqSend(); }
     }
   }

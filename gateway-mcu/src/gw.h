@@ -109,7 +109,8 @@ struct Cfg {
   int pollMs = 1000;
   String mobile = "Off";             // Off | MonitorOnly | Control (ScadaConfig.Mobile)
   String cloudHost, cloudTransport = "mqtts", cloudUser = CLOUD_DEFAULT_USER, cmdKey, apiUrl, qr;   // cloudHost/Port: MQTTS — chỉ để biết đã đăng ký + giữ cho bản cũ khi quay về
-  String cloudWsHost, cloudWsPath;   // broker WSS (kênh cloud DUY NHẤT của firmware này) — server cấp qua kit / hỏi cấu hình
+  String cloudWsHost, cloudWsPath;   // broker WSS qua Cloudflare — server cấp qua kit / hỏi cấu hình
+  String cloudPin;                   // dấu vân tay SHA-256 chứng chỉ broker ("a,b"); cùng cloudHost/Port = đường THẲNG tới VPS (chỉ dùng qua 4G)
   int cloudWsPort = 443;
   int cloudPort = CLOUD_DEFAULT_PORT;
   bool sendData = true;
@@ -329,8 +330,18 @@ void modemLinkWant(bool on);                     // thread cloud: có cần đư
 bool modemLinkReady();
 uint16_t modemLinkPort();                        // socket A (MQTT)
 uint16_t modemApiPort();
+uint16_t modemDirectPort();                      // socket C (MQTTS thẳng tới VPS)
+bool modemHasDirect();                           // modem đã nhận cấu hình socket C
+void modemForceCloudflare(bool on);              // đường thẳng hỏng → bật socket A (modem khởi động lại); ổn lại → tắt (tiết kiệm data nền)
+bool modemCloudflareOn();                        // socket A đang bật ở modem
 bool modemTakeLocalFault();                      // phiên vừa đứt do mất byte tại chỗ (nối lại nhanh được)
 String modemTakeFault();                         // lý do đứt phía modem gần nhất (RS485 mất byte, modem không gửi được, đóng đường 4G) rồi xoá; "" = không có
+uint32_t modemSockATxAt();                       // millis() của khung kênh MQTT phát lên modem gần nhất (0 = chưa)
+void modemUpNote();                              // thread cloud: vừa ghi dữ liệu vào phiên TLS đi qua cầu 4G (đo thời gian tới lúc lên modem)
+void modemTraceDump();                           // xin task modem in nhật ký khung gần nhất (PUBACK về chậm)
+void cloudAckStats(JsonObject out);              // thời gian chờ PUBACK của tin QoS 1 (chẩn đoán đường truyền)
+void cloudDevBusy(int n, int retryAfterSec);      // bản dev: n lần nối kế tiếp bị giả lập "server bận" (503 + Retry-After)
+void cloudDevProbe(int n, int gapMs);            // bản dev: gửi n gói thử QoS 1 (ack giả, không đóng cắt gì)
 void modemDevLoss(int txPct, int rxPct);       // bản dev: thử chống mất gói                         // socket B (HTTPS tới modemApiHost())
 String modemApiHost();
 bool cloudVia4g();                               // cloud.cpp: đường ra server hiện là modem 4G
@@ -486,7 +497,7 @@ void scriptNoteManualField(const String& key);
 void otaBegin();                                 // sau storeBegin: phát hiện vừa cập nhật / vừa quay về bản cũ
 void otaLoop();                                  // loop(): xác nhận bản mới khi khoẻ (hoặc quay về), tải từ server khi vừa được duyệt
 void otaCancel(const String& by);                // tín hiệu ota_cancel có chữ ký server: dừng tải, đóng cửa sổ cho phép
-void otaAllow(uint32_t ttlSec, const String& by);   // tín hiệu ota_allow có chữ ký server
+void otaAllow(uint32_t ttlSec, const String& by, const String& want);   // tín hiệu ota_allow có chữ ký server (want = bản chủ trạm chọn)
 bool otaApproved(String& why);
 String otaNonce();                                 // GET /api/ota/nonce: mã dùng một lần cho lệnh cho phép chuyển qua gateway PC
 bool otaAllowRelay(const String& packet, const String& via, String& err);   // POST /api/ota/allow: ota_allow server ký kèm nonce

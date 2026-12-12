@@ -87,6 +87,35 @@ volatile bool s_linkWanted = false, s_linkReady = false;
 volatile int s_linkFails = 0;
 volatile uint32_t s_skipped = 0, s_resent = 0;
 volatile uint32_t s_txBytes = 0, s_rxBytes = 0, s_badFrames = 0;   // dữ liệu (chưa kể TCP/IP) qua modem từ lúc board khởi động
+// Chẩn đoán cầu 4G: vài chục sự kiện khung gần nhất — chỉ task modem ghi và in (không cần khoá); task khác chỉ đặt cờ xin in.
+//   T phát khung · r phát lại · R nhận khung dữ liệu · E modem báo lỗi (n = mã) · S byte lạc ngoài khung · B khung hỏng
+struct TraceEv { uint32_t ms = 0; uint16_t n = 0; uint8_t sock = 0; char kind = 0; };
+std::array<TraceEv, kModemTraceN> s_trace{};
+size_t s_traceAt = 0;
+volatile uint32_t s_txFrames = 0, s_rxFrames = 0, s_errFrames = 0;
+// Thời gian từ lúc thread cloud ghi vào phiên TLS tới lúc cầu phát lên modem (chặng nằm HẲN trong board).
+volatile uint32_t s_upAt = 0, s_upN = 0, s_upSlow = 0, s_upMaxMs = 0;
+volatile uint32_t s_txAtA = 0;
+volatile bool s_traceWanted = false;
+void trace(char kind, uint8_t sock, size_t n) {
+  s_trace.at(s_traceAt) = TraceEv{millis(), static_cast<uint16_t>(n < UINT16_MAX ? n : UINT16_MAX), sock, kind};
+  s_traceAt = (s_traceAt + 1U) % s_trace.size();
+}
+/// In sổ (cũ → mới), 8 sự kiện một dòng: "-1234 T a 87" = 1234 ms trước, phát khung socket A 87 byte.
+void printTrace() {
+  const uint32_t now = millis();
+  logf("Modem: nhật ký cầu — phát %u khung, nhận %u, modem báo lỗi %u, lạc %u B, hỏng %u, phát lại %u", static_cast<unsigned>(s_txFrames),
+       static_cast<unsigned>(s_rxFrames), static_cast<unsigned>(s_errFrames), static_cast<unsigned>(s_skipped), static_cast<unsigned>(s_badFrames), static_cast<unsigned>(s_resent));
+  String line;
+  int k = 0;
+  for (size_t i = 0; i < s_trace.size(); i++) {
+    const TraceEv& e = s_trace.at((s_traceAt + i) % s_trace.size());
+    if (e.kind == 0) { continue; }
+    line += String(" | -") + String(now - e.ms) + " " + String(e.kind) + (e.sock == kModemSockA ? " a " : e.sock == kModemSockB ? " b " : e.sock == kModemSockC ? " c " : " - ") + String(static_cast<unsigned>(e.n));
+    if (++k == 8) { logf("Modem: cầu%s", line.c_str()); line = ""; k = 0; }
+  }
+  if (k > 0) { logf("Modem: cầu%s", line.c_str()); }
+}
 
 // ---------------------------------------------------------------- tiện ích
 void setStep(const String& s) { { const MLock l; s_st.step = s; } if (s.length()) { logf("Modem: %s", s.c_str()); } }
@@ -355,7 +384,19 @@ String brokerTarget() {
   { const Lock l; if (g_cfg.cloudWsHost.length() && g_cfg.cloudWsPort > 0) { return g_cfg.cloudWsHost + "," + String(g_cfg.cloudWsPort); } }
   return apiHost() + ",443";
 }
-String linkTarget() { return brokerTarget() + "|" + apiHost(); }
+/// "host,port" của đường thẳng (MQTTS ghim chứng chỉ); rỗng = server chưa cấp.
+String directTarget() {
+  const Lock l;
+  if (!g_cfg.cloudHost.length() || g_cfg.cloudPort <= 0 || !g_cfg.cloudPin.length()) { return String(); }
+  return g_cfg.cloudHost + "," + String(g_cfg.cloudPort);
+}
+volatile bool s_hasDirect = false;   // modem đã nhận cấu hình socket C
+volatile bool s_forceCf = false;     // cloud cần Cloudflare (đường thẳng hỏng) → bật socket A
+volatile bool s_cfOn = true;         // socket A đang bật ở modem
+/// Socket A (Cloudflare) chỉ bật khi không có đường thẳng, hoặc đường thẳng đang hỏng: Cloudflare đóng kết nối rảnh sau 15 s nên socket
+/// rảnh tự nối lại mãi, tốn data nền (docs/NET-USAGE.md).
+bool wantCf() { return s_forceCf || directTarget().length() == 0U; }
+String linkTarget() { return brokerTarget() + "|" + apiHost() + "|" + directTarget() + (wantCf() ? "|A" : "|-"); }
 
 /// Socket A / B = hai ống TCP trong suốt: TLS + WebSocket + MQTT / HTTPS vẫn chạy trên board (modem không đọc được nội dung). Giao thức
 /// phân phối socket (AT+SDPEN) gắn đầu gói để hai đường dùng chung cổng nối tiếp. Mọi thứ modem tự chèn vào luồng (gói đăng ký, nhịp tim,
@@ -363,11 +404,19 @@ String linkTarget() { return brokerTarget() + "|" + apiHost(); }
 void ensureLink(bool& changed, String& rejected) {
   ensure("SOCKA", "TCP," + brokerTarget(), changed, rejected);
   ensure("SOCKB", "TCP," + apiHost() + ",443", changed, rejected);
-  ensure("SOCKAEN", "ON", changed, rejected);
   ensure("SOCKBEN", "ON", changed, rejected);
   ensure("SOCKASL", "LONG", changed, rejected);
   ensure("SOCKRSTIM", String(kModemSockRetrySec), changed, rejected);
   ensure("SDPEN", "ON", changed, rejected);
+  const String d = directTarget();
+  String bad;
+  if (d.length()) { ensure("SOCKC", "TCP," + d, changed, bad); ensure("SOCKCEN", "ON", changed, bad); }
+  else { ensure("SOCKCEN", "OFF", changed, rejected); }
+  s_hasDirect = d.length() > 0U && bad.length() == 0U;
+  const bool cf = wantCf() || !s_hasDirect;   // socket C không mở được thì Cloudflare là đường duy nhất
+  ensure("SOCKAEN", cf ? "ON" : "OFF", changed, rejected);
+  s_cfOn = cf;
+  if (bad.length()) { logf("Modem: không mở được socket C cho đường thẳng (%s) — chỉ đi Cloudflare", bad.c_str()); }
 }
 
 /// AT+UART theo tốc độ đã đặt, GIỮ trường cuối của modem (DR502-E: "RS485" — ghi đè thành giá trị khác có thể mất điều khiển chiều dây).
@@ -404,10 +453,10 @@ bool doApply(bool forceClear) {
   ensure("WKMOD", "NET", changed, rejected);
   ensure("APN", c.apn + "," + c.user + "," + c.pass + "," + String(c.auth), changed, rejected);
   // Mặc định hãng nối tới máy chủ thử test.usr.cn: chỉ socket A được dùng, và chỉ khi 4G là đường dữ liệu
-  for (const char* t : {"SOCKCEN", "SOCKDEN"}) { ensure(t, "OFF", changed, rejected); }
+  ensure("SOCKDEN", "OFF", changed, rejected);
   const String target = c.data ? linkTarget() : String("");
   if (c.data) { ensureLink(changed, rejected); }
-  else { for (const char* t : {"SOCKAEN", "SOCKBEN", "SDPEN"}) { ensure(t, "OFF", changed, rejected); } }
+  else { s_hasDirect = false; for (const char* t : {"SOCKAEN", "SOCKBEN", "SOCKCEN", "SDPEN"}) { ensure(t, "OFF", changed, rejected); } }
   for (const char* t : {"SOCKABKEN", "SOCKBBKEN"}) { ensureOpt(t, "OFF", changed); }   // không tự chuyển socket sang máy chủ dự phòng
   for (const char* t : {"REGEN", "HEARTEN", "CACHEN"}) { ensure(t, "OFF", changed, rejected); }   // không chèn byte vào luồng / ra cổng nối tiếp
   ensure("UARTFT", String(kModemPackMs), changed, rejected);
@@ -724,7 +773,7 @@ bool linkConnected() {
   const uint32_t t0 = millis();
   bool up = false;
   while (!up && millis() - t0 < kModemLinkWaitMs && s_linkWanted) {
-    up = query("SOCKALK") == "Connected";
+    up = query(s_cfOn ? "SOCKALK" : "SOCKCLK") == "Connected";   // socket A tắt (đi đường thẳng) → hỏi socket C
     if (!up) { nap(kModemRetryMs); }
   }
   readLinkSignal();
@@ -741,11 +790,13 @@ struct Chan {
   NetworkClient cli;
   uint8_t id = 0;
 };
+using Chans = std::array<Chan, 3>;   // A: MQTT qua Cloudflare · B: HTTPS · C: MQTTS thẳng tới VPS
 /// Đọc khung theo dòng: modem gói được cả phản hồi vài kB vào MỘT khung, nên dữ liệu chuyển đi ngay, tổng kiểm đối chiếu ở cuối.
 struct Parser {
   size_t pos = 0;      // 0–2 đầu gói · 3–4 độ dài · 5 socket · 6 cờ · 7 dữ liệu · 8 tổng
   size_t left = 0;     // byte dữ liệu còn lại của khung
   uint8_t sock = 0, flag = 0, sum = 0, code = 0;
+  size_t total = 0;    // số byte dữ liệu của khung đang nhận (cho sổ chẩn đoán)
   std::array<uint8_t, kModemBridgeChunk> out{};
   size_t n = 0;
   size_t skip = 0;     // byte lạc ngoài khung (mất đầu gói)
@@ -772,14 +823,14 @@ void closeChan(Chan& c) { c.cli.stop(); }
 /// Ghi khung xuống modem hỏng (modem vừa bị tắt / UART đổi chủ): luồng TLS đã thủng → phiên phải đóng để nối lại (lỗi tại chỗ).
 void txLost() { s_localFault = true; noteFault("RS485: ghi khung xuống modem lỗi"); }
 bool txFrame() { return rs485ModemWrite(Span<const uint8_t>(s_tx.f.data(), s_tx.len)); }
-void badFrame(std::array<Chan, 2>& ch, Parser& p, const char* why) {
+void badFrame(Chans& ch, Parser& p, const char* why) {
   logf("Modem: khung dữ liệu hỏng (%s: bước %u, socket %02X, còn %u B) — đóng phiên để nối lại", why, static_cast<unsigned>(p.pos), p.sock, static_cast<unsigned>(p.left));
-  s_badFrames = s_badFrames + 1; p.pos = 0; p.n = 0; s_localFault = true;
+  s_badFrames = s_badFrames + 1; trace('B', p.sock, p.pos); p.pos = 0; p.n = 0; s_localFault = true;
   noteFault(String("RS485: khung hỏng (") + why + ")");
   for (Chan& c : ch) { closeChan(c); }   // mất byte giữa luồng TLS: đóng để nối lại
 }
 
-void flushData(std::array<Chan, 2>& ch, Parser& p) {
+void flushData(Chans& ch, Parser& p) {
   for (Chan& c : ch) {
     if (c.id != p.sock || p.n == 0) { continue; }
     s_rxBytes = s_rxBytes + static_cast<uint32_t>(p.n);
@@ -790,8 +841,9 @@ void flushData(std::array<Chan, 2>& ch, Parser& p) {
 }
 
 /// Hết khung: modem báo lỗi (chưa gửi được lên server) → đóng phiên để board nối lại. Cờ bit 7 = khung của modem, dữ liệu là mã lỗi.
-void endFrame(std::array<Chan, 2>& ch, Parser& p) {
-  if ((p.flag & 0x80U) == 0U) { flushData(ch, p); netMeterModem(kNet4gAckBytes, kNet4gHeaderBytes); return; }
+void endFrame(Chans& ch, Parser& p) {
+  if ((p.flag & 0x80U) == 0U) { s_rxFrames = s_rxFrames + 1; trace('R', p.sock, p.total); flushData(ch, p); netMeterModem(kNet4gAckBytes, kNet4gHeaderBytes); return; }
+  s_errFrames = s_errFrames + 1; trace('E', p.sock, p.code);
   logf("Modem: chưa gửi được qua 4G (socket %02X, mã %02X, %u ms sau lần phát)", p.sock, p.code, static_cast<unsigned>(millis() - s_tx.at));
   if (p.code != kModemErrSend && s_tx.len > 0 && s_tx.tries < kModemResendMax) { s_tx.again = true; return; }
   s_localFault = true;
@@ -800,7 +852,7 @@ void endFrame(std::array<Chan, 2>& ch, Parser& p) {
   for (Chan& c : ch) { if (sock == c.id) { closeChan(c); } }
 }
 
-void parseByte(std::array<Chan, 2>& ch, Parser& p, uint8_t b) {
+void parseByte(Chans& ch, Parser& p, uint8_t b) {
   constexpr std::array<uint8_t, 3> kHead = {0xAA, 0xFD, 0x55};
   switch (p.pos) {
     case 0: case 1: case 2:
@@ -809,7 +861,7 @@ void parseByte(std::array<Chan, 2>& ch, Parser& p, uint8_t b) {
         if (p.pos == kHead.size() && p.skip > 0) {   // có byte lạc trước khung này: luồng đã thủng
           logf("Modem: mất %u byte ngoài khung (%u ms sau lần phát)", static_cast<unsigned>(p.skip), static_cast<unsigned>(millis() - s_tx.at));
           noteFault("RS485: mất " + String(static_cast<unsigned>(p.skip)) + " byte ngoài khung");
-          s_skipped = s_skipped + static_cast<uint32_t>(p.skip); p.skip = 0; s_localFault = true;
+          trace('S', 0, p.skip); s_skipped = s_skipped + static_cast<uint32_t>(p.skip); p.skip = 0; s_localFault = true;
           for (Chan& c : ch) { closeChan(c); }
         }
       } else { p.skip += p.pos + 1U; p.pos = b == kHead.at(0) ? 1U : 0U; if (p.pos == 1) { p.skip--; } }
@@ -821,9 +873,9 @@ void parseByte(std::array<Chan, 2>& ch, Parser& p, uint8_t b) {
       return;
     case 5:
       p.sock = b; p.sum = b; p.pos++;
-      if (b != 0 && b != kModemSockA && b != kModemSockB) { badFrame(ch, p, "socket lạ"); }
+      if (b != 0 && b != kModemSockA && b != kModemSockB && b != kModemSockC) { badFrame(ch, p, "socket lạ"); }
       return;
-    case 6: p.flag = b; p.sum = static_cast<uint8_t>(p.sum + b); p.left -= 2; p.n = 0; p.code = 0; p.pos = p.left > 0 ? 7U : 8U; return;
+    case 6: p.flag = b; p.sum = static_cast<uint8_t>(p.sum + b); p.left -= 2; p.total = p.left; p.n = 0; p.code = 0; p.pos = p.left > 0 ? 7U : 8U; return;
     case 7:
       p.sum = static_cast<uint8_t>(p.sum + b);
       if ((p.flag & 0x80U) != 0U) { p.code = b; }
@@ -861,13 +913,20 @@ bool sendFrom(Chan& c) {
     }
   } else if (!txFrame()) { txLost(); closeChan(c); return false; }
   s_tx.at = millis();
+  s_txFrames = s_txFrames + 1; trace('T', c.id, n);
+  if (c.id != kModemSockB) { s_txAtA = millis(); }
+  if (c.id != kModemSockB && s_upAt != 0U) {
+    const uint32_t d = millis() - s_upAt; s_upAt = 0; s_upN = s_upN + 1;
+    if (d > s_upMaxMs) { s_upMaxMs = d; }
+    if (d > 1000U) { s_upSlow = s_upSlow + 1; logf("Modem: dữ liệu chờ trong board %u ms mới lên modem", static_cast<unsigned>(d)); }
+  }
   s_txBytes = s_txBytes + static_cast<uint32_t>(n);
   netMeterModem(static_cast<uint32_t>(n) + kNet4gHeaderBytes, kNet4gAckBytes);
   return true;
 }
 
 /// Một lượt chuyển hai chiều. true = có việc. Chỉ phát khi dây đã im (RS485 chung cặp dây) và khung trước đã được modem đóng gói xong.
-bool pump(std::array<Chan, 2>& ch, Parser& p, uint32_t& lastRx, uint32_t& lastTx, size_t& turn) {
+bool pump(Chans& ch, Parser& p, uint32_t& lastRx, uint32_t& lastTx, size_t& turn) {
   std::array<uint8_t, kModemBridgeChunk> buf{};
   const size_t n = rs485ModemRead(buf);
   if (p.pos > 2 && n == 0 && millis() - lastRx > kModemFrameStallMs) { badFrame(ch, p, "đứt giữa khung"); }   // khung dở dang: mất byte
@@ -877,8 +936,10 @@ bool pump(std::array<Chan, 2>& ch, Parser& p, uint32_t& lastRx, uint32_t& lastTx
     return true;
   }
   if (p.pos != 0 || millis() - lastRx < kModemBridgeQuietMs || millis() - lastTx < kModemFrameGapMs) { return false; }   // đang nhận dở: không phát chen
+  // đường thẳng: phản hồi của VPS về sau ~0,1 s — phát khung kế đúng lúc đó là đụng nhau trên RS485. Chờ phản hồi về (hoặc hết hạn chờ).
+  if (s_tx.len > 0 && s_tx.f.at(5) == kModemSockC && static_cast<int32_t>(lastRx - lastTx) <= 0 && millis() - lastTx < kModemDirectReplyMs) { return false; }
   if (s_tx.again) {
-    s_tx.again = false; s_tx.tries++; s_resent = s_resent + 1;
+    s_tx.again = false; s_tx.tries++; s_resent = s_resent + 1; trace('r', s_tx.f.at(5), s_tx.len);
     if (!txFrame()) { txLost(); for (Chan& c : ch) { closeChan(c); } }
     s_tx.at = millis(); lastTx = s_tx.at;
     return true;
@@ -898,8 +959,9 @@ void acceptOn(Chan& c) {
 }
 
 // cầu modem: chỉ task modem dùng. CHỈ loopback: máy trong LAN không mượn được đường 4G
-std::array<Chan, 2> s_chan = {{{NetworkServer(IPAddress(127, 0, 0, 1), kModemBridgePort), NetworkClient(), kModemSockA},
-                           {NetworkServer(IPAddress(127, 0, 0, 1), kModemApiPort), NetworkClient(), kModemSockB}}};
+Chans s_chan = {{{NetworkServer(IPAddress(127, 0, 0, 1), kModemBridgePort), NetworkClient(), kModemSockA},
+                           {NetworkServer(IPAddress(127, 0, 0, 1), kModemApiPort), NetworkClient(), kModemSockB},
+                           {NetworkServer(IPAddress(127, 0, 0, 1), kModemDirectPort), NetworkClient(), kModemSockC}}};
 Parser s_parser;
 bool s_listening = false;
 
@@ -934,6 +996,7 @@ void runBridge() {
     const uint32_t t1 = millis();
     const bool busy = pump(s_chan, s_parser, lastRx, lastTx, turn);
     if (millis() - t0 >= kModemSlowMs) { logf("Modem: cầu 4G bị chậm (nhận phiên %u ms, chuyển byte %u ms)", static_cast<unsigned>(t1 - t0), static_cast<unsigned>(millis() - t1)); }
+    if (s_traceWanted && s_parser.pos == 0) { s_traceWanted = false; printTrace(); }   // không in khi đang nhận dở khung
     if (!busy) { delay(kModemBridgeIdleMs); }
   }
   s_linkReady = false;
@@ -1109,8 +1172,20 @@ void modemLinkWant(bool on) { s_linkWanted = on; }
 bool modemLinkReady() { return s_linkReady; }
 uint16_t modemLinkPort() { return kModemBridgePort; }
 uint16_t modemApiPort() { return kModemApiPort; }
+uint16_t modemDirectPort() { return kModemDirectPort; }
+bool modemHasDirect() { return s_hasDirect; }
+void modemForceCloudflare(bool on) { s_forceCf = on; }
+bool modemCloudflareOn() { return s_cfOn; }
 bool modemTakeLocalFault() { const bool f = s_localFault; s_localFault = false; return f; }
 String modemTakeFault() { const MLock l; String w = s_faultWhy; s_faultWhy = ""; return w; }
+uint32_t modemSockATxAt() { return s_txAtA; }
+void modemUpNote() { if (s_linkReady && s_upAt == 0U) { const uint32_t t = millis(); s_upAt = t != 0U ? t : 1U; } }
+void modemTraceDump() {
+  static uint32_t s_last = 0;   // chỉ thread cloud gọi
+  if (s_last != 0U && millis() - s_last < kModemTraceGapMs) { return; }
+  s_last = millis() != 0U ? millis() : 1U;
+  s_traceWanted = true;
+}
 void modemDevLoss(int txPct, int rxPct) { s_lossTx = constrain(txPct, 0, 50); s_lossRx = constrain(rxPct, 0, 50); }
 String modemApiHost() { return apiHost(); }
 void modemLinkResult(bool ok) {
@@ -1243,6 +1318,9 @@ void modemStatus(JsonObject out) {
   out["Injected"] = static_cast<uint32_t>(s_lossN); out["Skipped"] = static_cast<uint32_t>(s_skipped); out["Resent"] = static_cast<uint32_t>(s_resent); out["UartErr"] = rs485ModemErrors();
   out["Busy"] = s_st.busy || s_st.pending >= 0; out["Op"] = s_st.op; out["Step"] = s_st.step; out["Err"] = s_st.err;
   out["NonLte"] = s_st.nonLte; out["Restarts"] = s_st.restarts; out["Clears"] = s_st.clears;
+  out["TxFrames"] = static_cast<uint32_t>(s_txFrames); out["RxFrames"] = static_cast<uint32_t>(s_rxFrames); out["ErrFrames"] = static_cast<uint32_t>(s_errFrames);
+  cloudAckStats(out["Ack"].to<JsonObject>());
+  out["UpN"] = static_cast<uint32_t>(s_upN); out["UpSlow"] = static_cast<uint32_t>(s_upSlow); out["UpMaxMs"] = static_cast<uint32_t>(s_upMaxMs);
   const Info& n = s_st.info;
   if (n.at) {
     const JsonObject i = out["Info"].to<JsonObject>();

@@ -2,7 +2,7 @@
 /*
  * Mục "Thông báo" (thanh dưới) của gateway đang chọn — có ở MỌI gateway, chia tab theo loại nội dung:
  *   Cảnh báo (đang vượt giới hạn + lịch sử máy chủ đã gửi) · Sự kiện (cài đặt từ xa, duyệt logic…) · Cập nhật firmware (việc chờ duyệt).
- * Số đỏ = tin chưa đọc; chỉ chạm vào tin (mở cửa sổ chi tiết) hoặc "Đã đọc hết" mới giảm.
+ * Số đỏ = tin chưa đọc CHỈ của gateway đang mở (khớp tổng hai tab); chỉ chạm vào tin (mở cửa sổ chi tiết) hoặc "Đã đọc hết" mới giảm.
  * Số liệu: notif.js (window.AlertHistory); giới hạn của giao diện giải pháp: industry-engine.js (window.IndAlarms);
  * hàng chờ duyệt firmware / logic / script do pending-updates.js vẽ vào #alm-upd.
  */
@@ -37,19 +37,21 @@
   const visible = () => !tab.hidden;
   const gateway = () => {
     const base = window.DevicesUi?.activeBase?.() || '';
-    return (window.DevicesUi?.getDashboard?.()?.gateways || []).find((g) => g.base === base) || null;
+    return gateways().find((g) => g.base === base) || null;
   };
   const cap = (s) => String(s).charAt(0).toUpperCase() + String(s).slice(1);
   const num = (n) => (n > 99 ? '99+' : String(n));
   const row = (i, urgent) => `<article class="al-it${i.state === 'open' ? ' open' : ''}${i.unread ? ' unread' : ''}" data-msg="${esc(i.mk)}" role="button" tabindex="0">
     <b>${urgent} ${esc(i.text || cap(i.type))}</b>
     <small>${esc(new Date(i.at).toLocaleString('vi-VN'))}${i.kind === 'event' ? '' : ` · ${esc(i.status)}`}</small></article>`;
-  const gateways = () => window.DevicesUi?.getDashboard?.()?.gateways || [];
+  // key dùng để loại gateway đang xem khỏi nút "gateway khác" và để openPoint chuyển sang đúng gateway
+  const gateways = () => (window.DevicesUi?.getDashboard?.()?.gateways || []).map((g) => ({ ...g, key: `${g.site}/${g.device}` }));
   const unread = (g) => window.AlertHistory?.unread(g.site, g.device) || 0;
 
-  /** Số tin chưa đọc của mọi gateway, trên nút ở thanh dưới. */
+  /** Số trên nút ở thanh dưới: tin chưa đọc của riêng gateway đang mở. */
   function badge() {
-    const n = gateways().reduce((t, g) => t + unread(g), 0);
+    const g = gateway();
+    const n = g ? unread(g) : 0;
     let el = btn.querySelector('.ind-badge');
     if (!n) { el?.remove(); return; }
     if (!el) { el = document.createElement('i'); el.className = 'ind-badge'; btn.appendChild(el); }
@@ -107,8 +109,7 @@
     const events = items?.filter((i) => i.kind === 'event');
     // gateway khác còn tin chưa đọc: chạm để chuyển sang, kẻo số đỏ còn mà không thấy tin
     const others = gateways().filter((x) => (!g || x.key !== g.key) && unread(x));
-    const total = gateways().reduce((t, x) => t + unread(x), 0);
-    put($('alm-top'), (total ? '<button type="button" data-readall>✓ Đã đọc hết</button>' : '')
+    put($('alm-top'), (g && unread(g) ? '<button type="button" data-readall>✓ Đã đọc hết</button>' : '')
       + others.map((x) => `<button type="button" data-other="${esc(x.key)}">${esc(x.name || x.device)} · ${num(unread(x))} chưa đọc</button>`).join(''));
     const count = (list) => { const n = (list || []).filter((i) => i.unread).length; return n ? `<i class="ind-badge">${num(n)}</i>` : ''; };
     put(tab.querySelector('[data-alm="alerts"]'), `Cảnh báo${count(alerts)}`);
@@ -133,7 +134,7 @@
   tab.addEventListener('click', (e) => {
     const msg = e.target.closest('[data-msg]');
     if (msg) { detail(msg.dataset.msg); draw(); return; }
-    if (e.target.closest('[data-readall]')) { window.AlertHistory?.readAll(); draw(); return; }
+    if (e.target.closest('[data-readall]')) { const g = gateway(); if (g) window.AlertHistory?.readAll(g.site, g.device); draw(); return; }
     const other = e.target.closest('[data-other]');
     if (other) { window.DevicesUi?.openPoint(other.dataset.other); draw(); return; }
     const b = e.target.closest('[data-alm]');

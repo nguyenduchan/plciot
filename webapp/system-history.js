@@ -22,7 +22,9 @@
     forbidden_gateway: 'Gateway này không thuộc tài khoản của bạn.',
     not_mcu: 'Gateway PC tự cập nhật qua phần mềm gateway (nút Cập nhật trên máy).',
     no_release: 'Chưa có bản firmware mới trên máy chủ.',
-    already_latest: 'Gateway đã chạy bản mới nhất — không cần cập nhật.',
+    already_latest: 'Gateway đã chạy bản này — không cần cập nhật.',
+    version_not_offered: 'Phiên bản này không còn được phát hành. Tải lại rồi chọn lại.',
+    fw_blocked: 'Gateway này chưa cài được phiên bản đã chọn.',
   });
   const esc = (t) => S.escHtml(String(t ?? ''));
   const msg = (t, bad) => { if (msgEl) { msgEl.textContent = t || ''; msgEl.style.color = bad ? 'var(--bad,#c33)' : ''; } };
@@ -48,34 +50,20 @@
   }
 
   const names = new Map();   // "site/device" → tên hiển thị
-  /** Bản trên máy chủ cũ hơn bản đang chạy? (chỉ ở đây mới đổi được; tab gateway chỉ báo bản mới hơn) */
-  const older = (next, now) => {
-    const n = (v) => (/(\d+)\.(\d+)\.(\d+)/.exec(String(v || '')) || []).slice(1).map(Number);
-    const x = n(next), y = n(now);
-    for (let i = 0; i < 3 && x.length && y.length; i++) if (x[i] !== y[i]) return x[i] < y[i];
-    return false;
-  };
   function card(h) {
     const kind = h.kind === 'mcu' ? 'Waveshare' : 'Gateway PC';
     const key = `${h.site}/${h.device}`;
-    // đang tải / cài / vừa xong: thanh tiến độ (ota-progress.js) thay cho nút duyệt
+    // đang tải / cài / vừa xong: thanh tiến độ (ota-progress.js) thay cho ô chọn phiên bản
+    const box = (inner) => `<div style="border:1px solid var(--line,#444);border-radius:10px;padding:10px;margin:8px 0">${inner}</div>`;
     const upd = h.progress && window.OtaProgress
       ? `<div style="border:1px solid var(--line,#444);border-radius:10px;padding:10px;margin:8px 0" data-otap="${esc(key)}"></div>`
-      : h.updateAvailable && h.release && h.pending
-      // đã cho phép, board đang tải/cài: KHÔNG hiện lại nút (tránh duyệt hai lần); trang tự làm mới tới khi board báo bản mới
-      ? `<div style="border:1px solid var(--line,#444);border-radius:10px;padding:10px;margin:8px 0">
-          <b>Đang cập nhật firmware lên ${esc(h.release.version)}</b>
-          <div class="muted" style="margin:6px 0">${esc(h.pending.by || 'Bạn')} đã cho phép lúc ${esc(when(h.pending.at))}. Gateway đang tự tải và cài, sẽ tự khởi động lại (~20 giây) rồi báo phiên bản mới — trang tự cập nhật.</div>
-        </div>`
-      : h.updateAvailable && h.release
-      ? `<div style="border:1px solid var(--line,#444);border-radius:10px;padding:10px;margin:8px 0">
-          <b>${older(h.release.version, h.version) ? 'Đổi firmware' : 'FIRMWARE'}: ${esc(h.version || '?')} → ${esc(h.release.version)}</b> <span class="muted">${esc(when(h.release.builtAt && Date.parse(h.release.builtAt)))}</span>
-          ${h.release.notes ? `<div class="muted" style="white-space:pre-wrap;margin:6px 0">${esc(h.release.notes)}</div>` : ''}
-          <div class="muted" style="margin:6px 0">Gateway chỉ cài sau khi bạn cho phép (hủy giữa chừng được); trước khi khởi động lại các đầu ra được TẮT; bản mới không chạy ổn thì tự quay về bản cũ.</div>
-          ${older(h.release.version, h.version) ? '<div style="color:var(--bad,#e5484d);font-weight:700;margin:6px 0">Đây là bản CŨ HƠN bản đang chạy, có thể mất tính năng đang dùng (ví dụ script).</div>' : ''}
-          <button class="${older(h.release.version, h.version) ? '' : 'primary '}fit" data-ota="${esc(`${h.site}/${h.device}`)}" data-old="${older(h.release.version, h.version) ? 1 : ''}">${older(h.release.version, h.version) ? 'Cài firmware cũ hơn' : 'Cho phép cập nhật firmware'}</button>
-        </div>`
-      : '';   // đã chạy đúng bản trên máy chủ: không hiện mục firmware
+      : h.pending
+        // đã cho phép, board đang tải/cài: KHÔNG hiện lại nút (tránh duyệt hai lần); trang tự làm mới tới khi board báo bản mới
+        ? box(`<b>Đang cập nhật firmware lên ${esc(h.pending.to)}</b>
+          <div class="muted" style="margin:6px 0">${esc(h.pending.by || 'Bạn')} đã cho phép lúc ${esc(when(h.pending.at))}. Gateway đang tự tải và cài, sẽ tự khởi động lại (~20 giây) rồi báo phiên bản mới — trang tự cập nhật.</div>`)
+        : h.choices?.length && window.FwSelect
+          ? box(`${h.minFw ? `<div class="muted">Đang dùng tính năng cần firmware từ ${esc(h.minFw.min)}: ${esc(h.minFw.why)}.</div>` : ''}${window.FwSelect.html(key, h.choices, h.version)}`)
+          : '';
     const reboot = h.kind === 'mcu'
       ? `<div style="margin:6px 0"><button class="fit" data-reboot="${esc(`${h.site}/${h.device}`)}">Khởi động lại board</button>
           <span class="muted"> — gỡ kẹt từ xa (vd. không tải được bản mới); các đầu ra được TẮT trong ~20 giây.</span></div>`
@@ -131,16 +119,18 @@
     // còn gateway đang chờ cài: hỏi lại mỗi 15 s (khi mục đang mở) để ẩn mục cập nhật ngay khi board báo phiên bản mới
     clearTimeout(pollT);
     if (hs.some((h) => h.ok && h.body.pending)) pollT = setTimeout(() => { if (sec.open) load(true); }, 15000);
-    body.querySelectorAll('[data-ota]').forEach((b) => b.addEventListener('click', async () => {
-      const gw = b.dataset.ota;
-      if (!await window.IosUI.confirm(`Cho phép gateway ${gw} cập nhật firmware?${b.dataset.old ? '\n\nCHÚ Ý: đây là bản CŨ HƠN.' : ''}\n\nGateway sẽ tự tải bản đó, kiểm chữ ký nhà phát triển rồi cài; bạn hủy giữa chừng được. Các đầu ra (bơm, van…) được TẮT trong lúc khởi động lại (~20 giây).`)) return;
+    body.onclick = async (e) => {   // nút trong ô chọn phiên bản được vẽ lại khi đổi lựa chọn → bắt ở khung ngoài
+      const b = e.target.closest('[data-fw-ok]');
+      if (!b) return;
+      const gw = b.dataset.fwOk; const c = window.FwSelect.choice(gw);
+      if (!c || !await window.IosUI.confirm(window.FwSelect.confirmText(`gateway ${names.get(gw) || gw}`, c))) return;
       b.disabled = true;
-      const r = await withStepUp('POST', '/api/v1/ota/approve', { gw });
+      const r = await withStepUp('POST', '/api/v1/ota/approve', { gw, version: c.version });
       b.disabled = false;
-      if (!r.ok) return msg(S.errText(r.body.error), true);
+      if (!r.ok) return msg(r.body.message || S.errText(r.body.error), true);
       msg(`Đã cho phép ${gw} cập nhật lên ${r.body.version} — gateway sẽ tự cài trong vài phút.`);
       setTimeout(load, 1500);
-    }));
+    };
     body.querySelectorAll('[data-reboot]').forEach((b) => b.addEventListener('click', async () => {
       const gw = b.dataset.reboot;
       if (!await window.IosUI.confirm(`Khởi động lại gateway ${gw}?

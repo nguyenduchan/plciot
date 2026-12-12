@@ -24,7 +24,18 @@
 
 namespace {
 NetworkClientSecure s_tls;
-WsClient s_ws(s_tls);            // MQTT qua WebSocket (wss://) — kênh cloud duy nhất
+WsClient s_ws(s_tls);            // MQTT qua WebSocket (wss://, Cloudflare); qua 4G ưu tiên MQTTS thẳng tới VPS (openDirect)
+NetworkClientSecure s_tlsDirect;  // phiên TLS riêng của đường thẳng (ghim chứng chỉ tự ký) — không đụng cấu hình CA của s_tls
+int s_directFails = 0;            // đường thẳng hỏng liên tiếp
+uint32_t s_directOffUntil = 0;    // 0 = được thử; khác 0 = dùng Cloudflare tới mốc này
+uint32_t s_directUpAt = 0;        // millis() lúc phiên thẳng hiện tại nối xong (0 = phiên hiện tại không phải đường thẳng)
+void noteDirectFail() {
+  if (++s_directFails < kDirectFails) { return; }
+  s_directFails = 0;
+  s_directOffUntil = millis() + kDirectRetryMs; if (s_directOffUntil == 0U) { s_directOffUntil = 1; }
+  modemForceCloudflare(true);   // socket A đang tắt (tiết kiệm data nền) → bật lại cho đường dự phòng
+  logf("Cloud: đường thẳng tới VPS hỏng %d lần — dùng Cloudflare %u phút rồi thử lại", kDirectFails, static_cast<unsigned>(kDirectRetryMs / 60000U));
+}
 PubSubClient s_mqtt(s_ws);
 enum class St : uint8_t { Disabled, Disconnected, Connecting, Connected };
 volatile St s_state = St::Disabled;
@@ -47,7 +58,7 @@ struct MqLock {
 };
 // Gói đến: callback của PubSubClient chỉ CHÉP vào hàng (đang giữ khoá MQTT); xử lý (kiểm chữ ký, ghi PLC, cài đặt từ xa, OTA) chạy sau
 // khi nhả khoá → xử lý lâu không chặn publish của task khác, và không có vòng khoá MQTT <-> khoá API.
-struct InMsg { String topic; std::string payload; };
+struct InMsg { String topic; std::string payload; uint32_t at = 0; };   // at = millis() lúc nhận từ broker
 // BA hàng đợi nhận độc lập: điều khiển (cmd) · giám sát (giờ) · cập nhật (rpc, đoạn firmware). Mỗi hàng giới hạn riêng.
 struct InQueue { const char* name = ""; size_t maxCount = 0, maxBytes = 0; std::deque<InMsg> q; size_t bytes = 0; };
 InQueue s_inControl{"điều khiển", kInboxMax, kInControlBytes, {}, 0};
@@ -55,6 +66,7 @@ InQueue s_inMonitor{"giám sát", kInMonitorMax, kInControlBytes, {}, 0};
 InQueue s_inUpdate{"cập nhật", kInboxMax, kInboxBytesMax, {}, 0};
 volatile bool s_wanted = false;   // cloud cần nối (chưa xét có mạng hay không) — wifi.cpp đọc
 uint32_t s_nextTry = 0, s_backoff = kMqttBackoffMinMs;
+int s_connFails = 0;   // số lần nối hỏng liền nhau
 uint32_t s_lastTele = 0, s_expediteUntil = 0, s_liveUntil = 0;
 volatile bool s_telePending = false;
 String s_lastStatus;
@@ -70,6 +82,28 @@ uint32_t jitterMs(uint32_t maxMs) {
   esp_fill_random(&r, sizeof r);
   return r % (maxMs + 1U);
 }
+/// Server trả lời là đang bận: chờ lùi dần (tôn trọng Retry-After) rồi mới thử lại. `until` 0 = không bận.
+struct Busy {
+  volatile uint32_t until = 0;
+  volatile int level = 0;
+  uint32_t note(uint32_t retryAfterSec) {
+    uint32_t b = min<uint32_t>(kBusyMinMs << static_cast<unsigned>(min<int>(static_cast<int>(level), 4)), kBusyMaxMs);
+    b = max<uint32_t>(b, min<uint32_t>(retryAfterSec, kBusyMaxMs / 1000U) * 1000U);
+    level = level + 1;
+    const uint32_t w = b + jitterMs(b / 2U);
+    until = millis() + w; if (until == 0U) { until = 1; }
+    return w;
+  }
+  bool active() { if (until != 0U && static_cast<int32_t>(millis() - until) >= 0) { until = 0; } return until != 0U; }
+  void clear() { until = 0; level = 0; }
+};
+Busy s_mqttBusy, s_httpBusy;   // kênh MQTT (thread cloud) · API HTTPS (đồng bộ cấu hình nền)
+bool s_busyAnswer = false;     // lần nối vừa rồi bị server từ chối vì bận
+uint32_t s_retryAfter = 0;
+volatile int s_devBusy = 0;    // bản dev: số lần nối kế tiếp giả lập "server bận"
+volatile uint32_t s_devRetryAfter = 0;
+/// Mã trả lời nghĩa là "để lát nữa": quá hạn mức, quá tải, broker phía sau chưa nhận, lỗi cổng của Cloudflare.
+bool busyStatus(int st) { return st == 429 || st == 502 || st == 503 || st == 504 || (st >= 520 && st <= 524); }
 String base() { const Lock l; return "gw/" + g_cfg.mqttId; }   // dưới g_lock: g_cfg bị thay từ task khác (KHÔNG gọi khi đang giữ khoá MQTT)
 }  // namespace
 /// Logic tại biên vừa đổi đầu ra: gửi telemetry ngay (không chờ chu kỳ gửi chậm khi không ai xem webapp).
@@ -117,7 +151,7 @@ void* selfThread() {
 // ack / cảnh báo / rpcr / gửi bù đi MQTT QoS 1: giữ trong hàng tới khi broker trả PUBACK; đứt kết nối (4G chập chờn, mất byte trên RS485
 // → đóng phiên TLS) thì phát lại sau khi nối lại. PubSubClient chỉ gửi được QoS 0 nên gói QoS 1 dựng ở đây, PUBACK do WsClient bắt.
 // Bản tin còn lại là "giá trị mới nhất": QoS 0, nối lại thì bỏ bản cũ (board gửi lại toàn bộ).
-struct TxMsg { String kind, payload; uint16_t id = 0; uint32_t at = 0; bool retain = false, reliable = false, sent = false, dup = false, backfill = false; };
+struct TxMsg { String kind, payload; uint16_t id = 0; uint32_t at = 0, first = 0; bool retain = false, reliable = false, sent = false, dup = false, backfill = false; };
 struct TxQueue {
   const char* name = "";
   size_t maxCount = 0, maxBytes = 0;
@@ -157,6 +191,15 @@ void txPush(TxMsg m) {
   t.q.push_back(std::move(m));
 }
 
+// Chẩn đoán đường truyền: thời gian từ lần phát ĐẦU tới khi broker trả PUBACK (chỉ thread cloud ghi).
+volatile uint32_t s_ackN = 0, s_ackLe1 = 0, s_ackLe3 = 0, s_ackLe10 = 0, s_ackGt10 = 0, s_ackMaxMs = 0, s_ackResent = 0;
+void noteAckWait(uint32_t ms) {
+  s_ackN = s_ackN + 1;
+  if (ms <= 1000U) { s_ackLe1 = s_ackLe1 + 1; } else if (ms <= 3000U) { s_ackLe3 = s_ackLe3 + 1; } else if (ms <= 10000U) { s_ackLe10 = s_ackLe10 + 1; } else { s_ackGt10 = s_ackGt10 + 1; }
+  if (ms > s_ackMaxMs) { s_ackMaxMs = ms; }
+  if (ms > kLateAckMs) { logf("Chẩn đoán: PUBACK về sau %u ms", static_cast<unsigned>(ms)); }
+}
+
 /// Dựng và gửi một gói PUBLISH (đang giữ khoá MQTT).
 bool txWrite(const String& topic, const TxMsg& m) {
   if (!m.reliable) {
@@ -185,10 +228,10 @@ bool txSend(const String& b, TxQueue& t, uint32_t passStart) {
     if (millis() - passStart >= kTxPassMaxMs) { return true; }   // hết ngân sách thời gian: nhường lượt (còn lại gửi ở lượt sau, loop() gửi PINGREQ)
     if (it->reliable && it->sent && millis() - it->at < kRelAckMs) { flying++; ++it; continue; }
     if (it->reliable && flying >= t.inflight) { return true; }
-    if (it->sent) { it->dup = true; logf("Chưa được xác nhận sau %u s — gửi lại %s", static_cast<unsigned>(kRelAckMs / 1000), it->kind.c_str()); }
+    if (it->sent) { it->dup = true; s_ackResent = s_ackResent + 1; modemTraceDump(); logf("Chưa được xác nhận sau %u s — gửi lại %s", static_cast<unsigned>(kRelAckMs / 1000), it->kind.c_str()); }
     if (!txWrite(b + "/" + it->kind, *it)) { return false; }
     sent++;
-    if (it->reliable) { it->sent = true; it->at = millis(); flying++; ++it; }
+    if (it->reliable) { it->sent = true; it->at = millis(); if (it->first == 0U) { it->first = it->at != 0U ? it->at : 1U; } flying++; ++it; }
     else { t.bytes -= it->payload.length(); it = t.q.erase(it); }
   }
   return true;
@@ -209,6 +252,7 @@ void txService() {
         const auto it = std::find_if(t->q.begin(), t->q.end(), [id](const TxMsg& m) { return m.reliable && m.sent && m.id == id; });
         if (it == t->q.end()) { continue; }
         if (it->backfill) { backfillDone = true; s_backfillWait = false; }
+        noteAckWait(millis() - it->first);
         t->erase(it);
         break;
       }
@@ -420,6 +464,8 @@ void noteLoopGap() {
 
 /// Lệnh ghi (field) đã qua mọi kiểm tra trên main — thread cloud làm phần I/O (engineWrite: RS485 chờ trong thread, cập nhật trạng thái trên main).
 struct CmdWrite { bool on = false; String id, child, key; double v = 0; uint32_t tIn = 0, tSig = 0; };
+uint32_t s_rxAt = 0;                         // lệnh đang xử lý: millis() lúc nhận từ broker
+String s_latId; uint32_t s_latAt = 0;        // phản hồi vừa tạo, chờ lên modem để báo thời gian (cmdTrace.js của server)
 
 /// MAIN: toàn bộ LOGIC của một lệnh cloud — kiểm chữ ký, chống phát lại, tín hiệu hệ thống (claimed, lock, ota_allow, reboot, live…),
 /// quyền điều khiển, giới hạn tần suất. Lệnh ghi hợp lệ → trả ra w (thread cloud thực hiện), không ghi ở đây.
@@ -459,7 +505,7 @@ void cmdLogic(String raw, uint32_t tIn, CmdWrite& w) {
     } else if (sys == "ota_allow") {
       // chủ trạm bấm "Cho phép cập nhật" trên webapp (đã qua Face ID/TOTP ở server) — chỉ nhận khi có chữ ký server
       if (!trusted) { logf("Bỏ ota_allow không có chữ ký server"); return; }
-      otaAllow(r["ttl"] | kOtaWindowSec, String(r["by"] | ""));
+      otaAllow(r["ttl"] | kOtaWindowSec, String(r["by"] | ""), String(r["ver"] | ""));
       if (id.length()) { const String a = ack(id, true); rememberAck(id, a); sendAck(a); }   // server ngừng phát lại
     } else if (sys == "ota_cancel") {
       // chủ trạm bấm "Hủy" khi đang tải firmware: dừng tải, đóng cửa sổ cho phép (chỉ THU HẸP quyền; vẫn cần chữ ký server)
@@ -522,6 +568,7 @@ void handleMsg(const char* topic, const uint8_t* payload, unsigned int len) {
   if (String(topic) != b + "/cmd" || len == 0) { return; }
   if (len > kCmdMaxBytes) { logf("Cloud→GW: bỏ lệnh quá dài (%u byte)", len); return; }
   String raw(reinterpret_cast<const char*>(payload), len);
+  const uint32_t rxAt = s_rxAt;
   CmdWrite w;
   if (!actRun("lệnh cloud", [&] { cmdLogic(raw, tIn, w); })) { logf("Lệnh cloud: main bận — bỏ (server gửi lại / người dùng bấm lại)"); return; }
   if (!w.on) { return; }
@@ -531,8 +578,12 @@ void handleMsg(const char* topic, const uint8_t* payload, unsigned int len) {
   JsonDocument a; deserializeJson(a, ack(w.id, e.length() == 0, e));
   const JsonArray t = a["t"].to<JsonArray>();   // chẩn đoán độ trễ (ms): kiểm chữ ký, ghi đầu ra, lượt dài nhất của thread cloud ~10 s gần đây
   t.add((w.tSig - w.tIn) / 1000); t.add((tW1 - tW0) / 1000); t.add(max(s_loopMax, s_loopMaxPrev));
+  const uint32_t madeAt = millis();
+  const JsonArray m = a["m"].to<JsonArray>();   // mốc millis() của board: nhận lệnh, tạo phản hồi — server tính thời gian từng chiều
+  m.add(rxAt); m.add(madeAt);
   String s; serializeJson(a, s);
   rememberAck(w.id, s);
+  s_latId = w.id; s_latAt = madeAt;
   sendAck(s);
 }
 
@@ -543,6 +594,7 @@ void onMessage(char* topic, uint8_t* payload, unsigned int len) {   // NOLINT(mi
              : m.topic.endsWith("/fw") && len < 1024U && m.payload.find("\"sys\":\"time\"") != std::string::npos ? s_inMonitor : s_inUpdate;
   if (t.q.size() >= t.maxCount || t.bytes + len > t.maxBytes) { logErr("Cloud→GW: hàng đợi %s đầy — bỏ gói %s (%u byte)", t.name, topic, len); return; }
   t.bytes += len;
+  m.at = millis();
   t.q.push_back(std::move(m));
 }
 
@@ -554,6 +606,7 @@ bool handleNext(InQueue& t) {
     if (t.q.empty()) { return false; }
     m = std::move(t.q.front()); t.q.pop_front(); t.bytes -= m.payload.size();
   }
+  s_rxAt = m.at;
   handleMsg(m.topic.c_str(), reinterpret_cast<const uint8_t*>(m.payload.data()), static_cast<unsigned>(m.payload.size()));
   wdtFeedSelf();
   return true;
@@ -567,13 +620,14 @@ void drainInbox() {
 }
 
 // ---------------------------------------------------------------- HTTPS tới server (chứng chỉ kiểm bằng bộ CA của ESP-IDF)
-struct HttpBuf { String body, date; };
+struct HttpBuf { String body, date; uint32_t retryAfter = 0; };
 esp_err_t httpEvent(esp_http_client_event_t* e) {   // NOLINT(misc-const-correctness): chữ ký do esp_http_client quy định
   if (!e) { return ESP_OK; }
   auto* b = static_cast<HttpBuf*>(e->user_data);
   if (!b) { return ESP_OK; }
   if (e->event_id == HTTP_EVENT_ON_DATA && b->body.length() < kHttpBodyMax) { b->body.concat(reinterpret_cast<const char*>(e->data), e->data_len > 0 ? static_cast<unsigned>(e->data_len) : 0u); }
   if (e->event_id == HTTP_EVENT_ON_HEADER && strcasecmp(e->header_key, "Date") == 0) { b->date = e->header_value; }
+  if (e->event_id == HTTP_EVENT_ON_HEADER && strcasecmp(e->header_key, "Retry-After") == 0) { b->retryAfter = static_cast<uint32_t>(String(e->header_value).toInt()); }
   return ESP_OK;
 }
 
@@ -678,6 +732,8 @@ int httpsJson(const String& url, const String& body, const String& bearer, Strin
   timeFromDate(b.date);
   resp = b.body;
   if (e != ESP_OK) { s_httpsErr = esp_err_to_name(e); logf("HTTPS %s lỗi: %s", url.c_str(), s_httpsErr.c_str()); }
+  if (busyStatus(st)) { const uint32_t w = s_httpBusy.note(b.retryAfter); logf("HTTPS %s: server bận (HTTP %d) — việc nền chờ %u s", url.c_str(), st, static_cast<unsigned>(w / 1000U)); }
+  else if (st > 0 && st < 500) { s_httpBusy.clear(); }
   return st;
 }
 
@@ -915,11 +971,17 @@ void refreshApply(JsonDocument& k) {
         endpoint = true; changed = true;
       }
     }
-    // ghim chứng chỉ MQTTS: chỉ giữ cho bản cũ khi quay về (như bản ≤ mcu-0.4.x: chỉ khi đang ghim)
-    const String cur = c["CloudPinSha256"] | "";
-    if (!m.isNull() && cur.length() && apiBase("").startsWith("https://")) {
+    // đường thẳng tới VPS (MQTTS ghim chứng chỉ): địa chỉ + dấu vân tay do server cấp, chỉ nhận qua https (đã kiểm CA)
+    if (!m.isNull() && apiBase("").startsWith("https://")) {
       const String pins = pinsOfKit(m);
-      if (pins.length() && pins != cur) { c["CloudPinSha256"] = pins; changed = true; }
+      if (pins.length() && pins != String(c["CloudPinSha256"] | "")) { c["CloudPinSha256"] = pins; changed = true; }
+      String u = m["mqtts"] | "";   // mqtts://host:port
+      const int s = u.indexOf("://"); if (s >= 0) { u = strFrom(u, s + 3); }
+      const int colon = u.lastIndexOf(':');
+      if (pins.length() && colon > 0 && (String(c["CloudHost"] | "") != strRange(u, 0, colon) || (c["CloudPort"] | 0) != strFrom(u, colon + 1).toInt())) {
+        c["CloudHost"] = strRange(u, 0, colon); c["CloudPort"] = strFrom(u, colon + 1).toInt(); c["CloudTransport"] = "mqtts";
+        endpoint = true; changed = true;
+      }
     }
   }
   if (changed) { storeSave(); storeApply(); g_rev++; logf("Cấu hình từ server đã đổi (gói / khoá ký / user%s)", endpoint ? " / địa chỉ broker WSS" : ""); }
@@ -1029,12 +1091,17 @@ void noteLost() {
   const String mf = modemTakeFault();
   struct Why { int st = 0; const char* code = ""; String text; };
   const Why w = [] { const MqLock l; return Why{s_mqtt.state(), s_ws.whyCode(), s_ws.whyText()}; }();   // chép dưới khoá MQTT
+  if (s_directUpAt != 0U) {   // phiên thẳng đứt: đứt sớm = đường thẳng không ổn, đủ lâu = tính lại từ đầu
+    if (millis() - s_directUpAt < kDirectStableMs) { noteDirectFail(); } else { s_directFails = 0; }
+    s_directUpAt = 0;
+  }
   if (s_via4g && mf.length()) { noteDrop("modem", mf); }
   else if (w.st == MQTT_CONNECTION_TIMEOUT) { noteDrop("ping", "không có PINGRESP sau " + String(kMqttPingSec) + " s"); }
   else if (w.code[0] != 0) { noteDrop(w.code, w.text); }
   else { noteDrop("lost", "PubSubClient mã " + String(w.st)); }
 }
 
+/// MQTT: đăng nhập + đăng ký topic trên phiên TLS đã mở sẵn (WSS hoặc thẳng).
 bool connectMqtt() {
   bool wss = false;
   { const Lock lk; wss = g_cfg.cloudWsHost.length() && g_cfg.cloudWsPort > 0; }
@@ -1047,8 +1114,8 @@ bool connectMqtt() {
   }
   const HttpsHold tls;
   // bản sao cấu hình (dưới g_lock): task lan có thể thay g_cfg bất cứ lúc nào — không đọc String của g_cfg khi đang nối
-  String host, path, user, site, device, b; int port = 0;
-  { const Lock lk; host = g_cfg.cloudWsHost; port = g_cfg.cloudWsPort; path = g_cfg.cloudWsPath; user = g_cfg.cloudUser; site = g_cfg.site; device = g_cfg.device; b = "gw/" + g_cfg.mqttId; }
+  String host, path, user, site, device, b, dHost, dPins; int port = 0, dPort = 0;
+  { const Lock lk; dHost = g_cfg.cloudHost; dPort = g_cfg.cloudPort; dPins = g_cfg.cloudPin; host = g_cfg.cloudWsHost; port = g_cfg.cloudWsPort; path = g_cfg.cloudWsPath; user = g_cfg.cloudUser; site = g_cfg.site; device = g_cfg.device; b = "gw/" + g_cfg.mqttId; }
   const String pass = cloudPassword();
   if (!s_via4g) {   // đường 4G: modem tự phân giải tên
     IPAddress ip; String de;
@@ -1060,22 +1127,54 @@ bool connectMqtt() {
   const String key = connKey();
   const MqLock l;
   s_ws.stop();
-  s_tls.setHandshakeTimeout(s_via4g ? kMqttHandshake4gSec : kMqttHandshakeSec);   // 4G: chuỗi chứng chỉ đi qua RS485 + modem — 8 s thường chưa đủ (log: hỏng -1 đúng ~8 s)
-  // Thời gian chờ nối TCP: mặc định của thư viện 30 s → mất internet thì MỖI lần thử nối chặn task 30 s. Hạn này cũng là
-  // SO_SNDTIMEO/RCVTIMEO của socket (mỗi lần gửi/nhận sau đó ≤ 5 s).
-  String werr;
-  if (!s_ws.open(host, static_cast<uint16_t>(port), path, static_cast<int32_t>(kMqttConnectMs), werr, s_via4g ? modemLinkPort() : uint16_t{0})) {
-    logf("Cloud: wss://%s%s — %s", host.c_str(), path.c_str(), werr.c_str()); s_connErr = std::move(werr); return false;
-  }
-  wdtFeedSelf();
+  s_directUpAt = 0;
+  s_busyAnswer = false; s_retryAfter = 0;
+  if (s_devBusy > 0) { s_devBusy = s_devBusy - 1; s_busyAnswer = true; s_retryAfter = s_devRetryAfter; s_connErr = "giả lập: server bận (503)"; return false; }
   const String id = "scada-" + site + "-" + device + "-" + String(static_cast<uint32_t>(ESP.getEfuseMac()), HEX);
   const String will = b + "/status";
-  // PubSubClient chỉ giữ CON TRỎ tới tên host: dùng bản sao tĩnh, không trỏ vào g_cfg (bị thay khi cấu hình đổi)
-  s_mqttHost = host;   // PubSubClient chỉ giữ CON TRỎ tới tên host → biến sống suốt chương trình (thread cloud)
-  s_mqtt.setServer(s_mqttHost.c_str(), static_cast<uint16_t>(port));
-  s_mqtt.setKeepAlive(kMqttKeepAliveSec);   // giá trị BÁO broker trong CONNECT (broker ngắt sau 1,5×)
-  if (!s_mqtt.connect(id.c_str(), user.c_str(), pass.c_str(), will.c_str(), 1, true, "offline", true)) {
-    logf("Cloud từ chối: mã %d", s_mqtt.state()); s_connErr = "broker từ chối, mã " + String(s_mqtt.state()); s_ws.stop(); return false;
+  // phiên MQTT trên đường vừa mở (WSS hoặc thẳng): đăng nhập, LWT = offline
+  const auto login = [&](const String& toHost, uint16_t toPort) {
+    s_mqttHost = toHost;   // PubSubClient chỉ giữ CON TRỎ tới tên host → biến sống suốt chương trình (thread cloud)
+    s_mqtt.setServer(s_mqttHost.c_str(), toPort);
+    s_mqtt.setKeepAlive(kMqttKeepAliveSec);   // giá trị BÁO broker trong CONNECT (broker ngắt sau 1,5×)
+    if (s_mqtt.connect(id.c_str(), user.c_str(), pass.c_str(), will.c_str(), 1, true, "offline", true)) { return true; }
+    logf("Cloud từ chối: mã %d", s_mqtt.state()); s_connErr = "broker từ chối, mã " + String(s_mqtt.state());
+    if (s_mqtt.state() == MQTT_CONNECT_UNAVAILABLE) { s_busyAnswer = true; }   // CONNACK 3: broker báo tạm không phục vụ
+    s_ws.stop(); return false;
+  };
+  bool up = false;
+  if (s_directOffUntil != 0U && static_cast<int32_t>(millis() - s_directOffUntil) >= 0) { s_directOffUntil = 0; }
+  // ĐƯỜNG THẲNG: chỉ qua 4G (đi qua Cloudflare từ nhà mạng di động bị mất gói / treo). Không được thì nối Cloudflare ngay trong lượt này.
+  if (s_via4g && s_directOffUntil == 0U && dHost.length() && dPort > 0 && dPins.length() && modemHasDirect()) {
+    String derr;
+    s_tlsDirect.setHandshakeTimeout(kMqttHandshake4gSec);
+    // Modem giữ sẵn kết nối TCP của socket C. Nếu nó còn mang phiên TLS cũ (board vừa khởi động / nối lại), lượt bắt tay đầu hỏng,
+    // broker đóng socket và modem mở socket mới ngay → thử lại đúng một lần.
+    for (int attempt = 0; attempt < (s_connFails == 0 ? 2 : 1) && !up; attempt++) {   // đang hỏng liên tục (server bận / mạng): không nhân đôi lượt bắt tay
+      if (attempt != 0) { delay(kDirectReopenMs); wdtFeedSelf(); }
+      up = s_ws.openDirect(s_tlsDirect, dHost, dPins, static_cast<int32_t>(kMqttConnectMs), derr, modemDirectPort());
+      wdtFeedSelf();
+    }
+    if (up) { up = login(dHost, static_cast<uint16_t>(dPort)); if (!up && s_busyAnswer) { return false; } }   // broker báo bận: sang Cloudflare cũng cùng broker, chỉ thêm tải else { logf("Cloud: đường thẳng %s:%d — %s", dHost.c_str(), dPort, derr.c_str()); }
+    wdtFeedSelf();
+    if (up) { s_directUpAt = millis(); if (s_directUpAt == 0U) { s_directUpAt = 1; } } else { noteDirectFail(); }
+  }
+  if (!up && s_via4g && !modemCloudflareOn()) {   // socket A đang tắt: chờ đường thẳng thử lại, hoặc modem bật A sau vài lần hỏng
+    s_connErr = "đường Cloudflare đang tắt (đi đường thẳng)";
+    return false;
+  }
+  if (!up) {
+    s_tls.setHandshakeTimeout(s_via4g ? kMqttHandshake4gSec : kMqttHandshakeSec);   // 4G: chuỗi chứng chỉ đi qua RS485 + modem — 8 s thường chưa đủ (log: hỏng -1 đúng ~8 s)
+    // Thời gian chờ nối TCP: mặc định của thư viện 30 s → mất internet thì MỖI lần thử nối chặn task 30 s. Hạn này cũng là
+    // SO_SNDTIMEO/RCVTIMEO của socket (mỗi lần gửi/nhận sau đó ≤ 5 s).
+    String werr;
+    if (!s_ws.open(host, static_cast<uint16_t>(port), path, static_cast<int32_t>(kMqttConnectMs), werr, s_via4g ? modemLinkPort() : uint16_t{0})) {
+      logf("Cloud: wss://%s%s — %s", host.c_str(), path.c_str(), werr.c_str()); s_connErr = std::move(werr);
+      if (busyStatus(s_ws.rejectStatus())) { s_busyAnswer = true; s_retryAfter = s_ws.retryAfterSec(); }
+      return false;
+    }
+    wdtFeedSelf();
+    if (!login(host, static_cast<uint16_t>(port))) { return false; }
   }
   s_mqtt.setKeepAlive(kMqttPingSec);        // nhịp board tự ping (ngắn hơn: giữ Cloudflare / NAT nhà mạng không đóng đường im)
   wdtFeedSelf();
@@ -1083,7 +1182,8 @@ bool connectMqtt() {
   s_mqtt.subscribe((b + "/rpc").c_str(), 1);   // cài đặt từ xa (GatewayAdmin): chương trình logic, xem trạng thái/nhật ký
   s_mqtt.subscribe((b + "/fw").c_str(), 0);    // firmware qua MQTT khi HTTPS hỏng (board hỏi lại khi mất gói)
   s_connKey = key;
-  logf("Đã nối cloud wss://%s%s qua %s (TLS, kiểm CA + tên miền)", host.c_str(), path.c_str(), s_via4g ? "4G" : "Wi-Fi/dây");
+  if (s_ws.direct()) { logf("Đã nối cloud THẲNG %s:%d qua 4G (TLS, ghim chứng chỉ)", dHost.c_str(), dPort); }
+  else { logf("Đã nối cloud wss://%s%s qua %s (TLS, kiểm CA + tên miền)", host.c_str(), path.c_str(), s_via4g ? "4G" : "Wi-Fi/dây"); }
   // đồng bộ lại trạng thái hiện tại lên cloud (các bản tin retain)
   s_lastStatus = st0;
   s_link = true;
@@ -1119,7 +1219,7 @@ void cloudWait() {
 #ifndef GW_SIM
   if (s_link) {
     int fd = -1;
-    { MqLock l; if (s_ws.available() > 0) return; fd = s_tls.fd(); }
+    { MqLock l; if (s_ws.available() > 0) return; fd = s_ws.fd(); }
     if (fd >= 0) {
       fd_set r; FD_ZERO(&r); FD_SET(fd, &r);
       timeval tv = {0, static_cast<int32_t>(kCloudWaitMs) * 1000};
@@ -1196,6 +1296,15 @@ bool cloudOwnsBoard(const String& webToken, String& why) {
   return false;
 }
 
+void cloudAckStats(JsonObject out) {
+  out["N"] = static_cast<uint32_t>(s_ackN); out["Le1s"] = static_cast<uint32_t>(s_ackLe1); out["Le3s"] = static_cast<uint32_t>(s_ackLe3);
+  out["Le10s"] = static_cast<uint32_t>(s_ackLe10); out["Gt10s"] = static_cast<uint32_t>(s_ackGt10); out["MaxMs"] = static_cast<uint32_t>(s_ackMaxMs);
+  out["Resent"] = static_cast<uint32_t>(s_ackResent);
+}
+volatile int s_probeLeft = 0, s_probeGapMs = 0;
+void cloudDevBusy(int n, int retryAfterSec) { s_devRetryAfter = static_cast<uint32_t>(constrain(retryAfterSec, 0, 600)); s_devBusy = constrain(n, 0, 20); s_restart = true; }
+void cloudDevProbe(int n, int gapMs) { s_probeGapMs = constrain(gapMs, 500, 60000); s_probeLeft = constrain(n, 0, 200); }
+
 void cloudLoop() {
 #ifdef FW_TEST_BREAK_CLOUD
   return;   // CHỈ bản thử quay về firmware cũ (build dev): giả lập firmware mới làm mất kết nối cloud
@@ -1235,7 +1344,7 @@ void cloudLoop() {
     const MqLock l;
     if (s_state == St::Connected) { noteDrop("restart", "board tự nối lại (đổi cấu hình / đường mạng)"); }
     if (s_mqtt.connected()) { publish("status", "offline", true); s_mqtt.disconnect(); }
-    s_ws.stop(); s_nextTry = 0; s_backoff = kMqttBackoffMinMs; s_link = false;
+    s_ws.stop(); s_nextTry = 0; s_backoff = kMqttBackoffMinMs; s_connFails = 0; s_mqttBusy.clear(); s_link = false;
     s_state = St::Disconnected;   // tự ngắt có chủ đích (đổi cấu hình / đổi đường mạng): nối lại NGAY, không chờ ngẫu nhiên như khi rớt
   }
   if (s_republish) { s_republish = false; if (s_link) { publish("config", configMessage(), true); s_telePending = true; } }
@@ -1260,27 +1369,63 @@ void cloudLoop() {
     // Mất kết nối giữa chừng (VPS khởi động lại, Cloudflare/nhà mạng chập chờn): hàng nghìn board rớt CÙNG LÚC → chờ ngẫu nhiên
     // trước lần nối đầu để không dồn bắt tay TLS vào cùng một giây (bão nối lại).
     if (s_state == St::Connected) { noteLost(); const bool local = modemTakeLocalFault() && s_via4g;   // lỗi chỉ của board này: không có bão nối lại
-      const uint32_t w = jitterMs(local ? kMqttLocalRejoinMs : kMqttRejoinMaxMs); logf("Mất kết nối cloud — nối lại sau %u ms", static_cast<unsigned>(w)); s_nextTry = millis() + w; }
+      uint32_t w = jitterMs(local ? kMqttLocalRejoinMs : kMqttRejoinMaxMs);
+      if (!local && millis() - s_connAt < kMqttStableMs) { w += s_backoff; s_backoff = min<uint32_t>(s_backoff * 2U, kMqttBackoffMaxMs); }   // phiên đứt sớm (server đang quá tải?): chờ lùi dần, không nối lại dồn dập
+      logf("Mất kết nối cloud — nối lại sau %u ms", static_cast<unsigned>(w)); s_nextTry = millis() + w; }
     s_state = St::Disconnected;
     if (static_cast<int32_t>(millis() - s_nextTry) < 0) { return; }
     s_state = St::Connecting;
     const bool joined = connectMqtt();
-    noteConnect(joined);
-    if (joined) { s_state = St::Connected; s_backoff = kMqttBackoffMinMs; s_nextRefresh = millis() + kFirstRefreshMs; wdtFeedSelf(); cmdMacWarmup(g_cfg.mqttId, g_cfg.cmdKey);   // khoá HMAC lệnh tính sẵn: lệnh đầu cũng nhanh
+    if (!s_busyAnswer) { noteConnect(joined); }   // server bận không phải lỗi đường mạng: không đổi đường / không khởi động lại modem
+    if (joined) { s_state = St::Connected; s_connFails = 0; s_nextRefresh = millis() + kFirstRefreshMs; s_nextBackfill = millis() + jitterMs(kBackfillJoinJitterMs); wdtFeedSelf(); cmdMacWarmup(g_cfg.mqttId, g_cfg.cmdKey);   // khoá HMAC lệnh tính sẵn: lệnh đầu cũng nhanh
       publish("fwq", String("{\"q\":\"ver\",\"v\":\"") + FW_VERSION + "\"}", false);   // báo phiên bản ngay: webapp biết bản mới đã chạy
       s_connAt = millis(); (void)modemTakeFault();   // lỗi modem trong lúc nối (bắt tay hỏng…) không phải lý do của lần rớt sau
       diagDropEnd(); }
     else {   // lùi dần (gấp đôi, tối đa 30 s) + ngẫu nhiên ±50%: các board cùng rớt không thử lại đồng loạt
       s_state = St::Disconnected; s_link = false;
       diagDropRetry(s_connErr.c_str());
-      s_nextTry = millis() + s_backoff / 2U + jitterMs(s_backoff);
-      s_backoff = min<uint32_t>(s_backoff * 2, kMqttBackoffMaxMs);
+      if (s_via4g) { modemTraceDump(); }   // chẩn đoán: bắt tay qua 4G hỏng — khung nào đi / về
+      s_connFails++;
+      if (s_busyAnswer) {
+        s_directFails = 0; s_directOffUntil = 0;   // lỗi của server, không phải của đường thẳng
+        const uint32_t w = s_mqttBusy.note(s_retryAfter);
+        logf("Cloud: server bận — chờ %u s rồi thử lại (lần %d)", static_cast<unsigned>(w / 1000U), s_connFails);
+        s_nextTry = millis() + w;
+      } else {
+        s_nextTry = millis() + s_backoff / 2U + jitterMs(s_backoff);
+        s_backoff = min<uint32_t>(s_backoff * 2U, s_connFails >= kMqttSlowAfter ? kMqttBackoffSlowMs : kMqttBackoffMaxMs);
+      }
     }
     return;
   }
   { const MqLock l; s_mqtt.loop(); s_link = s_mqtt.connected(); }
+  if (s_link && s_connAt != 0U && millis() - s_connAt >= kMqttStableMs && (s_backoff != kMqttBackoffMinMs || s_mqttBusy.level != 0)) { s_backoff = kMqttBackoffMinMs; s_mqttBusy.clear(); }   // phiên đã ổn
+  // đang đi đường dự phòng (Cloudflare) qua 4G đủ lâu → ngắt một nhịp để thử lại đường thẳng
+  if (s_link && s_via4g && !s_ws.direct() && modemHasDirect() && s_connAt != 0U
+      && millis() - s_connAt >= (s_directOffUntil != 0U ? kDirectSwitchBackMs : kDirectQuickBackMs)) {
+    logf("Cloud: thử quay lại đường thẳng tới VPS");
+    if (s_directOffUntil != 0U) { s_directOffUntil = 0; s_directFails = 0; }
+    s_restart = true;
+  }
+  if (s_link && s_directUpAt != 0U && millis() - s_directUpAt >= kDirectStableMs) {   // phiên thẳng đã ổn
+    s_directFails = 0;
+    if (s_ws.direct() && s_directOffUntil == 0U) { modemForceCloudflare(false); }   // tắt socket A: Cloudflare đóng kết nối rảnh mỗi 15 s → tốn data nền
+  }
   drainInbox();
   txService();
+  if (s_latId.length()) {   // đường 4G: phản hồi lệnh đã lên modem → báo nó đã chờ trong board bao lâu
+    const uint32_t tx = modemSockATxAt();
+    if (s_via4g && s_link && tx != 0U && static_cast<int32_t>(tx - s_latAt) >= 0) {
+      JsonDocument d; d["q"] = "lat"; d["id"] = s_latId; d["tx"] = tx - s_latAt;
+      String j; serializeJson(d, j); s_latId = ""; publish("fwq", j, false);
+    } else if (!s_via4g || millis() - s_latAt > kLatReportMs) { s_latId = ""; }
+  }
+  // bản dev: gói thử QoS 1 đo đường truyền — ack mang id lạ, server và webapp bỏ qua
+  if (static uint32_t at = 0; s_probeLeft > 0 && s_link && millis() - at >= static_cast<uint32_t>(s_probeGapMs)) {
+    at = millis(); s_probeLeft = s_probeLeft - 1;
+    publish("ack", String("{\"id\":\"probe-") + at + "\",\"ok\":true}", false);
+    logf("MQTT probe-%u gửi", static_cast<unsigned>(at));
+  }
 
   // giờ từ server: chưa có giờ → hỏi mỗi 15 s; đã có → chỉnh lại mỗi 6 giờ
   if (s_link && g_cfg.cmdKey.length()) {
@@ -1354,7 +1499,8 @@ void cloudLoop() {
     if (!s_refreshDueAt) { s_refreshDueAt = now ? now : 1; }
     const bool busy = live() || (s_lastCmdAt && now - s_lastCmdAt < kRefreshBusyMs);
     if (busy && now - s_refreshDueAt < kRefreshDeferMaxMs) { s_nextRefresh = now + kRefreshDeferMs;
-    } else { s_refreshDueAt = 0; s_nextRefresh = now + (g_cfg.sendData ? kRefreshClaimedMs : kRefreshUnclaimedMs); if (netUplink() || s_via4g) { s_syncReq = true; if (s_syncTask) { xTaskNotifyGive(s_syncTask); } } }
+    } else if (s_httpBusy.active()) { s_nextRefresh = s_httpBusy.until;   // server vừa trả lời bận: hỏi lại sau hạn chờ, không dồn thêm
+    } else { s_refreshDueAt = 0; s_nextRefresh = now + (g_cfg.sendData ? kRefreshClaimedMs : kRefreshUnclaimedMs) + jitterMs((g_cfg.sendData ? kRefreshClaimedMs : kRefreshUnclaimedMs) / 10U); if (netUplink() || s_via4g) { s_syncReq = true; if (s_syncTask) { xTaskNotifyGive(s_syncTask); } } }
   }
 }
 
