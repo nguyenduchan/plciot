@@ -60,7 +60,7 @@ enum class Scan : uint8_t { None, Quick, Full };
 // Modem board đã đưa về cấu hình chuẩn — /modemstd.json {Imei, V, Pw}: IMEI của modem đó (IMEI khác = modem lạ → khôi phục gốc trước),
 // phiên bản cấu hình chuẩn, mật khẩu lệnh AT+CMDPW riêng của board (không gửi đi đâu, không hiện ra giao diện).
 const char* const kStdPath = "/modemstd.json";
-struct Std { String imei, pw; int v = 0; };
+struct Std { String imei, pw; int v = 0; int baud = 0; };   // baud: tốc độ modem đang trả lời (0 = chưa cài đặt lần nào)
 
 SemaphoreHandle_t s_mx = xSemaphoreCreateRecursiveMutex();   // khoá LÁ: chỉ giữ khi chép trạng thái, không giữ khi chờ modem
 [[maybe_unused]] Cap s_mCap;   // s_mx cho Clang Thread Safety Analysis
@@ -78,6 +78,7 @@ bool s_applied = false;                  // cấu hình đã đưa xuống modem
 bool s_loginBad = false;                 // modem khoá cấu hình (AT+SAFEATEN) bằng mật khẩu khác mặc định
 bool s_offFormat = false;                // lần vào chế độ lệnh gần nhất: modem trả lời ở tốc độ / parity khác cài đặt
 bool s_fullScanned = false;
+int s_foundBaud = 0;                     // tốc độ của lần vào chế độ lệnh thành công gần nhất
 uint32_t s_lastFullScan = 0;
 volatile bool s_probeOnly = false;       // bản dev: chỉ mượn cổng để dò lệnh AT — không tự cấu hình / kiểm tra
 uint32_t s_nextCheck = 0, s_nextRestartOk = 0, s_restartGap = kModemRestartGapMs;
@@ -222,17 +223,28 @@ bool tryFormat(int baud, uint32_t mode, int want) {
   if (!rs485ModemOpen(baud, mode) || !tryEnter()) { return false; }
   s_offFormat = baud != want || mode != SERIAL_8N1;
   if (s_offFormat) { logf("Modem: trả lời ở %d baud %s (đang đặt %d 8-N-1)", baud, frameName(mode), want); }
+  s_foundBaud = baud;
   return true;
 }
+Std stdGet() { const MLock l; return s_std; }
+/// Board đã cài đặt modem này (hoặc modem trước) ít nhất một lần: từ đó dùng tốc độ đã lưu, không tự dò nữa.
+bool installed(const Std& s) { return s.baud > 0 || s.imei.length() > 0; }
 /// Vào chế độ lệnh (xem Scan). Full: hết các tốc độ ở 8-N-1 rồi tới 8-E-1, 8-O-1 — modem lạ có thể đặt khung bất kỳ AT+UART cho phép
 /// (1200–921600, 8 bit, parity NONE/ODD/EVEN; 2 bit stop vẫn đọc được bằng 1 bit stop).
 bool enterAt(Scan scan) {
   const int want = settings().baud;
+  const Std st = stdGet();
+  const int first = st.baud > 0 ? st.baud : want;   // tốc độ đã lưu trước, rồi tới ô cài đặt (người dùng vừa đổi)
   s_offFormat = false;
-  if (tryFormat(want, SERIAL_8N1, want)) { return true; }
+  if (tryFormat(first, SERIAL_8N1, want)) { return true; }
+  if (first != want && tryFormat(want, SERIAL_8N1, want)) { return true; }
   if (scan == Scan::None) { return false; }
-  for (const int b : kModemBauds) {
-    if (b != want && tryFormat(b, SERIAL_8N1, want)) { return true; }
+  if (scan == Scan::Quick && installed(st)) {   // đã cài đặt: chỉ thử thêm mặc định của hãng (modem vừa khôi phục gốc / mới lắp)
+    if (first != kModemFactoryBaud && want != kModemFactoryBaud && tryFormat(kModemFactoryBaud, SERIAL_8N1, want)) { return true; }
+  } else {
+    for (const int b : kModemBauds) {
+      if (b != want && b != first && tryFormat(b, SERIAL_8N1, want)) { return true; }
+    }
   }
   if (scan == Scan::Full) {
     s_fullScanned = true; s_lastFullScan = millis();
@@ -260,12 +272,11 @@ bool waitBack(Scan scan = Scan::None) {
   return false;
 }
 
-const char* const kNoReply = "Modem không trả lời — kiểm tra: nguồn 9–36 V (đèn POWER sáng, WORK nháy), dây A↔A / B↔B, tốc độ baud.";
+const char* const kNoReply = "Modem không trả lời — kiểm tra: nguồn 9–36 V (đèn POWER sáng, WORK nháy), dây A↔A / B↔B, tốc độ baud. Vừa thay modem khác: bấm Lưu và cấu hình modem để dò lại tốc độ.";
 const char* const kLoginBad = "Modem đang khoá cấu hình bằng mật khẩu riêng (không phải mặc định của hãng) — giữ nút Reload trên modem 3–15 giây "
                               "khi đang cấp điện để khôi phục gốc, rồi bấm Lưu và cấu hình modem.";
 
 // ---------------------------------------------------------------- modem board đã đưa về cấu hình chuẩn
-Std stdGet() { const MLock l; return s_std; }
 void stdLoad() {
   File f = LittleFS.open(kStdPath, "r");
   if (!f) { return; }
@@ -274,11 +285,11 @@ void stdLoad() {
   f.close();
   if (!ok) { return; }
   const MLock l;
-  s_std.imei = d["Imei"] | ""; s_std.pw = d["Pw"] | ""; s_std.v = d["V"] | 0;
+  s_std.imei = d["Imei"] | ""; s_std.pw = d["Pw"] | ""; s_std.v = d["V"] | 0; s_std.baud = d["Baud"] | 0;
 }
 bool stdSave(const Std& s) {
   JsonDocument d;
-  d["Imei"] = s.imei; d["Pw"] = s.pw; d["V"] = s.v;
+  d["Imei"] = s.imei; d["Pw"] = s.pw; d["V"] = s.v; d["Baud"] = s.baud;
   File f = LittleFS.open("/modemstd.tmp", "w");
   if (!f) { return false; }
   const size_t n = serializeJson(d, f); f.close();
@@ -430,11 +441,20 @@ String uartWanted(int baud) {
 bool doApply(bool forceClear) {
   setStep("đang vào chế độ lệnh AT…");
   s_loginBad = false;
-  const bool full = s_userApply || forceClear || !s_fullScanned || millis() - s_lastFullScan >= kModemFullScanGapMs;
+  const bool user = s_userApply || forceClear;
   s_userApply = false;
-  if (!enterAt(full ? Scan::Full : Scan::Quick)) { setErr(kNoReply); return false; }
+  const bool booting = !user && millis() < kModemBootGraceMs;   // modem có thể còn đang khởi động
+  // dò mọi tốc độ × parity: chỉ khi người bấm Lưu / Khôi phục gốc, hoặc board chưa cài đặt modem lần nào
+  const bool full = !booting && (user || (!installed(stdGet()) && (!s_fullScanned || millis() - s_lastFullScan >= kModemFullScanGapMs)));
+  if (!enterAt(booting ? Scan::None : full ? Scan::Full : Scan::Quick)) {
+    s_nextCheck = millis() + (booting ? kModemBootRetryMs : kModemNoReplyRetryMs);
+    if (!booting) { setErr(kNoReply); }
+    return false;
+  }
   Std st = stdGet();
   const String imei = query("IMEI");
+  // modem vừa bật có thể chưa đọc được IMEI: đừng coi là modem lạ rồi khôi phục gốc
+  if (booting && !s_loginBad && imei.length() == 0) { s_nextCheck = millis() + kModemBootRetryMs; exitAt(); return false; }
   if (s_loginBad) { setErr(kLoginBad); exitAt(); return false; }
   const bool known = !forceClear && imei.length() > 0 && imei == st.imei && st.v == kModemStdVersion;
   bool cleared = false;
@@ -473,8 +493,10 @@ bool doApply(bool forceClear) {
   }
   if (rejected.length() == 0) {   // đã ở cấu hình chuẩn: nhớ modem này (lần sau không khôi phục gốc); không có AT+CLEAR thì không nhận là chuẩn
     st.imei = (known || cleared) ? imei : String(""); st.v = kModemStdVersion;
-    if (!stdSave(st)) { logf("Modem: không lưu được %s", kStdPath); }
   }
+  st.baud = s_foundBaud;          // lưu xuống flash: mất điện vẫn dùng đúng tốc độ này
+  const Std old = stdGet();
+  if ((st.baud != old.baud || st.imei != old.imei || st.pw != old.pw || st.v != old.v) && !stdSave(st)) { logf("Modem: không lưu được %s", kStdPath); }
   setStep("đang đọc thông tin SIM…");
   readAll();
   exitAt();

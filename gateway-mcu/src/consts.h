@@ -346,10 +346,15 @@ const int kModemAutoQueries = 2;             // tự kiểm tra theo lịch: s�
 const int kModemCheckHoursMin = 6, kModemCheckHoursMax = 720;
 #ifdef GW_SIM
 const uint32_t kModemCheckMs = 8000, kModemRecheckMs = 2000, kModemRestartGapMs = 20000, kModemRestartGapMaxMs = 60000;   // bản giả lập: rút ngắn để thử
+const uint32_t kModemBootGraceMs = 4000, kModemBootRetryMs = 500, kModemNoReplyRetryMs = 2000;
 const uint32_t kModemRebootMinMs = 1500, kModemRebootMaxMs = 20000, kModemRegisterMs = 12000, kModemSmsReplyMs = 8000, kModemSmsQuietMs = 1500;
 #else
 const uint32_t kModemCheckMs = 5UL * 60 * 1000;        // đọc sóng + chế độ mạng định kỳ
 const uint32_t kModemRecheckMs = 60000;                // đang không ở 4G: kiểm lại sau
+// Cấp điện cùng lúc: modem 4G khởi động lâu hơn board. Trong khoảng đầu chỉ hỏi ở tốc độ đã lưu (dò tốc độ lúc này dễ lỡ đúng lúc modem sẵn sàng).
+const uint32_t kModemBootGraceMs = 60000;              // tính từ lúc board khởi động
+const uint32_t kModemBootRetryMs = 2000;               // trong khoảng đầu: hỏi lại sau
+const uint32_t kModemNoReplyRetryMs = 30000;           // sau đó modem vẫn không trả lời: thử lại sau (không đợi kModemCheckMs)
 const uint32_t kModemRestartGapMs = 10UL * 60 * 1000, kModemRestartGapMaxMs = 60UL * 60 * 1000;   // giữa hai lần tự khởi động lại modem (giãn dần)
 const uint32_t kModemRebootMinMs = 10000;              // sau AT+S / AT+Z: chờ trước khi thử vào lại
 const uint32_t kModemRebootMaxMs = 90000;              // …và chờ tối đa
@@ -357,6 +362,7 @@ const uint32_t kModemRegisterMs = 60000;               // chờ modem đăng ký
 const uint32_t kModemSmsReplyMs = 90000;               // chờ tổng đài trả lời
 const uint32_t kModemSmsQuietMs = 8000;                // đã có tin: im lặng ngần này = hết
 #endif
+const int kModemFactoryBaud = 115200;                  // tốc độ mặc định của hãng (modem mới / vừa khôi phục gốc)
 const int kModemNonLteMax = 3;               // không ở 4G ngần này lần liền → khởi động lại modem
 const uint32_t kModemStartMs = 3000;         // sau khi board khởi động: đưa cấu hình xuống modem
 const uint32_t kModemFirstAutoMs = 10UL * 60 * 1000;   // lần tự hỏi số dư đầu tiên sau khi khởi động

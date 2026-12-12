@@ -13,10 +13,13 @@ Modem lắp vào board có thể đang ở bất kỳ cài đặt nào: modem m�
 của hãng. Trước khi dùng, board luôn đưa modem về **cấu hình chuẩn** (`doApply` trong `modem.cpp`). Lệnh và giá trị lấy theo tập lệnh AT
 CAT1 V1.0.0 và sổ tay DR502-E (xem mục *Tài liệu hãng nói gì*).
 
-1. **Dò khung cổng nối tiếp.** Board thử tốc độ đã đặt ở 8-N-1, rồi 115200/9600/19200/38400/57600 ở 8-N-1. Nếu vẫn không được (chỉ khi
-   đưa cấu hình xuống modem: lúc board khởi động, khi bấm Lưu hoặc Khôi phục gốc, tự động không quá 30 phút một lần) thì thử mọi tốc độ
-   `AT+UART` cho phép (1200–921600) × parity NONE / EVEN / ODD, mất 1–3 phút. Mỗi lần thử: `+++` → `a` → `a` → `+ok`, không được thì
-   thử `AT` (modem đang sẵn ở chế độ lệnh). Hãng chỉ cho 8 bit dữ liệu. Modem đặt 2 bit stop vẫn đọc được bằng 1 bit stop.
+1. **Tốc độ cổng nối tiếp được lưu lại.** Cài đặt xong, board ghi tốc độ modem đang trả lời vào `/modemstd.json` (còn sau khi mất điện)
+   và từ đó chỉ dùng giá trị này; thêm duy nhất mặc định hãng 115200 (modem mới lắp / vừa khôi phục gốc). **Dò lại** chỉ khi: board chưa cài
+   đặt modem lần nào, hoặc người dùng bấm Lưu / Khôi phục gốc (thay modem đã đặt tốc độ khác thì bấm Lưu).
+   Khi dò: tốc độ đã lưu và đã đặt ở 8-N-1, rồi 115200/9600/19200/38400/57600, rồi mọi tốc độ `AT+UART` cho phép (1200–921600) ×
+   parity NONE / EVEN / ODD, mất 1–3 phút. Mỗi lần thử: `+++` → `a` → `a` → `+ok`, không được thì thử `AT` (modem đang sẵn ở chế độ lệnh).
+   Hãng chỉ cho 8 bit dữ liệu. Modem đặt 2 bit stop vẫn đọc được bằng 1 bit stop.
+   **Cấp điện cùng lúc với modem:** 60 giây đầu board chỉ hỏi ở tốc độ đã lưu, 2 giây một lần; sau đó modem vẫn im thì 30 giây thử lại.
 2. **Đăng nhập nếu modem khoá cấu hình.** Modem bật `AT+SAFEATEN` thì trả `+CME ERROR: 73` → board gửi `AT+SIGNINAT=usr_cn` (mật khẩu mặc
    định) rồi gửi lại lệnh. Mật khẩu đã bị đổi thì board báo: giữ nút **Reload** trên modem 3–15 giây khi đang cấp điện, rồi bấm Lưu.
 3. **Khôi phục gốc modem lạ.** Board nhớ IMEI của modem đã đưa về chuẩn trong `/modemstd.json`. Modem có IMEI khác (modem mới, modem thay)
