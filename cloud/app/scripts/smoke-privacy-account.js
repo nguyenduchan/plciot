@@ -49,7 +49,10 @@ db.prepare('INSERT INTO audit_log (ts, user_id, event, ip, detail) VALUES (?, ?,
 const exp = exportAccountData(db, user);
 ok(exp.ok && exp.profile.username === 'u_smoke' && exp.audit.length >= 1, 'export có profile + audit');
 
+db.exec('CREATE TABLE IF NOT EXISTS user_devices (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, site TEXT, gateway_device TEXT)');
+db.prepare("INSERT INTO user_devices (id, user_id, site, gateway_device) VALUES ('smoke-ud', ?, 's', 'g')").run(uid);
 const purged = purgeUserAccount(db, user, { wipeHistory: false, removeBundle: false, reason: 'smoke_purge' });
+ok(!db.prepare('SELECT 1 FROM user_devices WHERE user_id = ?').get(uid), 'purge xoá thẻ thiết bị của user');
 ok(purged.ok && !db.prepare('SELECT id FROM users WHERE id = ?').get(uid), 'purge xoá user');
 
 ok(typeof purgeExpiredAudit(db) === 'number', 'purge audit chạy');

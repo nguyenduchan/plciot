@@ -29,6 +29,7 @@ db.exec(`
     mqtt_user TEXT, mqtt_pass TEXT, tenant_id TEXT DEFAULT 'default', monitor_scopes TEXT   -- onDeviceClaimed cấp MQTT cho user
   );
 `);
+db.exec('CREATE TABLE gateway_clients (site TEXT, device TEXT, version TEXT, api_level INTEGER, first_seen INTEGER, last_seen INTEGER, PRIMARY KEY (site, device))');
 migrateSecurity(db);
 migrateUserDevices(db);
 

@@ -58,6 +58,11 @@ ok(al.evaluateStatusAlert(db, { site: 'siteA', device: 'gw1', text: 'offline', n
 ok(al.evaluateStatusAlert(db, { site: 'siteA', device: 'gw1', text: 'offline', now: t0 + 2e6 + 5, offlineDelayMs: 30 }) === false, 'offline lặp: không hẹn thêm');
 await new Promise((r) => setTimeout(r, 120));
 ok(sent.length > n0, 'mất quá hạn chờ: push trạng thái đã gửi');
+const n1 = sent.length;
+ok(al.evaluateStatusAlert(db, { site: 'siteA', device: 'gw1', text: 'online', now: t0 + 2e6 + 200_000 }) === true, 'có lại sau khi đã báo mất: báo kết nối lại');
+await new Promise((r) => setTimeout(r, 60));
+ok(sent.length > n1 && /đã kết nối lại/.test(sent.at(-1).p.b), 'push "đã kết nối lại" đã gửi');
+ok(al.evaluateStatusAlert(db, { site: 'siteA', device: 'gw1', text: 'online', now: t0 + 2e6 + 200_001 }) === false, 'online lặp: không báo thêm');
 
 // --- đăng ký chết bị xoá
 dead = db.prepare('SELECT endpoint FROM push_subs WHERE user_id=? LIMIT 1').get(u1.id).endpoint;

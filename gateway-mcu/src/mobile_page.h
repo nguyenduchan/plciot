@@ -2,7 +2,7 @@
 // Trang cài đặt bằng điện thoại (mobile.cpp, GET /m) — một file HTML tự chứa, không tải gì từ Internet.
 static const char kMobilePage[] = R"HTML(<!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Cài đặt gateway</title>
+<title>Cài đặt gateway</title><link rel="icon" href="data:,">
 <style>
 :root{--bg:#0f1419;--card:#1a222b;--line:#2a3541;--tx:#e6edf3;--mu:#8b98a5;--ac:#14b8a6;--ok:#22c55e;--bad:#ef4444;--warn:#f59e0b}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding-bottom:90px}
@@ -69,7 +69,7 @@ async function doLogin(){
   TOKEN=j.Token;sessionStorage.setItem('mtok',TOKEN);start();
 }
 async function mut(m,p,b){const j=await api(m,p,Object.assign({Rev:S?S.Rev:undefined},b));if(j.Ok){await refresh();REV=S.Rev;}return j}
-async function start(){$('tabs').style.display='flex';$('foot').style.display='flex';await refresh();render();clearInterval(timer);timer=setInterval(async()=>{if(SH)return;await refresh();
+async function start(){$('tabs').style.display='flex';$('foot').style.display='flex';$('main').innerHTML='<p class="muted">Đang đọc board…</p>';await refresh();render();clearInterval(timer);timer=setInterval(async()=>{if(SH)return;await refresh();
   if(S&&S.Rev!==REV){const lc=S.LastChange;if(REV>=0&&lc&&lc.Rev===S.Rev&&lc.By!==S.Who)toast(`${lc.By} vừa sửa: ${lc.What}`,'ok');REV=S.Rev;render()}else renderLive()},2000)}
 async function refresh(){const j=await api('GET','/api/m/state');if(j.Ok)S=j;
   if(S)$('hdr').textContent=`· ${S.Who||''} · Cloud: ${({Connected:'đã nối',Connecting:'đang nối',Disconnected:'mất nối',Disabled:'chưa cài'})[S.Cloud]||S.Cloud}`+(S.Gateway?' · chế độ gateway PC':'')+(S.Techs&&S.Techs.length>1?' · cùng cài: '+S.Techs.join(', '):'')+(S.SafeMode?' · ⚠ an toàn':'')}
@@ -147,7 +147,7 @@ async function mdSave(){const route=[0,1,2].map(i=>$('mdr'+i).value).filter(Bool
   const b={Enabled:$('mden').checked,Apn:$('mdapn').value.trim(),User:$('mdus').value.trim(),Auth:+$('mdau').value,Baud:+$('mdbd').value,CheckHours:+$('mdch').value,Route:route};
   if($('mdpw').value||!b.User)b.Pass=$('mdpw').value;
   const j=await api('PUT','/api/m/modem',b);toast(j.Msg||j.Err||'Đã lưu',j.Ok?'ok':'bad');if(!j.Ok)return;await refresh();REV=S.Rev;render()}
-async function mdReset(){if(confirm('Xoá mọi cài đặt đang có trong modem (về mặc định của hãng) rồi đặt lại cấu hình chuẩn? Đường 4G đứt khoảng 1–3 phút.'))await mdRun('reset')}
+async function mdReset(){if(await ask('Xoá mọi cài đặt đang có trong modem (về mặc định của hãng) rồi đặt lại cấu hình chuẩn? Đường 4G đứt khoảng 1–3 phút.','Khôi phục',true))await mdRun('reset')}
 async function mdRun(op){const j=await api('POST','/api/m/modem/run',{Op:op});if(!j.Ok)toast(j.Msg||j.Err,'bad');await refresh();renderLive()}
 // ---------------- gắn tài khoản chủ trạm (mã 8 số, chủ trạm duyệt trên webapp — điện thoại không nhập mật khẩu)
 function acHtml(){const a=S.Account||{};

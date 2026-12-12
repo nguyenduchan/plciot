@@ -101,7 +101,7 @@
       loadSolutions().catch((e) => msg(e.message, 'err')); solTimer = setInterval(() => { if (!document.hidden && window.innerHeight) loadSolutions().catch(() => {}); }, 20000);   // thư mục mới chép lên server tự vào ô chọn
       setInterval(() => { if (!document.hidden && window.innerHeight) loadCapacity().catch(() => {}); }, 60000);
     }
-    if (view === 'sec') { loadDup().catch(() => {}); loadHwBlocks().catch(() => {}); }
+    if (view === 'sec') { loadHwBlocks().catch(() => {}); }
   }
 
   function fmtTs(ts) {
@@ -216,17 +216,6 @@
       await loadHwBlocks();
     } catch (e) { msg(e.message, 'err'); }
   });
-
-  async function loadDup() {
-    const panel = $('#dup-panel');
-    if (!panel) return;
-    try {
-      const j = await api('/api/admin/duplicate-suspects');
-      const items = j.items || [];
-      panel.hidden = !items.length;
-      $('#dup-list').innerHTML = items.map((i) => `<div class="hw"><div><small>${esc(fmtTs(i.ts))}</small><br>${esc(i.detail || '')}</div></div>`).join('');
-    } catch { panel.hidden = true; }
-  }
 
   async function loadCapacity() {
     const c = await api('/api/admin/vps-capacity');

@@ -4,6 +4,7 @@
  * server nhận từng phần — chuẩn hoá bỏ part/parts, gói bù cùng ts khác nội dung KHÔNG bị coi là trùng, gộp 1 phút đủ mọi thiết bị.
  * Chạy: node scripts/smoke-telemetry-parts.js (DB tạm).
  */
+import './fixtures/license-enabled.js';   // mô hình giấy phép theo thiết bị (mặc định đã tắt)
 import fs from 'fs';
 import os from 'os';
 import path from 'path';

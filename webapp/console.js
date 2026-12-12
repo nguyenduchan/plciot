@@ -126,7 +126,7 @@
           ? '<span class="tag ok">ĐANG BẬT</span>'
           : '<span class="tag bad">ĐÃ TẮT</span>';
         const src = f.source === 'manual' ? 'thủ công' : 'env';
-        return `<div class="sw" data-flag="${esc(f.key)}">
+        return `<div class="flag-row" data-flag="${esc(f.key)}">
           <div class="meta"><b>${esc(f.label)}</b>
             <span class="help">${tag} · nguồn ${esc(src)}${f.danger ? ' · nhạy cảm' : ''}
               ${f.updatedAt ? ' · ' + new Date(f.updatedAt).toLocaleString() : ''}</span>

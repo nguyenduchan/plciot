@@ -37,6 +37,7 @@ Số liệu 30 ngày (258 lần server thấy offline): trung vị 7,6 s, p90 40
 
 - **Web push**: chờ 90 s (`PUSH_OFFLINE_DELAY_SEC`, pushAlerts.js), có lại trước đó thì không gửi. Bỏ được ~95% báo giả, mất kết nối thật chỉ báo trễ 90 s.
 - **Telegram / Bark / app Android**: giữ ngưỡng 5 phút (chủ trạm đặt được, alertCalls.js).
+- **Có kết nối trở lại** (mọi gateway, gồm board Waveshare): kênh nào đã gửi tin "mất kết nối" thì gửi thêm một tin "Đã kết nối lại"; rớt ngắn chưa báo thì có lại cũng im. Web push theo trạng thái trong bộ nhớ (server khởi động lại giữa đợt mất thì không báo lại qua web push).
 
 ## Đọc lý do rớt
 

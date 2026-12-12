@@ -567,8 +567,10 @@
     F = { child };
     openSheet(`<h3>${esc(title || child)}</h3><div class="acts" style="margin-top:16px"><button type="button" id="acancel">Đóng</button><button type="button" class="pri" id="asave">Lưu cảnh báo</button></div>`);
     withAlerts($('#asave', box));
-    $('#acancel', box).onclick = closeSheet;
-    $('#asave', box).onclick = async () => { if (await saveAlerts()) { closeSheet(); toast('Đã lưu', 'ok'); } };
+    // gateway không phải board: màn này chỉ có khung cảnh báo → đóng khung là đóng cả màn (chờ chút để thấy “Đã lưu”)
+    const only = $('.tabs', box).hidden;
+    $('#acancel', box).onclick = only ? close : closeSheet;
+    $('#asave', box).onclick = async () => { if (await saveAlerts()) { closeSheet(); toast('Đã lưu', 'ok'); if (only) setTimeout(close, 1200); } };
   }
   function close() { const was = Boolean(box); box?.remove(); box = null; F = {}; if (was) document.dispatchEvent(new Event('plc-board-changed')); }
   /** key = "site/device"; child (tuỳ chọn) = mở thẳng phần sửa của thiết bị đó. */

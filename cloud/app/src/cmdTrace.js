@@ -47,6 +47,7 @@ export function traceAck(mqttId, buf) {
   if (!it || it.mqttId !== mqttId || it.s2) return;
   it.s2 = Date.now();
   it.ok = a.ok === true;
+  if (!it.ok) { it.err = String(a.err || a.error || '').slice(0, 40) || undefined; it.waitMs = Number(a.waitMs) || undefined; }
   const m = Array.isArray(a.m) ? a.m.map(Number) : null;
   if (Array.isArray(a.t)) { it.sigMs = Number(a.t[0]); it.writeMs = Number(a.t[1]); }
   if (m && m.length === 2 && m.every(Number.isFinite)) {
@@ -87,7 +88,7 @@ export function view(it) {
   const webUpMs = it.webHttp != null && it.pubAt ? Math.max(0, Math.round((it.webHttp - (it.pubAt - it.tIn)) / 2)) : undefined;
   const toBoardMs = webUpMs != null && down != null ? webUpMs + (it.s1 - it.tIn) + down : undefined;
   return {
-    id: it.id, ok: it.ok, resent: it.resent, webUpMs, toBoardMs,
+    id: it.id, ok: it.ok, err: it.err, waitMs: it.waitMs, resent: it.resent, webUpMs, toBoardMs,
     totalMs: it.webTotal,
     webNetMs: it.webTotal != null && serverMs != null ? Math.max(0, it.webTotal - serverMs) : undefined,   // webapp ↔ server, cả hai chiều
     serverMs: it.pubAt ? it.pubAt - it.tIn : undefined,      // server xử lý + broker nhận lệnh

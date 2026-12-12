@@ -20,14 +20,15 @@
 #>
 param(
   [Parameter(Mandatory)] [ValidatePattern('^[A-Za-z0-9._-]+$')] [string] $Version,
-  [string[]] $Skip = @(),   # gitleaks, firmware, csharp, web, sanity-server (danh sách, ngăn bởi dấu phẩy)
+  [string[]] $Skip = @(),   # gitleaks, firmware, csharp, web, sanity-server, full-sanity (danh sách, ngăn bởi dấu phẩy)
   [switch] $UpdateBaseline,
-  [string] $Vps = 'plciot-vps'
+  [string] $Vps = 'plciot-vps',
+  [string] $Board = ''   # cổng USB board Waveshare dev (vd COM3): full sanity kiểm cả web của board
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false   # đọc đúng tên file tiếng Việt từ git
 $Skip = @($Skip | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-$bad = $Skip | Where-Object { $_ -notin 'gitleaks', 'firmware', 'csharp', 'web', 'sanity-server' }
+$bad = $Skip | Where-Object { $_ -notin 'gitleaks', 'firmware', 'csharp', 'web', 'sanity-server', 'full-sanity' }
 if ($bad) { throw "-Skip không hợp lệ: $bad" }
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
@@ -127,6 +128,11 @@ if ($Skip -notcontains 'web' -or $Skip -notcontains 'sanity-server') {
   ssh $Vps "rm -rf /tmp/$id"
   Remove-Item $tgz, $lst -ErrorAction SilentlyContinue
 } else { Skipped 'Server/webapp' 'bỏ qua theo -Skip' }
+
+# ---- 4b. Full sanity: thao tác như người dùng thật trên server ĐANG CHẠY (deploy bản phát hành trước) — docs/FULL-SANITY.md
+if ($Skip -notcontains 'full-sanity') {
+  Step 'Full sanity: giao diện webapp + board (tools/full_sanity.py)' 'full-sanity.log' { $env:PYTHONUTF8 = '1'; $b = if ($Board) { @('--board', $Board) } else { @() }; python tools\full_sanity.py --out (Join-Path $out 'full-sanity') @b }
+} else { Skipped 'Full sanity' 'bỏ qua theo -Skip' }
 
 # ---- 5. Đánh giá
 $steps | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $out 'steps.json') -Encoding utf8

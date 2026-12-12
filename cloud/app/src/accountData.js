@@ -8,7 +8,7 @@ import { refreshShares } from './gatewayShares.js';
 import { findUserById } from './db.js';
 import { wipeDeviceHistory } from './retention.js';
 import { gatewaysOfUser } from './mqttIds.js';
-import { dropGatewayInfoIfOrphan } from './gatewayNames.js';
+import { dropGatewayInfoIfOrphan, gatewayIsOrphan } from './gatewayNames.js';
 import { userContact } from './userContact.js';
 import {
   rebuildAclFromUsers, reloadMosquitto, setMosquittoPassword, randomMqttPassword,
@@ -16,6 +16,7 @@ import {
 
 const USER_TABLES = [
   'user_contact',
+  'user_devices',   // thẻ thiết bị; còn sót thì địa chỉ gateway không bao giờ được xoá (dropGatewayInfoIfOrphan)
   'push_subs',
   'alert_phones',
   'gateway_shares',
@@ -42,6 +43,7 @@ const USER_TABLES = [
   'support_archive',
   'support_images',
   'support_requests',
+  'gateway_logins',   // mã kết nối / yêu cầu đăng ký gateway còn chờ của tài khoản
 ];
 
 function syncBroker(db) {
@@ -158,6 +160,7 @@ export function purgeUserAccount(db, userOrId, opts = {}) {
       db.prepare('DELETE FROM alert_links WHERE owner_id = ? OR claimed_by = ?').run(u.id, u.id);
       db.prepare('DELETE FROM alert_services WHERE owner_id = ?').run(u.id);
       db.prepare('DELETE FROM alert_user_services WHERE user_id = ?').run(u.id);
+      for (const t of ['alert_fallback', 'alert_web', 'alert_limits']) db.prepare(`DELETE FROM ${t} WHERE owner_id = ?`).run(u.id);
     } catch { /* ignore */ }
     try {
       db.prepare('DELETE FROM admin_home_pcs WHERE user_id = ?').run(u.id);
@@ -169,7 +172,10 @@ export function purgeUserAccount(db, userOrId, opts = {}) {
     `).run(u.id);
     db.prepare('DELETE FROM users WHERE id = ?').run(u.id);
   })();
-  for (const g of mine) dropGatewayInfoIfOrphan(db, g.site, g.device);
+  for (const g of mine) {
+    if (wipeHistory && gatewayIsOrphan(db, g.site, g.device)) historyDeleted += wipeDeviceHistory(db, g.site, g.device);   // lịch sử của gateway không còn ai giữ
+    dropGatewayInfoIfOrphan(db, g.site, g.device);
+  }
 
   if (u.mqtt_user) {
     try { setMosquittoPassword(u.mqtt_user, randomMqttPassword()); } catch { /* ignore */ }

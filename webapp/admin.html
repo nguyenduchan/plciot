@@ -71,7 +71,7 @@ body.view-users #fd-res,body.view-gateways #fd-res{grid-template-columns:1fr}
 .db-pager{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:10px}.db-pager button{width:auto;min-width:34px;padding:4px 9px;border-radius:8px}.db-pager button.on{background:var(--acc);color:#fff;border-color:var(--acc)}.db-gap,.db-info{color:var(--mut);padding:0 6px;font-size:13px}
 </style>
 <script src="no-zoom.js?v=1"></script>
-<link rel="stylesheet" href="ios-ui.css?v=20261207">
+<link rel="stylesheet" href="ios-ui.css?v=20261212sw">
 <script src="ios-ui.js?v=20261207"></script>
 </head>
 <body data-parent="index.html">
@@ -135,11 +135,6 @@ body.view-users #fd-res,body.view-gateways #fd-res{grid-template-columns:1fr}
 </div>
 </div>
 <div class="adm-pane" data-at="sec" hidden>
-<div class="panel" id="dup-panel" style="max-width:none;margin-bottom:14px" hidden>
-  <h2>⚠ Nghi gateway bị chép (hai máy cùng ID)</h2>
-  <p class="help">Thiết bị liên tục đổi trạng thái online/offline: thường do hai máy cùng dùng một tài khoản MQTT. Kiểm tra máy, nếu đúng thì dùng "Thu hồi &amp; cấp QR mới".</p>
-  <div id="dup-list"></div>
-</div>
 <div class="panel" style="max-width:none;margin-bottom:14px">
   <h2>🔒 Khoá thiết bị mất trộm (theo mã phần cứng)</h2>
   <p class="help">Khách báo mất: nhập <b>mã phần cứng</b> 20 ký tự (GatewayApp / tem board / cột "ID máy"). Server từ chối đăng ký, enroll, hỏi cấu hình của máy đó;
@@ -185,7 +180,7 @@ body.view-users #fd-res,body.view-gateways #fd-res{grid-template-columns:1fr}
 <script src="plan-ranges.js?v=20261208w"></script>
 <script src="admin-plan.js?v=20261208w"></script>
 <script src="metric-icons.js?v=2"></script>
-<script src="admin.js?v=20261208x"></script>
+<script src="admin.js?v=20261212a"></script>
 <script src="sol-bind.js?v=2"></script>
 <script src="admin-find.js?v=20261210diag"></script>
 <script src="admin-db.js?v=20261207a"></script>

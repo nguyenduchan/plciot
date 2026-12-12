@@ -425,6 +425,7 @@
   // "chưa phản hồi" thay vì để nút tự nhảy về giá trị cũ không lời giải thích.
   const ACK_WAIT_MS = 8000;
   const awaiting = new Map();              // id lệnh → { dev, w, prev, timer }
+  const early = new Map();                 // ack về TRƯỚC khi máy chủ trả mã lệnh (gateway đáp rất nhanh): giữ tạm, kẻo báo “không phản hồi” oan
   // THỜI GIAN TỪNG ĐOẠN của lệnh (chẩn đoán độ trễ): server ghép số của nó với mốc board gửi kèm phản hồi; webapp gửi số đo của mình để
   // cả chuỗi nằm trong một dòng log `[lat]` trên server. Hỏi trễ 1,5 s để kịp có số "board chờ modem" (đi sau phản hồi).
   const LEGS = [['webNetMs', 'Webapp↔Cloud'], ['boardMs', 'Board ghi và tạo phản hồi'], ['upMs', 'Board→Cloud']];
@@ -464,15 +465,25 @@
   function trackAck(id, dev, w, prev) {
     if (!id) { applyWanted(dev, w); cmdSet(dev, w, 'done', { reached: 2 }); return; }
     cmdSet(dev, w, 'sent', { id: String(id), reached: 1 });
-    const timer = setTimeout(() => {
-      const p = awaiting.get(id); if (!p) return;
+    const timer = setTimeout(async () => {
+      if (!awaiting.has(id)) return;
+      // Gói trả lời không được giữ lại: trình duyệt lỡ một lần (kết nối đang nối lại) là mất. Server còn giữ kết quả → hỏi trước khi kết luận.
+      const r = await api('GET', `/api/control/trace/${encodeURIComponent(id)}`).catch(() => null);
+      if (!awaiting.has(id)) return;                        // ack về trong lúc đang hỏi
+      if (typeof r?.data?.ok === 'boolean') return onAck({ id, ok: r.data.ok, err: r.data.err, waitMs: r.data.waitMs });
       awaiting.delete(id);
       if (cmdSt.get(holdKey(dev, w))?.st === 'sent') cmdSet(dev, w, 'noreply');
     }, ACK_WAIT_MS);
     awaiting.set(id, { dev, w, prev, timer });
+    const a = early.get(String(id));
+    if (a) { early.delete(String(id)); onAck(a); }
   }
   function onAck(a) {
-    const p = a && awaiting.get(String(a.id)); if (!p) return;
+    const p = a && awaiting.get(String(a.id));
+    if (!p) {
+      if (a?.id) { early.set(String(a.id), a); setTimeout(() => early.delete(String(a.id)), ACK_WAIT_MS); }
+      return;
+    }
     clearTimeout(p.timer); awaiting.delete(String(a.id));
     fetchLegs(String(a.id), p);
     if (a.ok) {

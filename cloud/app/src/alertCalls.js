@@ -146,7 +146,7 @@ const appDetail = (ev) => (ev.key === 'test' ? '' : String(ev.text ?? '').replac
 
 function typeText(ev) {
   if (ev.key.startsWith('sec.')) return 'cảnh báo bảo mật';
-  if (ev.source === 'status') return ev.key === 'offline' ? 'mất kết nối' : ev.key === 'plc_fault' ? 'lỗi kết nối PLC' : 'gateway báo lỗi';
+  if (ev.source === 'status') return ev.key === 'online' ? 'đã kết nối lại' : ev.key === 'offline' ? 'mất kết nối' : ev.key === 'plc_fault' ? 'lỗi kết nối PLC' : 'gateway báo lỗi';
   if (ev.key === 'test') return 'gửi thử';
   const onOff = /: đang (bật|tắt)$/.exec(ev.text || '');   // đầu vào bật/tắt: nói trạng thái, không nói "ngưỡng"
   if (onOff) return `tín hiệu đang ${onOff[1]}`;
@@ -441,7 +441,7 @@ export function createAlertService(db, { env = process.env, telegram = loadTeleg
     db.prepare("UPDATE alert_jobs SET state = 'sending', provider = ?, updated_at = ? WHERE id = ?").run(job.channel, now, job.id);
     const m = messages(ev);
     const grade = ev.urgent === 0 ? 'normal' : 'urgent';
-    const title = pushTitle(grade, ev.key === 'test' ? 'GỬI THỬ' : '');
+    const title = ev.source === 'status' && ev.key === 'online' ? '✅ Đã kết nối lại' : pushTitle(grade, ev.key === 'test' ? 'GỬI THỬ' : '');
     const lines = [job.attempt > 1 ? `Nhắc lần ${job.attempt}/${cfg.tgTimes}: chưa ai bấm "Đã nhận"` : '', `Trạm: ${stationName(m.station)}`, `Sự cố: ${m.type}`, m.fields.chitiet ? `Chi tiết: ${m.fields.chitiet}` : '', `Thời gian: ${m.fields.gio}`];
     const canAck = Boolean(ev.urgent) && mayAck(who.u, ev.site, ev.device);
     // token riêng cho lượt gửi, DB chỉ giữ hash. App Android cần token cả khi không có quyền nhận (để báo "đã đổ chuông"); quyền kiểm lại lúc bấm
@@ -553,18 +553,29 @@ export function createAlertService(db, { env = process.env, telegram = loadTeleg
     const s = String(text).trim();
     if (s === row.last_status) return;
     db.prepare('UPDATE alert_fallback SET last_status = ? WHERE site = ? AND device = ?').run(s, site, device);
+    if (s === 'offline') db.prepare('UPDATE alert_fallback SET updated_at = ? WHERE site = ? AND device = ?').run(now, site, device);   // mốc bắt đầu đợt mất kết nối
     const open = db.prepare("SELECT id, key FROM alert_events WHERE site = ? AND device = ? AND source = 'status' AND state = 'open'").all(site, device);
     if (s === 'online') {
       for (const e of open) {
         const sent = db.prepare("SELECT 1 FROM alert_jobs WHERE event_id = ? AND state != 'queued'").get(e.id);
         closeEvent(e.id, sent ? 'done' : 'cancelled', 'back_online', now);
       }
+      if (row.last_status === 'offline') tellBack(site, device, row, now);   // SAU khi đóng, kẻo tin "đã kết nối lại" vừa tạo bị huỷ luôn
       return;
     }
     if (!(s in STATUS_DELAY)) return;
     const data = unseal(cfg, row.data_enc);
     if (!data) return;
     createEvent({ site, device, eventId: `st-${s}-${now}`, source: 'status', key: s, text: s, station: data.station, ...(data.auto ? { auto: true, grade: 'normal' } : {}), delayMs: (s === 'offline' ? data.delay : STATUS_DELAY[s]) * 1000 }, now);
+  }
+
+  /** Có kết nối trở lại: báo qua các kênh, CHỈ khi đợt mất kết nối này đã thực sự gửi tin "mất kết nối" đi. */
+  function tellBack(site, device, row, now) {
+    const sent = db.prepare(`SELECT 1 FROM alert_events e JOIN alert_jobs j ON j.event_id = e.id
+      WHERE e.site = ? AND e.device = ? AND e.source = 'status' AND e.key = 'offline' AND e.created_at >= ? AND j.state IN ('done','sending') LIMIT 1`).get(site, device, row.updated_at);
+    const data = sent && unseal(cfg, row.data_enc);
+    if (!data) return;
+    createEvent({ site, device, eventId: `st-online-${now}`, source: 'status', key: 'online', text: 'online', station: data.station, grade: 'normal', delayMs: 0, ...(data.auto ? { auto: true } : {}) }, now);
   }
 
   /** Trạm chủ đã bật báo mất kết nối mà vẫn chưa có lại: nhắc mỗi cfg.remindMs, tới khi có lại hoặc đang tạm tắt. */

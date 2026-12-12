@@ -19,6 +19,7 @@
  *                            vì đường ingest chặn gói > 4 KB.
  */
 import { migrateGatewayNames } from './gatewayNames.js';
+import { gatewaysOfUser } from './mqttIds.js';
 import { initShareTables, isShared } from './gatewayShares.js';
 import { gatewayName } from './gatewayNames.js';
 import crypto from 'node:crypto';
@@ -268,7 +269,7 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
   app.get('/api/v1/remote-support', requireAuth, (req, res) => {
     const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
     const mine = db.prepare('SELECT DISTINCT site, gateway_device AS device FROM user_devices WHERE user_id = ?').all(u.id).filter((g) => !isShared(db, u.id, g.site, g.device));
-    if (u.notify_site && u.notify_device && !mine.some((g) => g.site === u.notify_site && g.device === u.notify_device)) mine.unshift({ site: u.notify_site, device: u.notify_device });
+    if (u.notify_site && u.notify_device && !isShared(db, u.id, u.notify_site, u.notify_device) && gatewaysOfUser(db, u).some((g) => g.site === u.notify_site && g.device === u.notify_device) && !mine.some((g) => g.site === u.notify_site && g.device === u.notify_device)) mine.unshift({ site: u.notify_site, device: u.notify_device });
     res.json({ gateways: mine.map((g) => ({ ...g, name: gatewayName(db, g.site, g.device), allowed: consentOf(g.site, g.device) })) });
   });
 

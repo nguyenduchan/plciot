@@ -81,6 +81,7 @@ Mất internet thì tin không tới được, nên phải nhắc để người
 
 | Tình huống | Xử lý |
 |---|---|
+| Trạm có kết nối trở lại | Đợt mất đã gửi tin thì gửi thêm một tin "Đã kết nối lại" (kênh nào chưa báo mất thì không gửi) |
 | Trạm còn mất kết nối | Chủ đã bật báo mất kết nối: sau lần báo đầu, nhắc lại mỗi `ALERT_OFFLINE_REMIND_MIN` (60) phút, mỗi lượt một tin, tới khi trạm có lại hoặc đang tạm tắt |
 | Điện thoại mất mạng (app Android) | App hỏi máy chủ mỗi 15 phút (`Watchdog.kt`); không được thì kêu qua âm lượng Báo thức, nhắc mỗi 30 phút. Android có thể trễ vài phút |
 | Điện thoại tắt / app bị hệ điều hành tắt | Máy chủ thấy app im quá `ALERT_PHONE_SILENT_MIN` (60) phút: báo một lần cho người đó (web push, Telegram, Bark) và chủ trạm. Chỉ áp dụng app từ 0.5.0 |

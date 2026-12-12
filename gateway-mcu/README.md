@@ -105,6 +105,9 @@ Nguyên tắc: **ai cầm thiết bị được setup** (người cầm thiết 
   - **chủ board xác nhận bằng webapp** (OTP, cần server — VPS hoặc server cài trên PC trong LAN): PC mới **dùng ngay**.
 - **Giữ BOOT 10 giây** (còi kêu dài) rồi thả = reset: xoá cấu hình, tài khoản cloud, IP về `192.168.1.200`, **xoá danh sách PC quản trị** (cài lại từ đầu; người lạ reset không lấy được dữ liệu cũ).
 - Lưu ý: không giữ BOOT lúc cấp điện / bấm RESET (GPIO0 là chân chọn chế độ khởi động → vào chế độ nạp firmware).
+- **BOOT ảo qua USB-C (test tự động, CHỈ bản dev):** gửi một dòng JSON ở cổng COM (DTR bật): `{"cmd":"dev.boot","Ms":200}` = nhấn ngắn;
+  `{"cmd":"dev.boot","Ms":11000}` = giữ 10 giây (**xoá cấu hình thật**, board khởi động lại). `Ms` 31–15000 (bỏ trống = 200); trả `@@{"Ok":true}`
+  khi đã nhận. Đi cùng đường xử lý với nút thật (`ioLoop`): 3–10 giây không làm gì. Bản phát hành trả `unknown_cmd`.
 - Mật khẩu MQTT và danh sách PC lưu NVS, không bao giờ trả về qua API. Tối đa 8 PC quản trị, 4 phiên; phiên rảnh 30 phút thì hết; thử sai 5 lần/60 giây → khoá 60 giây.
 
 ## Cài đặt bằng điện thoại (kỹ thuật viên)

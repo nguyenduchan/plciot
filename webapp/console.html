@@ -15,10 +15,10 @@ body{padding:16px;max-width:960px;margin:auto}
 .tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:12px;background:var(--bg);padding:4px;border-radius:12px}
 .tabs button{flex:1;min-width:64px;padding:10px 6px;font-size:12.5px;font-weight:600;border-radius:10px;background:transparent;color:var(--mut)}
 .tabs button.on{background:var(--card);color:var(--acc);box-shadow:0 1px 3px #0002}
-.sw{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
-.sw:last-child{border:0}
-.sw .meta{flex:1;min-width:0}
-.sw .meta b{display:block;font-size:14px}
+.flag-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
+.flag-row:last-child{border:0}
+.flag-row .meta{flex:1;min-width:0}
+.flag-row .meta b{display:block;font-size:14px}
 .pulse{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:6px;vertical-align:middle}
 .pulse.bad{background:var(--bad)}.pulse.warn{background:var(--warn)}
 .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin-bottom:12px}
@@ -47,7 +47,7 @@ td,th{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
 th{color:var(--mut);font-weight:600;font-size:11px;text-transform:uppercase}
 </style>
 <script src="no-zoom.js?v=1"></script>
-<link rel="stylesheet" href="ios-ui.css?v=20261203motion3">
+<link rel="stylesheet" href="ios-ui.css?v=20261212sw">
 <script src="ios-ui.js?v=20261203motion"></script>
 </head>
 <body data-parent="index.html">
@@ -149,7 +149,7 @@ th{color:var(--mut);font-weight:600;font-size:11px;text-transform:uppercase}
 <script src="control.js?v=20261125u"></script>
 <script src="admin-nav.js?v=20261208x"></script>
 <script src="admin-who.js?v=20261208x"></script>
-<script src="console.js?v=20261208x"></script>
+<script src="console.js?v=20261212flag"></script>
 <script src="back-nav.js?v=5"></script>
 </body>
 </html>

@@ -83,6 +83,23 @@ s.onStatus('s', 'g1', 'offline', t + 1000);
 await s.tick(t + 400_000);
 ok(s.remindOffline(t + 3 * HOUR) === 0, 'chủ chưa bật báo mất kết nối: không nhắc theo giờ');
 
+/* ---------- có kết nối trở lại ---------- */
+db.prepare('DELETE FROM alert_fallback').run(); db.prepare('DELETE FROM alert_events').run(); db.prepare('DELETE FROM alert_jobs').run();
+const back = (from) => tgSent.slice(from).filter((m) => m.text.includes('Đã kết nối lại'));
+t += HOUR;
+s.setFallback('s', 'g1', { on: true, station: 'Kho', offlineDelaySec: 60 }, t);
+n = tgSent.length;
+s.onStatus('s', 'g1', 'offline', t); s.onStatus('s', 'g1', 'online', t + 5000);
+await s.tick(t + 70_000);
+ok(back(n).length === 0 && alerts(n).length === 0, 'có lại trước hạn báo: không gửi gì');
+t += 2 * HOUR;
+s.onStatus('s', 'g1', 'offline', t); await s.tick(t + 61_000);
+n = tgSent.length;
+s.onStatus('s', 'g1', 'online', t + 120_000); await s.tick(t + 120_000);
+ok(back(n).length === 2, 'đã báo mất kết nối rồi có lại: mỗi người một tin "Đã kết nối lại"');
+s.onStatus('s', 'g1', 'online', t + 130_000); await s.tick(t + 200_000);
+ok(back(n).length === 2, 'không gửi lại lần hai');
+
 /* ---------- app Android im ---------- */
 const PUSH = 'p'.repeat(60);
 const code = new URL(s.android.code(21, { consent: true }).link).searchParams.get('code');

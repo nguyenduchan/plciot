@@ -45,7 +45,7 @@ input[type=search]::-webkit-search-decoration{-webkit-appearance:none}
 input[type=range]{accent-color:var(--acc,#007aff)}
 
 /* UISwitch thay ô đánh dấu (trừ chỗ đã tự vẽ công tắc / nút ngày trong tuần) */
-input[type=checkbox]:where(:not(.al-sw input):not(.gl-days input)){-webkit-appearance:none;appearance:none;width:51px;height:31px;flex:none;margin:0;border:0;border-radius:31px;background:#e9e9ea;position:relative;cursor:pointer;vertical-align:middle;transition:background-color .25s}
+input[type=checkbox]:where(:not(.al-sw input):not(.gl-days input)){-webkit-appearance:none;appearance:none;width:51px!important;height:31px!important;min-width:51px;min-height:31px;flex:none;margin:0;border:0;border-radius:31px;background:#e9e9ea;position:relative;cursor:pointer;vertical-align:middle;transition:background-color .25s}
 input[type=checkbox]:where(:not(.al-sw input):not(.gl-days input))::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 3px 8px #00000026,0 1px 1px #0000001a;transition:transform .3s cubic-bezier(.34,1.4,.5,1)}
 input[type=checkbox]:checked:where(:not(.al-sw input):not(.gl-days input)){background:#34c759}
 input[type=checkbox]:checked:where(:not(.al-sw input):not(.gl-days input))::after{transform:translateX(20px)}

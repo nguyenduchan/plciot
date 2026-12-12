@@ -19,11 +19,11 @@
   bar.addEventListener('click', (e) => { const b = e.target.closest('button[data-t]'); if (b) show(b.dataset.t); });
   window.__admFold = () => frames[cur]?.contentWindow?.__admFold?.() || '⊟ Thu gọn';   // nút Thu gọn tác động lên tab đang xem
 
-  /* số việc an ninh đang chờ: báo mất chưa duyệt + nghi gateway bị chép */
+  /* số việc an ninh đang chờ: báo mất chưa duyệt */
   const get = (path) => fetch(path, { headers: { Authorization: `Bearer ${session.token}` }, cache: 'no-store' }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
   async function badge() {
-    const [rp, dup] = await Promise.all([get('/api/admin/hw-reports'), get('/api/admin/duplicate-suspects')]);
-    const n = (rp.reports || []).filter((x) => x.status === 'pending').length + (dup.items || []).length;
+    const rp = await get('/api/admin/hw-reports');
+    const n = (rp.reports || []).filter((x) => x.status === 'pending').length;
     const b = document.getElementById('sec-n'); b.hidden = !n; b.textContent = n;
   }
   badge();

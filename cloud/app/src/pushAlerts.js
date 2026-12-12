@@ -47,16 +47,30 @@ const STATUS_TEXT = {
  */
 const OFFLINE_DELAY_MS = Number(process.env.PUSH_OFFLINE_DELAY_SEC ?? 90) * 1000;
 const offlineWait = new Map();   // site/device → timer đang chờ báo offline
+const offlineTold = new Map();   // site/device → lúc bắt đầu mất, chỉ của gateway ĐÃ báo mất kết nối (có lại thì báo)
+
+function pushStatus(db, site, device, title, body) {
+  pushToGatewayUsers(db, site, device, { t: title, b: body, tag: `${site}/${device}/status`, url: '/' })
+    .catch((e) => console.error('push status', e.message));
+}
 
 export function evaluateStatusAlert(db, { site, device, text, now = Date.now(), offlineDelayMs = OFFLINE_DELAY_MS }) {
   const s = String(text).trim(), g = `${site}/${device}`;
   if (s !== 'offline' && offlineWait.has(g)) { clearTimeout(offlineWait.get(g)); offlineWait.delete(g); }   // có lại / đổi trạng thái: bỏ báo đang chờ
+  // có lại sau khi ĐÃ báo mất kết nối: báo "đã kết nối lại" (cùng tag → thay thông báo mất kết nối trên máy)
+  let back = false;
+  if (s && s !== 'offline' && offlineTold.has(g)) {
+    const min = Math.max(1, Math.round((now - offlineTold.get(g)) / 60_000));
+    offlineTold.delete(g);
+    pushStatus(db, site, device, '✅ Đã kết nối lại · Hệ thống', `${g}: Gateway đã kết nối lại (mất khoảng ${min} phút)`);
+    back = true;
+  }
   const msg = STATUS_TEXT[s];
-  if (!msg) return false;
+  if (!msg) return back;
   const send = (at) => {
     if (!cooled(`${g}/status/${s}`, at)) return false;
-    pushToGatewayUsers(db, site, device, { t: pushTitle('normal', 'Hệ thống'), b: `${g}: ${msg}`, tag: `${g}/status`, url: '/' })
-      .catch((e) => console.error('push status', e.message));
+    if (s === 'offline' && !offlineTold.has(g)) offlineTold.set(g, now);
+    pushStatus(db, site, device, pushTitle('normal', 'Hệ thống'), `${g}: ${msg}`);
     return true;
   };
   if (s !== 'offline' || offlineDelayMs <= 0) return send(now);
@@ -84,6 +98,7 @@ export function watchTransientStatus(db, { site, device, text, now = Date.now(),
   const timer = setTimeout(() => {
     if (transient.get(k) !== mark) return;   // đã có trạng thái mới (online…) → thôi
     transient.delete(k);
+    offlineTold.set(k, now);
     pushToGatewayUsers(db, site, device, { t: pushTitle('normal', 'Hệ thống'), b: `${site}/${device}: Gateway ${spec[1]}`, tag: `${site}/${device}/status`, url: '/' })
       .catch((e) => console.error('push status', e.message));
   }, delayMs ?? spec[0]);
@@ -91,4 +106,4 @@ export function watchTransientStatus(db, { site, device, text, now = Date.now(),
   return true;
 }
 
-export function resetAlertState() { lastSent.clear(); transient.clear(); for (const t of offlineWait.values()) clearTimeout(t); offlineWait.clear(); }
+export function resetAlertState() { lastSent.clear(); transient.clear(); for (const t of offlineWait.values()) clearTimeout(t); offlineWait.clear(); offlineTold.clear(); }

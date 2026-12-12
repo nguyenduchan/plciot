@@ -80,12 +80,18 @@ export function setGatewayDetails(db, { site, device, name, purpose, address, us
 }
 
 /** Gateway không còn ai giữ (gỡ, thu hồi, xoá tài khoản): xoá chức năng + địa chỉ — chủ sau không thấy địa chỉ của chủ trước. */
-export function dropGatewayInfoIfOrphan(db, site, device) {
+/** Không còn ai giữ gateway (không chủ, không tài khoản nào có nó ngoài phần được chia sẻ). */
+export function gatewayIsOrphan(db, site, device) {
   const has = (sql) => { try { return Boolean(db.prepare(sql).get(site, device)); } catch { return false; } };
   if (has('SELECT 1 FROM hardware_devices WHERE site = ? AND device = ? AND claimed_by IS NOT NULL')) return false;
   if (has('SELECT 1 FROM users WHERE notify_site = ? AND notify_device = ? AND disabled = 0')) return false;
   if (has(`SELECT 1 FROM user_devices d WHERE d.site = ? AND d.gateway_device = ?
     AND NOT EXISTS (SELECT 1 FROM gateway_shares s WHERE s.user_id = d.user_id AND s.site = d.site AND s.device = d.gateway_device)`)) return false;
+  return true;
+}
+
+export function dropGatewayInfoIfOrphan(db, site, device) {
+  if (!gatewayIsOrphan(db, site, device)) return false;
   try { return db.prepare('DELETE FROM gateway_info WHERE site = ? AND device = ?').run(site, device).changes > 0; } catch { return false; }
 }
 
