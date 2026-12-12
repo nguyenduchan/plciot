@@ -41,6 +41,8 @@
     return box;
   };
 
+  const factoryText = (f) => (f ? ['Chính hãng', f.model, f.rev && `đời ${f.rev}`, f.batch && `lô ${f.batch}`].filter(Boolean).join(' · ') : '');
+
   function gatewayCard(g) {
     const card = el('div', null, 'who');
     const top = el('div', null, 'who-top');
@@ -52,6 +54,7 @@
       ['Loại · phiên bản', [g.kind === 'mcu' ? 'Board Waveshare' : g.kind === 'pc' ? 'Gateway PC' : '', g.version, g.apiLevel != null ? `api ${g.apiLevel}` : ''].filter(Boolean).join(' · ')],
       ['Số liệu mới nhất', g.telemetryAt ? `${ago(g.telemetryAt)} (${when(g.telemetryAt)})` : 'chưa có'], ['Kết nối server gần nhất', g.lastSeen ? ago(g.lastSeen) : 'chưa có'],
       ['Trạng thái báo về', g.status], ['Hỗ trợ từ xa', g.remoteSupport ? 'chủ đã cho phép' : 'chủ chưa bật'],
+      ...(g.kind === 'mcu' || g.factory ? [['Xuất xưởng', factoryText(g.factory), 'không có chứng chỉ']] : []),
       ['Mã phần cứng', g.hw], ['ID MQTT', g.mqttId ? `${g.mqttId}${g.mqttStatus && g.mqttStatus !== 'active' ? ` (${g.mqttStatus})` : ''}` : ''],
       ['Tên trên tem', g.label], ['Ghi chú · profile', [g.note, g.profile].filter(Boolean).join(' · ')],
       ['Địa chỉ LAN', lanText(g.lan)], ['Sao lưu gần nhất', g.lastBackupAt ? ago(g.lastBackupAt * 1000) : ''], ['Đăng ký lần đầu', g.firstSeen ? when(g.firstSeen) : ''],

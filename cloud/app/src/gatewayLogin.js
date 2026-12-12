@@ -21,6 +21,7 @@ import { requestTransfer, mountGatewayTransfers } from './gatewayTransfer.js';
 import { notifyGateway } from './gatewayNotify.js';
 import { findForeignPairing, checkTransferRequest, registerForUser, listGatewaysOfUser, rebindForUser } from './gatewayPairing.js';
 import { isHwBlocked, hwOfPubkey, BLOCKED } from './hwBlock.js';
+import { noteFactoryCert, factoryCertDenied, CERT_REQUIRED, mountFactoryCert } from './factoryCert.js';
 
 const ALPHABET = '0123456789';   // mã ghép / OTP CHỈ gồm chữ số (dễ gõ trên bàn phím số, không nhầm O/0, I/1)
 const CODE_RE = /^\d{8}$/;
@@ -83,6 +84,7 @@ export function mountGatewayLogin(app, { db, requireAuth, jwtSecret, publicUrl }
   migrateGatewayLogins(db);
   const requireOtp = makeRequireOtp(db);
   mountGatewayTransfers(app, { db, requireAuth, requireOtp });
+  mountFactoryCert(app, { db });
   const sweep = () => db.prepare('DELETE FROM gateway_logins WHERE expires_at < ?').run(Date.now() - 3600_000);
 
   const ipLimit = rateLimit({ windowMs: 60_000, max: Number(process.env.RATE_LIMIT_GATEWAY_LOGIN || 10), keyFn: (req) => `${clientIp(req)}:gw-login` });
@@ -243,6 +245,8 @@ export function mountGatewayLogin(app, { db, requireAuth, jwtSecret, publicUrl }
     if ((payload.tv | 0) !== (user.token_version | 0)) return res.status(401).json({ error: 'session_revoked' });
     // Thiết bị báo mất trộm (admin khoá theo mã phần cứng): không đăng ký / không chuyển chủ được
     if (isHwBlocked(db, hwOfPubkey(req.body?.pubkey))) return res.status(BLOCKED.status).json({ error: BLOCKED.error });
+    noteFactoryCert(db, req.body, { userId: user.id, ip: clientIp(req), via: 'register' });   // docs/FACTORY-CERT.md
+    if (factoryCertDenied(db, req.body)) return res.status(CERT_REQUIRED.status).json({ error: CERT_REQUIRED.error });
     // Gateway này đang thuộc tài khoản KHÁC → không chuyển ngay: tạo YÊU CẦU ĐỔI CHỦ chờ chủ cũ duyệt (Face ID/TOTP) hoặc hết hạn chờ (gatewayTransfer.js).
     const prev = findForeignPairing(db, user, req.body || {});
     if (prev) {
@@ -283,6 +287,8 @@ export function mountGatewayLogin(app, { db, requireAuth, jwtSecret, publicUrl }
   app.post('/api/v1/gateway/rebind', regLimit, (req, res) => {
     const user = regUser(req, res); if (!user) return;
     if (isHwBlocked(db, hwOfPubkey(req.body?.pubkey))) return res.status(BLOCKED.status).json({ error: BLOCKED.error });
+    noteFactoryCert(db, req.body, { userId: user.id, ip: clientIp(req), via: 'rebind' });
+    if (factoryCertDenied(db, req.body)) return res.status(CERT_REQUIRED.status).json({ error: CERT_REQUIRED.error });
     const r = rebindForUser(db, user, req.body || {});
     if (r.error) return res.status(r.status || 400).json(r);
     res.json(r);

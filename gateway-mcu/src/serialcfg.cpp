@@ -8,12 +8,25 @@
 #include "gw.h"
 #include "consts.h"
 #include <ArduinoJson.h>
+#include <esp_mac.h>
 
 void devSetWifiOff(bool off);
 
 #ifndef GW_SIM
 namespace {
 String s_line;
+#ifdef FW_DEV_PUBKEY2
+String s_dc;                 // dev.link: deviceCode (bí mật, chỉ trong RAM)
+#endif
+
+/// MAC gốc của chip (eFuse) — không đổi theo giao diện mạng; dùng cho sổ xuất xưởng.
+String chipMac() {
+  uint8_t m[6] = {};
+  if (esp_efuse_mac_get_default(m) != ESP_OK) { return ""; }
+  char s[18];
+  snprintf(s, sizeof s, "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
+  return s;
+}
 
 void reply(JsonDocument& d) {
   String s; serializeJson(d, s);
@@ -28,6 +41,16 @@ void handle(const String& line) {
     r["Ok"] = true; r["Version"] = FW_VERSION; r["Hw"] = idHw();
     { static const char* const kP[] = BOARD_PROTOCOLS; JsonArray pr = r["Protocols"].to<JsonArray>(); for (const char* p : kP) pr.add(p); }
     deserializeJson(r["Wifi"].to<JsonVariant>(), wifiStatusJson());
+  } else if (cmd == "factory.info") {      // trạm xưởng: khoá công khai + chữ ký "factory|<nonce>" chứng minh board giữ khoá riêng
+    const String nonce = q["Nonce"] | "";
+    if (nonce.length() < 8 || nonce.length() > 64) { r["Ok"] = false; r["Err"] = "bad_nonce"; }
+    else {
+      r["Ok"] = true; r["Hw"] = idHw(); r["PubKey"] = idPublicKey(); r["Sig"] = idSign("factory|" + nonce);
+      r["Mac"] = chipMac(); r["Version"] = FW_VERSION; r["HasCert"] = factoryCertJson().length() > 0;
+    }
+  } else if (cmd == "factory.set") {       // trạm xưởng: ghi chứng chỉ (board chỉ nhận chứng chỉ của chính khoá mình)
+    const String e = factoryCertSet(q["Cert"]);
+    r["Ok"] = !e.length(); if (e.length()) { r["Err"] = e; }
   } else if (cmd == "wifi.scan") {
     r["Ok"] = true; deserializeJson(r["Nets"].to<JsonVariant>(), wifiScanJson());
   } else if (cmd == "wifi.status") {
@@ -55,6 +78,28 @@ void handle(const String& line) {
     cloudDevBusy(q["N"] | 1, q["RetryAfter"] | 0); r["Ok"] = true;
   } else if (cmd == "dev.loss") {          // bản dev: {"cmd":"dev.loss","Tx":5,"Rx":5} cố ý làm mất % khung trên cầu 4G
     modemDevLoss(q["Tx"] | 0, q["Rx"] | 0); r["Ok"] = true;
+  } else if (cmd == "dev.certdrop") {      // bản dev: xoá chứng chỉ trong NVS (thử lấy lại từ server)
+    factoryCertDrop(); r["Ok"] = !factoryCertJson().length();
+  } else if (cmd == "dev.certfetch") {     // bản dev: xin lại chứng chỉ đã ghi sổ trên server
+    const String e = cloudFactoryCertFetch();
+    r["Ok"] = !e.length(); if (e.length()) { r["Err"] = e; }
+  } else if (cmd == "dev.newid") {         // bản dev: bỏ khoá danh tính đang lưu → khởi động lại suy từ eFuse (GIỮ Wi-Fi). Board thành máy mới.
+    secretSet("gw_key", ""); factoryCertDrop(); r["Ok"] = true; reply(r); delay(200); ESP.restart();
+  } else if (cmd == "dev.link") {          // bản dev: như "Lấy mã gắn tài khoản" trên /m — trả link cho chủ tài khoản duyệt
+    String resp; const int st = httpsPostOnCloud("/api/v1/gateway/login/start", "{}", resp);
+    JsonDocument j; deserializeJson(j, resp);
+    r["Ok"] = st == 200; r["Status"] = st; s_dc = j["deviceCode"] | ""; r["VerifyUrl"] = String(j["verifyUrl"] | ""); r["ExpiresIn"] = j["expiresIn"] | 0;
+  } else if (cmd == "dev.linkpoll") {      // bản dev: đã duyệt thì tự ký đăng ký
+    String resp; const int st = httpsPostOnCloud("/api/v1/gateway/login/poll", "{\"deviceCode\":\"" + s_dc + "\"}", resp);
+    JsonDocument j; deserializeJson(j, resp);
+    const String status = j["status"] | "";
+    r["Status"] = status.length() ? status : String(j["error"] | "") + " " + String(st);
+    r["Ok"] = st == 200;
+    if (st == 200 && status == "approved") {
+      JsonDocument l; l["Token"] = String(j["token"] | ""); l["Uid"] = j["uid"] | 0LL; l["User"] = String(j["user"] | "");
+      String lj, msg; serializeJson(l, lj); s_dc = "";
+      r["Ok"] = cloudAction("register", "", lj, msg); r["Msg"] = msg;
+    }
   } else if (cmd == "dev.otadry") {
     otaDryRun(); r["Ok"] = true;
   } else if (cmd == "modem.run") {         // bản dev: {"cmd":"modem.run","Op":"apply|reset|info|restart"}
@@ -71,7 +116,7 @@ void serialCfgLoop() {
     char c = static_cast<char>(Serial.read());
     if (c == '\r') continue;
     if (c == '\n') { String l = s_line; s_line = ""; l.trim(); if (l.length() && l[0] == '{') handle(l); continue; }
-    if (s_line.length() < 512) s_line += c; else s_line = "";   // dòng quá dài: bỏ
+    if (s_line.length() < kSerialLineMax) s_line += c; else s_line = "";   // dòng quá dài: bỏ
   }
 }
 #else

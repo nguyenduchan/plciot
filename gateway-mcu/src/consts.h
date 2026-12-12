@@ -93,6 +93,7 @@ const uint32_t kOtaLockMaxMs = 90000;        // OTA: Update.begin xoá phân vù
 const uint32_t kErrLockMs = 2000;            // nhật ký lỗi: không lấy được khoá thì BỎ dòng (best-effort — ghi lỗi không bao giờ làm treo người gọi)
 const uint32_t kModemDrainMaxMs = 1000;      // xả byte cũ của modem: modem phát liên tục quá ngần này = bất thường, thôi xả (không quay mãi)
 const size_t kWsPumpMaxSteps = 4096;         // WebSocket: số bước bóc khung tối đa mỗi lần gọi (phần còn lại để lần sau)
+const size_t kSerialLineMax = 1024;          // cổng USB cấu hình: một dòng lệnh dài nhất (factory.set ~ 500 byte)
 const size_t kSerialCfgMaxBytes = 512;       // cổng USB cấu hình: tối đa ngần này byte mỗi lượt loop() (máy gửi dồn dập không giữ main)
 const uint32_t kMaxBlockMs = 15000;          // KHÔNG task nào được im lặng quá ngần này (hạn watchdog tối đa) — xem gw.h, mục wdt.cpp
 const uint32_t kWdLoopMs = 8000;             // loop(): máy trạng thái không chặn

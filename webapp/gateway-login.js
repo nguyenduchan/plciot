@@ -94,7 +94,7 @@
   }
 
   // Admin tạo mã cho người khác: xem đúng người đó (admin-who.js, chỉ có trên trang quản trị) rồi mới có nút Tạo mã
-  if (/^(adminplc\.|localhost$|127\.)/.test(location.hostname)) { const s = document.createElement('script'); s.src = 'admin-who.js?v=20261208w'; document.head.appendChild(s); }
+  if (/^(adminplc\.|localhost$|127\.)/.test(location.hostname)) { const s = document.createElement('script'); s.src = 'admin-who.js?v=20261212a'; document.head.appendChild(s); }
   let whoT = null; let whoSeq = 0;
   $('#mk-user').addEventListener('input', () => {
     clearTimeout(whoT); const my = ++whoSeq; $('#mk-out').hidden = true;

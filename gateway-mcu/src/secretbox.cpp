@@ -30,6 +30,7 @@ const char* const kNamespaces[] = {"gw", "ota", "script"};               // dữ
 uint8_t s_key[kKeyLen];
 bool s_ready = false;   // có khoá
 bool s_seal = false;    // được phép ghi bản mã
+hmac_key_id_t s_hmacId = HMAC_KEY0;   // khối eFuse đang dùng (đúng khi s_ready)
 
 bool deriveKey() {
   esp_efuse_block_t blk = EFUSE_BLK_KEY_MAX;
@@ -47,6 +48,7 @@ bool deriveKey() {
   }
   if (!esp_efuse_get_key_dis_read(blk)) { return false; }   // khoá còn đọc được thì không có giá trị bảo vệ
   const auto id = static_cast<hmac_key_id_t>(static_cast<int>(blk) - static_cast<int>(EFUSE_BLK_KEY0));
+  s_hmacId = id;
   return esp_hmac_calculate(id, kKdfLabel, strlen(kKdfLabel), s_key) == ESP_OK;
 }
 
@@ -175,6 +177,12 @@ bool sealExisting() {
 }
 }  // namespace
 
+bool boardKeyHmac(const char* label, uint8_t counter, uint8_t out[32]) {
+  if (!s_ready) { return false; }
+  String msg = label;
+  msg += static_cast<char>('0' + counter);
+  return esp_hmac_calculate(s_hmacId, msg.c_str(), msg.length(), out) == ESP_OK;
+}
 bool boxSealing() { return s_ready && s_seal; }
 bool secretsAwaitingSeal() { return s_ready && !s_seal; }
 
@@ -217,6 +225,7 @@ void secretsBoot() {
   logf("Đã mã hoá thông tin nhạy cảm");
 }
 #else
+bool boardKeyHmac(const char*, uint8_t, uint8_t*) { return false; }
 bool boxSealing() { return false; }
 bool secretsAwaitingSeal() { return false; }
 bool boxSeal(const char*, const String&, String&) { return false; }

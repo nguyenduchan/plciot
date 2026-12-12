@@ -865,6 +865,18 @@ bool applyKitMain(JsonObjectConst kit, const String& qr, const String& api, Stri
   return true;
 }
 
+/// Xin lại chứng chỉ xuất xưởng đã ghi sổ (board mất NVS): chứng minh giữ khoá riêng. "" = đã lưu.
+String factoryCertFetch(const String& api, bool viaCloudTask) {
+  if (!timeSynced()) { String dummy; if (viaCloudTask) { httpsPostOnCloud("/api/v1/gateway/login/start", "{}", dummy); } else { httpsJson(apiBase(api) + "/api/v1/gateway/login/start", "{}", "", dummy); } }
+  const int64_t ts = nowMs();
+  JsonDocument body; body["pubkey"] = idPublicKey(); body["ts"] = ts; body["sig"] = idSign("fcert|" + String(ts));
+  String req, resp; serializeJson(body, req);
+  const int st = viaCloudTask ? httpsPostOnCloud("/api/v1/gateway/factory-cert", req, resp) : httpsJson(apiBase(api) + "/api/v1/gateway/factory-cert", req, "", resp);
+  if (st != 200) { return st < 0 ? String("offline") : errorOf(resp, st); }
+  JsonDocument r; deserializeJson(r, resp);
+  return factoryCertSet(r["fc"]);
+}
+
 bool doRegister(const String& api, const String& loginJson, String& msg) {
   JsonDocument l;
   if (deserializeJson(l, loginJson)) { msg = "phiên đăng nhập không hợp lệ"; return false; }
@@ -877,6 +889,9 @@ bool doRegister(const String& api, const String& loginJson, String& msg) {
   JsonDocument body;
   body["fp"] = fingerprint(); body["pubkey"] = idPublicKey(); body["ts"] = ts;
   body["sig"] = idSign("register|" + String(uid) + "|" + String(ts));
+  if (!factoryCertJson().length()) { factoryCertFetch(api, false); }
+  const String fc = factoryCertJson();
+  if (fc.length()) { JsonDocument c; if (!deserializeJson(c, fc)) { body["fc"] = c; } }
   body["solution"] = g_cfg.solution;
   JsonDocument cfgMsg; deserializeJson(cfgMsg, configMessage()); body["config"] = cfgMsg;
   String req, resp; serializeJson(body, req);
@@ -884,7 +899,8 @@ bool doRegister(const String& api, const String& loginJson, String& msg) {
   if (st < 200 || st >= 300) {
     const String e = st < 0 ? "không nối được server" : errorOf(resp, st);
     if (e == "device_blocked") { lockByServer(); msg = "Thiết bị đã bị khoá (báo mất) — liên hệ nhà cung cấp."; return false; }
-    msg = e == "too_many_gateways" ? "Tài khoản đã đạt số gateway tối đa." : e == "invalid_proof" ? "Đồng hồ board lệch quá 5 phút so với server." :
+    msg = e == "factory_cert_required" ? "Board chưa được cấp chứng chỉ xuất xưởng — liên hệ nhà cung cấp." :
+          e == "too_many_gateways" ? "Tài khoản đã đạt số gateway tối đa." : e == "invalid_proof" ? "Đồng hồ board lệch quá 5 phút so với server." :
           e == "unauthorized" || e == "session_revoked" ? "Phiên đăng nhập hết hạn — đăng nhập lại." : "Kết nối lỗi: " + e;
     return false;
   }
@@ -1556,5 +1572,6 @@ void cloudRunPendingGet() {
   s_cg.st = httpsJson(s_cg.url, s_cg.body, "", s_cg.resp, s_cg.get);
   s_cg.state = 2;
 }
+String cloudFactoryCertFetch() { return factoryCertFetch("", true); }
 int httpsPost(const String& path, const String& body, String& resp) { return httpsJson(apiBase("") + path, body, "", resp); }   // POST JSON tới server cloud (đường dẫn /api/…)
 String httpsLastError() { return s_httpsErr; }

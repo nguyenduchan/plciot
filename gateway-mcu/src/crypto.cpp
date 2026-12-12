@@ -67,6 +67,21 @@ size_t rawToDer(const uint8_t raw[64], uint8_t* out) {
   for (int part = 0; part < 2; part++) { out[i++] = 0x02; out[i++] = static_cast<uint8_t>(tl[part]); memcpy(out + i, tmp[part], tl[part]); i += tl[part]; }
   return i;
 }
+
+/// Khoá danh tính suy từ khoá eFuse của chip: xoá sạch flash vẫn ra đúng khoá cũ (docs/FACTORY-CERT.md). false = sinh ngẫu nhiên.
+bool deriveIdentity() {
+#ifndef GW_SIM
+  uint8_t d[32];
+  const auto wipe = defer([&] { mbedtls_platform_zeroize(d, sizeof d); });
+  for (uint8_t i = 0; i < 8; i++) {
+    if (!boardKeyHmac("plciot-identity1", i, d)) { return false; }
+    mbedtls_ecp_keypair* kp = mbedtls_pk_ec(s_pk);
+    if (mbedtls_ecp_read_key(MBEDTLS_ECP_DP_SECP256R1, kp, d, sizeof d) != 0) { continue; }   // ngoài [1, n-1] (cực hiếm): thử số đếm kế
+    return mbedtls_ecp_keypair_calc_public(kp, rng, nullptr) == 0;
+  }
+#endif
+  return false;
+}
 }  // namespace
 
 String b64u(const uint8_t* p, size_t n) {
@@ -106,11 +121,12 @@ void cryptoBegin() {
   const bool keep = !ok && secretUnreadable("gw_key");   // bản mã còn đó nhưng không giải được: dùng khoá tạm, không ghi đè
   if (!ok) {
     mbedtls_pk_setup(&s_pk, mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY));
-    mbedtls_ecp_gen_key(MBEDTLS_ECP_DP_SECP256R1, mbedtls_pk_ec(s_pk), rng, nullptr);
+    const bool derived = !keep && deriveIdentity();
+    if (!derived) { mbedtls_ecp_gen_key(MBEDTLS_ECP_DP_SECP256R1, mbedtls_pk_ec(s_pk), rng, nullptr); }
     uint8_t buf[256];
     const int n = mbedtls_pk_write_key_der(&s_pk, buf, sizeof buf);   // ghi vào CUỐI bộ đệm
     if (n > 0 && !keep) { secretSet("gw_key", b64u(buf + sizeof buf - static_cast<size_t>(n), static_cast<size_t>(n))); }
-    logf("Đã sinh khoá danh tính ECDSA P-256 mới");
+    logf("Khoá danh tính ECDSA P-256: %s", derived ? "suy từ khoá eFuse của chip" : "sinh ngẫu nhiên");
   }
   uint8_t buf[160];
   const int n = mbedtls_pk_write_pubkey_der(&s_pk, buf, sizeof buf);

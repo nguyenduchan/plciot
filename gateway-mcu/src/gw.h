@@ -177,6 +177,7 @@ String secretGet(const char* key);
 bool secretUnreadable(const char* key);   // có bản mã nhưng không giải được: người gọi KHÔNG được ghi đè
 // secretbox.cpp — mã hoá bí mật bằng khoá eFuse riêng của board (docs/BOARD-SECRETS.md)
 void secretsBoot();                       // setup(), trước mọi chỗ đọc bí mật
+bool boardKeyHmac(const char* label, uint8_t counter, uint8_t out[32]);   // HMAC bằng khoá eFuse riêng của board; false = không có khoá
 bool boxSealing();                        // đang được phép ghi bản mã
 bool secretsAwaitingSeal();               // chờ bản mới được xác nhận rồi mới mã hoá
 bool boxSeal(const char* aad, const String& plain, String& out);
@@ -235,6 +236,11 @@ String b64u(const uint8_t* p, size_t n);
 std::vector<uint8_t> fromB64u(const String& s);
 String sha256Hex(const uint8_t* p, size_t n);
 String fingerprint();                            // XXXX-XXXX (để người duyệt đối chiếu)
+
+// factory.cpp: chứng chỉ xuất xưởng (docs/FACTORY-CERT.md). ArduinoJson phải được include trước gw.h ở nơi gọi factoryCertSet.
+String factoryCertJson();                        // "" = chưa có
+void factoryCertDrop();
+String factoryCertSet(JsonVariantConst cert);    // "" = đã lưu; bad_cert | not_my_key | save_failed
 
 // ---------------------------------------------------------------- io.cpp: DI/DO, LED, còi, nút BOOT
 void ioBegin();
@@ -535,6 +541,7 @@ bool evNextAlert(String& out);                   // cảnh báo bảo mật ch�
 void evAlertSent();
 int httpsGet(const String& url, String& resp);
 int httpsGetOnCloud(const String& url, String& resp);   // cloud.cpp: như httpsGet nhưng chạy trên task cloud (core 1) — dùng từ task lan
+String cloudFactoryCertFetch();                 // cloud.cpp: xin lại chứng chỉ xuất xưởng từ server ("" = đã lưu) — gọi từ main / task lan
 int httpsPostOnCloud(const String& path, const String& body, String& resp);   // như httpsPost nhưng task cloud chạy (gọi từ task lan)
 void cloudRunPendingGet();
 int httpsPost(const String& path, const String& body, String& resp);   // cloud.cpp: POST JSON tới <server>/<path> (không token)
