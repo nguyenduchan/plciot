@@ -115,30 +115,32 @@
   }
 
   /** Board đo THẤP hơn nhà mạng tính (không thấy gói gửi lại, lưu lượng riêng của modem; mất phần đếm khi khởi động lại): hai lần nhà mạng
-   *  báo trong cùng chu kỳ + cùng gói cho tỷ lệ thật = nhà mạng đã trừ ÷ board đo thêm. Chênh dưới CAL_MIN_MB thì chưa đủ tin (tin báo làm tròn MB). */
-  const CAL_MIN_MB = 10; const CAL_MAX = 3;
-  function calibrate(history, plan, net, cy) {
-    const list = (history || []).filter((r) => dayOfTs(r.ts) >= cy.start).sort((x, y) => x.ts - y.ts)
+   *  báo trong cùng một đợt của gói (cùng tên, số còn lại không tăng) cho tỷ lệ thật = nhà mạng đã trừ ÷ board đo thêm. Chênh dưới CAL_MIN_MB
+   *  thì chưa đủ tin (tin báo làm tròn MB). Hệ số là của board + SIM nên GIỮ qua chu kỳ cước: đợt mới chưa đủ số thì lấy đợt trước.
+   *  Chỉ xét lần báo còn nằm trong số ngày server trả về (NET_DAYS), thiếu ngày thì board bị tính hụt → hệ số phồng lên. */
+  const CAL_MIN_MB = 10; const CAL_MAX = 3; const NET_DAYS = 62;
+  function calibrate(history, plan, net, now) {
+    const oldest = dayOfTs(now) - NET_DAYS + 1;
+    const list = (history || []).filter((r) => dayOfTs(r.ts) >= oldest).sort((x, y) => x.ts - y.ts)
       .map((r) => ({ ...r, pk: mainPack(packsOf(r.reply), plan) })).filter((r) => r.pk);
-    const b = list.at(-1); if (!b) return null;
-    let a = b;
-    for (let i = list.length - 2; i >= 0; i -= 1) {   // lùi tới khi đổi gói / nạp thêm
-      if (list[i].pk.name !== b.pk.name || list[i].pk.remain < a.pk.remain) break;
-      a = list[i];
-    }
-    if (a === b) return null;
-    const dayA = dayOfTs(a.ts); const dayB = dayOfTs(b.ts);
-    const snap = (r, d) => (Array.isArray(r.days) ? r.days : []).find((e) => e[0] === d)?.[1];   // bộ đếm của board đúng lúc báo
-    const va = snap(a, dayA) || 0; const vb = snap(b, dayB) || 0;
     const all = new Map(days4g(net));
-    let board = vb - va;
-    if (dayB > dayA) {
-      board = Math.max(0, (all.get(dayA) || 0) - va) + vb;
-      for (let d = dayA + 1; d < dayB; d += 1) board += all.get(d) || 0;
+    const snap = (r, d) => (Array.isArray(r.days) ? r.days : []).find((e) => e[0] === d)?.[1] || 0;   // bộ đếm của board đúng lúc báo
+    for (let end = list.length - 1; end > 0;) {
+      const b = list[end]; let i = end;
+      while (i > 0 && list[i - 1].pk.name === b.pk.name && list[i - 1].pk.remain >= list[i].pk.remain) i -= 1;   // lùi tới khi đổi gói / nạp thêm
+      const a = list[i]; end = i - 1;
+      if (a === b) continue;
+      const dayA = dayOfTs(a.ts); const dayB = dayOfTs(b.ts);
+      const va = snap(a, dayA); const vb = snap(b, dayB);
+      let board = vb - va;
+      if (dayB > dayA) {
+        board = Math.max(0, (all.get(dayA) || 0) - va) + vb;
+        for (let d = dayA + 1; d < dayB; d += 1) board += all.get(d) || 0;
+      }
+      const carrier = a.pk.remain - b.pk.remain;
+      if (carrier >= CAL_MIN_MB * 1048576 && board >= 1048576) return { factor: Math.min(CAL_MAX, Math.max(1, carrier / board)), carrier, board, from: a.ts, to: b.ts };
     }
-    const carrier = a.pk.remain - b.pk.remain;
-    if (carrier < CAL_MIN_MB * 1048576 || board < 1048576) return null;
-    return { factor: Math.min(CAL_MAX, Math.max(1, carrier / board)), carrier, board, from: a.ts, to: b.ts };
+    return null;
   }
 
   /** Data đã dùng trong chu kỳ. Mốc đo = hạn mức trừ số nhà mạng báo còn lại (trả lời KTTK) + byte board đếm thêm từ mốc đó;
@@ -153,6 +155,8 @@
     const days = (m ? m.v : []).filter((e) => Array.isArray(e) && e.length === 2).map(([d, b]) => ({ d, b }));
     const cy = cycleOf(plan?.cycleDay || 1, now);
     const counted = countedFrom(m?.v, cy.start);
+    const cal = calibrate(chk?.history, plan, net, now);
+    const scale = OH * (cal?.factor || 1);   // byte board đếm → byte nhà mạng tính
     const quota = plan?.quotaMb > 0 ? plan.quotaMb * 1048576 : 0;
     const anchors = [];
     const last = chk?.last;
@@ -162,29 +166,29 @@
     }
     const a = anchors.sort((x, y) => y.at - x.at)[0] || null;
     if (!m && !a) return null;
-    const cal = a ? calibrate(chk.history, plan, net, cy) : null;
-    const used = a ? a.used + Math.max(0, counted - a.counted) * OH * (cal?.factor || 1) : counted * OH;
+    const used = a ? a.used + Math.max(0, counted - a.counted) * scale : counted * scale;
     // byte board đếm thêm KỂ TỪ lần nhà mạng báo (không phụ thuộc hạn mức / chu kỳ): trừ vào số "còn lại" nhà mạng báo
     let since = null;
     if (m && last && Array.isArray(last.days) && last.days.length) {
       const day = dayOfTs(last.ts);
-      since = Math.max(0, countedFrom(m.v, day) - (last.days.find((e) => e[0] === day)?.[1] || 0)) * OH * (cal?.factor || 1);
+      since = Math.max(0, countedFrom(m.v, day) - (last.days.find((e) => e[0] === day)?.[1] || 0)) * scale;
     }
     const cycleDays = Math.max(1, cy.end - cy.start); const elapsed = Math.min(cycleDays, Math.max(0.25, now / DAY - (cy.start - 7 / 24)));
     const recent = days.filter((x) => x.d > cy.today - 7);
-    const avg = a || !recent.length ? used / elapsed : (recent.reduce((s2, x) => s2 + x.b, 0) * OH) / Math.min(7, recent.length);
+    const avg = a || !recent.length ? used / elapsed : (recent.reduce((s2, x) => s2 + x.b, 0) * scale) / Math.min(7, recent.length);
     const daysLeft = Math.max(0, cy.end - cy.today);
     return {
       ts: m ? m.ts : a.at, cy, cycleDays, elapsed, daysLeft, used, quota, left: quota ? Math.max(0, quota - used) : null, pct: quota ? Math.round((used * 100) / quota) : null,
       avg, projected: used + avg * Math.max(0, cycleDays - elapsed), runOut: quota && avg > 0 ? Math.floor((quota - used) / avg) : null,
       src: a?.src || 'board', at: a?.at || 0, anchor: a, cal, since,
-      days: days.filter((x) => x.d > cy.today - 14).map((x) => ({ d: x.d, b: x.b * OH })), counted, allDays: days, factor: OH,
+      days: days.filter((x) => x.d > cy.today - 14).map((x) => ({ d: x.d, b: x.b * scale })), counted, allDays: days, factor: scale,
     };
   }
   const times = (f) => f.toLocaleString('vi-VN', { maximumFractionDigits: 1 });
-  const srcText = (u) => (u.src !== 'carrier' ? 'Ước tính từ byte board đếm, THƯỜNG THẤP hơn nhà mạng tính (TCP/IP do modem xử lý nên không đo trực tiếp được). Bấm “Kiểm tra data với nhà mạng” để chỉnh theo số của nhà mạng.'
+  const calText = (u) => `× ${times(u.cal.factor)} (từ ${when(u.cal.from)} đến ${when(u.cal.to)} nhà mạng trừ ${mb(u.cal.carrier)}, board đo ${mb(u.cal.board)})`;
+  const srcText = (u) => (u.src !== 'carrier' ? (u.cal ? `Ước tính từ byte board đếm ${calText(u)}. Bấm “Kiểm tra data với nhà mạng” để lấy số của nhà mạng.` : 'Ước tính từ byte board đếm, THƯỜNG THẤP hơn nhà mạng tính (TCP/IP do modem xử lý nên không đo trực tiếp được). Bấm “Kiểm tra data với nhà mạng” để chỉnh theo số của nhà mạng.')
     : !u.cal ? `Theo số nhà mạng báo lúc ${when(u.at)}, cộng phần board đếm thêm (phần này thường thấp hơn thực tế).`
-      : `Theo số nhà mạng báo lúc ${when(u.at)}, cộng phần board đếm thêm × ${times(u.cal.factor)} (từ ${when(u.cal.from)} đến ${when(u.cal.to)} nhà mạng trừ ${mb(u.cal.carrier)}, board đo ${mb(u.cal.board)}).`);
+      : `Theo số nhà mạng báo lúc ${when(u.at)}, cộng phần board đếm thêm ${calText(u)}.`);
 
   // ---- giao diện
   const state = new Map();   // gw → { results, store, name, mcu }

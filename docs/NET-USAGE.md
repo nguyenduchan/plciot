@@ -22,9 +22,17 @@ Board đo được khoảng **một nửa** (firmware cũ, chưa cộng tiêu đ
 - **Mất khi khởi động lại** (đã thấy trong số liệu): bộ đếm nằm trong RAM, chỉ ghi flash lúc báo server và mỗi 15 phút. Board khởi động liên tục thì chỉ còn phần đếm tới lúc vừa nối cloud (~3–10 KB mỗi lần).
 - **Không nhìn thấy được** (chưa tách riêng được từng phần): gói TCP gửi lại, tuỳ chọn TCP, SYN của lần nối hỏng, modem tự nối lại 3 socket, DNS / giờ của modem, cách nhà mạng làm tròn theo phiên.
 
-Bù ở webapp: server giữ 20 lần nhà mạng trả lời (`sim_check_log`, schema 44); hai lần trong cùng chu kỳ + cùng gói, chênh ≥ 10 MB → hệ số = nhà mạng ÷ board (1–3), nhân vào phần board đếm thêm sau mốc. Bảng theo đường mạng vẫn là số board đo.
+Bù ở webapp: server giữ 20 lần nhà mạng trả lời (`sim_check_log`, schema 44); hai lần trong cùng một đợt gói (cùng tên, số còn lại không tăng), chênh ≥ 10 MB → hệ số = nhà mạng ÷ board (1–3), nhân vào phần board đếm (sau mốc nhà mạng, hoặc cả chu kỳ khi chưa có mốc). Hệ số giữ qua chu kỳ cước, tính từ các lần báo trong 62 ngày gần nhất. Bảng theo đường mạng vẫn là số board đo.
 
 Data 4G còn lại = hạn mức chủ trạm nhập − đã dùng; sau khi bấm *Kiểm tra data với nhà mạng* thì lấy số nhà mạng báo làm mốc rồi cộng phần board đếm thêm (`webapp/sim-4g.js`).
+
+Kiểm tra lại 12/12/2026 21:27 (cùng SIM): nhà mạng còn 893 MB.
+
+| Khoảng | Nhà mạng trừ | Board đếm | Tỷ lệ |
+|---|---|---|---|
+| 11/12 08:44 → 12/12 01:20 | 8 MB | 3,9 MB | 2,1 |
+| 12/12 01:20 → 21:27 | 6 MB | 5,0 MB | 1,2 |
+| Cả hai (hệ số webapp đang dùng) | 14 MB | 8,8 MB | 1,6 |
 
 ## Gửi lên server
 
