@@ -21,7 +21,7 @@ MbErr slaveWrite(const Field& f, int a, Span<const uint16_t> w, int unit) {
     if (!actRun("Modbus TCP slave: ghi I/O", [&] { r = mbWrite(f, a, w); })) { return MbErr::DoUnavailable; }   // main bận → Slave Device Failure
     return r;
   }
-  const BusLock b;
+  const BusLockFor b(f.localIo(), f.proto == Proto::ModbusTcp, tcpLaneOf(f));
   return mbWrite(f, a, w);
 }
 NetworkServer s_srv(MBS_PORT);
@@ -56,7 +56,7 @@ size_t handle(uint8_t unit, const uint8_t* q, size_t qn, uint8_t* r) {
     const int a = (q[1] << 8) | q[2]; const int c = (q[3] << 8) | q[4];
     if (c < 1 || c > 125) { return fail(3); }
     std::array<uint16_t, 125> w{};
-    { const BusLockIf b(unit != 0); e = mbRead(f, a, c, w); }
+    { const BusLockFor b(unit == 0, f.proto == Proto::ModbusTcp, tcpLaneOf(f)); e = mbRead(f, a, c, w); }
     if (e != MbErr::Ok) { return fail(exCode(e)); }
     r[0] = fc; r[1] = lo8(static_cast<uint32_t>(c * 2));
     for (int i = 0; i < c; i++) { r[2 + i * 2] = hi8(idx(w, i)); r[3 + i * 2] = lo8(idx(w, i)); }

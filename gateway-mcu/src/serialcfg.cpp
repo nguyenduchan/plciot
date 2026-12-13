@@ -4,6 +4,11 @@
 //   {"cmd":"wifi.scan"}                         → @@{"Ok":true,"Nets":[{Ssid,Rssi,Open}]}
 //   {"cmd":"wifi.status"}                       → @@{"Ok":true,"Wifi":{…}}
 //   {"cmd":"wifi.set","Ssid":"..","Password":".."} → @@{"Ok":true,"Wifi":{…}}  hoặc  @@{"Ok":false,"Err":"wifi_auth_failed"}   (Ssid rỗng = quên mạng)
+//   {"cmd":"api","Method":"PUT","Path":"/api/config","Body":{…}} → @@{"Ok":true,"Status":200,"Body":{…}}   MỌI cài đặt như PC admin tại board (cáp USB = có mặt tại board):
+//        /api/config (thiết bị, field, RS485, DI/DO, cloud, tên) · /api/network (IP) · /api/wifi · /api/cloud (đăng ký / ghép) · /api/time · /api/offline (logic) ·
+//        /api/script · /api/mobile · /api/admins · /api/write (ghi DO / thanh ghi) · /api/device · /api/run · /api/state, /api/events, /api/errors (xem). Body là JSON lồng nhau, tối đa 32 KB một dòng.
+//   {"cmd":"net.status"}                       → @@{"Ok":true,"Route":"dw","Data":0}
+//   {"cmd":"net.set","Route":"dwg"}             → @@{"Ok":true,"Route":..}  chọn đường nối cloud (d dây · w Wi-Fi · g 4G, thứ tự ưu tiên) — như tab 4G / mạng, không cần BOOT
 // An toàn: cắm được cáp USB vào board = có quyền vật lý (nạp lại firmware cũng làm được), nên không cần đăng nhập. Mật khẩu không bao giờ được in ra log.
 #include "gw.h"
 #include "consts.h"
@@ -36,8 +41,29 @@ void handle(const String& line) {
     String ssid = q["Ssid"] | "", pass = q["Password"] | "", e;
     if (wifiConnect(ssid, pass, e)) { r["Ok"] = true; deserializeJson(r["Wifi"].to<JsonVariant>(), wifiStatusJson()); }
     else { r["Ok"] = false; r["Err"] = e; }
+  } else if (cmd == "net.status") {        // {"cmd":"net.status"} → Route = thứ tự ưu tiên đang áp dụng (không có modem thì không có 'g'), Data 0/1/2
+    r["Ok"] = true; r["Route"] = modemRoute(); r["Data"] = modemDataMode();
+  } else if (cmd == "net.set") {           // {"cmd":"net.set","Route":"dwg"} chọn đường nối cloud: d dây · w Wi-Fi · g 4G, theo thứ tự ưu tiên ("g" = chỉ 4G, "w" = chỉ Wi-Fi). Không cần nhấn BOOT
+    if (!q["Route"].is<const char*>()) { r["Ok"] = false; r["Err"] = "need_route"; }
+    else {
+      JsonDocument in; in["Route"] = q["Route"].as<const char*>();
+      const String e = modemPut(in.as<JsonObjectConst>());   // chỉ đổi Route, giữ nguyên cài đặt modem còn lại
+      r["Ok"] = !e.length(); if (e.length()) { r["Err"] = e; } else { r["Route"] = modemRoute(); r["Data"] = modemDataMode(); }
+    }
+  } else if (cmd == "api") {               // MỌI cài đặt qua USB: {"cmd":"api","Method":"PUT","Path":"/api/config","Body":{…}} → @@{"Ok":true,"Status":200,"Body":{…}}
+    const String m = q["Method"] | "GET", p = q["Path"] | "";
+    if (m != "GET" && m != "PUT" && m != "POST" && m != "DELETE") { r["Ok"] = false; r["Err"] = "bad_method"; reply(r); return; }
+    String b;
+    if (q["Body"].is<const char*>()) { b = q["Body"].as<const char*>(); } else if (!q["Body"].isNull()) { serializeJson(q["Body"], b); }
+    q.clear();   // giải phóng RAM của dòng lệnh dài trước khi chạy route
+    String resp; const int st = apiUsb(m, p, b, resp);
+    resp.trim();
+    if (resp.length() && resp[0] != '{' && resp[0] != '[') { JsonDocument w; w.set(resp); String t; serializeJson(w, t); resp = t; }   // không phải JSON (hiếm): đóng gói thành chuỗi
+    Serial.print("@@{\"Ok\":"); Serial.print(st < 300 ? "true" : "false"); Serial.print(",\"Status\":"); Serial.print(st);
+    Serial.print(",\"Body\":"); Serial.print(resp.length() ? resp : String("null")); Serial.println("}");
+    return;
 #ifdef FW_DEV_PUBKEY2
-  } else if (cmd == "modem.at") {          // bản dev: {"cmd":"modem.at","List":"<các lệnh AT, cách nhau bằng xuống dòng>"} → log "Modem: AT> …"
+  } else if (cmd == "modem.at") {        // bản dev: {"cmd":"modem.at","List":"<các lệnh AT, cách nhau bằng xuống dòng>"} → log "Modem: AT> …"
     r["Ok"] = modemRaw(q["List"] | "");
   } else if (cmd == "modem.status") {      // bản dev: trạng thái modem như tab 4G
     r["Ok"] = true; modemStatus(r["Modem"].to<JsonObject>());
@@ -59,6 +85,11 @@ void handle(const String& line) {
     cloudDevBusy(q["N"] | 1, q["RetryAfter"] | 0); r["Ok"] = true;
   } else if (cmd == "dev.loss") {          // bản dev: {"cmd":"dev.loss","Tx":5,"Rx":5} cố ý làm mất % khung trên cầu 4G
     modemDevLoss(q["Tx"] | 0, q["Rx"] | 0); r["Ok"] = true;
+  } else if (cmd == "dev.otaloss") {       // bản dev: {"cmd":"dev.otaloss","Pct":10} cố ý rơi 10% gói trả lời tải firmware
+    otaDevLoss(q["Pct"] | 0); r["Ok"] = true;
+  } else if (cmd == "dev.direct") {        // bản dev: {"cmd":"dev.direct","On":false} tắt đường thẳng tới VPS (như admin tắt) → board đi WSS qua Cloudflare
+    { const Lock l; g_cfg.cloudDirect = q["On"] | true; }
+    cloudRestart(); r["Ok"] = true;
   } else if (cmd == "dev.otadry") {
     otaDryRun(); r["Ok"] = true;
   } else if (cmd == "modem.run") {         // bản dev: {"cmd":"modem.run","Op":"apply|reset|info|restart"}
@@ -75,7 +106,8 @@ void serialCfgLoop() {
     char c = static_cast<char>(Serial.read());
     if (c == '\r') continue;
     if (c == '\n') { String l = s_line; s_line = ""; l.trim(); if (l.length() && l[0] == '{') handle(l); continue; }
-    if (s_line.length() < 512) s_line += c; else s_line = "";   // dòng quá dài: bỏ
+    // dòng thường tối đa 512 byte; riêng lệnh "api" (cấu hình lớn) tới kSerialApiLineMax. Quá dài: bỏ
+    if (s_line.length() < kSerialCfgLineMax || (s_line.startsWith("{\"cmd\":\"api\"") && s_line.length() < kSerialApiLineMax)) { s_line += c; } else { s_line = ""; }
   }
 }
 #else

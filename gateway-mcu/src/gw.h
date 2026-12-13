@@ -112,7 +112,8 @@ struct Cfg {
   String mobile = "Off";             // Off | MonitorOnly | Control (ScadaConfig.Mobile)
   String cloudHost, cloudTransport = "mqtts", cloudUser = CLOUD_DEFAULT_USER, cmdKey, apiUrl, qr;   // cloudHost/Port: MQTTS — chỉ để biết đã đăng ký + giữ cho bản cũ khi quay về
   String cloudWsHost, cloudWsPath;   // broker WSS qua Cloudflare — server cấp qua kit / hỏi cấu hình
-  String cloudPin;                   // dấu vân tay SHA-256 chứng chỉ broker ("a,b"); cùng cloudHost/Port = đường THẲNG tới VPS (chỉ dùng qua 4G)
+  String cloudPin;                   // dấu vân tay SHA-256 chứng chỉ broker ("a,b"); cùng cloudHost/Port = đường THẲNG tới VPS (MQTTS ghim chứng chỉ)
+  bool cloudDirect = true;           // server cho phép đường thẳng (admin tắt khi bị tấn công → board chỉ đi WSS qua Cloudflare); mặc định bật
   int cloudWsPort = 443;
   int cloudPort = CLOUD_DEFAULT_PORT;
   bool sendData = true;
@@ -131,8 +132,20 @@ extern int g_rev;                     // tăng mỗi lần cấu hình đổi: a
 extern uint32_t g_packGen;            // tăng mỗi lần storeApply thay g_cfg (giữ Lock): vòng đọc thấy đổi thì dựng lại kế hoạch đọc
 /// Khoá chờ CÓ HẠN (thay portMAX_DELAY): quá maxMs → lockStuck (errlog tên khoá + task đang giữ, rồi panic có core dump — wdt.cpp).
 [[noreturn]] void lockStuck(const char* name, SemaphoreHandle_t m, uint32_t maxMs);
+void wdtNoteBlock(const char* name, uint32_t ms);       // wdt.cpp: ghi thời gian một thao tác chặn (tên + task gọi) — cho health: task sát hạn vì thao tác nào
+void wdtNoteLockWait(const char* lock, uint32_t ms);    // wdt.cpp: thời gian chờ khoá (chỉ khi phải chờ)
+/// Đo thời gian chặn của một đoạn mã có tên (TLS, ghi flash, đọc Modbus, nối MQTT, lệnh AT, việc trên main…).
+struct BlockScope {
+  const char* name; uint32_t t0;
+  explicit BlockScope(const char* n) : name(n), t0(millis()) {}
+  ~BlockScope() { wdtNoteBlock(name, millis() - t0); }
+  BlockScope(const BlockScope&) = delete; BlockScope& operator=(const BlockScope&) = delete; BlockScope(BlockScope&&) = delete; BlockScope& operator=(BlockScope&&) = delete;
+};
 inline void lockTake(SemaphoreHandle_t m, const char* name, uint32_t maxMs = kLockMaxMs) {
+  if (xSemaphoreTakeRecursive(m, 0) == pdTRUE) { return; }   // không tranh chấp: lấy ngay
+  const uint32_t t0 = millis();
   if (xSemaphoreTakeRecursive(m, pdMS_TO_TICKS(maxMs)) != pdTRUE) { lockStuck(name, m, maxMs); }
+  wdtNoteLockWait(name, millis() - t0);
 }
 extern SemaphoreHandle_t g_lock;      // khoá chung: cấu hình + giá trị + bus
 extern Cap g_lockCap;                 // g_lock cho Clang Thread Safety Analysis
@@ -144,6 +157,7 @@ struct GW_SCOPED_CAPABILITY Lock {
 // Khoá bus (RS485/TCP tới PLC): giữ trong lúc trao đổi với thiết bị chậm, KHÔNG giữ g_lock lúc đó (API trạng thái không bị treo).
 // Thứ tự luôn là BusLock trước rồi mới Lock.
 extern SemaphoreHandle_t g_bus;
+extern SemaphoreHandle_t g_tcpBus[kTcpLanes];   // mỗi luồng TCP một khoá + khe riêng: bus Modbus TCP: TÁCH khỏi g_bus (RS485) → luồng đọc TCP chạy song song với luồng đọc RS485, thiết bị chậm bên này không chặn bên kia
 struct BusLock {
   BusLock() { lockTake(g_bus, "bus", kBusLockMaxMs); }
   ~BusLock() { xSemaphoreGiveRecursive(g_bus); }
@@ -155,6 +169,18 @@ struct BusLockIf {
   explicit BusLockIf(bool o) : on(o) { if (on) { lockTake(g_bus, "bus", kBusLockMaxMs); } }
   ~BusLockIf() { if (on) { xSemaphoreGiveRecursive(g_bus); } }
   BusLockIf(const BusLockIf&) = delete; BusLockIf& operator=(const BusLockIf&) = delete; BusLockIf(BusLockIf&&) = delete; BusLockIf& operator=(BusLockIf&&) = delete;
+};
+/// Khoá đúng bus của một field: I/O trên board không khoá; Modbus TCP lấy g_tcpBus; RS485 lấy g_bus.
+struct BusLockFor {
+  SemaphoreHandle_t m;
+  BusLockFor(bool local, bool tcp, uint8_t lane = 0) : m(local ? nullptr : tcp ? g_tcpBus[lane % kTcpLanes] : g_bus) { if (m != nullptr) { lockTake(m, "bus", kBusLockMaxMs); } }
+  ~BusLockFor() { if (m != nullptr) { xSemaphoreGiveRecursive(m); } }
+  BusLockFor(const BusLockFor&) = delete; BusLockFor& operator=(const BusLockFor&) = delete; BusLockFor(BusLockFor&&) = delete; BusLockFor& operator=(BusLockFor&&) = delete;
+};
+struct TcpBusLock {
+  TcpBusLock() { for (size_t i = 0; i < kTcpLanes; i++) { lockTake(g_tcpBus[i], "tcpbus", kBusLockMaxMs); } }   // mọi luồng, theo thứ tự
+  ~TcpBusLock() { for (size_t i = kTcpLanes; i > 0; i--) { xSemaphoreGiveRecursive(g_tcpBus[i - 1]); } }
+  TcpBusLock(const TcpBusLock&) = delete; TcpBusLock& operator=(const TcpBusLock&) = delete; TcpBusLock(TcpBusLock&&) = delete; TcpBusLock& operator=(TcpBusLock&&) = delete;
 };
 // Khoá I/O trên board: bus I2C (TCA9554 + RTC dùng chung) + trạng thái DO. Giữ rất ngắn (một giao dịch I2C ~1 ms, Wire có timeout).
 // Có thể lấy khi đang giữ BusLock/Lock; ngược lại KHÔNG lấy BusLock/Lock khi đang giữ IoLock.
@@ -312,6 +338,9 @@ enum class [[nodiscard]] MbErr : uint8_t {
 const char* mbErrCode(MbErr e);                  // "" | timeout | short_frame | … | toggle_too_fast | logic_need | do_unavailable
 /// Đọc count thanh ghi vào out (out.size() ≥ count, không thì BadRange) · ghi words (1..123 thanh ghi).
 MbErr mbRead(const Field& f, int addr, int count, Span<uint16_t> out);
+void tcpConnectMs(uint8_t lane, uint32_t ms);          // modbus.cpp: thời gian chờ nối của luồng (0 = mặc định kModbusTcpMs)
+uint8_t tcpLaneOf(const Field& f);                      // modbus.cpp: luồng TCP phụ trách máy (host:port) của field — chọn khoá bus + khe kết nối
+void tcpLaneSet(const std::vector<std::pair<Field, uint8_t>>& hosts);   // engine.cpp (lúc dựng kế hoạch): phân máy cho các luồng
 MbErr mbWrite(const Field& f, int addr, Span<const uint16_t> words);
 // debug từ xa: gửi byte thô trên RS485 (khung truyền tạm), nhận tới khi dây im; crc16 Modbus
 MbErr rs485Raw(int baud, const String& parity, Span<const uint8_t> tx, Span<uint8_t> rx, size_t& got, uint32_t waitMs);
@@ -455,6 +484,8 @@ void apiForgetAdmins();                          // reset: xoá danh sách PC ad
 /// Cài đặt từ xa (gw/<id>/rpc đã kiểm chữ ký server): chạy một route API LAN được phép từ xa. Trả mã HTTP, resp = thân trả lời.
 /// appr = mã duyệt của chủ trạm (bắt buộc với PUT /api/offline — đổi chương trình logic).
 int apiRpc(const String& method, const String& path, const String& body, const String& adm, const String& appr, String& resp);
+/// Cài đặt qua cáp USB: chạy một route /api/* với quyền đầy đủ như tại board (serialcfg.cpp, lệnh "api"). Trả mã HTTP.
+int apiUsb(const String& method, const String& path, const String& body, String& resp);
 
 // ---------------------------------------------------------------- cloud.cpp
 void cloudBegin();
@@ -474,6 +505,13 @@ bool cloudAction(const String& action, const String& api, const String& value, S
 /// có sở hữu board này không. false + why khi không (chưa đăng ký cloud, không có server, không phải chủ…).
 bool cloudOwnsBoard(const String& webToken, String& why);
 bool timeSynced();
+/// Số đo cho sức khoẻ board (health.cpp): đường đang dùng + sóng (dBm; false = không đo được, vd dây), hàng đợi gửi đầy (%), thiết bị Modbus (engine.cpp).
+bool cloudSignal(int& dbm, char* kind, size_t cap);
+uint32_t cloudBacklogPct();
+void healthNoteDrop();   // cloud.cpp: vừa rớt kết nối cloud (không tính lần khởi động)
+int modemCsqNow();       // modem.cpp: CSQ gần nhất (-1 = chưa có)
+struct EngHealth { uint32_t errPct = 0, latMs = 0, cycMaxMs = 0, pollMs = 0; char errName[32] = {}, latName[32] = {}; };
+void engineHealth(EngHealth& h);   // lấy số đo cửa sổ vừa qua (cycMaxMs về 0 sau khi lấy)
 int64_t nowMs();
 
 // ---------------------------------------------------------------- safety.cpp: chế độ an toàn + tắt DO khi mất người điều khiển
@@ -524,6 +562,7 @@ void scriptNoteManualField(const String& key);
 // Mọi bản cài phải có chữ ký nhà phát triển `fw1|<sha256>|<phiên bản>` khớp FW_SIGN_PUBKEY (fwkey.h).
 void otaBegin();                                 // sau storeBegin: phát hiện vừa cập nhật / vừa quay về bản cũ
 void otaLoop();                                  // loop(): xác nhận bản mới khi khoẻ (hoặc quay về), tải từ server khi vừa được duyệt
+void otaDevLoss(int pct);                       // CHỈ bản dev (serialcfg dev.otaloss): rơi pct % gói trả lời firmware để thử hỏi lại
 void otaCancel(const String& by);                // tín hiệu ota_cancel có chữ ký server: dừng tải, đóng cửa sổ cho phép
 void otaAllow(uint32_t ttlSec, const String& by, const String& want);   // tín hiệu ota_allow có chữ ký server (want = bản chủ trạm chọn)
 bool otaApproved(String& why);
@@ -580,7 +619,7 @@ String httpsLastError();                          // cloud.cpp: tên lỗi ESP-I
 //   Thread phụ chờ xong → đẩy phần xử lý vào hàng đợi main (actRun / actPost).
 // Mỗi task gọi wdtFeed() (hoặc wdtFeedSelf() trong hàm dùng chung) — mỗi thao tác chặn có timeout < kMaxBlockMs và báo sống giữa các bước.
 // Quá hạn → ghi tên task vào NVS ("wdt") → khởi động lại (DO về TẮT ở ioBegin). Thiếu RAM kéo dài (rò bộ nhớ) → khởi động lại "mem".
-enum WdId : uint8_t { WD_LOOP, WD_LAN, WD_CLOUD, WD_DNS, WD_POLL, WD_DI, WD_MODEM, WD_SCRIPT, WD_SYNC, WD_COUNT };   // MỌI task phải có một slot (analyze.ps1 quy tắc R8)
+enum WdId : uint8_t { WD_LOOP, WD_LAN, WD_CLOUD, WD_DNS, WD_POLL, WD_POLLT, WD_POLLT2, WD_DI, WD_MODEM, WD_SCRIPT, WD_SYNC, WD_COUNT };   // MỌI task phải có một slot (analyze.ps1 quy tắc R8)
 void wdtBegin();                                 // gọi ĐẦU TIÊN trong setup(): ghi nhận lý do khởi động, chạy task giám sát
 void wdtArm(int id, uint32_t timeoutMs);         // bắt đầu canh (hoặc đổi hạn) — gọi trong CHÍNH task đó (gắn task ↔ slot)
 void wdtDisarm(int id);                          // thôi canh (task rảnh chờ việc vô hạn, vd. "dns")
@@ -594,7 +633,12 @@ enum class HeapSlot : uint8_t { Ctl, Poll, Apply };   // Ctl = nhịp điều kh
 void heapWatchStart(HeapSlot s = HeapSlot::Ctl);
 uint32_t heapWatchStop(HeapSlot s = HeapSlot::Ctl); // số lần malloc/calloc/realloc/new của thread đó từ lúc Start
 void ioCtlDiag(JsonObject out);                  // nhịp điều khiển (ioTick): số nhịp, thời gian dài nhất, số cấp phát heap lần cuối / lớn nhất
-struct WdtHealth { uint32_t gapPct = 0, stackFreeMin = 0; const char* gapTask = ""; const char* stackTask = ""; };
+struct WdtHealth {
+  uint32_t gapPct = 0, stackFreeMin = 0; const char* gapTask = ""; const char* stackTask = "";
+  char gapOp[40] = {};    // thao tác chặn dài nhất của CHÍNH task im lâu nhất (vd "modbus 2900 ms"); rỗng = không ghi nhận
+  char gapTop[56] = {};   // 3 task sát hạn nhất: "poll 45%, lan 30%, cloud 12%"
+  char blkTop[112] = {};   // 3 thao tác chặn dài nhất trong cửa sổ: "https 2938 ms (cloud), store-save 120 ms (loop)…"
+};
 void wdtHealth(WdtHealth& h);                      // health.cpp: task im lâu nhất (% hạn watchdog, trong cửa sổ đo) + stack còn dư ít nhất
 void healthService(bool linked, bool (*send)(const String&));   // health.cpp (thread cloud, mỗi lượt): đo + gửi khi vượt ngưỡng / đổi mức
 void debugMemSnapshot(JsonObject out);            // debug.cpp: như op mem.detail (cho health.cpp gửi kèm khi vượt ngưỡng)

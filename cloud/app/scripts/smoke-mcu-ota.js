@@ -146,8 +146,8 @@ db.prepare("UPDATE gateway_clients SET version = 'mcu-0.3.6' WHERE site = 'siteA
     ok(verifySignedCmd(MQ, t.raw.replace(/"ms":\d+/, '"ms":1')) === false, 'giờ: sửa giờ → sai chữ ký');
     ok((await ask({ q: 'time', n: 'xyz' })) === undefined, 'giờ: nonce sai dạng → im lặng');
   }
-  let silent = 0; for (let i = 0; i < 120; i++) if (!(await ask({ q: 'info' }))) silent++;
-  ok(silent > 0, 'MQTT: quá 100 yêu cầu / 10 s / board → bỏ (chống spam)');
+  let silent = 0; for (let i = 0; i < 360; i++) if (!(await ask({ q: 'info' }))) silent++;
+  ok(silent > 0, 'MQTT: quá 300 yêu cầu / 10 s / board → bỏ (chống spam)');
   const h3 = await call('owner1', 'GET', '/api/v1/system-history?gw=siteA/gw01');
   ok(h3.j.events.some((e) => e.type === 'ota_mqtt' && e.text.includes('đã nhận đủ')), 'lịch sử: tải firmware qua MQTT');
   const { deviceAclBlock } = await import('../src/mqttProvision.js');

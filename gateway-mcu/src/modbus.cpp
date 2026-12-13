@@ -16,23 +16,29 @@ uint16_t crc16(Span<const uint8_t> p) {
 
 namespace {
 struct TcpSlot { NetworkClient c; std::array<char, kHostMax> host{}; uint16_t port = 0; uint32_t used = 0; };
-std::array<TcpSlot, kTcpSlots> s_tcp;   // chỉ dùng khi đang giữ BusLock
+std::array<TcpSlot, kTcpSlots> s_tcp;   // chỉ dùng khi đang giữ g_tcpBus
 /// Kết nối tới đúng module của thiết bị: khe đang giữ module đó, không có thì khe lâu không dùng nhất. nullptr = chưa có địa chỉ.
-TcpSlot* tcpSlot(const Field& f) {
+struct LaneEnt { std::array<char, kHostMax> host{}; uint16_t port = 0; uint8_t lane = 0; };
+std::array<LaneEnt, 16> s_laneTab; size_t s_laneN = 0;   // bảng phân máy → luồng (ghi dưới Lock, bởi thread poll; đọc dưới Lock)
+TcpSlot* tcpSlot(const Field& f, uint8_t lane) {
   std::array<char, kHostMax> host = f.host; uint16_t port = f.port;
   if (!host[0]) {
     const Lock l;   // main có thể đang thay g_cfg
     if (!g_cfg.tcp.has || g_cfg.tcp.host.length() >= host.size()) { return nullptr; }
     std::copy(g_cfg.tcp.host.begin(), g_cfg.tcp.host.end(), host.begin()); port = static_cast<uint16_t>(g_cfg.tcp.port);
   }
-  TcpSlot* lru = &s_tcp[0];
-  for (auto& s : s_tcp) {
+  constexpr size_t per = kTcpSlots / kTcpLanes;   // luồng L dùng khe [L·per, (L+1)·per)
+  TcpSlot* const base = &s_tcp[(lane % kTcpLanes) * per];
+  TcpSlot* lru = base;
+  for (size_t i = 0; i < per; i++) {
+    TcpSlot& s = base[i];
     if (s.port == port && s.host == host) { s.used = millis(); return &s; }
     if (millis() - s.used > millis() - lru->used) { lru = &s; }
   }
   lru->c.stop(); lru->host = host; lru->port = port; lru->used = millis();
   return lru;
 }
+std::array<volatile uint32_t, kTcpLanes> s_connMs{};   // mỗi luồng TCP: chờ nối (0 = kModbusTcpMs)
 uint16_t s_tid = 0;
 int s_baud = 0; String s_parity;
 uint32_t s_modemMode = 0;     // khung UART đang đặt cho modem (task modem dò cả parity khi modem lạ)
@@ -92,15 +98,16 @@ MbErr rtuTransact(Span<const uint8_t> req, Span<uint8_t> resp, size_t want) {
 }
 
 // ---------------------------------------------------------------- TCP
-/// resp nhận PDU trả lời (không có MBAP); gọi khi đang giữ BusLock.
+/// resp nhận PDU trả lời (không có MBAP); gọi khi đang giữ g_tcpBus.
 MbErr tcpTransact(const Field& f, Span<const uint8_t> pdu, Span<uint8_t> resp, size_t wantPdu) {
-  TcpSlot* const slot = tcpSlot(f);
+  TcpSlot* const slot = tcpSlot(f, tcpLaneOf(f));
   if (slot == nullptr) { return MbErr::NoTcp; }
   NetworkClient& s_sock = slot->c;
   const uint8_t unit = lo8(static_cast<uint32_t>(f.unit));
   if (!s_sock.connected()) {
     s_sock.stop();
-    if (!s_sock.connect(slot->host.data(), slot->port, kModbusTcpMs)) { return MbErr::ConnectFailed; }
+    const uint32_t cm = s_connMs.at(tcpLaneOf(f) % kTcpLanes);
+    if (!s_sock.connect(slot->host.data(), slot->port, cm != 0U ? cm : kModbusTcpMs)) { return MbErr::ConnectFailed; }
     s_sock.setNoDelay(true);
   }
   const uint16_t tid = ++s_tid;
@@ -267,6 +274,26 @@ const char* mbErrCode(MbErr e) {
     case MbErr::LogicInterlock: return "logic_interlock";
     case MbErr::DoUnavailable: return "do_unavailable";
     default: return "modbus_error";
+  }
+}
+
+void tcpConnectMs(uint8_t lane, uint32_t ms) { s_connMs.at(lane % kTcpLanes) = ms; }
+
+uint8_t tcpLaneOf(const Field& f) {
+  const Lock l;
+  for (size_t i = 0; i < s_laneN; i++) {
+    const LaneEnt& e = s_laneTab[i];
+    if (e.port == f.port && e.host == f.host) { return e.lane; }
+  }
+  return 0;
+}
+
+void tcpLaneSet(const std::vector<std::pair<Field, uint8_t>>& hosts) {
+  const Lock l;
+  s_laneN = 0;
+  for (const auto& h : hosts) {
+    if (s_laneN >= s_laneTab.size()) { break; }
+    LaneEnt& e = s_laneTab[s_laneN++]; e.host = h.first.host; e.port = h.first.port; e.lane = h.second;
   }
 }
 

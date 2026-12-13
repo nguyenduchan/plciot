@@ -28,7 +28,8 @@ struct Slot {
   int8_t ev = 0;                    // sự kiện NE43 chờ ghi nhật ký (main, sau khi nhả Lock): 1 hỏng · -1 hết hỏng
 };
 /// Một giao dịch đọc: các ô [first..last] cùng PLC (giao thức + unit + FC), gom liền nhau.
-struct Group { size_t first = 0, last = 0; int start = 0, count = 0; bool local = false; MbErr err = MbErr::Ok; uint32_t errAt = 0, errN = 0; };
+struct Group { size_t first = 0, last = 0; int start = 0, count = 0; bool local = false, tcp = false; uint8_t lane = 0; MbErr err = MbErr::Ok; uint32_t errAt = 0, errN = 0, skipUntil = 0;
+  uint32_t errPm = 0, latMs = 0; bool latSeen = false; };   // errPm: ‰ lần đọc lỗi (EMA ~16 lần) · latMs: thời gian đọc thành công (EMA) — cảnh báo sớm trước khi thiết bị "không phản hồi"
 std::vector<Slot> s_slots;          // đổi CẢ vector (dựng lại) chỉ ở thread poll, dưới Lock; thread khác chỉ đọc dưới Lock
 std::vector<Group> s_groups;        // chỉ thread poll
 // "child.field" → ô: mảng (băm FNV-1a, số ô) xếp theo băm, tìm nhị phân + so khoá thật khi trùng băm. Thay std::map: mỗi nút map = một cấp phát
@@ -119,7 +120,7 @@ void buildPlan() {
   });
   std::vector<Group> groups;
   for (size_t i = 0; i < slots.size();) {
-    Group g; g.first = i; g.last = i; g.start = slots[i].f.rdAddr(); g.local = slots[i].f.localIo();
+    Group g; g.first = i; g.last = i; g.start = slots[i].f.rdAddr(); g.local = slots[i].f.localIo(); g.tcp = slots[i].f.proto == Proto::ModbusTcp;
     int end = g.start + slots[i].f.words();
     while (g.last + 1 < slots.size() && samePlc(slots[g.last + 1].f, slots[i].f) && slots[g.last + 1].f.rdAddr() - end <= 8 &&
            max(end, slots[g.last + 1].f.rdAddr() + slots[g.last + 1].f.words()) - g.start <= 100) {
@@ -128,6 +129,25 @@ void buildPlan() {
     g.count = end - g.start;
     groups.push_back(g);
     i = g.last + 1;
+  }
+  {   // phân máy Modbus TCP cho các luồng đọc: cân theo số nhóm (mỗi máy liền nhau vì đã xếp theo host/port) — luồng nhẹ nhất nhận máy kế tiếp
+    std::array<size_t, kTcpLanes> load{}; std::array<size_t, kTcpLanes> hosts{};
+    std::vector<std::pair<Field, uint8_t>> tab;
+    for (size_t gi = 0; gi < groups.size();) {
+      if (!groups[gi].tcp) { gi++; continue; }
+      const Field& hf = slots[groups[gi].first].f;
+      size_t gj = gi, cnt = 0;
+      while (gj < groups.size() && groups[gj].tcp && slots[groups[gj].first].f.port == hf.port && slots[groups[gj].first].f.host == hf.host) { cnt++; gj++; }
+      constexpr size_t cap = kTcpSlots / kTcpLanes;   // ưu tiên luồng còn khe kết nối (không phải nối lại mỗi chu kỳ), rồi tới luồng nhẹ nhất
+      size_t best = 0;
+      for (size_t k = 1; k < kTcpLanes; k++) { const bool kf = hosts[k] < cap, bf = hosts[best] < cap; if ((kf && !bf) || (kf == bf && load[k] < load[best])) { best = k; } }
+      load[best] += cnt; hosts[best]++;
+      for (size_t k = gi; k < gj; k++) { groups[k].lane = static_cast<uint8_t>(best); }
+      Field key; key.host = hf.host; key.port = hf.port; tab.emplace_back(key, static_cast<uint8_t>(best));
+      gi = gj;
+    }
+    for (size_t k = 0; k < kTcpLanes; k++) { if (hosts[k] > kTcpSlots / kTcpLanes) { logf("Modbus TCP: luồng %u có %u máy > %u khe kết nối: nối lại mỗi chu kỳ (nên gom thiết bị vào ít máy hơn)", static_cast<unsigned>(k), static_cast<unsigned>(hosts[k]), static_cast<unsigned>(kTcpSlots / kTcpLanes)); } }
+    tcpLaneSet(tab);
   }
   std::vector<IndexEntry> index;
   index.reserve(slots.size());
@@ -140,8 +160,12 @@ void buildPlan() {
 
 /// Lỗi đọc của một nhóm: ghi nhật ký khi ĐỔI (lỗi mới / có lại), lỗi lặp lại chỉ nhắc mỗi kMbErrLogMs — thiết bị mất kết nối không làm
 /// đầy nhật ký và không cấp phát mỗi chu kỳ.
-void noteGroup(Group& g, MbErr e) {
+void noteGroup(Group& g, MbErr e, uint32_t latMs) {
   const Field& f = s_slots[g.first].f;
+  if (!g.local) {
+    g.errPm = (g.errPm * 15U + (e == MbErr::Ok ? 0U : 1000U)) / 16U;
+    if (e == MbErr::Ok) { g.latMs = g.latSeen ? (g.latMs * 7U + latMs) / 8U : latMs; g.latSeen = true; }
+  }
   if (e == MbErr::Ok) {
     if (g.err != MbErr::Ok) { logf("Đọc %s unit %d D%d..%d: đọc được lại (sau %u lần lỗi)", f.protocol.c_str(), f.unit, g.start, g.start + g.count - 1, static_cast<unsigned>(g.errN)); }
     g.err = MbErr::Ok; g.errN = 0;
@@ -204,6 +228,7 @@ void yieldToWrites() {
   for (const uint32_t t0 = millis(); s_writeWaiting.load() != 0U && millis() - t0 < kBusYieldMaxMs;) { wdtFeedSelf(); delay(1); }
 }
 
+uint32_t s_hlErrPm = 0, s_hlLatMs = 0, s_hlCycMax = 0, s_hlPollMs = 0, s_cycLast = 0, s_cycPeak = 0; char s_hlErrName[32] = "", s_hlLatName[32] = "";   // số đo cho health (cùng khoá)
 int s_devBad = 0; char s_devNames[96] = "";   // tóm tắt thiết bị không phản hồi (thread poll ghi dưới Lock; health đọc)
 
 /// Gom các nhóm đọc ngoài board đang lỗi liền >= kDevDownN lần: mỗi thiết bị (tên con) tính một lần. Không cấp phát (buffer cố định).
@@ -225,7 +250,84 @@ void summarizeDevFaults() {
       if (w > 0) { len += static_cast<size_t>(w); if (len >= sizeof(names)) { len = sizeof(names) - 1U; } }
     }
   }
+  uint32_t errPm = 0, latMs = 0; const char* errNm = ""; const char* latNm = "";
+  for (const Group& g : s_groups) {   // thiết bị tệ nhất: lỗi GIÁN ĐOẠN (chưa tới ngưỡng không phản hồi) và đọc chậm nhất
+    if (g.local) { continue; }
+    const char* nm = s_slots[g.first].f.child.c_str();
+    if (g.errN < kDevDownN && g.errPm > errPm) { errPm = g.errPm; errNm = nm; }
+    if (g.err == MbErr::Ok && g.latSeen && g.latMs > latMs) { latMs = g.latMs; latNm = nm; }
+  }
   const Lock l; s_devBad = n; memcpy(s_devNames, names, sizeof(s_devNames));
+  s_hlErrPm = errPm; s_hlLatMs = latMs;
+  strncpy(s_hlErrName, errNm, sizeof(s_hlErrName) - 1U); s_hlErrName[sizeof(s_hlErrName) - 1U] = '\0';
+  strncpy(s_hlLatName, latNm, sizeof(s_hlLatName) - 1U); s_hlLatName[sizeof(s_hlLatName) - 1U] = '\0';
+}
+
+/// Đọc các nhóm của MỘT luồng: tcp = true → luồng đọc Modbus TCP; false → luồng chính (I/O board + RS485). Hai luồng chạy SONG SONG
+/// (khoá bus riêng: g_bus / g_tcpBus), mỗi luồng chỉ ghi các ô của nhóm mình → chu kỳ = max(RS485, TCP) chứ không phải tổng.
+/// Thiết bị chết không kéo cả chu kỳ: nhóm lỗi liền ≥ kPollBackoffAfter lần được thưa dần; máy TCP không nối được / không gửi được
+/// thì các nhóm cùng máy trong chu kỳ này bỏ qua luôn (không chờ nối 2 s từng nhóm).
+void readGroups(bool tcp, uint8_t lane, bool lease, int& active, int& okReads) {
+  std::array<uint16_t, 100> buf{};
+  const Field* downHost = nullptr; MbErr downErr = MbErr::Ok;
+  for (auto& g : s_groups) {
+    if (g.tcp != tcp || (tcp && g.lane != lane)) { continue; }
+    if (lease && !g.local) { continue; }
+    active++;
+    buf.fill(0);
+    wdtFeedSelf();
+    MbErr e = MbErr::Ok;
+    const Field& f0 = s_slots[g.first].f;
+    const bool hostDead = downHost != nullptr && f0.port == downHost->port && f0.host == downHost->host;
+    const bool backoff = !g.local && g.errN >= kPollBackoffAfter && static_cast<int32_t>(millis() - g.skipUntil) < 0;
+    if (hostDead || backoff) {
+      e = hostDead ? downErr : g.err;
+      noteGroup(g, e, 0);
+      if (g.tcp && (e == MbErr::ConnectFailed || e == MbErr::TxFailed)) { downHost = &f0; downErr = e; }
+      continue;
+    }
+    if (!g.local) { yieldToWrites(); }
+    const uint32_t rd0 = millis();
+    if (g.tcp) { tcpConnectMs(g.lane, g.errN >= kPollBackoffAfter ? kTcpProbeConnectMs : 0U); }   // máy đang lỗi: nối thử ngắn
+    { const BusLockFor bus(g.local, g.tcp, g.lane); e = mbRead(f0, g.start, g.count, buf); }
+    if (!g.local) { wdtNoteBlock("modbus", millis() - rd0); }
+    noteGroup(g, e, millis() - rd0);
+    if (e != MbErr::Ok) {
+      if (!g.local && g.errN >= kPollBackoffAfter && (e == MbErr::Timeout || e == MbErr::ConnectFailed || e == MbErr::TxFailed)) {
+        const uint32_t pm = static_cast<uint32_t>(max(100, g_cfg.pollMs));
+        g.skipUntil = millis() + min(kPollBackoffMaxMs, pm << min<uint32_t>(g.errN - kPollBackoffAfter, 4U));
+      }
+      if (g.tcp && (e == MbErr::ConnectFailed || e == MbErr::TxFailed)) { downHost = &f0; downErr = e; }
+      continue;
+    }
+    g.skipUntil = 0;
+    okReads++;
+    for (size_t k = g.first; k <= g.last; k++) {
+      Slot& sl = s_slots[k];
+      sl.next = valueOf(sl.f, buf.data() + (sl.f.rdAddr() - g.start));
+      sl.nextOk = true; sl.nextBad = !sl.f.validValue(sl.next);
+    }
+  }
+}
+
+std::array<TaskHandle_t, kTcpLanes> s_laneTask{};
+std::array<SemaphoreHandle_t, kTcpLanes> s_laneDone{};
+volatile bool s_laneLease = false;
+std::array<int, kTcpLanes> s_laneActive{}, s_laneOk{};   // kết quả từng luồng TCP: chỉ luồng đó ghi, luồng chính đọc sau khi s_laneDone
+
+/// Luồng đọc Modbus TCP số n: chờ luồng chính báo bắt đầu chu kỳ, đọc mọi nhóm TCP của máy mình phụ trách, báo xong.
+void laneTask(void* arg) {
+  const size_t n = reinterpret_cast<uintptr_t>(arg);
+  const WdId wd = n == 0U ? WD_POLLT : WD_POLLT2;
+  wdtArm(wd, kMaxBlockMs);
+  for (;;) {
+    wdtFeed(wd);
+    if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000)) == 0U) { continue; }
+    int act = 0, ok = 0;
+    readGroups(true, static_cast<uint8_t>(n), s_laneLease, act, ok);
+    s_laneActive.at(n) = act; s_laneOk.at(n) = ok;
+    xSemaphoreGive(s_laneDone.at(n));
+  }
 }
 
 void pollOnce() {
@@ -235,23 +337,15 @@ void pollOnce() {
   const bool lease = leaseActive();   // chế độ gateway: PC lo thiết bị ngoài, board chỉ đọc I/O của chính nó
   int active = 0, okReads = 0;
   for (auto& sl : s_slots) { sl.nextOk = false; }
-  std::array<uint16_t, 100> buf{};
-  for (auto& g : s_groups) {
-    if (lease && !g.local) { continue; }
-    active++;
-    buf.fill(0);
-    wdtFeed(WD_POLL);
-    MbErr e = MbErr::Ok;
-    if (!g.local) { yieldToWrites(); }
-    { const BusLockIf bus(!g.local); e = mbRead(s_slots[g.first].f, g.start, g.count, buf); }
-    noteGroup(g, e);
-    if (e != MbErr::Ok) { continue; }
-    okReads++;
-    for (size_t k = g.first; k <= g.last; k++) {
-      Slot& sl = s_slots[k];
-      sl.next = valueOf(sl.f, buf.data() + (sl.f.rdAddr() - g.start));
-      sl.nextOk = true; sl.nextBad = !sl.f.validValue(sl.next);
-    }
+  std::array<bool, kTcpLanes> run{};
+  if (!lease) { for (const auto& g : s_groups) { if (g.tcp && s_laneTask.at(g.lane) != nullptr) { run.at(g.lane) = true; } } }
+  s_laneLease = lease;
+  for (size_t k = 0; k < kTcpLanes; k++) { if (run.at(k)) { xSemaphoreTake(s_laneDone.at(k), 0); xTaskNotifyGive(s_laneTask.at(k)); } }   // các luồng TCP chạy song song với RS485
+  readGroups(false, 0, lease, active, okReads);
+  for (size_t k = 0; k < kTcpLanes; k++) {
+    if (!run.at(k)) { continue; }
+    while (xSemaphoreTake(s_laneDone.at(k), pdMS_TO_TICKS(500)) != pdTRUE) { wdtFeed(WD_POLL); }   // mỗi luồng TCP tự có watchdog
+    active += s_laneActive.at(k); okReads += s_laneOk.at(k);
   }
   summarizeDevFaults();
   if (active == 0) {   // không có gì để đọc: chỉ báo main khi trạng thái phải đổi
@@ -283,6 +377,7 @@ void task(void*) {
     if (s_reconf) { s_reconf = false; const BusLock b; modbusReconfigure(); }   // baud/parity/host đổi: giữa hai giao dịch, không cắt ngang
     const uint32_t t0 = millis();
     if (g_running && !g_locked) { offlineDrainWrites(); scriptDrainWrites(); pollOnce(); }   // lệnh của chương trình logic tới thiết bị ngoài, rồi đọc; bị khoá (báo mất): không làm gì
+    { const uint32_t cyc = millis() - t0; s_cycLast = cyc; if (cyc > s_cycPeak) { s_cycPeak = cyc; } const Lock l; if (cyc > s_hlCycMax) { s_hlCycMax = cyc; } s_hlPollMs = static_cast<uint32_t>(max(0, g_cfg.pollMs)); }   // đo chu kỳ đọc (health: có kịp chu kỳ đặt không)
     const int wait = max(20, g_cfg.pollMs - static_cast<int>(millis() - t0));
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait));   // lệnh ghi xong → đánh thức đọc ngay
   }
@@ -294,16 +389,27 @@ int engineDevFaults(char* names, size_t cap) {
   if (names != nullptr && cap > 0U) { strncpy(names, s_devNames, cap - 1U); names[cap - 1U] = '\0'; }
   return s_devBad;
 }
+void engineHealth(EngHealth& h) {
+  const Lock l;
+  h.errPct = s_hlErrPm / 10U; h.latMs = s_hlLatMs; h.cycMaxMs = s_hlCycMax; h.pollMs = s_hlPollMs;
+  strncpy(h.errName, s_hlErrName, sizeof(h.errName) - 1U); strncpy(h.latName, s_hlLatName, sizeof(h.latName) - 1U);
+  s_hlCycMax = 0;   // cửa sổ mới
+}
 String engineStatus() { const Lock l; return g_status; }
 
 void engineBegin() {
   g_status.reserve(16);   // gán "online" / "plc_fault" / "no_devices" về sau không cấp phát lại
   s_applyJob = actJob("kết quả đọc PLC", applyCycle);   // dựng MỘT lần: mỗi chu kỳ chốt kết quả không cấp phát
   xTaskCreatePinnedToCore(task, "poll", kStackPoll, nullptr, 1, &s_task, 1);
+  for (size_t k = 0; k < kTcpLanes; k++) {
+    s_laneDone.at(k) = xSemaphoreCreateBinary();
+    xTaskCreatePinnedToCore(laneTask, k == 0U ? "pollt" : "pollt2", kStackPollT, reinterpret_cast<void*>(k), 1, &s_laneTask.at(k), 1);
+  }
 }
 
 void engineDiag(JsonObject out) {
   out["Cycles"] = s_cycles; out["Skipped"] = s_skipped; out["Heap"] = s_heapLast; out["HeapMax"] = s_heapMax;
+  out["CycMs"] = s_cycLast; out["CycPeakMs"] = s_cycPeak; out["Active"] = s_cycActive; out["Ok"] = s_cycOk;
   out["ApplyHeap"] = s_applyHeapLast; out["ApplyHeapMax"] = s_applyHeapMax;
   const Lock l;
   out["Fields"] = static_cast<uint32_t>(s_slots.size());
@@ -334,7 +440,7 @@ void engineProbe(const std::vector<Field>& fs, std::vector<double>& out, std::ve
     const Field& f = fs[i];
     std::array<uint16_t, 4> buf{};
     MbErr e = MbErr::Ok;
-    { const BusLockIf bus(!f.localIo()); e = mbRead(f, f.rdAddr(), f.words(), buf); }
+    { const BusLockFor bus(f.localIo(), f.proto == Proto::ModbusTcp, tcpLaneOf(f)); e = mbRead(f, f.rdAddr(), f.words(), buf); }
     if (e == MbErr::Ok) { out[i] = valueOf(f, buf.data());
     } else { errs[i] = mbErrCode(e); }
     wdtFeedSelf();   // gọi từ task lan (trang điện thoại / cài đặt từ xa qua task cloud): báo sống cho đúng task gọi
@@ -385,7 +491,7 @@ String engineWrite(const String& child, const String& key, double v, bool byWire
   if (!bus) { return res; }
   if (actOnMain()) { logf("Ghi %s: giao dịch RS485 không được chạy trên main — bỏ", fk.c_str()); return "busy"; }
   MbErr e = MbErr::Ok;
-  { const WriteWaiting ww; const BusLock b; e = mbWrite(copy, copy.addr, Span<const uint16_t>(w, static_cast<size_t>(n))); }   // chờ thiết bị ở thread này
+  { const WriteWaiting ww; const BusLockFor b(copy.localIo(), copy.proto == Proto::ModbusTcp, tcpLaneOf(copy)); e = mbWrite(copy, copy.addr, Span<const uint16_t>(w, static_cast<size_t>(n))); }   // chờ thiết bị ở thread này
   if (e != MbErr::Ok) { logf("Ghi %s lỗi: %s", fk.c_str(), mbErrCode(e)); return "plc_error"; }
   const bool noted = actRun("lệnh ghi: xong", [&] {
     logf("Điều khiển: %s = %g → D%d", fk.c_str(), v, copy.addr);

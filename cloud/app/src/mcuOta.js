@@ -10,6 +10,7 @@
  * Tải firmware công khai: file là chương trình đã ký, không chứa cấu hình/khoá; board không cài bản sai chữ ký.
  */
 import { traceBoardTx } from './cmdTrace.js';
+import zlib from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
 import { audit, clientIp, rateLimit } from '@plciot/security';
@@ -210,7 +211,7 @@ const versionOf = (db, site, device) => db.prepare('SELECT version FROM gateway_
 // (cửa sổ ota_allow) và chữ ký nhà phát triển + SHA-256 đúng. Chỉ server (user ctl) ghi được fw (ACL) — người khác không chen gói được.
 export const FW_CHUNK_MAX = 8192;   // base64 ~11 KB < 16 KB/gói của broker
 let s_releasesDir = null;
-const fwRate = new Map();           // mqttId → { t, n } (≤ 100 yêu cầu / 10 s / board)
+const fwRate = new Map();           // mqttId → { t, n } (≤ 300 yêu cầu / 10 s / board: tải song song 3 đoạn trên Wi-Fi cần ~10 yêu cầu / s)
 let binCache = { file: '', mtime: 0, buf: null };
 function readBin(rel) {
   const st = fs.statSync(rel.bin);
@@ -225,7 +226,7 @@ export async function onFwRequest(db, mqttId, buf, { publish = publishSigned, re
   const now = Date.now();
   const r = fwRate.get(mqttId) || { t: now, n: 0 };
   if (now - r.t > 10_000) { r.t = now; r.n = 0; }
-  if (++r.n > 100) return;
+  if (++r.n > 300) return;
   fwRate.set(mqttId, r);
   const dev = db.prepare('SELECT site, device FROM devices WHERE mqtt_id = ?').get(mqttId);
   if (!dev) return;
@@ -285,7 +286,8 @@ export async function onFwRequest(db, mqttId, buf, { publish = publishSigned, re
       }
     }
     if (off + chunk.length >= rel.size) audit(db, 'ota_mqtt', { detail: `${key} đã nhận đủ firmware ${rel.version} qua MQTT (${rel.size} byte)` });
-    return send({ t: 'data', ver: rel.version, off, z: chunk.toString('base64') });
+    // crc = CRC-32 của đoạn (zlib.crc32): board kiểm trước khi ghi flash, sai thì hỏi lại đúng đoạn (board cũ bỏ qua trường này)
+    return send({ t: 'data', ver: rel.version, off, z: chunk.toString('base64'), ...(typeof zlib.crc32 === 'function' ? { crc: zlib.crc32(chunk) } : {}) });
   }
 }
 

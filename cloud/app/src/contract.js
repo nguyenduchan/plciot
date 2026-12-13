@@ -11,6 +11,7 @@
  * Cmd / conveyor legacy: schema 1 (+ r[] khi băng tải)
  */
 import crypto from 'crypto';
+import { directMqttEnabled } from './directMqtt.js';
 
 /** Schema lệnh / partner legacy (cmd, ack, r[]). */
 export const SCHEMA_VERSION = 1;
@@ -109,6 +110,8 @@ export function mqttPublicEndpoints(shard = 0) {
     pinSha256: mqttPins()[0] || null,
     /** Mọi chứng chỉ được ghim (đang phục vụ + dự phòng): gateway mới ghim cả danh sách và cập nhật mỗi lần đồng bộ cấu hình (HTTPS). */
     pins: mqttPins().length ? mqttPins() : null,
+    /** false = admin tắt đường thẳng (đang bị tấn công): board chỉ đi WSS qua Cloudflare. Gateway cũ không đọc trường này. */
+    direct: directMqttEnabled(),
     mqtts: host ? `mqtts://${host}:${mqttsPort}` : (process.env.MQTT_PUBLIC_MQTTS || null),
     // MQTT_PUBLIC_WSS = địa chỉ nhóm 0 (vd wss://plc-mqtt.example.com/mqtt); nhóm k thêm "-k" (HAProxy định tuyến /mqtt-k)
     // Không tự ghép wss:// từ IP trần: không có chứng chỉ CA cho IP → board (kiểm CA + tên miền) không bao giờ nối được

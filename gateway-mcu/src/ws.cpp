@@ -107,12 +107,13 @@ void WsClient::resetRx() {
 }
 
 // flawfinder: ignore — openDirect() là bắt tay TLS, không mở tệp
-bool WsClient::openDirect(NetworkClientSecure& tls, const String& host, const String& pins, int32_t timeoutMs, String& err, uint16_t viaPort) {
+bool WsClient::openDirect(NetworkClientSecure& tls, const String& host, const String& pins, int32_t timeoutMs, String& err, uint16_t viaPort, const IPAddress& ip, uint16_t port) {
   stop();
   tls_ = &tls; raw_ = true;
   tls_->setInsecure();   // chứng chỉ tự ký: không có CA — kiểm bằng dấu vân tay ngay dưới
   tls_->setTimeout(static_cast<uint32_t>(timeoutMs));
-  if (tls_->connect(IPAddress(127, 0, 0, 1), viaPort, host.c_str(), nullptr, nullptr, nullptr) == 0) { err = "không nối được TLS tới VPS"; return false; }
+  const bool via = viaPort != 0U;   // 4G: qua cầu modem 127.0.0.1:viaPort · Wi-Fi / dây: thẳng tới ip:port của VPS
+  if (tls_->connect(via ? IPAddress(127, 0, 0, 1) : ip, via ? viaPort : port, host.c_str(), nullptr, nullptr, nullptr) == 0) { err = "không nối được TLS tới VPS"; return false; }
   bool pinned = false;
   for (int from = 0; from < static_cast<int>(pins.length()) && !pinned;) {
     int comma = pins.indexOf(',', static_cast<unsigned>(from));
@@ -279,6 +280,8 @@ void WsClient::guardStall() {
 }
 
 int WsClient::available() {
+  // PubSubClient hỏi available() cho TỪNG byte: còn dữ liệu trong rx_ thì trả ngay — bóc TLS (mbedtls_ssl_read) mỗi byte làm gói 11 KB mất ~1,3 s
+  if (rxLen_ > rxPos_) { return static_cast<int>(rxLen_ - rxPos_); }
   pump();
   if (rxLen_ == rxPos_) { guardStall(); }
   return static_cast<int>(rxLen_ - rxPos_);

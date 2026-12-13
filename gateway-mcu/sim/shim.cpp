@@ -97,6 +97,9 @@ int xSemaphoreTakeRecursive(SemaphoreHandle_t h, TickType_t t) {
   return r == WAIT_OBJECT_0 || r == WAIT_ABANDONED ? 1 : 0;
 }
 int xSemaphoreGiveRecursive(SemaphoreHandle_t h) { return ReleaseMutex((HANDLE)h) ? 1 : 0; }
+SemaphoreHandle_t xSemaphoreCreateBinary() { return (SemaphoreHandle_t)CreateSemaphoreA(nullptr, 0, 1, nullptr); }
+int xSemaphoreTake(SemaphoreHandle_t h, TickType_t t) { return WaitForSingleObject((HANDLE)h, t == portMAX_DELAY ? INFINITE : (DWORD)t) == WAIT_OBJECT_0 ? 1 : 0; }
+int xSemaphoreGive(SemaphoreHandle_t h) { return ReleaseSemaphore((HANDLE)h, 1, nullptr) ? 1 : 0; }
 
 struct SimTask { void (*fn)(void*); void* arg; HANDLE ev; DWORD tid; };
 static std::vector<SimTask*> s_tasks;

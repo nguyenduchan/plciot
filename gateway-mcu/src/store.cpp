@@ -28,6 +28,7 @@ Cfg g_cfg;
 int g_rev = 0;
 SemaphoreHandle_t g_lock = xSemaphoreCreateRecursiveMutex();
 SemaphoreHandle_t g_bus = xSemaphoreCreateRecursiveMutex();
+SemaphoreHandle_t g_tcpBus[kTcpLanes] = {xSemaphoreCreateRecursiveMutex(), xSemaphoreCreateRecursiveMutex()};
 Cap g_lockCap;   // chỉ cho phân tích tĩnh (gw.h)
 
 bool g_locked = false;
@@ -127,6 +128,7 @@ void storeBegin() {
 }
 
 bool storeSave() {
+  const BlockScope bs("store-save");
   const Lock l;
   g_raw["Config"]["CloudPassword"] = "";
   g_raw["Config"].remove("GatewayKey");
@@ -192,6 +194,7 @@ void storeApply() {
   n.mobile = c["Mobile"] | "Off";
   n.cloudHost = c["CloudHost"] | ""; n.cloudPort = c["CloudPort"] | CLOUD_DEFAULT_PORT; n.cloudTransport = c["CloudTransport"] | "mqtts";
   n.cloudPin = c["CloudPinSha256"] | "";
+  n.cloudDirect = c["CloudDirect"] | true;
   n.cloudWsHost = c["CloudWsHost"] | ""; n.cloudWsPort = c["CloudWsPort"] | 443; n.cloudWsPath = c["CloudWsPath"] | "";
   n.cloudUser = c["CloudUser"] | CLOUD_DEFAULT_USER; n.cmdKey = c["CloudCmdKey"] | "";
   n.apiUrl = c["CloudApiUrl"] | ""; n.qr = c["GatewayQr"] | "";

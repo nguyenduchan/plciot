@@ -1280,6 +1280,7 @@ uint16_t modemLinkPort() { return kModemBridgePort; }
 uint16_t modemApiPort() { return kModemApiPort; }
 uint16_t modemDirectPort() { return kModemDirectPort; }
 bool modemHasDirect() { return s_hasDirect; }
+int modemCsqNow() { const MLock l; return s_st.info.csq; }   // CSQ gần nhất (-1 = chưa có): cloudSignal báo dBm khi đang đi 4G
 void modemForceCloudflare(bool on) { s_forceCf = on; }
 bool modemCloudflareOn() { return s_cfOn; }
 bool modemTakeLocalFault() { const bool f = s_localFault; s_localFault = false; return f; }

@@ -1,6 +1,7 @@
 import { setMacPeerResolver } from './cmdSign.js';
 import { serverProfileInfo } from './serverProfile.js';   // PHẢI đứng đầu: đặt mặc định biến môi trường theo cỡ VPS trước khi module khác đọc
 import express from 'express';
+import { initDirectMqtt, directMqttState, setDirectMqtt } from './directMqtt.js';
 import cors from 'cors';
 import fs from 'fs';
 import path from 'path';
@@ -55,6 +56,7 @@ import { mountLogicScenarios } from './logicScenarios.js';
 import { mountDeviceLibrary } from './deviceLibrary.js';
 import { mountHwProfiles } from './hwProfiles.js';
 import { mountGatewayNames } from './gatewayNames.js';
+import { mountGatewayPackets } from './gatewayPackets.js';
 import { mountUserContact } from './userContact.js';
 import { mountNocode, startNocodeSweep } from './nocode.js';
 import { mountCapacity } from './vpsCapacity.js';
@@ -89,6 +91,7 @@ configure({
 });
 
 const db = openDb(DATA_DIR);
+initDirectMqtt(DATA_DIR);
 applyBootstrapAdmins(db);
 initSupport(db);
 startBackups(db, DATA_DIR);
@@ -272,6 +275,13 @@ const solutionsView = () => {
     ignored: ignoredFolders(WEBAPP_SRC),   // thư mục trông như giải pháp nhưng thiếu dấu nhận diện / phần nào
   };
 };
+app.get('/api/admin/direct-mqtt', ...adminOnly, (req, res) => res.json({ ok: true, ...directMqttState() }));
+app.put('/api/admin/direct-mqtt', ...adminOnly, adminWrite, reauth, (req, res) => {
+  if (typeof req.body?.enabled !== 'boolean') return res.status(400).json({ ok: false, error: 'bad_request' });
+  const r = setDirectMqtt(req.body.enabled, req.user.username || req.user.id);
+  audit(db, 'direct_mqtt', { userId: req.user.id, ip: ipOf(req), detail: r.enabled ? 'BẬT đường thẳng tới VPS' : 'TẮT đường thẳng tới VPS — board đi Cloudflare' });
+  res.json({ ok: true, ...r });
+});
 app.get('/api/admin/solutions', ...adminOnly, (req, res) => res.json(solutionsView()));
 app.post('/api/admin/solutions', ...adminOnly, adminWrite, reauth, (req, res) => {
   const r = addItem(WEBAPP_SRC, req.body || {});
@@ -328,6 +338,7 @@ setInterval(sweepTems, 3600_000).unref();
 /* ---------- UI contract + thiết bị con dashboard (QR → widget tự động) ---------- */
 mountUserDevices(app, { db, requireAuth, sensitiveStrict, authorize: controlApi.authorize });
 mountUserContact(app, { db, requireAuth, adminWriteGate: [...adminOnly, adminWrite, reauth] });   // họ tên, địa chỉ người dùng (tìm kiếm admin)
+mountGatewayPackets(app, { db, requireAuth });   // nhật ký gói tin board ↔ server cho chủ trạm (chỉ đọc, đã che khoá)
 mountGatewayNames(app, { db, requireAuth });   // tên hiển thị gateway do chủ đặt (ID do hệ thống cấp, không đổi)
 mountNocode(app, { db });   // gateway mua sẵn (no-code): chỉ GatewayApp tạo/ánh xạ (ký khoá máy) — docs/NOCODE-GATEWAY.md
 setSolutionsContext(WEBAPP_SRC);

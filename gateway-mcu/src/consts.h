@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 // ============================================================================================================================
 // TẤT CẢ THÔNG SỐ CỐ ĐỊNH CỦA FIRMWARE BOARD WAVESHARE — một chỗ duy nhất. Đổi giá trị ở ĐÂY, không rải số trong mã.
 //   1. Phần cứng (chân, địa chỉ I2C)   2. Cổng + mạng mặc định   3. Server / cloud   4. Task + watchdog + RAM
@@ -98,7 +98,9 @@ const uint32_t kOtaLockMaxMs = 90000;        // OTA: Update.begin xoá phân vù
 const uint32_t kErrLockMs = 2000;            // nhật ký lỗi: không lấy được khoá thì BỎ dòng (best-effort — ghi lỗi không bao giờ làm treo người gọi)
 const uint32_t kModemDrainMaxMs = 1000;      // xả byte cũ của modem: modem phát liên tục quá ngần này = bất thường, thôi xả (không quay mãi)
 const size_t kWsPumpMaxSteps = 4096;         // WebSocket: số bước bóc khung tối đa mỗi lần gọi (phần còn lại để lần sau)
-const size_t kSerialCfgMaxBytes = 512;       // cổng USB cấu hình: tối đa ngần này byte mỗi lượt loop() (máy gửi dồn dập không giữ main)
+const size_t kSerialCfgLineMax = 512;        // cổng USB: dòng lệnh thường tối đa ngần này byte
+const size_t kSerialApiLineMax = 32768;      // riêng lệnh {"cmd":"api"} (PUT /api/config…): dòng dài tới ngần này byte
+const size_t kSerialCfgMaxBytes = 512;      // cổng USB cấu hình: tối đa ngần này byte mỗi lượt loop() (máy gửi dồn dập không giữ main)
 const uint32_t kMaxBlockMs = 15000;          // KHÔNG task nào được im lặng quá ngần này (hạn watchdog tối đa) — xem gw.h, mục wdt.cpp
 const uint32_t kWdLoopMs = 8000;             // loop(): máy trạng thái không chặn
 const uint32_t kWdDiMs = 2000;
@@ -124,6 +126,20 @@ const uint32_t kHealthGapWarnPct = 50, kHealthGapCritPct = 80;               // 
 const int kHealthTempWarn = 75, kHealthTempCrit = 85;                        // nhiệt độ chip (°C)
 const uint32_t kDevDownN = 10;                                              // thiết bị Modbus coi là không phản hồi sau ngần này lần đọc lỗi liền
 const int kHealthDevWarn = 1, kHealthDevCrit = 3;                           // số thiết bị không phản hồi: warn từ 1, crit từ 3
+// Số đo THÊM (cảnh báo sớm): tải CPU TỪNG NHÂN (% bận trung bình 30 s) · NVS đầy (%) · sóng đường đang dùng (dBm; Wi-Fi / 4G ngưỡng khác nhau) · số lần rớt
+// cloud trong 1 giờ · tỉ lệ lỗi đọc Modbus GIÁN ĐOẠN của thiết bị tệ nhất (%, EMA ~16 lần đọc) · thời gian đọc của thiết bị chậm nhất (ms) · chu kỳ đọc / chu kỳ
+// đặt (%) · hàng đợi gửi đầy (%) · đồng hồ chưa đồng bộ khi đã có mạng (phút).
+const uint32_t kHealthCpuWarn = 70, kHealthCpuCrit = 90;
+const uint32_t kHealthNvsWarn = 80, kHealthNvsCrit = 95;
+const int kHealthWifiDbmWarn = -75, kHealthWifiDbmCrit = -85, kHealthLteDbmWarn = -95, kHealthLteDbmCrit = -105;
+const uint32_t kHealthDropsWarn = 4, kHealthDropsCrit = 10;   // lần rớt cloud trong 1 giờ
+const uint32_t kHealthMbErrWarn = 20, kHealthMbErrCrit = 50;  // % lần đọc lỗi (thiết bị chưa tới ngưỡng "không phản hồi")
+const uint32_t kHealthMbLatWarn = 600, kHealthMbLatCrit = 1500;
+const uint32_t kHealthLoadWarn = 80, kHealthLoadCrit = 100;   // chu kỳ đọc dài nhất / chu kỳ đặt
+const uint32_t kHealthQueueWarn = 50, kHealthQueueCrit = 90;
+const uint32_t kHealthTimeWarnMin = 10, kHealthTimeCritMin = 60;
+const uint32_t kBlkMinMs = 20;   // thao tác chặn ngắn hơn không ghi (lọc nhiễu; BlockScope / chờ khoá)
+const size_t kHealthCpuTasks = 32;   // số task đọc một lần (bảng trong PSRAM)
 const uint32_t kHealthCrashWarn = 1, kHealthCrashCrit = 3;                   // số lần khởi động lại bất thường LIÊN TIẾP
 const uint32_t kMemLowMs = 60000;            // …liên tục ngần này → khởi động lại "wdt:mem"
 const uint32_t kHealthLogMs = 10UL * 60 * 1000;   // nhật ký sức khoẻ (USB)
@@ -195,9 +211,6 @@ const uint32_t kHttpDnsMs = 4000;            // chờ DNS
 const int kHttpTimeoutMs = 6000;             // esp_http_client: nối TCP / bắt tay / mỗi lần đọc
 const size_t kHttpBodyMax = 65536;           // thân trả lời tối đa giữ trong RAM
 // OTA tải từ server
-const int kOtaDlTimeoutMs = 8000;            // mỗi bước của esp_http_client khi tải firmware (trước 60 s)
-const int kOtaDlBufBytes = 4096;
-const uint32_t kOtaDiagDnsMs = 4000, kOtaDiagTcpMs = 4000;   // chẩn đoán HTTPS lỗi (DNS / TCP 443)
 // API LAN (HTTPS/HTTP server trên board)
 const uint32_t kHttpConnMs = 8000;           // một kết nối: bắt tay TLS + đầu + thân yêu cầu (client chậm / slowloris bị cắt)
 const uint32_t kHttpReplyMs = 5000;          // gửi trả lời
@@ -225,6 +238,10 @@ const uint32_t kWifiStaleMs = 5UL * 60 * 1000, kWifiStaleMaxMs = 30UL * 60 * 100
 const uint32_t kWifiRebootMs = 2UL * 3600 * 1000;   // phương án cuối: mất Wi-Fi ngần này (mọi DO tắt, không dây, không PC giữ lease) → khởi động lại MỘT lần
 const uint32_t kWifiRebootDelayMs = 1000;
 // Modbus
+const uint32_t kTcpProbeConnectMs = 300;   // nối thử lại máy đã mất: chờ ngắn (mạng LAN nối được trong vài ms) — không để máy chết kéo chu kỳ của luồng
+const size_t kTcpLanes = 2;                 // số luồng đọc Modbus TCP song song (mỗi luồng giữ kTcpSlots / kTcpLanes khe kết nối riêng)
+const uint32_t kStackPollT = 6144;          // luồng đọc Modbus TCP (chạy song song với luồng đọc RS485)
+const uint32_t kPollBackoffAfter = 3, kPollBackoffMaxMs = 10000;   // nhóm đọc lỗi liền ≥ ngần này lần → thưa dần (chu kỳ đặt × 2^n, tối đa kPollBackoffMaxMs): thiết bị chết không kéo chu kỳ của cả hệ
 const size_t kTcpSlots = 4;                  // số kết nối Modbus TCP giữ mở cùng lúc (mỗi module Ethernet một kết nối)
 const size_t kHostMax = 40;                  // độ dài địa chỉ module Modbus TCP riêng của thiết bị (kể cả ký tự kết thúc)
 const uint32_t kModbusTcpMs = 2000;          // Modbus TCP: nối + mỗi lần chờ trả lời
@@ -320,13 +337,16 @@ const uint32_t kOtaPullRetryMs = 60000;      // tải từ server lỗi → th�
 const uint32_t kOtaSrvCheckMs = 30000;       // kiểm tra sức khoẻ: hỏi server mỗi
 const size_t kOtaMqChunk = 8192;             // tải qua MQTT: base64 ~11 KB < gói 16 KB của broker
 const size_t kOtaMqChunk4g = 3840;           // 4G: trả lời (base64) lọt trong cửa sổ TCP 5,7 kB của cầu nội bộ
-const uint32_t kOtaMqWaitMs = 15000, kOtaMqWait4gMs = 6000;
+const uint32_t kOtaMqWaitMs = 15000, kOtaMqWait4gMs = 6000, kOtaMqJobWaitMs = 3000;   // chờ trả lời: hỏi thông tin 15 s · tải dở Wi-Fi/dây 3 s · 4G 6 s (giãn dần khi liền không có trả lời)
+const uint32_t kOtaGapRetryMs = 400;         // thấy đoạn đi trước vị trí cần (mất đoạn giữa) / sai CRC: hỏi lại sau ngần này
 const int kOtaMqTries = 12;
 const uint32_t kOtaMqBackoffMaxMs = 60000;   // đang tải dở: hỏi lại giãn dần (gấp đôi mỗi lần) tới mức này, không bỏ đoạn đã tải — hạn chót là cửa sổ cho phép
 // tải firmware là việc phụ: đang có người điều khiển thì hoãn hỏi đoạn kế (có trần, để vẫn kịp cửa sổ cho phép)
 const uint32_t kOtaYieldAfterCmdMs = 3000, kOtaYieldMaxMs = 5000;
-const uint32_t kOtaReqGapMs = 120;           // server chặn > 100 yêu cầu / 10 s / board
-const int kOtaMqFailMax = 2;                 // tải nền hỏng ngần này lần liền → HTTPS (không chạy trên 4G)
+const uint32_t kOtaReqGapMs = 120;           // 4G: giãn giữa hai yêu cầu đoạn (server chặn > 300 yêu cầu / 10 s / board)
+const uint32_t kOtaReqGapFastMs = 20;        // Wi-Fi / dây: nhịp tối thiểu giữa hai lần bổ sung cửa sổ tải
+const size_t kOtaMqWindow4g = 1;             // 4G: số đoạn (3840 B) hỏi trước cùng lúc — đường hẹp qua RS485, đo lại khi đổi
+const size_t kOtaMqWindow = 4;               // Wi-Fi / dây: số đoạn hỏi trước cùng lúc (tải song song). Trả lời về đúng thứ tự, ghi flash theo thứ tự
 const size_t kEventLogMax = size_t{24} * 1024;       // /events.log đầy → xoay vòng
 // nhật ký lỗi nghiêm trọng (errlog.cpp)
 const size_t kErrLogMax = size_t{16} * 1024;         // /errors.log đầy → xoay vòng (giữ 2 file)
@@ -431,6 +451,7 @@ const uint32_t kModemLinkLeadMs = 6000;      // mở đường 4G chỉ khi còn
 const uint16_t kModemApiPort = 18884;        // cầu nội bộ cho HTTPS (socket B)
 const uint8_t kModemSockA = 0x61, kModemSockB = 0x62, kModemSockC = 0x63;   // mã socket của giao thức phân phối
 const uint16_t kModemDirectPort = 18885;     // cầu nội bộ cho MQTTS thẳng tới VPS (socket C)
+const bool kDirectOnLan = true;              // Wi-Fi / dây cũng ưu tiên MQTTS thẳng tới IP VPS (ghim chứng chỉ); WSS Cloudflare là dự phòng
 const int kDirectFails = 3;                  // đường thẳng hỏng liên tiếp ngần này → chuyển sang Cloudflare
 const uint32_t kDirectRetryMs = 1800000;     // sau kDirectFails lần hỏng: không thử đường thẳng trong ngần này (kể cả khi phải nối lại)
 const uint32_t kModemDirectReplyMs = 250;       // socket C: sau một khung phát, chờ phản hồi tối đa ngần này rồi mới phát khung kế

@@ -637,7 +637,7 @@
   function closeGwModal() {
     const stash = $('#gw-stash');
     const cfg = document.getElementById('gw-cfg');
-    ['gl-sec', 'plan-sec', 'gwal-sec', 'sh-sec', 'rs-sec', 'lost-sec'].forEach((id) => { const n = document.getElementById(id); if (n && cfg) { n.open = false; cfg.appendChild(n); } });
+    ['gl-sec', 'plan-sec', 'gwal-sec', 'sh-sec', 'rs-sec', 'pk-sec', 'lost-sec'].forEach((id) => { const n = document.getElementById(id); if (n && cfg) { n.open = false; cfg.appendChild(n); } });
     const sim = document.getElementById('sim-sec'); if (sim && stash) stash.appendChild(sim);
     const host = $('#gwset-body'); if (host) host.innerHTML = '';
     mountedGw = ''; window.GwScope = null;
@@ -716,7 +716,7 @@
     view();
     const moved = (id) => { const n = document.getElementById(id); if (n) m.appendChild(n); };
     if (g.shared) moved('gwal-sec');   // thành viên: gói, logic, firmware, hỗ trợ từ xa, data mạng, báo mất là việc của chủ
-    else { moved('plan-sec'); moved('gwal-sec'); moved('gl-sec'); moved('sh-sec'); moved('rs-sec'); }
+    else { moved('plan-sec'); moved('gwal-sec'); moved('gl-sec'); moved('sh-sec'); moved('rs-sec'); moved('pk-sec'); }
     const simSec = g.shared ? null : document.getElementById('sim-sec');
     if (simSec) { simSec.classList.remove('panel'); simSec.style.marginTop = '0'; simSec.querySelector('h2')?.remove(); mk('Data mạng', false).appendChild(simSec); }
     if (!g.shared) moved('lost-sec');

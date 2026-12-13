@@ -145,7 +145,7 @@ void digitalWrite(int, int);
 void rgbLedWrite(int, uint8_t, uint8_t, uint8_t);
 template <class T> T constrain(T x, T a, T b) { return x < a ? a : x > b ? b : x; }
 
-struct EspClass { uint64_t getEfuseMac(); void restart(); };
+struct EspClass { uint64_t getEfuseMac(); void restart(); uint32_t getFreeHeap() { return 200000; } uint32_t getMaxAllocHeap() { return 100000; } };
 extern EspClass ESP;
 
 class IPAddress {
@@ -176,6 +176,9 @@ typedef uint32_t TickType_t;
 SemaphoreHandle_t xSemaphoreCreateRecursiveMutex();
 int xSemaphoreTakeRecursive(SemaphoreHandle_t, TickType_t);
 int xSemaphoreGiveRecursive(SemaphoreHandle_t);
+SemaphoreHandle_t xSemaphoreCreateBinary();
+int xSemaphoreTake(SemaphoreHandle_t, TickType_t);
+int xSemaphoreGive(SemaphoreHandle_t);
 int xTaskCreatePinnedToCore(void (*fn)(void*), const char*, uint32_t, void*, int, TaskHandle_t*, int);
 uint32_t ulTaskNotifyTake(int, TickType_t);
 void xTaskNotifyGive(TaskHandle_t);

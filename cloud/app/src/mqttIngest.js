@@ -28,6 +28,8 @@ import { filterTags } from './tagPlans.js';
 import { compactHistoryAsync, markHistoryDirty } from './historyTiers.js';
 import { featureOn } from './serverProfile.js';
 import { onNocodeRaw, onNocodeStatus, onNocodeAckRaw } from './nocode.js';
+import { notePacket } from './gatewayPackets.js';
+const PACKET_DIR = { cmd: 'down', config: 'down', rpc: 'down', cmdraw: 'down' };   // còn lại: board → server
 
 /** Tem chưa có user? Cache 5 giây để không truy vấn DB cho từng gói telemetry (gateway cũng đã ngừng gửi khi chưa claim). */
 const unclaimedCache = new Map();
@@ -149,6 +151,7 @@ export function startMqttIngest(db) {
       const parsed = resolveIngestTopic(db, t);
       if (!parsed) return;
       const { site, device, kind } = parsed;
+      if (parsed.mqttId) notePacket(db, { site, device, kind, buf, dir: PACKET_DIR[kind] || 'up', now: ts });   // nhật ký gói tin cho chủ trạm (gatewayPackets.js)
       if (parsed.mqttId && (kind === 'telemetry' || kind === 'status' || kind === 'ack')) touchGatewaySeen(db, site, device);   // board nối bằng MQTT, không còn gọi HTTPS: last_seen lấy từ đây
       if (kind === 'ack') { traceAck(parsed.mqttId, buf); onGatewayAck(parsed.mqttId, buf); simNoteAck(db, parsed, buf); }   // board đã trả lời: ngừng phát lại lệnh; modem_* bị từ chối thì ghi lỗi cho webapp
       if (kind === 'rpcr') { onRpcReply(parsed.mqttId, buf); return; }   // trả lời cài đặt từ xa: không lưu, chỉ chuyển cho yêu cầu đang chờ

@@ -113,4 +113,19 @@ assert.equal(healthIngest(db, dev4, { k: 'snap', boot: 1, s: { up: 40, rb: 'pani
 assert.equal(db.prepare('SELECT level FROM gateway_health_state WHERE site = ? AND device = ? AND kind = ?').get(dev4.site, dev4.device, 'crash').level, 'warn', 'khởi động do panic giữ crash');
 assert.equal(healthIngest(db, dev4, { k: 'snap', boot: 1, s: { up: 40, rb: 'usb' } }, T4 + 2000), true);
 assert.equal(db.prepare('SELECT level FROM gateway_health_state WHERE site = ? AND device = ? AND kind = ?').get(dev4.site, dev4.device, 'crash').level, 'ok', 'khởi động bình thường xoá crash cũ');
+
+// Số đo mới (CPU từng nhân, sóng, rớt cloud, lỗi đọc, chu kỳ đọc, hàng đợi, đồng hồ, NVS)
+resetHealthRate();
+const dev5 = { site: 'u9', device: 'gnew' };
+const T5 = T + 40_000_000;
+const newKinds = [['cpu0', 85, 70, 'lan 41%'], ['cpu1', 95, 90, 'cloud 60%'], ['nvs', 82, 80, '410 / 500 mục'], ['sig', -80, -75, 'wifi -80 dBm'], ['drops', 5, 4, ''],
+  ['mbe', 30, 20, 'cong-to-yada'], ['mbl', 800, 600, 'cong-to-yada'], ['load', 90, 80, 'chu kỳ 900 / 1000 ms'], ['queue', 60, 50, ''], ['time', 15, 10, '']];
+for (const [k, v, th, t] of newKinds) {
+  assert.equal(healthIngest(db, dev5, { k, lv: 'warn', v, th, t, s: { up: 100, c0: 80, c1: 20, sg: -80, lk: 'wifi', fk: 900, tk: 1500, nv: 82, dr: 5, me: 30, ml: 800, lo: 90, qb: 60, tu: 15 } }, T5 + 1000), true, `loại ${k} nhận được`);
+}
+const ov5 = healthOverview(db, dev5.site, dev5.device);
+assert.equal(ov5.state.length, newKinds.length, 'mọi loại mới có trạng thái');
+assert.ok(ov5.state.every((r) => r.label && r.unit && r.advice), 'mọi loại mới có nhãn / đơn vị / gợi ý');
+assert.ok(ov5.snapshot?.c0 === 80 && ov5.snapshot.lk === 'wifi' && ov5.snapshot.fk === 900 && ov5.snapshot.sg === -80, 'ảnh chụp giữ số đo mới');
+assert.equal(healthIngest(db, dev5, { k: 'day', a: { cpu0: [30, 10, 80], cpu1: [20, 5, 50], lat: [90, 40, 300], load: [10, 2, 40] }, s: { up: 200 } }, T5 + 2000), true, 'tổng hợp ngày có CPU');
 console.log('smoke-health OK');

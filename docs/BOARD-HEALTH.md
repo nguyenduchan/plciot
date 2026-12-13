@@ -14,6 +14,18 @@ Board Waveshare (`gateway-mcu/src/health.cpp`) tự đo và **chỉ báo lên se
 | `gap` | Task im lâu / hạn watchdog (trong cửa sổ đo) | ≥ 50 % | ≥ 80 % |
 | `temp` | Nhiệt độ chip | > 75 °C | > 85 °C |
 | `crash` | Khởi động lại bất thường LIÊN TIẾP (`panic`, `int_wdt`, `task_wdt`, `wdt`, `wdt:*`, `brownout`) | 1 lần | ≥ 3 lần |
+| `dev` | Số thiết bị Modbus / RS485 không phản hồi (đọc lỗi từ 10 lần liền; `t` = tên thiết bị) | ≥ 1 | ≥ 3 |
+| `cpu0` / `cpu1` | Tải CPU TỪNG NHÂN (% bận trung bình cửa sổ đo, từ thời gian chạy của IDLE0 / IDLE1; `t` = task ngốn nhiều nhất trên nhân đó) | ≥ 70 % | ≥ 90 % |
+| `nvs` | Bộ nhớ cấu hình (NVS) đã dùng — đầy thì không lưu được cấu hình / khoá máy | > 80 % | > 95 % |
+| `sig` | Sóng đường ĐANG dùng (dBm; Wi-Fi: RSSI, 4G: CSQ → dBm; dây: không đo) | Wi-Fi ≤ −75 · 4G ≤ −95 | Wi-Fi ≤ −85 · 4G ≤ −105 |
+| `drops` | Số lần rớt cloud trong 1 giờ (đường chập chờn) | ≥ 4 | ≥ 10 |
+| `mbe` | Tỉ lệ lỗi đọc GIÁN ĐOẠN của thiết bị tệ nhất (% trong ~16 lần đọc gần nhất; chưa tới mức không phản hồi; `t` = tên) | ≥ 20 % | ≥ 50 % |
+| `mbl` | Thời gian đọc (EMA) của thiết bị chậm nhất, ms (`t` = tên) | ≥ 600 | ≥ 1500 |
+| `load` | Chu kỳ đọc dài nhất / chu kỳ đặt — board đọc có kịp không (quan trọng khi nhiều thiết bị) | ≥ 80 % | ≥ 100 % |
+| `queue` | Hàng đợi gửi (điều khiển / giám sát / cập nhật) đầy nhất — đầy là mất dữ liệu | ≥ 50 % | ≥ 90 % |
+| `time` | Đồng hồ chưa đồng bộ (phút) dù đã có mạng | ≥ 10 | ≥ 60 |
+
+Ảnh chụp kèm mọi bản tin có thêm: `c0`/`c1` (% CPU từng nhân), `fk`/`tk` (flash còn lại / tổng, KB), `nv` (NVS %), `sg`+`lk` (dBm + đường), `dr` (rớt/giờ), `me` (% lỗi đọc), `ml` (ms), `lo` (% chu kỳ), `qb` (% hàng đợi), `tu` (phút chưa đồng bộ). Tổng hợp ngày thêm `cpu0`, `cpu1`, `lat`, `load`.
 
 Ngưỡng ở `consts.h` (`kHealth*`). Có trễ 10 % khi hạ mức để không nhấp nháy. Đang `crit` kéo dài thì nhắc lại mỗi giờ. `crash` hết khi chạy ổn 10 phút.
 

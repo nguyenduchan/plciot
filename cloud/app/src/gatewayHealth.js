@@ -5,6 +5,8 @@
  *   k   heap (RAM trong trống) · block (khối liền lớn nhất) · psram · fs (bộ nhớ flash LittleFS) · stack (stack task còn dư ít nhất)
  *       · dev (thiết bị Modbus / RS485 không phản hồi: v = số thiết bị lỗi, t = tên các thiết bị) — chỉ ADMIN thấy (người dùng không nhận thông báo nào về sức khoẻ board)
  *       · gap (task im lâu so với hạn watchdog) · temp (nhiệt độ chip) · crash (khởi động lại bất thường / lặp)
+ *       · cpu0 / cpu1 (tải CPU từng nhân) · nvs · sig (sóng Wi-Fi / 4G, dBm) · drops (rớt cloud / giờ) · mbe (lỗi đọc thiết bị gián đoạn, %) · mbl (đọc chậm, ms)
+ *         · load (chu kỳ đọc / chu kỳ đặt, %) · queue (hàng đợi gửi đầy, %) · time (đồng hồ chưa đồng bộ, phút)
  *       · live (mẫu dày khi admin đang debug, chỉ giữ trong RAM server — op health.live)
  *       · day (tổng hợp 1 ngày: a:{heap|block|psram|fs|stack|gap|temp: [trung bình, min, max]}, không có lv)
  *   lv  ok (hết vượt ngưỡng) · warn · crit      v  giá trị đo      th  ngưỡng bị vượt      t  chi tiết chữ (vd. tên task)
@@ -30,9 +32,11 @@ const dumpRate = new Map();
 export const HEALTH_KINDS = Object.freeze({
   dev: 'Thiết bị không phản hồi', heap: 'RAM trong trống', block: 'Khối RAM liền lớn nhất', psram: 'PSRAM trống', fs: 'Bộ nhớ flash (LittleFS) đã dùng',
   stack: 'Stack task còn dư ít nhất', gap: 'Task im lâu (so với hạn watchdog)', temp: 'Nhiệt độ chip', crash: 'Khởi động lại bất thường',
+  cpu0: 'Tải CPU nhân 0', cpu1: 'Tải CPU nhân 1', nvs: 'Bộ nhớ cấu hình (NVS) đã dùng', sig: 'Sóng đường đang dùng (Wi-Fi / 4G)', drops: 'Số lần rớt cloud trong 1 giờ',
+  mbe: 'Lỗi đọc thiết bị gián đoạn', mbl: 'Thiết bị đọc chậm', load: 'Chu kỳ đọc so với chu kỳ đặt', queue: 'Hàng đợi gửi dữ liệu đầy', time: 'Đồng hồ chưa đồng bộ',
 });
 const LEVELS = new Set(['ok', 'warn', 'crit']);
-const UNIT = { dev: 'thiết bị', heap: 'B', block: 'B', psram: '%', fs: '%', stack: 'B', gap: '%', temp: '°C', crash: 'lần liền' };
+const UNIT = { dev: 'thiết bị', heap: 'B', block: 'B', psram: '%', fs: '%', stack: 'B', gap: '%', temp: '°C', crash: 'lần liền', cpu0: '%', cpu1: '%', nvs: '%', sig: 'dBm', drops: 'lần/giờ', mbe: '%', mbl: 'ms', load: '%', queue: '%', time: 'phút' };
 
 export function initGatewayHealthTables(db) {
   db.exec(`
@@ -67,17 +71,17 @@ export function initGatewayHealthTables(db) {
 
 const text = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '') || null;
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
-const SNAP_KEYS = ['hf', 'hb', 'hm', 'pf', 'fu', 'sf', 'sn', 'gp', 'gn', 'tc', 'up', 'rb', 'cc'];
+const SNAP_KEYS = ['hf', 'hb', 'hm', 'pf', 'fu', 'sf', 'sn', 'gp', 'gn', 'tc', 'up', 'rb', 'cc', 'c0', 'c1', 'fk', 'tk', 'nv', 'sg', 'lk', 'dr', 'me', 'ml', 'lo', 'qb', 'tu', 'go', 'gt', 'bk'];
 function cleanSnap(s) {
   if (!s || typeof s !== 'object') return null;
   const o = {};
   for (const k of SNAP_KEYS) {
-    if (k === 'sn' || k === 'gn' || k === 'rb') { const t = text(s[k], 40); if (t) o[k] = t; } else { const n = num(s[k]); if (n != null) o[k] = n; }
+    if (k === 'sn' || k === 'gn' || k === 'rb' || k === 'lk' || k === 'go' || k === 'gt' || k === 'bk') { const t = text(s[k], 40); if (t) o[k] = t; } else { const n = num(s[k]); if (n != null) o[k] = n; }
   }
   return Object.keys(o).length ? o : null;
 }
 
-const AGG_KEYS = ['heap', 'block', 'psram', 'fs', 'stack', 'gap', 'temp'];
+const AGG_KEYS = ['heap', 'block', 'psram', 'fs', 'stack', 'gap', 'temp', 'cpu0', 'cpu1', 'lat', 'load'];
 function cleanAgg(a) {
   if (!a || typeof a !== 'object') return null;
   const o = {};
@@ -219,6 +223,10 @@ export function analyzeDump(d) {
   const out = [];
   const add = (level, text) => out.push({ level, text });
   if (!d) return out;
+  const sn = d.s || {};
+  if (sn.go) add('warn', `Task im lâu vì thao tác chặn: ${sn.go}. Đây là nguồn gây watchdog — rút ngắn hoặc chuyển sang task khác / chia nhỏ.`);
+  if (sn.gt) add('info', `3 task sát hạn watchdog nhất: ${sn.gt}.`);
+  if (sn.bk) add('info', `Thao tác chặn dài nhất trong cửa sổ đo: ${sn.bk}.`);
   const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
   const bk = d.mem?.Internal?.Buckets;
   if (Array.isArray(bk)) {
@@ -268,9 +276,18 @@ export function adviceFor(kind, level, value, detail) {
     case 'psram': return `PSRAM còn ${Math.round(value ?? 0)}% — có thứ đang phình (hàng đợi gửi bù, console, script). Xem mem.detail (nhóm >4096 B) và dung lượng /backfill.`;
     case 'fs': return `Flash LittleFS đã dùng ${Math.round(value ?? 0)}%. Xoá log / hàng đợi gửi bù cũ, kiểm tra xoay vòng events.log / errors.log / backfill; đầy hẳn thì ghi cấu hình có thể hỏng.`;
     case 'stack': return `Task ${detail || '?'} chỉ còn ${Math.round(value ?? 0)} B stack — tràn stack gây panic. Tăng stack task đó ở consts.h hoặc giảm biến cục bộ lớn / đệ quy.`;
-    case 'gap': return `Task ${detail || '?'} im ${Math.round(value ?? 0)}% hạn watchdog — có đoạn chặn lâu (khoá, I/O, modem). Xem debug log / console tìm thao tác chặn; nếu lặp lại sẽ thành khởi động lại wdt:*.`;
+    case 'gap': return `Task ${detail || '?'} im ${Math.round(value ?? 0)}% hạn watchdog. Thao tác đang chặn nằm sau dấu “chặn:” (nếu có): https/mqtt-conn/dns = mạng, modbus = thiết bị chậm hoặc mất kết nối, store-save/flash = ghi flash, modem-at = modem, khoá cfg/bus = tranh chấp khoá, main-wait = hàng đợi main. Xem thêm “3 task sát hạn” và “thao tác chặn dài nhất” trong log chi tiết; lặp lại sẽ thành khởi động lại wdt:*.`;
     case 'temp': return `Chip ${Math.round(value ?? 0)} °C. Kiểm tra thông gió / nguồn / tải; nóng kéo dài làm board treo hoặc reset ngẫu nhiên.`;
     case 'crash': return `Khởi động lại bất thường${detail ? ` (${detail})` : ''}${crit ? ' LIÊN TIẾP — vòng lặp sập' : ''}. Lấy debug log + console ngay sau lần chạy lại, đối chiếu .elf của bản firmware để giải mã backtrace; nếu do bản mới thì quay về bản trước (loại bản lỗi ở admin-ota).`;
+    case 'cpu0': case 'cpu1': return `CPU nhân ${kind === 'cpu0' ? 0 : 1} bận ${Math.round(value ?? 0)}%${detail ? ` (task nhiều nhất: ${detail})` : ''}. Tải cao kéo dài làm task trễ hạn, rồi watchdog khởi động lại. Xem gap / log chi tiết tìm task ngốn CPU; giảm tần suất đọc, số thiết bị hoặc việc nặng ở task đó.`;
+    case 'nvs': return `NVS đã dùng ${Math.round(value ?? 0)}%${detail ? ` (${detail})` : ''}. Đầy thì không lưu được cấu hình / khoá máy. Xoá khoá không dùng hoặc tăng phân vùng NVS ở lần nạp USB kế tiếp.`;
+    case 'sig': return `Sóng ${detail || ''} yếu (${Math.round(value ?? 0)} dBm) — dễ rớt cloud, trễ điều khiển. Dời ăng-ten / board gần router hoặc trạm, kiểm tra ăng-ten 4G; cân nhắc đổi sang dây hoặc 4G.`;
+    case 'drops': return `Rớt kết nối cloud ${Math.round(value ?? 0)} lần trong 1 giờ — đường truyền chập chờn. Xem tab Kết nối (bảng rớt: lý do, đường đang dùng), kiểm tra sóng, router và 4G dự phòng.`;
+    case 'mbe': return `Thiết bị ${detail || '?'} lỗi đọc gián đoạn ${Math.round(value ?? 0)}% (chưa tới mức không phản hồi). Nghi nhiễu RS485 / dây lỏng / thiếu điện trở cuối dây / nguồn thiết bị yếu: kiểm tra nối đất, xoắn đôi A/B, tốc độ baud, địa chỉ trạm.`;
+    case 'mbl': return `Thiết bị ${detail || '?'} trả lời chậm (${Math.round(value ?? 0)} ms) — đường truyền đang xấu đi hoặc thiết bị quá tải. Giảm số thanh ghi đọc mỗi lần, giảm tần suất đọc, kiểm tra dây và baud.`;
+    case 'load': return `Chu kỳ đọc dài nhất chiếm ${Math.round(value ?? 0)}% chu kỳ đặt${detail ? ` (${detail})` : ''} — board đọc không kịp (quá nhiều thiết bị / thiết bị chậm hoặc mất kết nối kéo dài chu kỳ). Tăng chu kỳ đọc, gom thanh ghi, tách bớt thiết bị sang gateway khác.`;
+    case 'queue': return `Hàng đợi gửi đầy ${Math.round(value ?? 0)}%${crit ? ' — sắp mất dữ liệu (tin cũ bị bỏ)' : ''}. Cloud nhận chậm hoặc mất kết nối lâu: kiểm tra đường truyền, nhịp gửi và kích thước bản tin.`;
+    case 'time': return `Đồng hồ chưa đồng bộ ${Math.round(value ?? 0)} phút dù đã có mạng — giờ lịch sử và hẹn giờ có thể sai. Kiểm tra NTP / DNS / chặn UDP 123; xem log SNTP.`;
     default: return null;
   }
 }

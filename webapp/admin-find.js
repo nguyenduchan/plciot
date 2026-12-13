@@ -263,9 +263,9 @@
     const stop = () => { if (timer) { clearInterval(timer); timer = null; } go.textContent = 'Bắt đầu xem trực tiếp'; };
     const draw = () => {
       out.textContent = '';
-      out.appendChild(table(['Lúc', 'RAM trống', 'Khối liền', 'RAM thấp nhất', 'PSRAM trống', 'Flash', 'Stack dư', 'Task im', 'Nhiệt độ', 'Chạy'],
+      out.appendChild(table(['Lúc', 'RAM trống', 'Khối liền', 'RAM thấp nhất', 'PSRAM trống', 'Flash', 'Stack dư', 'Task im', 'Nhiệt độ', 'CPU 0 · 1', 'Sóng', 'Rớt/giờ', 'Lỗi đọc', 'Chạy'],
         rows.slice(-12).reverse().map((r) => [new Date(r.at).toLocaleTimeString('vi-VN', { hour12: false }), fmt(r.s.hf, 'B'), fmt(r.s.hb, 'B'), fmt(r.s.hm, 'B'), fmt(r.s.pf, '%'), fmt(r.s.fu, '%'),
-          `${fmt(r.s.sf, 'B')}${r.s.sn ? ` (${r.s.sn})` : ''}`, `${fmt(r.s.gp, '%')}${r.s.gn ? ` (${r.s.gn})` : ''}`, fmt(r.s.tc, '°C'), r.s.up == null ? '—' : `${Math.round(r.s.up / 60)} phút`])));
+          `${fmt(r.s.sf, 'B')}${r.s.sn ? ` (${r.s.sn})` : ''}`, `${fmt(r.s.gp, '%')}${r.s.gn ? ` (${r.s.gn})` : ''}`, fmt(r.s.tc, '°C'), `${fmt(r.s.c0, '%')} · ${fmt(r.s.c1, '%')}`, r.s.sg == null ? '—' : `${r.s.lk || ''} ${r.s.sg} dBm`, fmt(r.s.dr, ''), fmt(r.s.me, '%'), r.s.up == null ? '—' : `${Math.round(r.s.up / 60)} phút`])));
     };
     const poll = async () => {
       try {
@@ -286,6 +286,54 @@
   }
 
   /** Tab Kết nối, phần đầu: LỖI & LOG của board. Board tự báo khi vượt ngưỡng (kể cả lỗi xảy ra lúc offline: lưu trên board rồi gửi bù) kèm log để sửa. gatewayHealth.js */
+  /** Bảng THÔNG SỐ HIỆN TẠI của board: mọi số đo health + mức (tốt / cảnh báo / nghiêm trọng), hiện sẵn — admin không phải mở chi tiết. */
+  function nowTable(box, d, fmt) {
+    const sn = d.snapshot;
+    const head = el('h4', 'Thông số hiện tại'); box.appendChild(head);
+    if (!sn) { box.appendChild(el('p', 'Chưa có số đo (board cần firmware mới để báo).', 'help')); return; }
+    const st = new Map(d.state.map((x) => [x.kind, x]));
+    const pct = (a, b) => (a != null && b ? ` · đã dùng ${Math.round(((b - a) / b) * 100)}%` : '');
+    const v = (x, u) => fmt(x, u);
+    const rows = [
+      ['RAM trong trống', 'heap', `${v(sn.hf, 'B')}${sn.hm != null ? ` (thấp nhất ${v(sn.hm, 'B')})` : ''}`],
+      ['Khối RAM liền lớn nhất', 'block', v(sn.hb, 'B')],
+      ['PSRAM trống', 'psram', v(sn.pf, '%')],
+      ['Flash (ổ đĩa LittleFS)', 'fs', sn.tk ? `còn ${sn.fk} KB / ${sn.tk} KB${pct(sn.fk, sn.tk)}` : v(sn.fu, '% đã dùng')],
+      ['Bộ nhớ cấu hình (NVS)', 'nvs', v(sn.nv, '% đã dùng')],
+      ['Tải CPU nhân 0', 'cpu0', v(sn.c0, '%')],
+      ['Tải CPU nhân 1', 'cpu1', v(sn.c1, '%')],
+      ['Stack dư ít nhất', 'stack', `${v(sn.sf, 'B')}${sn.sn ? ` (task ${sn.sn})` : ''}`],
+      ['Task im lâu / hạn watchdog', 'gap', `${v(sn.gp, '%')}${sn.gn ? ` (task ${sn.gn})` : ''}${sn.go ? ` · chặn: ${sn.go}` : ''}`],
+      ['Nhiệt độ chip', 'temp', v(sn.tc, '°C')],
+      ['Sóng đường đang dùng', 'sig', sn.sg == null ? 'đường dây / chưa đo' : `${sn.lk || ''} ${sn.sg} dBm`],
+      ['Rớt cloud trong 1 giờ', 'drops', v(sn.dr, 'lần')],
+      ['Thiết bị không phản hồi', 'dev', st.get('dev') ? `${Math.round(st.get('dev').value)} thiết bị${st.get('dev').detail ? `: ${st.get('dev').detail}` : ''}` : '0'],
+      ['Lỗi đọc thiết bị gián đoạn', 'mbe', `${v(sn.me, '%')}${st.get('mbe')?.detail ? ` (${st.get('mbe').detail})` : ''}`],
+      ['Thiết bị đọc chậm nhất', 'mbl', `${v(sn.ml, 'ms')}${st.get('mbl')?.detail ? ` (${st.get('mbl').detail})` : ''}`],
+      ['Chu kỳ đọc / chu kỳ đặt', 'load', v(sn.lo, '%')],
+      ['Hàng đợi gửi đầy', 'queue', v(sn.qb, '%')],
+      ['Đồng hồ chưa đồng bộ', 'time', v(sn.tu, 'phút')],
+      ['Khởi động lại bất thường', 'crash', `${sn.cc ?? 0} lần${sn.rb ? ` · lần khởi động này: ${sn.rb}` : ''}`],
+    ];
+    const lvIcon = { ok: '✅ Tốt', warn: '⚠️ Cảnh báo', crit: '⛔ Nghiêm trọng' };
+    const t = el('table', null, 'fd-drops'); const hr = el('tr');
+    ['Chỉ số', 'Giá trị', 'Tình trạng'].forEach((h) => hr.appendChild(el('th', h))); t.appendChild(hr);
+    for (const [label, kind, val] of rows) {
+      const lv = st.get(kind)?.level || 'ok'; const row = el('tr');
+      row.appendChild(el('td', label)); row.appendChild(el('td', val)); row.appendChild(el('td', lvIcon[lv] || lv));
+      if (lv !== 'ok') row.style.fontWeight = '600';
+      t.appendChild(row);
+    }
+    const wrap = el('div', null, 'fd-scroll'); wrap.appendChild(t); box.appendChild(wrap);
+    if (sn.gt || sn.bk) {
+      const extra = el('div');
+      if (sn.gt) extra.appendChild(el('p', `3 task sát hạn watchdog nhất: ${sn.gt}`, 'help'));
+      if (sn.bk) extra.appendChild(el('p', `Thao tác chặn dài nhất (cửa sổ đo): ${sn.bk}`, 'help'));
+      box.appendChild(extra);
+    }
+    if (d.snapshotAt) box.appendChild(el('p', `Số đo lúc ${new Date(d.snapshotAt).toLocaleString('vi-VN', { hour12: false })}${sn.up != null ? ` · board chạy ${Math.round(sn.up / 60)} phút` : ''}`, 'help'));
+  }
+
   async function healthPane(box, site, device) {
     const when = (ms) => (ms ? new Date(ms).toLocaleString('vi-VN', { hour12: false }) : '—');
     const lv = { ok: 'Đã hết', warn: 'Cảnh báo', crit: 'Nghiêm trọng' };
@@ -298,6 +346,7 @@
     const bad = d.state.filter((x) => x.level !== 'ok');
     note.textContent = `${d.online ? '🟢 Gateway đang trực tuyến.' : `🔴 Gateway đang offline${d.lastSeen ? ` (thấy lần cuối ${when(d.lastSeen)})` : ''} — lỗi xảy ra lúc này board vẫn lưu lại và gửi bù khi có mạng.`} ${bad.length ? `Đang có ${bad.length} lỗi chưa hết.` : 'Không có lỗi nào đang tồn tại.'}`;
     if (bad.length) note.classList.add(d.worst === 'crit' ? 'bad' : 'help');
+    nowTable(box, d, fmt);
     const logBox = el('div');
     if (d.events.length) {
       const t = el('table', null, 'fd-drops'); const hr = el('tr');
@@ -319,7 +368,7 @@
     };
     if (d.daily.length) {
       more.appendChild(el('h4', 'Tổng hợp mỗi ngày (trung bình · min · max)'));
-      const cols = [['heap', 'RAM trong trống', 'B'], ['block', 'Khối liền lớn nhất', 'B'], ['psram', 'PSRAM trống', '%'], ['fs', 'Flash đã dùng', '%'], ['stack', 'Stack dư ít nhất', 'B'], ['gap', 'Task im / hạn', '%'], ['temp', 'Nhiệt độ', '°C']];
+      const cols = [['heap', 'RAM trong trống', 'B'], ['block', 'Khối liền lớn nhất', 'B'], ['psram', 'PSRAM trống', '%'], ['fs', 'Flash đã dùng', '%'], ['stack', 'Stack dư ít nhất', 'B'], ['gap', 'Task im / hạn', '%'], ['temp', 'Nhiệt độ', '°C'], ['cpu0', 'CPU nhân 0', '%'], ['cpu1', 'CPU nhân 1', '%'], ['lat', 'Đọc thiết bị (chậm nhất)', 'ms'], ['load', 'Chu kỳ đọc / đặt', '%']];
       more.appendChild(table(['Ngày', ...cols.map((c) => c[1]), 'Firmware'], d.daily.map((r) => [r.day, ...cols.map(([k, , u]) => (r.agg?.[k] ? r.agg[k].map((v) => fmt(v, u)).join(' · ') : '—')), r.fw])));
     }
     liveBlock(more, site, device, table, fmt);

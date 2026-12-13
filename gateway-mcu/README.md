@@ -164,3 +164,16 @@ Xem [../docs/GATEWAY-LOST.md](../docs/GATEWAY-LOST.md): chủ báo mất → kho
 ## Chưa làm
 
 Cập nhật firmware qua mạng (OTA), CAN, xem/xuất lịch sử của board từ GatewayApp, gửi bù QoS 1 (PubSubClient chỉ QoS 0 — xoá khỏi hàng đợi khi gửi TCP xong).
+
+## Thử tải đọc Modbus (RS485 qua module Ethernet + Modbus TCP)
+
+`python gateway-mcu/sim/load_test.py [--seconds 40] [--spec 502:rtu:9600:12 …] [--dead 510]` chạy `build-sim\gw-sim.exe` với bộ giả lập thiết bị
+`tools/modbus_tcp_load_sim.py` (module RS485 có bus nối tiếp dùng chung + thời gian khung theo baud, thiết bị TCP gốc, giới hạn 2 kết nối / máy) và in
+`Diag.Poll.CycMs` (chu kỳ đọc) — health báo **load** khi chu kỳ dài nhất ≥ 80 % chu kỳ đặt.
+
+Kiến trúc đọc (từ mcu-0.7.26): luồng `poll` đọc I/O board + RS485 (khoá `g_bus`); `kTcpLanes` (2) luồng `pollt*` đọc Modbus TCP song song, mỗi luồng
+một khoá `g_tcpBus[n]` và `kTcpSlots / kTcpLanes` khe kết nối riêng; máy TCP được chia cho luồng theo số nhóm đọc (ưu tiên luồng còn khe). Chu kỳ = max(RS485,
+luồng TCP) thay vì tổng. Nhóm lỗi liền ≥ `kPollBackoffAfter` lần thì thưa dần (≤ `kPollBackoffMaxMs`), nối thử máy mất chỉ chờ `kTcpProbeConnectMs`; máy không
+nối được thì bỏ qua cả máy trong chu kỳ. Kết quả trên bản giả lập (4 máy: 2 module RS485 12+10 unit, 2 thiết bị TCP): chu kỳ 1,4 s → 0,8 s; thiết bị TCP chết
+không còn làm chu kỳ của thiết bị khác dài thêm. Giới hạn vật lý còn lại: MỘT bus RS485 chỉ đọc tuần tự (12 unit × ~65 ms ≈ 0,8 s ở 9600 baud) —
+muốn nhanh hơn phải tăng baud / chia bus / tăng chu kỳ đặt. Ngoài 4 máy TCP khác nhau board phải nối lại mỗi chu kỳ (log cảnh báo).

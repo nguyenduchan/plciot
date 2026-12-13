@@ -19,6 +19,7 @@ class EthClass {
   void setHostname(const char*) {}
   /// Bản giả lập không đổi được IP của PC: chỉ ghi lại IP board SẼ dùng (log), localIP() vẫn là IP của PC.
   bool config(IPAddress ip, IPAddress gw, IPAddress mask, IPAddress dns);
+  bool config() { return true; }
   IPAddress subnetMask();
 };
 extern EthClass ETH;

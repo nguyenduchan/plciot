@@ -196,7 +196,7 @@ int tcpOp(JsonObjectConst q, JsonDocument& o, String& resp) {
   else if (!unhex(String(q["Hex"] | ""), tx)) { return fail(o, "bad_hex", 400, resp); }
   if (isModbusWrite(tx, true) && !apiWindowAtBoard()) { return fail(o, "press_boot", 403, resp); }
   const uint32_t waitMs = min<uint32_t>(q["WaitMs"] | kDbgWaitDefMs, kDbgWaitMaxMs);
-  const BusLock b;   // cùng module với vòng đọc: không chen lệnh vào giữa giao dịch
+  const TcpBusLock b;   // cùng bus TCP với luồng đọc: không chen lệnh vào giữa giao dịch
   NetworkClient c;
   if (!c.connect(host.c_str(), static_cast<uint16_t>(port), kModbusTcpMs)) { return fail(o, "connect_failed", 409, resp); }
   c.setNoDelay(true);

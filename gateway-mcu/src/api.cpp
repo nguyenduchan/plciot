@@ -46,8 +46,10 @@ void err(const String& e, int status = 400) {
 }
 bool body(JsonDocument& d) { if (!q_ || deserializeJson(d, q_->body)) { err("bad_json"); return false; } return true; }
 bool windowOpen() { return static_cast<int32_t>(s_windowUntil - millis()) > 0; }
+volatile bool s_usb = false;   // yêu cầu đang xử lý đến từ CÁP USB (serialcfg.cpp → apiUsb): có cáp = có mặt tại board, như nhấn BOOT
 /// Cửa sổ mở TẠI BOARD (nhấn BOOT / board chưa có chủ lúc cấp điện), không phải chủ trạm mở từ webapp. Chỉ loại này được ghép PC admin / đổi tài khoản.
-bool windowAtBoard() { return windowOpen() && !s_windowRemote; }
+/// Yêu cầu qua cáp USB cũng tính là tại board (cắm được cáp = có quyền vật lý).
+bool windowAtBoard() { return s_usb || (windowOpen() && !s_windowRemote); }
 String hex(const uint8_t* p, size_t n) { return hexStr(p, n, true); }
 
 String s_sessionPk;   // khoá PC của phiên đang xử lý (authed() đặt)
@@ -63,7 +65,7 @@ bool tokenOk(const String& a) {
   }
   return false;
 }
-bool authed() { return s_rpcAdm.length() || tokenOk(q_->auth); }
+bool authed() { return s_usb || s_rpcAdm.length() || tokenOk(q_->auth); }
 
 // ---------------------------------------------------------------- PC quản trị (NVS "admins"): [{Pk,Name,How,Active,Waited}]
 // Quy tắc (như chuyển chủ gateway trên server): board chưa có PC quản trị → ghép là dùng ngay (cài mới / vừa reset).
@@ -661,6 +663,21 @@ int apiRpc(const String& method, const String& path, const String& body, const S
   s_rpcAdm = (adm.length() ? adm : String("GatewayAdmin")) + (appr.length() ? ", chủ trạm duyệt " + appr : String(""));
   runRequest(q, r);
   s_rpcAdm = "";
+  xSemaphoreGiveRecursive(s_apiMx);
+  resp = r.body;
+  return r.code;
+}
+
+/// Cài đặt qua cáp USB (lệnh {"cmd":"api"} ở serialcfg.cpp): chạy MỘT route /api/* như PC admin đã ghép, đầy đủ quyền như tại board
+/// (không bị chặn theo danh sách "từ xa", sửa được cả thông số cloud). Trả mã HTTP, resp = thân trả lời (JSON).
+int apiUsb(const String& method, const String& path, const String& body, String& resp) {
+  if (!path.startsWith("/api/") || path == "/api/ota" || path == "/api/login" || path == "/api/challenge") { resp = "{\"Ok\":false,\"Err\":\"usb_route_blocked\"}"; return 403; }
+  HttpRequest q; q.method = method; q.path = path; q.body = body; q.tls = true;
+  HttpResponse r;
+  if (!apiTake()) { resp = "{\"Ok\":false,\"Err\":\"busy\"}"; return 503; }
+  s_usb = true;
+  runRequest(q, r);
+  s_usb = false;
   xSemaphoreGiveRecursive(s_apiMx);
   resp = r.body;
   return r.code;

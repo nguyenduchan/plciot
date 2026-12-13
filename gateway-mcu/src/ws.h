@@ -20,9 +20,10 @@ class WsClient final : public Client {
   /// viaPort != 0: TCP tới 127.0.0.1:viaPort (cầu modem 4G) — TLS vẫn gửi SNI và kiểm chứng chỉ theo host.
   bool open(const String& host, uint16_t port, const String& path, int32_t timeoutMs, String& err, uint16_t viaPort = 0);   // flawfinder: ignore — open() là bắt tay WebSocket qua TLS, không mở tệp
 
-  /// MQTT thẳng trên TLS (không WebSocket, không Cloudflare) tới broker host:port qua cầu 127.0.0.1:viaPort. Chứng chỉ tự ký của broker
+  /// MQTT thẳng trên TLS (không WebSocket, không Cloudflare) tới broker host:port qua cầu 127.0.0.1:viaPort (4G), hoặc viaPort = 0: nối thẳng tới ip:port (Wi-Fi / dây). Chứng chỉ tự ký của broker
   /// được GHIM: dấu vân tay SHA-256 phải khớp một mục trong pins ("a,b") trước khi gửi bất cứ gì. tls = phiên TLS riêng cho đường này.
-  bool openDirect(NetworkClientSecure& tls, const String& host, const String& pins, int32_t timeoutMs, String& err, uint16_t viaPort);   // flawfinder: ignore — không mở tệp
+  bool openDirect(NetworkClientSecure& tls, const String& host, const String& pins, int32_t timeoutMs, String& err, uint16_t viaPort,
+                  const IPAddress& ip = IPAddress(127, 0, 0, 1), uint16_t port = 0);   // flawfinder: ignore — không mở tệp
   [[nodiscard]] bool direct() const { return raw_; }
   [[nodiscard]] int rejectStatus() const { return rejectStatus_; }       // mã HTTP khi server từ chối WebSocket (0 = không phải bị từ chối)
   [[nodiscard]] uint32_t retryAfterSec() const { return retryAfter_; }   // header Retry-After của lần từ chối (0 = không có)
@@ -79,7 +80,7 @@ class WsClient final : public Client {
   bool inFrame_ = false;
   uint8_t ctl_[125] = {};
   size_t ctlLen_ = 0;
-  uint8_t rx_[1024] = {};
+  uint8_t rx_[2048] = {};
   size_t rxLen_ = 0, rxPos_ = 0;
   uint8_t tx_[1024] = {};
   uint8_t mqPos_ = 0;                // 0 = chờ byte loại gói · 1 = đang đọc độ dài · 2 = đang đọc thân

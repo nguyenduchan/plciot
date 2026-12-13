@@ -7,6 +7,7 @@
 // Quá hạn → ghi tên task vào NVS "wdt" → khởi động lại. Lần sau bootReason() = "wdt:<task>" (log + GET /api/state); safety.cpp đếm
 // các lần bất thường liên tiếp → chế độ an toàn.
 #include "gw.h"
+#include <array>
 #include <atomic>
 #include <Preferences.h>
 #ifndef GW_SIM
@@ -25,9 +26,11 @@ struct Slot {
   volatile uint32_t maxGap;      // khoảng im lặng dài nhất (ms) từ lúc khởi động — chẩn đoán "suýt treo"
   volatile uint32_t winGap;      // như maxGap nhưng chỉ trong một cửa sổ đo của health.cpp (wdtHealth đọc xong thì xoá)
   void* task;                    // task gắn với slot (wdtArm) → wdtFeedSelf
+  volatile uint32_t winBlk;      // thao tác chặn dài nhất của task này trong cửa sổ đo (ms) — BlockScope / lockTake
+  const char* volatile winBlkName;
 };
-Slot s_slots[WD_COUNT] = {{"loop", 0, 0, 0, 0, nullptr}, {"lan", 0, 0, 0, 0, nullptr}, {"cloud", 0, 0, 0, 0, nullptr}, {"dns", 0, 0, 0, 0, nullptr},
-                          {"poll", 0, 0, 0, 0, nullptr}, {"di", 0, 0, 0, 0, nullptr}, {"modem", 0, 0, 0, 0, nullptr}, {"script", 0, 0, 0, 0, nullptr}, {"sync", 0, 0, 0, 0, nullptr}};
+Slot s_slots[WD_COUNT] = {{"loop", 0, 0, 0, 0, nullptr, 0, nullptr}, {"lan", 0, 0, 0, 0, nullptr, 0, nullptr}, {"cloud", 0, 0, 0, 0, nullptr, 0, nullptr}, {"dns", 0, 0, 0, 0, nullptr, 0, nullptr},
+                          {"poll", 0, 0, 0, 0, nullptr, 0, nullptr}, {"pollt", 0, 0, 0, 0, nullptr, 0, nullptr}, {"pollt2", 0, 0, 0, 0, nullptr, 0, nullptr}, {"di", 0, 0, 0, 0, nullptr, 0, nullptr}, {"modem", 0, 0, 0, 0, nullptr, 0, nullptr}, {"script", 0, 0, 0, 0, nullptr, 0, nullptr}, {"sync", 0, 0, 0, 0, nullptr, 0, nullptr}};
 String s_boot = "unknown";
 
 // RAM
@@ -38,6 +41,45 @@ void* curTask() {
   return reinterpret_cast<void*>(static_cast<uintptr_t>(GetCurrentThreadId()));   // NOLINT(performance-no-int-to-ptr): chỉ bản giả lập — id thread dùng làm khoá so sánh
 #else
   return reinterpret_cast<void*>(xTaskGetCurrentTaskHandle());
+#endif
+}
+
+// ---- Thao tác chặn có tên (health: task sát hạn watchdog vì thao tác nào) ----
+struct Blk { char name[20]; char task[12]; uint32_t ms; };
+constexpr size_t kBlkN = 10;
+std::array<Blk, kBlkN> s_blk{};
+#ifndef GW_SIM
+portMUX_TYPE s_blkMux = portMUX_INITIALIZER_UNLOCKED;
+#endif
+
+void blkNote(const char* name, const char* prefix, uint32_t ms) {
+  if (ms < kBlkMinMs || name == nullptr) { return; }
+  std::array<char, 20> full{}; snprintf(full.data(), full.size(), "%s%s", prefix, name);
+  const char* me =
+#ifndef GW_SIM
+      pcTaskGetName(nullptr);
+#else
+      "sim";
+#endif
+  const void* t = curTask();
+  for (auto& s : s_slots) {   // thao tác dài nhất của TASK này (cho nhận định "task X im vì Y")
+    if (s.task == t) { if (ms > s.winBlk) { s.winBlk = ms; s.winBlkName = name; } break; }
+  }
+#ifndef GW_SIM
+  portENTER_CRITICAL(&s_blkMux);
+#endif
+  size_t pick = kBlkN, minI = 0;
+  for (size_t i = 0; i < kBlkN; i++) {
+    if (s_blk.at(i).ms != 0U && strncmp(s_blk.at(i).name, full.data(), full.size()) == 0) { pick = i; break; }
+    if (s_blk.at(i).ms < s_blk.at(minI).ms) { minI = i; }
+  }
+  if (pick == kBlkN) { pick = minI; if (s_blk.at(pick).ms >= ms) { pick = kBlkN; } }
+  if (pick != kBlkN && ms >= s_blk.at(pick).ms) {
+    Blk& b = s_blk.at(pick);
+    snprintf(b.name, sizeof b.name, "%s", full.data()); snprintf(b.task, sizeof b.task, "%s", me); b.ms = ms;
+  }
+#ifndef GW_SIM
+  portEXIT_CRITICAL(&s_blkMux);
 #endif
 }
 
@@ -140,7 +182,7 @@ void wdtArm(int id, uint32_t timeoutMs) {
   if (id < 0 || id >= WD_COUNT) { return; }
   // hạn tối đa kMaxBlockMs. Ngoại lệ: poll (= chu kỳ đọc + kMaxBlockMs — ngủ chờ chu kỳ không phải treo) và dns (task gom phần chặn
   // của lwIP, tối đa ~21 s với 3 máy chủ DNS; không task nào chờ nó quá vài giây — xem netdns.cpp)
-  if (timeoutMs > kMaxBlockMs && id != WD_POLL && id != WD_DNS) { timeoutMs = kMaxBlockMs; }
+  if (timeoutMs > kMaxBlockMs && id != WD_POLL && id != WD_POLLT && id != WD_POLLT2 && id != WD_DNS) { timeoutMs = kMaxBlockMs; }
   s_slots[id].task = curTask();
   s_slots[id].last = millis();
   s_slots[id].timeout = timeoutMs;
@@ -214,14 +256,24 @@ void wdtDiag(JsonObject out) {
   }
 }
 
+void wdtNoteBlock(const char* name, uint32_t ms) { blkNote(name, "", ms); }
+void wdtNoteLockWait(const char* lock, uint32_t ms) { blkNote(lock, "khoá ", ms); }
+
 void wdtHealth(WdtHealth& h) {
   h = WdtHealth{};
   h.stackFreeMin = UINT32_MAX;
-  for (auto& s : s_slots) {
+  struct Top { uint32_t pct; const char* name; };
+  std::array<Top, 3> top{};
+  size_t gapIdx = 0;
+  for (size_t i = 0; i < static_cast<size_t>(WD_COUNT); i++) {
+    Slot& s = s_slots[i];
     const uint32_t g = s.winGap; s.winGap = 0;
     if (s.timeout != 0U) {
       const uint32_t pct = static_cast<uint32_t>((static_cast<uint64_t>(g) * 100U) / s.timeout);
-      if (pct > h.gapPct) { h.gapPct = pct; h.gapTask = s.name; }
+      if (pct > h.gapPct) { h.gapPct = pct; h.gapTask = s.name; gapIdx = i; }
+      for (size_t k = 0; k < top.size(); k++) {   // chèn vào 3 task sát hạn nhất
+        if (pct > top.at(k).pct) { for (size_t m = top.size() - 1U; m > k; m--) { top.at(m) = top.at(m - 1U); } top.at(k) = {pct, s.name}; break; }
+      }
     }
 #ifndef GW_SIM
     if (s.task != nullptr) {
@@ -231,6 +283,31 @@ void wdtHealth(WdtHealth& h) {
 #endif
   }
   if (h.stackFreeMin == UINT32_MAX) { h.stackFreeMin = 0; }
+  // thao tác chặn dài nhất của task im lâu nhất
+  { const Slot& g = s_slots[gapIdx];
+    if (h.gapPct != 0U && g.winBlk != 0U && g.winBlkName != nullptr) { snprintf(h.gapOp, sizeof h.gapOp, "%s %u ms", g.winBlkName, static_cast<unsigned>(g.winBlk)); } }
+  { size_t n = 0; for (const Top& t : top) { if (t.pct == 0U) { break; } n += static_cast<size_t>(snprintf(h.gapTop + n, sizeof h.gapTop - n, "%s%s %u%%", n ? ", " : "", t.name, static_cast<unsigned>(t.pct))); if (n >= sizeof h.gapTop) { break; } } }
+  // 3 thao tác chặn dài nhất của cửa sổ (kèm task gọi), rồi xoá bảng cho cửa sổ sau
+  {
+    std::array<Blk, kBlkN> c{};
+#ifndef GW_SIM
+    portENTER_CRITICAL(&s_blkMux);
+#endif
+    c = s_blk; s_blk.fill(Blk{});
+#ifndef GW_SIM
+    portEXIT_CRITICAL(&s_blkMux);
+#endif
+    for (auto& s : s_slots) { s.winBlk = 0; s.winBlkName = nullptr; }
+    size_t n = 0;
+    for (size_t k = 0; k < 3U; k++) {
+      size_t best = kBlkN; uint32_t bm = 0;
+      for (size_t i = 0; i < kBlkN; i++) { if (c.at(i).ms > bm) { bm = c.at(i).ms; best = i; } }
+      if (best == kBlkN) { break; }
+      n += static_cast<size_t>(snprintf(h.blkTop + n, sizeof h.blkTop - n, "%s%s %u ms (%s)", n ? ", " : "", c.at(best).name, static_cast<unsigned>(c.at(best).ms), c.at(best).task));
+      c.at(best).ms = 0;
+      if (n >= sizeof h.blkTop) { break; }
+    }
+  }
 }
 
 void sysReboot(const char* why, uint32_t inMs) {

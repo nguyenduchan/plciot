@@ -175,3 +175,12 @@ Quản trị → Hệ thống → Firmware → **Loại bản lỗi này** (`POS
 - Board đang chạy bản **trước mcu-0.3.8** không có cơ chế này: lần đầu lên 0.3.8 phải nạp qua LAN (GatewayApp) hoặc USB.
 - Mất khoá riêng: board không nhận bản mới nữa (phải nạp USB với khoá mới). Lộ khoá: ai cũng ký được — đổi khoá (sửa `fwkey.h`, nạp USB).
 - Logic của từng gateway (không dùng script) có luồng duyệt riêng: admin đề xuất, chủ trạm duyệt bảng trên webapp — xem `GATEWAY-LOGIC.md`.
+
+## Tải firmware song song, đường thẳng VPS, bỏ HTTPS (từ 2026-12-14)
+
+- **Chỉ tải qua MQTT** (đã bỏ hẳn tải HTTPS: phiên TLS thứ hai tốn RAM trong, đứng chờ cả lần tải nên không điều khiển được). MQTT chưa nối → thử lại sau 1 phút. Cứu hộ: đẩy qua LAN `/api/ota` hoặc nạp USB-C.
+- **Song song:** Wi-Fi / dây hỏi trước `kOtaMqWindow` = 4 đoạn 8 KB, nhịp 20 ms; ghi flash đúng thứ tự `off`. **4G giữ cửa sổ 1 đoạn** (`kOtaMqWindow4g`): đo 2026-12-14 với cửa sổ 2 đoạn qua Cloudflare, modem báo "RS485: mất byte ngoài khung" và WSS rớt 16 lần / 17 phút (cửa sổ 1 đoạn: 1 lần, đó là lúc đổi route) — RS485 không có điều khiển luồng. Đổi cửa sổ 4G phải đo lại cả hai đường (thẳng và Cloudflare).
+- **Không mất gói:** server gắn `crc` (CRC-32) cho từng đoạn; board bỏ đoạn sai CRC / hỏng / đi trước vị trí cần và hỏi lại đúng đoạn đó sau `kOtaGapRetryMs` (400 ms); đoạn trùng bị bỏ; đoạn nào quá hạn thì hỏi lại từ byte đã ghi (Wi-Fi/dây 3 s, giãn dần). SHA-256 cả ảnh kiểm ở cuối như cũ. Bản dev: `{"cmd":"dev.otaloss","Pct":10}` cố ý rơi 10% gói để thử hỏi lại.
+- **Tốc độ nhanh hơn chủ yếu nhờ sửa `WsClient::available()`:** PubSubClient gọi nó cho từng byte, mỗi lần bóc TLS (mbedtls) → gói 11 KB tốn ~1,3 s. Còn dữ liệu trong bộ đệm thì trả ngay.
+- **Đường thẳng tới VPS cho cả Wi-Fi / dây** (MQTTS `IP:48263`, ghim chứng chỉ) là mặc định; WSS Cloudflare là dự phòng. Admin tắt khi cổng thẳng bị tấn công: `PUT /api/admin/direct-mqtt {enabled:false}` (`directMqtt.js`, kit `mqtt.direct`) → board tự về WSS. Bản dev: `{"cmd":"dev.direct","On":false}`.
+- Đo ngày 2026-12-14 (`dev.otadry`, 1 988 096 B, SHA khớp): Wi-Fi VPS thẳng 35 s (~55 KB/s), Wi-Fi Cloudflare 41 s, Wi-Fi VPS rơi 10% gói 51-56 s, 4G VPS thẳng: cửa sổ 2 = 306 s (~6,3 KB/s) nhưng gây lỗi trên Cloudflare, nên chọn cửa sổ 1 = 428 s (~4,6 KB/s); 4G Cloudflare cửa sổ 1 = 539 s (~3,7 KB/s, WSS còn rớt vài lần do đường 4G, board tự tải tiếp đúng byte dở). Điều khiển (ack khứ hồi) trong lúc tải: Wi-Fi 0,4-0,9 s, 4G 0,5-1,9 s. Mọi lần SHA-256 khớp.

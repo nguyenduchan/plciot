@@ -33,6 +33,7 @@ import { pushToUser } from './webPush.js';
 import { pushTitle } from './alertFormat.js';
 import { gatewaySolution, gatewayBinds, gatewayFields, setOwnerBinds, gatewayHidden, setOwnerHidden, solutionPositions, solutionUi, solutionChoices, setGatewaySolution } from './gatewaySolution.js';
 import { defaultSolution } from './solutions.js';
+import { noteAdminAction } from './gatewayPackets.js';
 
 const SKEW_MS = 60_000;
 const NONCE_TTL_MS = 10 * 60_000;
@@ -265,6 +266,7 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
     if (!String(cl?.version || '').startsWith('mcu')) return bad(res, 400, 'not_mcu');
     const body = JSON.stringify(cmd);
     const r = await callGateway(dev.mqtt_id, { method: 'POST', path: '/api/debug', body, label: String(req.radmin.label).replace(/^owner:/i, 'adm-owner:'), mcu: true, appr: 'debug' });
+    noteAdminAction(db, { site: dev.site, device: dev.device, who: String(req.radmin.label).replace(/^owner:/i, 'adm-owner:'), text: `đọc / chẩn đoán phần cứng: ${cmd.Op}` });
     audit(db, 'radmin_debug', { ip: clientIp(req), detail: `${req.radmin.label} ${dev.site}/${dev.device} → ${r.status} ${body}`.slice(0, 500) });
     res.json({ status: r.status, body: r.body });
   });

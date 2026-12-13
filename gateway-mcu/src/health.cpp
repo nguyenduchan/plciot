@@ -15,6 +15,9 @@
 #include <LittleFS.h>
 #include <esp_heap_caps.h>
 #include <esp_random.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <nvs.h>
 #endif
 
 namespace {
@@ -31,13 +34,15 @@ uint32_t s_liveUntil = 0, s_liveEveryMs = kHealthLiveMs, s_lastLive = 0;   // s_
 String s_liveMsg;                                                          // bản live chưa gửi (chỉ giữ MỘT bản mới nhất, không xếp hàng)
 
 struct Metric { const char* kind; Lv lv = Lv::Ok; uint32_t sentAt = 0; };
-enum Idx : size_t { M_HEAP, M_BLOCK, M_PSRAM, M_FS, M_STACK, M_GAP, M_TEMP, M_CRASH, M_DEV, M_COUNT };
-std::array<Metric, M_COUNT> s_m = {{{"heap"}, {"block"}, {"psram"}, {"fs"}, {"stack"}, {"gap"}, {"temp"}, {"crash"}, {"dev"}}};
+enum Idx : size_t { M_HEAP, M_BLOCK, M_PSRAM, M_FS, M_STACK, M_GAP, M_TEMP, M_CRASH, M_DEV,
+                    M_CPU0, M_CPU1, M_NVS, M_SIG, M_DROPS, M_ERR, M_LAT, M_LOAD, M_QUEUE, M_TIME, M_COUNT };
+std::array<Metric, M_COUNT> s_m = {{{"heap"}, {"block"}, {"psram"}, {"fs"}, {"stack"}, {"gap"}, {"temp"}, {"crash"}, {"dev"},
+                                    {"cpu0"}, {"cpu1"}, {"nvs"}, {"sig"}, {"drops"}, {"mbe"}, {"mbl"}, {"load"}, {"queue"}, {"time"}}};
 
 /// Tích luỹ trong ngày: trung bình / min / max của từng số đo (mỗi lần đo; xoá sau khi gửi bản tổng hợp).
 struct Acc { double sum = 0, mn = 0, mx = 0; uint32_t n = 0;
   void add(double v) { if (n == 0U) { mn = v; mx = v; } else { if (v < mn) { mn = v; } if (v > mx) { mx = v; } } sum += v; n++; } };
-struct Day { Acc heap, block, psram, fs, stack, gap, temp; };
+struct Day { Acc heap, block, psram, fs, stack, gap, temp, cpu0, cpu1, lat, load; };
 Day s_day;
 
 struct Snap {
@@ -45,8 +50,14 @@ struct Snap {
   int temp = 0; bool hasTemp = false;
   const char* stackTask = ""; const char* gapTask = "";
   uint32_t crashN = 0;
+  uint32_t cpu[2] = {0, 0}; uint32_t fsFreeKb = 0, fsTotalKb = 0, nvsPct = 0, drops = 0, errPct = 0, latMs = 0, loadPct = 0, queuePct = 0, timeMin = 0;
+  int dbm = 0; bool hasDbm = false; std::array<char, 8> link{};
+  std::array<char, 40> gapOp{}; std::array<char, 56> gapTop{}; std::array<char, 112> blkTop{};   // nguyên nhân task im: thao tác chặn dài nhất · 3 task sát hạn · 3 thao tác chặn dài nhất
 };
 Snap s_snap;
+bool s_linkedNow = false;                       // healthService: đang nối cloud (sample() dùng cho số đo "đồng hồ chưa đồng bộ")
+uint32_t s_unsyncAt = 0;
+std::array<uint32_t, 16> s_dropAt{}; size_t s_dropI = 0;   // thời điểm các lần rớt cloud gần nhất (vòng)
 
 #ifndef GW_SIM
 const char* const kQFile = "/health.q";         // hàng đợi bản tin chưa gửi (mỗi dòng một bản)
@@ -129,6 +140,12 @@ void addSnap(JsonObject s) {
   s["sf"] = s_snap.stackMin; s["sn"] = s_snap.stackTask; s["gp"] = s_snap.gapPct; s["gn"] = s_snap.gapTask; s["up"] = s_snap.up;
   if (s_snap.hasTemp) { s["tc"] = s_snap.temp; }
   s["rb"] = bootReason(); s["cc"] = s_snap.crashN;
+  s["c0"] = s_snap.cpu[0]; s["c1"] = s_snap.cpu[1]; s["fk"] = s_snap.fsFreeKb; s["tk"] = s_snap.fsTotalKb; s["nv"] = s_snap.nvsPct;
+  if (s_snap.hasDbm) { s["sg"] = s_snap.dbm; s["lk"] = s_snap.link.data(); }
+  if (s_snap.gapOp[0] != 0) { s["go"] = s_snap.gapOp.data(); }
+  if (s_snap.gapTop[0] != 0) { s["gt"] = s_snap.gapTop.data(); }
+  if (s_snap.blkTop[0] != 0) { s["bk"] = s_snap.blkTop.data(); }
+  s["dr"] = s_snap.drops; s["me"] = s_snap.errPct; s["ml"] = s_snap.latMs; s["lo"] = s_snap.loadPct; s["qb"] = s_snap.queuePct; s["tu"] = s_snap.timeMin;
 }
 
 void putAcc(JsonObject a, const char* k, const Acc& c) {
@@ -154,8 +171,10 @@ String enqueue(const char* kind, Lv lv, double value, double threshold, const ch
     const JsonObject a = d["a"].to<JsonObject>();
     putAcc(a, "heap", s_day.heap); putAcc(a, "block", s_day.block); putAcc(a, "psram", s_day.psram); putAcc(a, "fs", s_day.fs);
     putAcc(a, "stack", s_day.stack); putAcc(a, "gap", s_day.gap); putAcc(a, "temp", s_day.temp);
+    putAcc(a, "cpu0", s_day.cpu0); putAcc(a, "cpu1", s_day.cpu1); putAcc(a, "lat", s_day.lat); putAcc(a, "load", s_day.load);
     s_day = Day{};
   }
+  if (!isDay) { logf("Sức khoẻ: %s %s giá trị %.0f (ngưỡng %.0f)%s%s", kind, lvName(lv), value, threshold, detail != nullptr && *detail != '\0' ? " · " : "", detail != nullptr ? detail : ""); }   // theo dõi qua USB
   if (strcmp(kind, "snap") == 0) { d["boot"] = 1; }   // gói "vừa khởi động": server coi mức cảnh báo cũ là lỗi thời (board chỉ báo khi ĐỔI mức)
   if (!isDay) { d["lv"] = lvName(lv); d["v"] = value; d["th"] = threshold; if (detail != nullptr && *detail != '\0') { d["t"] = detail; } }
   addSnap(d["s"].to<JsonObject>());
@@ -261,11 +280,51 @@ void judge(Idx i, double v, double warn, double crit, bool lowerIsWorse, const c
   m.lv = now;
 }
 
+#ifndef GW_SIM
+/// TẢI CPU TỪNG NHÂN: thời gian chạy của task IDLE0 / IDLE1 trong cửa sổ so với thời gian trôi qua → % bận mỗi nhân; kèm task ngốn nhiều nhất trên nhân đó.
+/// Bảng task nằm trong PSRAM (cấp một lần). Lần đo đầu chỉ lấy mốc.
+TaskStatus_t* s_ts = nullptr;
+std::array<uint32_t, 128> s_rtPrev{};   // ulRunTimeCounter lần trước, theo xTaskNumber % 128
+uint32_t s_cpuTotalPrev = 0; bool s_cpuPrimed = false;
+std::array<std::array<char, 16>, 2> s_cpuTop{}; std::array<uint32_t, 2> s_cpuTopPct{};
+
+void cpuSample() {
+  if (s_ts == nullptr) {
+    s_ts = static_cast<TaskStatus_t*>(heap_caps_malloc(kHealthCpuTasks * sizeof(TaskStatus_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (s_ts == nullptr) { return; }
+  }
+  uint32_t total = 0;
+  const UBaseType_t n = uxTaskGetSystemState(s_ts, static_cast<UBaseType_t>(kHealthCpuTasks), &total);
+  if (n == 0U) { return; }
+  const uint32_t dTotal = total - s_cpuTotalPrev;   // số học unsigned: đúng cả khi bộ đếm 32 bit quay vòng
+  std::array<uint32_t, 2> idle{}, top{}; std::array<const char*, 2> topName{"", ""};
+  for (UBaseType_t i = 0; i < n; i++) {
+    const TaskStatus_t& t = s_ts[i];
+    const size_t slot = static_cast<size_t>(t.xTaskNumber) % s_rtPrev.size();
+    const uint32_t d = t.ulRunTimeCounter - s_rtPrev.at(slot);
+    s_rtPrev.at(slot) = t.ulRunTimeCounter;
+    if (strncmp(t.pcTaskName, "IDLE", 4) == 0) { idle.at(t.pcTaskName[4] == '1' ? 1U : 0U) = d; continue; }
+    const size_t core = static_cast<size_t>(t.xCoreID);
+    if (core < 2U && d > top.at(core)) { top.at(core) = d; topName.at(core) = t.pcTaskName; }
+  }
+  if (!s_cpuPrimed || dTotal == 0U) { s_cpuPrimed = true; s_cpuTotalPrev = total; return; }
+  s_cpuTotalPrev = total;
+  for (size_t c = 0; c < 2U; c++) {
+    const uint64_t idlePct = (static_cast<uint64_t>(idle.at(c)) * 100U) / dTotal;
+    s_snap.cpu[c] = idlePct >= 100U ? 0U : static_cast<uint32_t>(100U - idlePct);
+    s_cpuTopPct.at(c) = static_cast<uint32_t>((static_cast<uint64_t>(top.at(c)) * 100U) / dTotal);
+    snprintf(s_cpuTop.at(c).data(), s_cpuTop.at(c).size(), "%s", topName.at(c));
+  }
+  s_day.cpu0.add(s_snap.cpu[0]); s_day.cpu1.add(s_snap.cpu[1]);
+}
+#endif
+
 void sample() {
   WdtHealth w; wdtHealth(w);
   s_snap.up = millis() / 1000U;
   s_snap.stackMin = w.stackFreeMin; s_snap.stackTask = w.stackTask;
   s_snap.gapPct = w.gapPct; s_snap.gapTask = w.gapTask;
+  snprintf(s_snap.gapOp.data(), s_snap.gapOp.size(), "%s", w.gapOp); snprintf(s_snap.gapTop.data(), s_snap.gapTop.size(), "%s", w.gapTop); snprintf(s_snap.blkTop.data(), s_snap.blkTop.size(), "%s", w.blkTop);
   s_day.stack.add(w.stackFreeMin); s_day.gap.add(w.gapPct);
 #ifndef GW_SIM
   s_snap.heapFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -282,12 +341,56 @@ void sample() {
   judge(M_HEAP, s_snap.heapFree, kHealthHeapWarn, kHealthHeapCrit, true);
   judge(M_BLOCK, s_snap.heapBlock, kHealthBlockWarn, kHealthBlockCrit, true);
   if (pt != 0U) { judge(M_PSRAM, s_snap.psramPct, kHealthPsramWarnPct, kHealthPsramCritPct, true); }
-  if (ft != 0U) { judge(M_FS, s_snap.fsPct, kHealthFsWarnPct, kHealthFsCritPct, false); }
+  s_snap.fsTotalKb = static_cast<uint32_t>(ft / 1024U); s_snap.fsFreeKb = ft > LittleFS.usedBytes() ? static_cast<uint32_t>((ft - LittleFS.usedBytes()) / 1024U) : 0U;
+  if (ft != 0U) { std::array<char, 40> fd{}; snprintf(fd.data(), fd.size(), "còn %u / %u KB", static_cast<unsigned>(s_snap.fsFreeKb), static_cast<unsigned>(s_snap.fsTotalKb)); judge(M_FS, s_snap.fsPct, kHealthFsWarnPct, kHealthFsCritPct, false, fd.data()); }
+  nvs_stats_t ns{};
+  if (nvs_get_stats(nullptr, &ns) == ESP_OK && ns.total_entries != 0U) {
+    s_snap.nvsPct = static_cast<uint32_t>((static_cast<uint64_t>(ns.used_entries) * 100U) / ns.total_entries);
+    std::array<char, 40> nd{}; snprintf(nd.data(), nd.size(), "%u / %u mục", static_cast<unsigned>(ns.used_entries), static_cast<unsigned>(ns.total_entries));
+    judge(M_NVS, s_snap.nvsPct, kHealthNvsWarn, kHealthNvsCrit, false, nd.data());
+  }
+  cpuSample();
+  if (s_cpuPrimed) {
+    for (size_t c = 0; c < 2U; c++) {
+      std::array<char, 40> cd{}; snprintf(cd.data(), cd.size(), "%s %u%%", s_cpuTop.at(c).data(), static_cast<unsigned>(s_cpuTopPct.at(c)));
+      judge(c == 0U ? M_CPU0 : M_CPU1, s_snap.cpu[c], kHealthCpuWarn, kHealthCpuCrit, false, cd.data());
+    }
+  }
   if (s_snap.hasTemp) { judge(M_TEMP, s_snap.temp, kHealthTempWarn, kHealthTempCrit, false); }
 #endif
   { char dn[96]; const int nd = engineDevFaults(dn, sizeof(dn)); judge(M_DEV, nd, kHealthDevWarn, kHealthDevCrit, false, nd > 0 ? dn : nullptr); }   // thiết bị RS485 / TCP không phản hồi → báo cả chủ trạm
   judge(M_STACK, s_snap.stackMin, kHealthStackWarn, kHealthStackCrit, true, w.stackTask);
-  judge(M_GAP, s_snap.gapPct, kHealthGapWarnPct, kHealthGapCritPct, false, w.gapTask);
+  // đường cloud: sóng (Wi-Fi / 4G), số lần rớt trong 1 giờ, hàng đợi gửi, đồng hồ
+  {
+    int dbm = 0; std::array<char, 8> lk{}; const bool has = cloudSignal(dbm, lk.data(), lk.size());
+    s_snap.hasDbm = has; s_snap.dbm = dbm; s_snap.link = lk;
+    std::array<char, 32> sd{}; snprintf(sd.data(), sd.size(), "%s %d dBm", lk.data(), dbm);
+    const bool lte = strcmp(lk.data(), "4g") == 0;
+    judge(M_SIG, has ? dbm : 0, lte ? kHealthLteDbmWarn : kHealthWifiDbmWarn, lte ? kHealthLteDbmCrit : kHealthWifiDbmCrit, true, sd.data());
+    const uint32_t nowMs = millis();
+    uint32_t dn = 0; for (const uint32_t t : s_dropAt) { if (t != 0U && nowMs - t < 3600UL * 1000U) { dn++; } }
+    s_snap.drops = dn; judge(M_DROPS, dn, kHealthDropsWarn, kHealthDropsCrit, false);
+    s_snap.queuePct = cloudBacklogPct(); judge(M_QUEUE, s_snap.queuePct, kHealthQueueWarn, kHealthQueueCrit, false);
+    if (s_linkedNow && !timeSynced()) { if (s_unsyncAt == 0U) { s_unsyncAt = nowMs != 0U ? nowMs : 1U; } } else { s_unsyncAt = 0; }
+    s_snap.timeMin = s_unsyncAt != 0U ? (nowMs - s_unsyncAt) / 60000U : 0U;
+    judge(M_TIME, s_snap.timeMin, kHealthTimeWarnMin, kHealthTimeCritMin, false);
+  }
+  // thiết bị ngoại vi: lỗi đọc gián đoạn, đọc chậm, chu kỳ đọc có kịp không
+  {
+    EngHealth eh; engineHealth(eh);
+    s_snap.errPct = eh.errPct; s_snap.latMs = eh.latMs;
+    s_snap.loadPct = eh.pollMs != 0U ? static_cast<uint32_t>((static_cast<uint64_t>(eh.cycMaxMs) * 100U) / eh.pollMs) : 0U;
+    judge(M_ERR, eh.errPct, kHealthMbErrWarn, kHealthMbErrCrit, false, eh.errName);
+    judge(M_LAT, eh.latMs, kHealthMbLatWarn, kHealthMbLatCrit, false, eh.latName);
+    std::array<char, 40> ld{}; snprintf(ld.data(), ld.size(), "chu kỳ %u / %u ms", static_cast<unsigned>(eh.cycMaxMs), static_cast<unsigned>(eh.pollMs));
+    judge(M_LOAD, s_snap.loadPct, kHealthLoadWarn, kHealthLoadCrit, false, ld.data());
+    s_day.lat.add(eh.latMs); s_day.load.add(s_snap.loadPct);
+  }
+  {
+    std::array<char, 72> gd{};   // "poll · chặn: modbus 2900 ms" — task im + thao tác đang chặn nó
+    if (w.gapOp[0] != 0) { snprintf(gd.data(), gd.size(), "%s · chặn: %s", w.gapTask, w.gapOp); } else { snprintf(gd.data(), gd.size(), "%s", w.gapTask); }
+    judge(M_GAP, s_snap.gapPct, kHealthGapWarnPct, kHealthGapCritPct, false, gd.data());
+  }
 }
 
 bool abnormal(const String& r) {
@@ -330,6 +433,7 @@ void healthLive(uint32_t sec, uint32_t holdSec) {
 
 void healthService(bool linked, bool (*send)(const String&)) {
   const uint32_t now = millis();
+  s_linkedNow = linked;
   if (!s_started) {
     s_started = true; s_lastSample = now; s_lastSnap = now;
     s_qN = qLoad(s_q); dumpLoad();   // lỗi chưa gửi từ lần chạy trước
@@ -362,3 +466,6 @@ void healthService(bool linked, bool (*send)(const String&)) {
     s_lastSend = now != 0U ? now : 1U;
   }
 }
+
+/// cloud.cpp: vừa rớt kết nối cloud (không tính lần khởi động) — đếm trong 1 giờ để cảnh báo đường truyền chập chờn.
+void healthNoteDrop() { const uint32_t t = millis(); s_dropAt.at(s_dropI % s_dropAt.size()) = t != 0U ? t : 1U; s_dropI++; }
