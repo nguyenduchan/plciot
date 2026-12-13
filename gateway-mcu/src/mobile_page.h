@@ -35,7 +35,7 @@ button.sel{background:var(--ac);color:#04201d;border-color:var(--ac)}button.dan{
 .foot button{flex:1}
 </style></head><body>
 <header><b>Cài đặt gateway</b> <span id="hdr" class="sub"></span>
-<div class="tabs" id="tabs" style="display:none"><button id="tb-wi" class="sel" onclick="tab('wi')">Wi-Fi</button><button id="tb-ac" onclick="tab('ac')">Tài khoản</button><button id="tb-4g" onclick="tab('4g')">4G</button></div></header>
+<div class="tabs" id="tabs" style="display:none"><button id="tb-wi" class="sel" onclick="tab('wi')">Wi-Fi</button><button id="tb-ac" onclick="tab('ac')">Tài khoản</button><button id="tb-4g" onclick="tab('4g')">Chế độ mạng</button></div></header>
 <main id="main"></main>
 <div class="foot" id="foot" style="display:none"><button class="pri" onclick="finish()">▶ Chạy bình thường (kết thúc cài đặt)</button><button onclick="logout()">Đăng xuất</button></div>
 <div class="sheet" id="sheet" onclick="if(event.target===this)closeSheet()"><div class="in" id="sheetIn"></div></div>
@@ -152,21 +152,27 @@ function mdLive(){const m=S.Modem||{},i=m.Info;if(!m.Enabled)return'';
   return h}
 function mdHtml(){const m=S.Modem||{},ext=devs('rs485');
   const opt=(list,v)=>list.map(([x,n])=>`<option value="${x}" ${x===v?'selected':''}>${n}</option>`).join('');
-  return`<div class="card"><h3>Modem 4G USR-DR502</h3><p class="muted">Nối A↔A, B↔B vào cổng RS485 của board; modem cấp nguồn riêng 9–36 V DC. Modem dùng <b>riêng</b> cổng RS485 (không chung dây với thiết bị Modbus).<br>Mạng của modem: <b>chỉ 4G</b>.<br>Modem đã cài sẵn gì cũng dùng được: board tự dò tốc độ cổng nối tiếp, modem lạ thì khôi phục gốc rồi đặt cấu hình chuẩn.</p>
+  const cur=(m.Route||'dw'),on4=m.Enabled;
+  const MODES=[['dw','Dây → Wi-Fi','Mặc định: dùng dây mạng, mất thì sang Wi-Fi. Không dùng 4G.'],['w','Chỉ Wi-Fi','Chỉ đi qua Wi-Fi.'],['g','Chỉ 4G','Chỉ đi qua modem 4G (bật modem nếu chưa bật).'],['dwg','Dây → Wi-Fi → 4G dự phòng','Ưu tiên dây / Wi-Fi, mất cả hai thì dùng 4G.']];
+  const eff=(!on4)?cur.replace('g',''):cur;
+  const modeCard=`<div class="card"><h3>Chế độ mạng</h3><p>Hiện tại: <b>${esc((MODES.find(x=>x[0]===eff)||[0,'Tuỳ chỉnh'])[1])}</b>${!on4&&cur.includes('g')?' <span class="errtx">— đã chọn 4G nhưng modem chưa bật</span>':''}</p>
+  ${MODES.map(([r,n,d])=>`<div class="tpl" onclick="mdMode('${r}')" style="${r===eff?'border:2px solid #0a84ff':''}"><b>${r===eff?'✓ ':''}${n}</b><br><small>${d}</small></div>`).join('')}</div>`;
+  return modeCard+`<div class="card"><h3>Modem 4G USR-DR502 · tuỳ chỉnh nâng cao</h3><p class="muted">Nối A↔A, B↔B vào cổng RS485 của board; modem cấp nguồn riêng 9–36 V DC. Modem dùng <b>riêng</b> cổng RS485 (không chung dây với thiết bị Modbus).<br>Mạng của modem: <b>chỉ 4G</b>.<br>Modem đã cài sẵn gì cũng dùng được: board tự dò tốc độ cổng nối tiếp, modem lạ thì khôi phục gốc rồi đặt cấu hình chuẩn.</p>
   ${!m.Enabled&&ext.length?`<p class="errtx">Đang có thiết bị RS485 (${ext.map(d=>esc(d.Title)).join(', ')}) — xoá trước khi bật modem.</p>`:''}
   <label class="chk"><input type="checkbox" id="mden" ${m.Enabled?'checked':''}><span>Dùng modem 4G trên cổng RS485</span></label>
-  <label>Đường nối lên máy chủ — thứ tự ưu tiên (đường hỏng tự chuyển sang đường kế)</label>
-  <div class="row"><div><label>Ưu tiên 1</label><select id="mdr0">${routeOpt(m.Route,0)}</select></div><div><label>Ưu tiên 2</label><select id="mdr1">${routeOpt(m.Route,1)}</select></div><div><label>Ưu tiên 3</label><select id="mdr2">${routeOpt(m.Route,2)}</select></div></div>
-  <p class="muted">Chỉ một đường = chỉ dùng đường đó. Để "—" những mức không dùng. Ví dụ: Dây → Wi-Fi → 4G.</p>
   <label>APN của nhà mạng (Viettel: v-internet)</label><input id="mdapn" autocapitalize="off" value="${esc(m.Apn)}">
   <div class="row"><div><label>Tài khoản APN (thường để trống)</label><input id="mdus" autocapitalize="off" value="${esc(m.User)}"></div><div><label>Mật khẩu APN</label><input id="mdpw" type="password" placeholder="${m.HasPass?'(giữ nguyên)':''}"></div></div>
   <div class="row"><div><label>Xác thực APN</label><select id="mdau">${opt([[0,'Không'],[1,'PAP (1)'],[2,'CHAP (2)']],m.Auth)}</select></div>
   <div><label>Tốc độ cổng nối tiếp</label><select id="mdbd">${opt([115200,57600,38400,19200,9600].map(b=>[b,b]),m.Baud)}</select></div></div>
   <label>Tự kiểm tra số dư + data</label><select id="mdch">${opt([[0,'Tắt (chỉ khi bấm)'],[12,'12 giờ một lần'],[24,'Mỗi ngày'],[168,'Mỗi tuần']],m.CheckHours)}</select>
   <p><button id="mdsv" class="pri" style="width:100%" ${m.Busy?'disabled':''} onclick="mdSave()">Lưu và cấu hình modem</button></p></div><div id="mdlive">${mdLive()}</div>`}
-function routeOpt(route,i){const r=route||'dw',v=r[i]||'';return [['','—'],['d','Dây (Ethernet)'],['w','Wi-Fi'],['g','4G (modem)']].map(([x,n])=>`<option value="${x}" ${x===v?'selected':''}>${n}</option>`).join('')}
-async function mdSave(){const route=[0,1,2].map(i=>$('mdr'+i).value).filter(Boolean).join('');
+// Chọn chế độ mạng: đặt thứ tự đường nối; có 4G thì tự bật modem; rồi lưu luôn.
+async function mdMode(r){if(!(await ask('Đổi chế độ mạng của board? Board sẽ nối lại cloud theo chế độ mới.','Đổi')))return;
+  MDR=r;if(r.includes('g'))$('mden').checked=true;await mdSave();MDR=null}
+let MDR=null;   // chế độ mạng đang chọn (thứ tự đường nối) — chọn ở thẻ "Chế độ mạng", không có ô riêng
+async function mdSave(){const route=MDR||(S.Modem||{}).Route||'dw';
   if(!route)return toast('Chọn ít nhất một đường nối','bad');
+  if(route.includes('g')&&!$('mden').checked)return toast('Đã chọn 4G nhưng chưa tích "Dùng modem 4G trên cổng RS485" — tích ô đó rồi lưu','bad');
   if(new Set(route).size!==route.length)return toast('Mỗi đường chỉ chọn một lần','bad');
   const b={Enabled:$('mden').checked,Apn:$('mdapn').value.trim(),User:$('mdus').value.trim(),Auth:+$('mdau').value,Baud:+$('mdbd').value,CheckHours:+$('mdch').value,Route:route};
   if($('mdpw').value||!b.User)b.Pass=$('mdpw').value;
