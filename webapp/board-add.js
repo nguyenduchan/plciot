@@ -11,7 +11,7 @@
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmt = (v) => (typeof v !== 'number' ? '—' : Math.abs(v) >= 1000 || Number.isInteger(v) ? String(Math.round(v * 100) / 100) : v.toFixed(Math.abs(v) < 10 ? 2 : 1));
   const session = () => { try { return JSON.parse(localStorage.getItem('session')); } catch { return null; } };
-  const POLLS = [500, 1000, 2000, 5000, 10000];
+  const POLLS = [200, 500, 1000, 2000, 5000, 10000];
   const ICONS = [['bulb', 'Đèn'], ['pump', 'Bơm'], ['valve', 'Van'], ['fan', 'Quạt'], ['motor', 'Động cơ'], ['alarm', 'Còi'], ['door', 'Cửa'], ['do', 'Khác']];
 
   let box = null; let gw = ''; let S = null; let CAT = null; let F = {}; let PR = {}; let TAB = 'rs'; let toastT = 0;
@@ -106,7 +106,10 @@
   const nextFree = (ex) => { const u = new Set([...devs('rs485').filter((d) => d.Child !== F.child).map((d) => d.Unit), ...queuedUnits()]); for (let i = 1; i <= 247; i++) if (!u.has(i) && i !== ex) return i; return 1; };
   // thiết bị mới còn đang chờ board cũng giữ chỗ Slave ID của nó
   const queuedUnits = () => (S?.Queue || []).filter((q) => q.status === 'pending' && q.target.startsWith('add:')).map((q) => Number(q.target.slice(4)));
-  const unitUser = (unit) => devs('rs485').find((d) => d.Unit === unit && d.Child !== F.child) || (!F.child && queuedUnits().includes(unit) ? { Title: 'thiết bị đang chờ áp dụng' } : undefined);
+  // thiết bị sau module Ethernet (Modbus TCP): Slave ID chỉ trùng khi cùng một module
+  const ethDevs = () => devs('tcp').filter((d) => d.Host);
+  const unitUser = (unit) => (F.tcp ? ethDevs().find((d) => d.Unit === unit && d.Host === F.tcp.Host && d.Port === Number(F.tcp.Port) && d.Child !== F.child)
+    : devs('rs485').find((d) => d.Unit === unit && d.Child !== F.child) || (!F.child && queuedUnits().includes(unit) ? { Title: 'thiết bị đang chờ áp dụng' } : undefined));
   const kv = (rows) => `<div class="kv">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>`;
   const iconName = (k) => (ICONS.find((x) => x[0] === k) || [null, 'Khác'])[1];
   /** DI đang làm tín hiệu phản hồi của một DO → {d: thiết bị DO, ch: số DO}. */
@@ -135,6 +138,72 @@
   function tab(t) { TAB = t; $('#tb-rs', box).className = t === 'rs' ? 'sel' : ''; $('#tb-io', box).className = t === 'io' ? 'sel' : ''; draw(); }
   function openSheet(h) { $('#ba-sheetIn', box).innerHTML = h; $('#ba-sheet', box).className = 'sheet open'; }
   function closeSheet() { if (box) $('#ba-sheet', box).className = 'sheet'; }
+
+  /* Phần cứng cắm vào board chọn theo MÃ: server giữ hồ sơ cài đặt của từng mã (docs/HW-PROFILES.md), thêm mã mới không phải nạp firmware. */
+  async function hwApi(path, body) {
+    const s = session();
+    if (!s?.token) return { Ok: false, Msg: 'Phiên đăng nhập đã hết — hãy đăng nhập lại.' };
+    try {
+      const r = await fetch(`${s.apiBase || location.origin}${path}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${s.token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+      const j = await r.json().catch(() => ({}));
+      return r.ok ? { Ok: true, ...j } : { Ok: false, Msg: j.detail || j.error || `Lỗi ${r.status}` };
+    } catch { return { Ok: false, Msg: 'Không kết nối được máy chủ.' }; }
+  }
+
+  async function hwSheet(kind, from = {}) {
+    openSheet('<p class="muted">Đang tải danh sách mã thiết bị…</p><div class="acts"><button type="button" id="scancel">Đóng</button></div>');
+    $('#scancel', box).onclick = closeSheet;
+    const j = await hwApi('/api/v1/hw-profiles');
+    if (!box) return;
+    const list = (j.profiles || []).filter((x) => x.kind === kind);
+    if (kind === 'eth' && list.length) list.unshift({ ...list[0], id: 'auto', name: 'Tự nhận loại module (khuyên dùng)', factory: { ip: 'tự dò IP' } });
+    if (!list.length) { closeSheet(); return toast(j.Msg || 'Chưa có mã thiết bị nào', 'bad'); }
+    let p = list[0]; let msg = ''; let busy = false; let hostIp = '';
+    const V = { ip: '', newIp: '192.168.10.10', baud: String(from.serial?.baud || 9600), parity: from.serial?.parity || 'None', password: '' };
+    const render = () => {
+      if (!box) return;
+      const eth = p.kind === 'eth';
+      openSheet(`<h3>${eth ? 'Module RS485 → Ethernet' : 'Modem 4G'}</h3><label>Mã thiết bị</label><select id="hwp">${opts(list.map((x) => [esc(x.id), esc(x.name)]), p.id)}</select>
+        ${eth ? `<label>IP hiện tại của module</label><input id="hwip" inputmode="decimal" maxlength="15" placeholder="${p.id === 'auto' ? 'Để trống: board tự tìm' : `${esc(p.factory.ip)} (xuất xưởng)`}" value="${esc(V.ip)}">
+          <label>IP đặt cho module</label><input id="hwnew" inputmode="decimal" maxlength="15" value="${esc(V.newIp)}">
+          <div class="row"><div><label>Baud của thiết bị RS485</label><select id="hwb">${opts(Object.keys(p.baud).map((b) => [b, b]), V.baud)}</select></div><div><label>Parity</label><select id="hwpa">${opts(Object.keys(p.parity).map((b) => [b, b]), V.parity)}</select></div></div>
+          <label>Mật khẩu trang cấu hình module (bỏ trống nếu chưa đặt)</label><input id="hwpw" type="password" maxlength="32" value="${esc(V.password)}">
+          <p class="muted">“Cài module” đặt lại IP, cổng 502, chế độ Modbus TCP ↔ RTU, baud / parity. Cài đặt khác của module về mặc định.</p>` : '<p class="muted">Áp dụng cấu hình của mã này xuống modem. Board tự quay về cấu hình cũ nếu không nối được máy chủ trong 10 phút.</p>'}
+        <p class="muted" id="hwmsg">${esc(msg)}</p>
+        <div class="acts"><button type="button" id="scancel">Đóng</button>${eth ? '<button type="button" id="hwscan">Dò module</button>' : ''}<button type="button" class="pri" id="hwgo"${busy ? ' disabled' : ''}>${eth ? 'Cài module' : 'Áp dụng'}</button></div>
+        ${hostIp ? '<button type="button" class="big" id="hwuse" style="margin-top:8px">＋ Thêm thiết bị RS485 nối vào module này</button>' : ''}`);
+      $('#scancel', box).onclick = closeSheet;
+      $('#hwp', box).onchange = (e) => { p = list.find((x) => x.id === e.target.value); msg = ''; hostIp = ''; render(); };
+      for (const [id, k] of [['#hwip', 'ip'], ['#hwnew', 'newIp'], ['#hwb', 'baud'], ['#hwpa', 'parity'], ['#hwpw', 'password']]) { const el = $(id, box); if (el) el[el.tagName === 'SELECT' ? 'onchange' : 'oninput'] = () => { V[k] = el.value.trim(); }; }
+      const [site, device] = gw.split('/');
+      const run = (action, extra) => hwApi('/api/v1/gateway/hw', { site, device, profile: p.id, action, ...extra });
+      const go = $('#hwgo', box); const scan = $('#hwscan', box);
+      if (go) go.onclick = async () => {
+        if (busy) return;
+        busy = true; msg = 'Đang cài, khoảng 1 phút…'; render();
+        const r = await run('apply', V);
+        busy = false; msg = r.Msg || r.msg || ''; if (r.Ok && r.ip) { hostIp = r.ip; V.ip = r.ip; }
+        render();
+      };
+      if (scan) scan.onclick = async () => {
+        if (busy) return;
+        busy = true; const found = [];
+        for (let from = 2; from && box;) {
+          msg = `Đang dò 192.168.10.${from}…`; render();
+          const r = await run('scan', { from });
+          if (!r.Ok) { msg = r.Msg; break; }
+          found.push(...r.found); from = r.next; msg = '';
+        }
+        busy = false;
+        if (!msg) msg = found.length ? `Tìm thấy: ${found.join(', ')}` : 'Không thấy module nào ở 192.168.10.x. Module mới: để trống IP hiện tại rồi bấm Cài module.';
+        if (found.length) { V.ip = found[0]; hostIp = found[0]; }
+        render();
+      };
+      const use = $('#hwuse', box);
+      if (use) use.onclick = async () => { closeSheet(); await regSheet('', true); if (F.tcp) { F.tcp.Host = hostIp; if (from.model) useTpl(from.model); else sheetReg(); } };
+    };
+    render();
+  }
 
   /* Tên mẫu để hiện thay cho mã. Board khai theo thanh ghi (S.Custom) chỉ cần TÊN → hỏi thẳng server: bắt board tải mẫu (HTTPS) làm nó bận
      vài giây, "Sửa thiết bị" phải xếp hàng chờ sau. Board cũ lưu theo mẫu nằm trên board nên vẫn phải bảo board tải. */
@@ -174,6 +243,7 @@
     if (d && d.Kind === 'dio') { tab('io'); if (d.Ch) dioSheet(d.Ch > 0 ? 'do' : 'di', Math.abs(d.Ch)); return; }
     tab(d ? 'rs' : TAB);
     if (d?.Kind === 'rs485') devSheet(child);
+    else if (d?.Kind === 'tcp' && d.Host && S.TcpOk) regSheet(child, true);
     else if (child) alertSheet(child, d?.Title);
   }
 
@@ -241,21 +311,21 @@
     let h = S.NoCache ? '' : `<div class="card"><h3>Cổng RS485 (chung cho mọi thiết bị trên dây)</h3>
   <div class="row"><div><label>Tốc độ baud</label><select id="pb">${[1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200].map((b) => `<option ${b === p.Baud ? 'selected' : ''}>${b}</option>`).join('')}</select></div>
   <div><label>Khung truyền</label><select id="pp">${[['None', '8-N-1'], ['Even', '8-E-1'], ['Odd', '8-O-1']].map(([v, n]) => `<option value="${v}"${v === p.Parity ? ' selected' : ''}>${n}</option>`).join('')}</select></div></div>
-  <label>Chu kỳ đọc dữ liệu: <b id="pl">${near / 1000} giây</b></label><input id="pr" type="range" min="0" max="4" step="1" value="${POLLS.indexOf(near)}" style="padding:0">
+  <label>Chu kỳ đọc dữ liệu: <b id="pl">${near / 1000} giây</b></label><input id="pr" type="range" min="0" max="5" step="1" value="${POLLS.indexOf(near)}" style="padding:0">
   <p><button class="pri" style="width:100%" id="psave">Lưu cổng RS485</button></p>${p.Set ? '' : '<p class="muted">Chưa lưu — mặc định 9600, 8-N-1, 2 giây.</p>'}</div>`;
-    const ds = devs('rs485');
+    const ds = [...devs('rs485'), ...(S.TcpOk ? ethDevs() : [])];
     h += ds.length || S.NoCache ? '' : '<p class="muted">Chưa có thiết bị RS485. Bấm nút bên dưới để thêm.</p>';
     for (const d of ds) {
       const pr = PR[d.Child];
-      const set = [...(d.Model && d.Model !== 'custom' ? [['Mẫu', tplName(d.Model)]] : []), ['Slave ID', d.Unit], ['Thông số', d.Fields.map((f) => `${f.Label}${f.Unit ? ` (${f.Unit})` : ''}`).join(', ')]];
+      const set = [...(d.Model && d.Model !== 'custom' ? [['Mẫu', tplName(d.Model)]] : []), ...(d.Host ? [['Module Ethernet', `${d.Host}:${d.Port}`]] : []), ['Slave ID', d.Unit], ['Thông số', d.Fields.map((f) => `${f.Label}${f.Unit ? ` (${f.Unit})` : ''}`).join(', ')]];
       h += `<div class="card dev"><div class="t">${esc(d.Title)}${d.Paused ? ' <span class="muted">(tạm dừng)</span>' : ''}${queuedFor(`dev:${d.Child}`) ? ' <span class="st">⏳ chờ áp dụng</span>' : ''}</div>${kv(set)}
     <div class="vals">${S.Offline ? '<span class="muted">Chưa có giá trị đo (board mất kết nối)</span>' : valsHtml(d)}</div>
     ${pr ? `<div class="probe"><span class="dot ${pr.Ok ? 'on' : 'bad'}"></span>${pr.Ok ? (pr.Items || []).filter((x) => x.Value !== undefined).map((x) => `${fmt(x.Value)} ${esc(x.Unit)}`).join(' | ') : esc(pr.Msg || 'Không đọc được')}</div>` : ''}
     <div class="acts"><button class="pri" data-probe="${esc(d.Child)}"${S.Offline ? ' disabled' : ''}>Đọc thử</button><button data-edit="${esc(d.Child)}">Sửa</button><button class="dan" data-rm="${esc(d.Child)}">Xoá</button></div></div>`;
     }
-    const other = (S.Devices || []).filter((d) => d.Kind === 'tcp' || d.Kind === 'other');
+    const other = (S.Devices || []).filter((d) => (d.Kind === 'tcp' && !(S.TcpOk && d.Host)) || d.Kind === 'other');
     if (other.length) h += `<p class="muted">Thiết bị khác (cài bằng GatewayApp): ${other.map((d) => esc(d.Title)).join(', ')}</p>`;
-    return `${h}<button class="pri big" id="radd">＋ Thêm thiết bị RS485</button>`;
+    return `${h}<button class="pri big" id="radd">＋ Thêm thiết bị RS485</button>${S.TcpOk && S.Custom ? '<button class="big" id="eadd" style="margin-top:8px">＋ Thêm thiết bị qua Ethernet (Modbus TCP)</button>' : ''}<button class="big" id="hwmodem" style="margin-top:8px">＋ Modem 4G (chọn mã)</button>`;
   }
   function wireRs() {
     const main = $('#ba-main', box);
@@ -267,12 +337,14 @@
       toast(j.Ok ? (j.Msg || 'Đã lưu') : (j.Msg || j.Err), j.Ok ? 'ok' : 'bad'); draw();
     };
     $('#radd', main).onclick = () => devSheet('');
+    const eadd = $('#eadd', main); if (eadd) eadd.onclick = () => regSheet('', true);
+    const hm = $('#hwmodem', box); if (hm) hm.onclick = () => hwSheet('modem');
     main.querySelectorAll('[data-probe]').forEach((b) => { b.onclick = async () => {
       const c = b.dataset.probe; PR[c] = { Ok: true, Items: [], Msg: '' }; toast('Đang đọc thử…');
       const j = await m('POST', '/api/m/probe', { Child: c }); PR[c] = j; draw();
       toast(j.Ok ? 'Đọc được — đấu dây đúng' : `Không đọc được: ${j.Msg || ''}`, j.Ok ? 'ok' : 'bad');
     }; });
-    main.querySelectorAll('[data-edit]').forEach((b) => { b.onclick = () => devSheet(b.dataset.edit); });
+    main.querySelectorAll('[data-edit]').forEach((b) => { b.onclick = () => (ethDevs().some((d) => d.Child === b.dataset.edit) ? regSheet(b.dataset.edit, true) : devSheet(b.dataset.edit)); });
     main.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = () => removeDev(b.dataset.rm, true); });
   }
   async function removeDev(c, rs) {
@@ -304,8 +376,9 @@
       if (!key) { const base = slugOf(r.label, '_', 28) || `r${r.addr}`; key = base; for (let i = 2; used.has(key) || seen.has(key); i++) key = `${base}_${i}`; r.key = key; }
       seen.add(key);
       const access = r.fc === 4 ? 'r' : r.access;
-      const f = { key, label: r.label.trim() || `Thanh ghi ${r.addr}`, unit: r.unit.trim(), addr: Number(r.addr), fc: r.fc, type: r.type, order: r.order, scale: access !== 'r' && r.kind === 'toggle' ? 1 : Number(r.scale) || 1, access, kind: access === 'r' ? 'gauge' : (r.kind === 'toggle' ? 'toggle' : 'slider') };
-      if (access !== 'r') {
+      const f = { key, label: r.label.trim() || `Thanh ghi ${r.addr}`, unit: r.unit.trim(), addr: Number(r.addr), fc: r.fc, type: r.type, order: r.order, scale: access !== 'r' && r.kind === 'toggle' ? 1 : Number(r.scale) || 1, access, kind: access === 'r' ? (r.kind === 'number' ? 'number' : 'gauge') : (r.kind === 'toggle' ? 'toggle' : 'slider') };
+      if (access === 'r') { if (given(r.min)) f.min = Number(r.min); if (given(r.max)) f.max = Number(r.max); }
+      else {
         if (r.wfc === 16 || WORDS[r.type] > 1) f.wfc = 16;
         if (f.kind === 'slider') { if (given(r.min)) f.min = Number(r.min); if (given(r.max)) f.max = Number(r.max); }
         else { for (const k of ['von', 'voff', 'ron', 'raddr']) if (given(r[k]) && WORDS[r.type] === 1) f[k] = Number(r[k]); if (r.on) f.on = r.on; if (r.off) f.off = r.off; }
@@ -315,6 +388,7 @@
     return { id: slugOf(F.title, '-', 24) || 'rs485', name: F.title.trim() || 'Thiết bị RS485', icon: 'dev', fields };
   }
   const regErr = () => {
+    if (F.tcp && !/^(\d{1,3}\.){3}\d{1,3}$/.test(F.tcp.Host)) return 'Nhập địa chỉ IP của module Ethernet.';
     if (!F.regs.length) return 'Thêm ít nhất một thanh ghi.';
     for (const [i, r] of F.regs.entries()) {
       if (!given(r.addr) || !Number.isInteger(Number(r.addr)) || r.addr < 0 || r.addr > 65535) return `Thanh ghi số ${i + 1}: địa chỉ từ 0 đến 65535.`;
@@ -323,8 +397,10 @@
     return '';
   };
 
-  async function regSheet(child) {
-    F = { child: child || '', title: '', unit: nextFree(), regs: [newReg()], read: {}, note: '', saved: Boolean(child) };
+  async function regSheet(child, eth) {
+    const old = eth && child ? ethDevs().find((x) => x.Child === child) : null;
+    F = { child: child || '', title: '', unit: eth ? 1 : nextFree(), regs: [newReg()], read: {}, note: '', saved: Boolean(child),
+      tcp: eth ? { Host: old?.Host || '', Port: old?.Port || 502 } : null };
     if (!child) return sheetReg();
     const mine = F;
     openSheet('<p class="muted">Đang đọc thiết bị…</p><div class="acts"><button type="button" id="scancel">Huỷ</button></div>');
@@ -332,7 +408,8 @@
     const j = await m('POST', '/api/m/regs', { Child: child });
     if (!box || F !== mine) return;
     if (!j.Ok) { closeSheet(); return toast(j.Msg || 'Không đọc được thiết bị', 'bad'); }
-    Object.assign(F, { title: j.Title || '', unit: j.Unit, regs: (j.Fields || []).map((f) => ({ ...f, label: f.label || f.key, unit: f.unit || '', order: fixOrder(f.type, f.order), kind: f.access === 'r' ? 'gauge' : (f.kind === 'toggle' ? 'toggle' : 'slider') })) });
+    if (j.Tcp) F.tcp = { Host: j.Tcp.Host, Port: j.Tcp.Port };
+    Object.assign(F, { title: j.Title || '', unit: j.Unit, regs: (j.Fields || []).map((f) => ({ ...f, label: f.label || f.key, unit: f.unit || '', order: fixOrder(f.type, f.order), kind: f.access === 'r' ? (f.kind === 'number' ? 'number' : 'gauge') : (f.kind === 'toggle' ? 'toggle' : 'slider') })) });
     sheetReg();
   }
 
@@ -351,14 +428,30 @@
       ${w ? `<div class="row"><div><label>Điều khiển kiểu</label><select data-k="kind">${opts([['slider', 'Đặt giá trị (số)'], ['toggle', 'Bật / tắt']], tg ? 'toggle' : 'slider')}</select></div><div><label>Lệnh ghi</label><select data-k="wfc">${opts(WORDS[r.type] > 1 ? [[16, 'FC16']] : [[6, 'FC06 (thường gặp)'], [16, 'FC16']], r.wfc === 16 || WORDS[r.type] > 1 ? 16 : 6)}</select></div></div>
         ${tg ? `<div class="row"><div><label>Chữ khi bật</label><input data-k="on" maxlength="16" placeholder="Bật" value="${esc(r.on || '')}"></div><div><label>Chữ khi tắt</label><input data-k="off" maxlength="16" placeholder="Tắt" value="${esc(r.off || '')}"></div></div>
         ${WORDS[r.type] === 1 ? `<details${r.open ? ' open' : ''}><summary>Thiết bị dùng số khác 1 / 0 (biến tần…)</summary><div class="row">${num('von', 'Ghi khi Bật', '1')}${num('voff', 'Ghi khi Tắt', '0')}</div><div class="row">${num('raddr', 'Thanh ghi trạng thái', 'như trên')}${num('ron', 'Đọc ra = đang bật', '')}</div></details>` : ''}`
-    : `<div class="row">${num('min', 'Cho ghi nhỏ nhất', 'không giới hạn')}${num('max', 'Cho ghi lớn nhất', 'không giới hạn')}</div>`}` : ''}
+    : `<div class="row">${num('min', 'Cho ghi nhỏ nhất', 'không giới hạn')}${num('max', 'Cho ghi lớn nhất', 'không giới hạn')}</div>`}`
+    : `<div class="row">${num('min', 'Thang đồng hồ từ', '0')}${num('max', 'đến', '100')}</div>`}
       <div class="row" style="align-items:center;margin-top:8px"><div>${readLine}</div><button type="button" class="dan" data-del="${i}" style="flex:none">Bỏ</button></div>${test}</div>`;
+  }
+
+  /** Chọn mã thiết bị đã lưu trên máy chủ: điền đủ Slave ID, thanh ghi, IP module mặc định — chỉ còn bấm Lưu. */
+  function useTpl(id) {
+    const t = (CAT || []).find((x) => x.id === id); F.model = id; F.read = {}; F.saved = false;
+    if (!t) return;
+    if (!F.title) F.title = t.name;
+    F.serial = t.serial;
+    if (t.unit && !unitUser(t.unit)) F.unit = t.unit;
+    if (F.tcp && !F.tcp.Host) F.tcp.Host = '192.168.10.10';
+    F.regs = t.fields.map((f) => ({ ...f, label: f.label || f.key, unit: f.unit || '', order: fixOrder(f.type, f.order), kind: f.access === 'r' ? (f.kind === 'number' ? 'number' : 'gauge') : (f.kind === 'toggle' ? 'toggle' : 'slider') }));
+    sheetReg();
   }
 
   function sheetReg() {
     const used = unitUser(F.unit);
     const wrap = $('#ba-sheet .in', box); const top = wrap?.scrollTop || 0;
-    openSheet(`<h3>${F.child ? 'Sửa thiết bị' : 'Thêm thiết bị RS485'}</h3>
+    openSheet(`<h3>${F.child ? 'Sửa thiết bị' : F.tcp ? 'Thêm thiết bị qua Ethernet' : 'Thêm thiết bị RS485'}</h3>
+      ${F.tcp ? `<div class="row"><div style="flex:2"><label>Địa chỉ IP của module Ethernet</label><input id="eh" inputmode="decimal" maxlength="15" placeholder="Ví dụ: 192.168.10.10" value="${esc(F.tcp.Host)}"></div><div><label>Cổng</label><input id="ep" type="number" inputmode="numeric" min="1" max="65535" value="${esc(F.tcp.Port)}"></div></div>
+      <p class="muted">Module phải cùng mạng với board. Cắm thẳng module vào board (không qua router): đặt module trong dải 192.168.10.x. Module RS485 → Ethernet đặt ở chế độ “Modbus TCP ↔ RTU”.</p>${F.child ? '' : '<button type="button" class="big" id="hweth">Module mới? Cài bằng board (không cần máy tính)</button>'}` : ''}
+      ${!F.child && CAT?.length ? `<label>Thiết bị mẫu có sẵn</label><select id="usetpl"><option value="">— Tự khai từng thanh ghi —</option>${opts(CAT.map((t) => [esc(t.id), esc(t.name)]), F.model || '')}</select>` : ''}
       <label>Tên thiết bị</label><input id="ti" maxlength="40" placeholder="Ví dụ: Biến tần bơm 1" value="${esc(F.title)}">
       <label>Địa chỉ trạm (Slave ID)</label>
       <div class="stepper"><button type="button" data-u="-1">−</button><input id="un" type="number" inputmode="numeric" min="1" max="247" value="${F.unit}" class="${used ? 'err' : ''}"><button type="button" data-u="1">+</button></div>
@@ -373,6 +466,10 @@
     const again = $('#ba-sheet .in', box); if (again) again.scrollTop = top;
     const dirty = (r) => { F.saved = false; if (r) delete F.read[r.key]; };
     $('#ti', sh).oninput = (e) => { F.title = e.target.value; };
+    const he = $('#hweth', sh); if (he) he.onclick = () => hwSheet('eth', { model: F.model, serial: F.serial });
+    const use = $('#usetpl', sh);
+    if (use) use.onchange = () => { useTpl(use.value); };
+    for (const [id, k] of [['#eh', 'Host'], ['#ep', 'Port']]) { const el = $(id, sh); if (el) el.oninput = () => { F.tcp[k] = k === 'Port' ? Number(el.value) : el.value.trim(); F.saved = false; F.read = {}; }; }
     sh.querySelectorAll('[data-u]').forEach((b) => { b.onclick = () => { F.unit = Math.min(247, Math.max(1, F.unit + Number(b.dataset.u))); F.read = {}; dirty(); sheetReg(); }; });
     $('#un', sh).onchange = (e) => { F.unit = Math.min(247, Math.max(1, +e.target.value || 1)); F.read = {}; dirty(); sheetReg(); };
     sh.querySelectorAll('[data-r]').forEach((card) => {
@@ -408,9 +505,9 @@
   async function testRead(quiet) {
     const bad = regErr(); if (bad) return toast(bad, 'bad');
     // board chưa lưu cổng RS485 lần nào thì không đọc được → lưu luôn thông số đang hiện (mặc định 9600 8-N-1)
-    if (S?.Port && !S.Port.Set) await mut('PUT', '/api/m/port', { Baud: S.Port.Baud, Parity: S.Port.Parity, PollMs: S.Port.PollMs });
+    if (!F.tcp && S?.Port && !S.Port.Set) await mut('PUT', '/api/m/port', { Baud: S.Port.Baud, Parity: S.Port.Parity, PollMs: S.Port.PollMs });
     const mine = F; if (!quiet) note('Đang đọc thử…');
-    const j = await m('POST', '/api/m/probe', F.saved ? { Child: F.child } : { Custom: toTpl(), Unit: F.unit });
+    const j = await m('POST', '/api/m/probe', F.saved ? { Child: F.child } : { Custom: toTpl(), Unit: F.unit, Tcp: F.tcp || undefined });
     if (!box || F !== mine) return;
     F.read = {}; for (const x of j.Items || []) F.read[x.Field] = x;
     F.note = j.Ok ? 'Đọc được. Số nào vô lý thì đổi “Chia cho”, kiểu dữ liệu hoặc thứ tự byte rồi đọc lại.' : `Chưa đọc được: ${j.Msg || ''} Kiểm tra dây A/B, Slave ID và tốc độ cổng RS485.`;
@@ -420,7 +517,7 @@
     const bad = regErr(); if (bad) return toast(bad, 'bad');
     const mine = F; const btn = $('#ssave', box); btn.disabled = true; btn.textContent = 'Đang lưu…';
     if (!await saveAlerts()) { if (F === mine) sheetReg(); return; }
-    const j = await mut('POST', '/api/m/device', { Custom: toTpl(), Unit: F.unit, Title: F.title.trim(), Child: F.child || undefined });
+    const j = await mut('POST', '/api/m/device', { Custom: toTpl(), Unit: F.unit, Title: F.title.trim(), Child: F.child || undefined, Tcp: F.tcp || undefined });
     if (!box || F !== mine) return;
     if (!j.Ok) { if (j.Suggest) F.unit = j.Suggest; toast(j.Msg || j.Err || 'Không lưu được', 'bad'); return sheetReg(); }
     if (j.Queued) { closeSheet(); toast(j.Msg, 'ok'); return draw(); }

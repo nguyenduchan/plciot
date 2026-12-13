@@ -91,8 +91,8 @@ void defaults() {
   c["Site"] = "factory1";
   c["Device"] = "wsh-" + macTail();
   c["Mobile"] = "Off";
-  c["PollMs"] = 1000;
-  c["CloudTelemetryMinMs"] = 2000;
+  c["PollMs"] = 500;
+  c["CloudTelemetryMinMs"] = 1000;
   c["Pack"].to<JsonArray>();
   c["Connections"].to<JsonArray>();
   g_raw["Fields"].to<JsonObject>();
@@ -156,7 +156,7 @@ void wipeOwnerData() {
 
 void storeReset() {
   wipeOwnerData();
-  netReset();   // quên IP đã đặt vẫn tìm lại được board: về 192.168.1.200
+  netReset();   // quên IP đã đặt vẫn tìm lại được board: về chế độ tự động (DHCP, không có thì NET_AUTO_IP)
   storeApply();
 }
 
@@ -215,6 +215,10 @@ void storeApply() {
     f.access = accessOf(p["Access"]); f.type = typeOf(p["DataType"]);
     f.swap = p["WordSwap"] | false; f.enabled = p["Enabled"] | true;
     f.unit = String(p["Params"]["unit"] | "1").toInt();
+    if (f.proto == Proto::ModbusTcp) {
+      const String h = p["Params"]["host"] | "";
+      if (h.length() > 0 && h.length() < f.host.size()) { std::copy(h.begin(), h.end(), f.host.begin()); f.port = static_cast<uint16_t>(String(p["Params"]["port"] | "502").toInt()); }
+    }
     f.fc = String(p["Params"]["fc"] | "3") == "4" ? 4 : 3;
     f.wfc = String(p["Params"]["wfc"] | "") == "16" ? 16 : 0;
     f.bswap = String(p["Params"]["bswap"] | "") == "1";
@@ -295,7 +299,12 @@ String storeValidate(JsonObjectConst c) {
       if (String(p["Params"]["vmin"] | "").length() && String(p["Params"]["vmax"] | "").length() && lo >= hi) { return what + ": Params.vmin phải nhỏ hơn vmax."; }
       if (vm && tmp.words() != 1) { return what + ": giá trị ghi bật/tắt chỉ dùng cho kiểu 1 thanh ghi (UInt16/Int16/Bool)."; }
     }
-    if (proto == "ModbusRtu") { useRtu = true; } else { useTcp = true; }
+    const String host = p["Params"]["host"] | "";
+    if (proto == "ModbusTcp" && host.length()) {
+      const int32_t pt = String(p["Params"]["port"] | "502").toInt();
+      if (host.length() >= kHostMax || pt < 1 || pt > 65535) { return what + ": địa chỉ / cổng module Modbus TCP không hợp lệ."; }
+    }
+    if (proto == "ModbusRtu") { useRtu = true; } else if (!host.length()) { useTcp = true; }
     String mk = p["MqttKey"] | ""; mk.trim(); const String wire = mk.length() ? mk : field;
     if (!wireOk(wire)) { return "Pack: khoá MQTT \"" + wire + "\" của " + what + " chỉ gồm chữ, số, '_' (tối đa 32 ký tự)."; }
     const String wk = child + "\x01" + wire;

@@ -70,6 +70,11 @@ constexpr std::array<uint8_t, 8> DI_PINS = {4, 5, 6, 7, 8, 9, 10, 11};
 #define NET_DEFAULT_IP   "192.168.1.200"
 #define NET_DEFAULT_MASK "255.255.255.0"
 #define NET_DEFAULT_GW   "192.168.1.1"
+// Chế độ mạng TỰ ĐỘNG (mặc định): xin DHCP; không ai cấp (dây cắm thẳng module Ethernet) → dùng địa chỉ riêng dưới đây.
+// Cố ý KHÁC 192.168.1.x: module Waveshare xuất xưởng ở 192.168.1.200 và Wi-Fi văn phòng / nhà thường là 192.168.1.x (trùng dải → đi nhầm cổng).
+#define NET_AUTO_IP      "192.168.10.1"
+const uint32_t kNetDhcpWaitMs = 20000;       // cắm cáp bao lâu không có DHCP thì dùng NET_AUTO_IP
+const uint32_t kNetDhcpRetryMs = 300000;     // đang dùng NET_AUTO_IP mà ngần này không thiết bị Modbus TCP nào trả lời → xin DHCP lại (router khởi động chậm)
 #define NET_DEFAULT_DNS  ""          // rỗng = DNS TỰ ĐỘNG theo mạng (DNS DHCP của Wi-Fi, không có thì router) — KHÔNG ép DNS công cộng (mạng công ty chặn 8.8.8.8)
 
 // Giao thức/giao tiếp phần cứng board HỖ TRỢ THẬT (firmware báo cho gateway qua gói tìm thiết bị UDP → ApiHello.Protocols; GatewayApp dựng danh sách giao thức theo đây).
@@ -198,6 +203,8 @@ const uint32_t kWifiStaleMs = 5UL * 60 * 1000, kWifiStaleMaxMs = 30UL * 60 * 100
 const uint32_t kWifiRebootMs = 2UL * 3600 * 1000;   // phương án cuối: mất Wi-Fi ngần này (mọi DO tắt, không dây, không PC giữ lease) → khởi động lại MỘT lần
 const uint32_t kWifiRebootDelayMs = 1000;
 // Modbus
+const size_t kTcpSlots = 4;                  // số kết nối Modbus TCP giữ mở cùng lúc (mỗi module Ethernet một kết nối)
+const size_t kHostMax = 40;                  // độ dài địa chỉ module Modbus TCP riêng của thiết bị (kể cả ký tự kết thúc)
 const uint32_t kModbusTcpMs = 2000;          // Modbus TCP: nối + mỗi lần chờ trả lời
 const uint32_t kModbusRtuBaseMs = 150;       // RTU: chờ = 150 ms + thời gian truyền khung theo baud
 const size_t kMbFrameMax = 260;              // bộ đệm một khung Modbus (ADU RTU tối đa 256 byte + dư) — cấp phát trên stack, không heap
@@ -254,6 +261,17 @@ const uint32_t kRefreshDeferMs = 60000, kRefreshDeferMaxMs = 1800000;   // hoãn
 const uint32_t kRefreshClaimedMs = 300000, kRefreshUnclaimedMs = 60000; // chu kỳ hỏi lại cấu hình server
 const uint32_t kFirstRefreshMs = 5000;       // sau khi nối MQTT
 const int kLiveTtlMinSec = 5, kLiveTtlMaxSec = 600, kLiveTtlDefSec = 60;   // "có người xem webapp"
+const int kTeleSlackMs = 100;
+// debug từ xa (debug.cpp)
+const size_t kModemProfileCmds = 8;                  // số lệnh tối đa trong một chuỗi lệnh của hồ sơ modem
+const size_t kModemProfileMax = 32;                  // số mục tối đa trong hồ sơ modem
+const uint32_t kModemProfileTrialMs = 10UL * 60 * 1000;   // hồ sơ mới không nối được cloud trong ngần này → bỏ
+const size_t kDbgFindMax = 16384, kDbgFindKeep = 256;     // tìm chuỗi trong trả lời dài (trang web của module)
+const uint32_t kDbgTempIpMaxSec = 120;
+const size_t kDbgRxMax = 2048;               // byte nhận tối đa một lệnh gửi thô
+const uint32_t kDbgWaitDefMs = 1000, kDbgWaitMaxMs = 4000, kDbgTcpIdleMs = 200, kDbgRtuIdleMs = 60;
+const uint32_t kDbgScanWaitMs = 250, kDbgTcpConnectMs = 200, kDbgSessionGapMs = 600000;
+const int kDbgScanUnits = 16, kDbgScanHosts = 32, kDbgLogLines = 30;                 // dung sai nhịp gửi telemetry so với vòng đọc
 const uint32_t kLoopStatWinMs = 10000;       // cửa sổ đo lượt dài nhất (gửi kèm ack)
 // API LAN
 const uint32_t kSessionIdleMs = 30 * 60 * 1000UL;   // phiên PC quản trị
@@ -320,7 +338,6 @@ constexpr std::array<int, 5> kModemBauds = {115200, 9600, 19200, 38400, 57600}; 
 const char* const kModemDefaultApn = "v-internet";   // APN Viettel
 const size_t kModemApnMax = 50;              // giới hạn của AT+APN
 // Hỏi tổng đài bằng SMS. Số và nội dung CỐ ĐỊNH (không cho gõ tự do): tin nhắn tuỳ ý có thể đăng ký gói cước / gọi dịch vụ tính tiền.
-const char* const kModemSmsNumber = "191";
 // Lệnh AT CHỈ ĐỌC gửi từ xa (webapp → server → sys modem_at, có chữ ký server). Không có "=": đổi cấu hình modem chỉ làm tại chỗ (đổi APN từ xa = mất đường 4G duy nhất).
 constexpr std::array<const char*, 13> kModemReadTags = {"CSQ", "SYSINFO", "ICCID", "IMEI", "CNUM", "CIP", "CCLK", "VER", "APN", "WKMOD", "SIMSWITCH", "CEREG", "CGATT"};
 const size_t kModemSmsToLen = 3, kModemSmsTextMax = 24;   // SMS từ xa: đầu số nhà mạng 3 chữ số, nội dung ngắn (không tới số thường / đầu số tính phí)
@@ -410,7 +427,6 @@ const uint32_t kModemHttpRetryMs = 4000, kModemHttpWaitMs = 20000;
 const int kModemLinkFailMax = 6;             // nối cloud qua 4G hỏng liên tiếp → khởi động lại modem
 // Đưa modem có sẵn cài đặt BẤT KỲ về cấu hình chuẩn (docs/MODEM-4G.md mục "Cấu hình chuẩn")
 constexpr std::array<int, 11> kModemScanBauds = {115200, 9600, 19200, 38400, 57600, 4800, 2400, 1200, 230400, 460800, 921600};   // AT+UART: 1200–921600, parity NONE/ODD/EVEN, 8 bit dữ liệu
-const char* const kModemLoginDefault = "usr_cn";     // AT+SIGNINAT mặc định hãng (modem bật khoá cấu hình AT+SAFEATEN)
 const size_t kModemCmdPwLen = 10;            // AT+CMDPW tối đa 10 ký tự: thay mật khẩu công khai "usr.cn#" của lệnh AT gửi qua SMS / mạng / dòng dữ liệu
 const int kModemStdVersion = 1;              // tăng khi cấu hình chuẩn có mục mới chỉ khôi phục gốc mới xoá được → modem đã nhận cũng khôi phục gốc lại một lần
 const uint32_t kModemFullScanGapMs = 30UL * 60 * 1000;   // tự dò mọi tốc độ × parity tối đa 30 phút một lần (bấm Lưu / Khôi phục gốc thì dò ngay)

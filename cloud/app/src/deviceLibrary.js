@@ -95,7 +95,9 @@ export function validateTemplate(t, idFromPath) {
   test = [...new Set(test)].slice(0, 3);
   if (!test.length) test = out.filter((f) => f.access !== 'w').slice(0, 3).map((f) => f.key);
   if (!test.length) throw new Error('Mẫu cần ít nhất một thông số ĐỌC được (để thợ bấm "Đọc thử").');
+  const unit = Number(t.unit);   // Slave ID thường dùng của mã này: chọn mã là điền sẵn
   return {
+    ...(Number.isInteger(unit) && unit >= 1 && unit <= 247 ? { unit } : {}),
     id, name, brand: str(t.brand, 32), model: str(t.model, 32), icon: str(t.icon, 16) || 'dev', note: str(t.note, 200),
     serial: { baud, parity }, test, fields: out,
   };

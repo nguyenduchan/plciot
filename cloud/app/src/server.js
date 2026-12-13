@@ -47,11 +47,12 @@ import { publicSite } from './publicSite.js';
 import { mountAlertCalls } from './alertCalls.js';
 import { mountPartnerRoutes } from './partnerRoutes.js';
 import { mountAdminOps } from './adminOps.js';
-import { mountRemoteAdmin } from './remoteAdmin.js';
+import { mountRemoteAdmin, callGateway } from './remoteAdmin.js';
 import { mountGatewayLogic } from './gatewayLogic.js';
 import { mountLogicScripts } from './logicScripts.js';
 import { mountLogicScenarios } from './logicScenarios.js';
 import { mountDeviceLibrary } from './deviceLibrary.js';
+import { mountHwProfiles } from './hwProfiles.js';
 import { mountGatewayNames } from './gatewayNames.js';
 import { mountUserContact } from './userContact.js';
 import { mountNocode, startNocodeSweep } from './nocode.js';
@@ -345,6 +346,7 @@ const logicScripts = mountLogicScripts(app, { db, admin: radmin, requireAuth, se
 mountLogicScenarios(app, { db, admin: radmin, requireAuth, security: controlApi, scripts: logicScripts });   // kịch bản: admin lưu → chủ trạm chọn trên webapp (logicScenarios.js)
 mountGatewayLogic(app, { db, requireAuth, security: controlApi, admin: radmin });   // chương trình logic: admin đề xuất (text) → chủ trạm duyệt; chủ trạm tự cài hẹn giờ
 mountDeviceLibrary(app, { db, admin: radmin });   // thư viện thiết bị mẫu RS485: GatewayAdmin soạn, board Waveshare tải cho trang cài đặt điện thoại (docs/MOBILE-SETUP.md)
+mountHwProfiles(app, { db, requireAuth, admin: radmin, callGateway });   // phần cứng nối với board chọn theo mã (dữ liệu, docs/HW-PROFILES.md)
 mountOtaAdmin(app, { db, admin: radmin, releasesDir: path.resolve(process.env.RELEASES_DIR || path.join(DATA_DIR, '..', '..', '..', 'releases')) });   // admin xem OTA + ẩn bản firmware lỗi
 mountAdminOps(app, {
   db, requireAuth, requireAdmin, reauth,

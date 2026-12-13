@@ -77,8 +77,19 @@ export function initRemoteAdminTables(db) {
       updated_at INTEGER,
       PRIMARY KEY (site, device)
     );
+    CREATE TABLE IF NOT EXISTS remote_debug_consent (
+      site TEXT NOT NULL,
+      device TEXT NOT NULL,
+      until INTEGER NOT NULL DEFAULT 0,
+      updated_by INTEGER,
+      updated_at INTEGER,
+      PRIMARY KEY (site, device)
+    );
   `);
 }
+
+/** Chủ trạm bật debug phần cứng từ xa: có hạn, tự tắt. */
+export const DEBUG_TTL_MS = 60 * 60_000;
 
 export const keyIdOf = (spki) => crypto.createHash('sha256').update(Buffer.from(spki, 'base64url')).digest('hex').slice(0, 16);
 
@@ -211,6 +222,35 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
 
   const consentOf = (site, device) => Boolean(db.prepare('SELECT enabled FROM remote_admin_consent WHERE site = ? AND device = ?').get(site, device)?.enabled);
 
+  /** Hạn debug còn lại (0 = tắt). Cần CẢ "Hỗ trợ từ xa" đang bật: tắt hỗ trợ là tắt luôn debug. */
+  const debugUntil = (site, device) => {
+    const until = db.prepare('SELECT until FROM remote_debug_consent WHERE site = ? AND device = ?').get(site, device)?.until || 0;
+    return until > Date.now() && consentOf(site, device) ? until : 0;
+  };
+
+  app.get('/api/v1/radmin/debug', limit, requireAdminAny, (req, res) => {
+    res.json({ until: debugUntil(String(req.query.site || ''), String(req.query.device || '')) });
+  });
+
+  /**
+   * Một lệnh debug phần cứng (docs/REMOTE-ADMIN.md, mục "Chế độ debug"). Thân: {site, device, req:{Op, …}}. Chỉ board Waveshare; server gắn
+   * mã "debug" vào gói rpc được ký khi chủ trạm đang bật. Mọi lệnh vào audit_log.
+   */
+  app.post('/api/v1/radmin/debug', limit, requireAdminAny, writeGuard, async (req, res) => {
+    const site = String(req.body?.site || ''), device = String(req.body?.device || '');
+    const cmd = req.body?.req;
+    if (!cmd || typeof cmd !== 'object' || typeof cmd.Op !== 'string') return bad(res, 400, 'bad_request');
+    const dev = db.prepare('SELECT site, device, mqtt_id FROM devices WHERE site = ? AND device = ?').get(site, device);
+    if (!dev?.mqtt_id) return bad(res, 404, 'gateway_not_found');
+    if (!debugUntil(dev.site, dev.device)) return bad(res, 403, 'debug_not_enabled');
+    const cl = db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(dev.site, dev.device);
+    if (!String(cl?.version || '').startsWith('mcu')) return bad(res, 400, 'not_mcu');
+    const body = JSON.stringify(cmd);
+    const r = await callGateway(dev.mqtt_id, { method: 'POST', path: '/api/debug', body, label: String(req.radmin.label).replace(/^owner:/i, 'adm-owner:'), mcu: true, appr: 'debug' });
+    audit(db, 'radmin_debug', { ip: clientIp(req), detail: `${req.radmin.label} ${dev.site}/${dev.device} → ${r.status} ${body}`.slice(0, 500) });
+    res.json({ status: r.status, body: r.body });
+  });
+
   /** Danh sách gateway: chỉ gateway có MQTT id (đã đăng ký); Allowed = chủ đã cho phép. */
   app.get('/api/v1/radmin/gateways', limit, requireAdminAny, (req, res) => {
     // Số lượng rất lớn: KHÔNG liệt kê hết. Chỉ trả khi có từ khoá q (hoặc gw=site/device chính xác); tối đa `limit` (mặc định 30).
@@ -270,7 +310,20 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
     const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
     const mine = db.prepare('SELECT DISTINCT site, gateway_device AS device FROM user_devices WHERE user_id = ?').all(u.id).filter((g) => !isShared(db, u.id, g.site, g.device));
     if (u.notify_site && u.notify_device && !isShared(db, u.id, u.notify_site, u.notify_device) && gatewaysOfUser(db, u).some((g) => g.site === u.notify_site && g.device === u.notify_device) && !mine.some((g) => g.site === u.notify_site && g.device === u.notify_device)) mine.unshift({ site: u.notify_site, device: u.notify_device });
-    res.json({ gateways: mine.map((g) => ({ ...g, name: gatewayName(db, g.site, g.device), allowed: consentOf(g.site, g.device) })) });
+    res.json({ gateways: mine.map((g) => ({ ...g, name: gatewayName(db, g.site, g.device), allowed: consentOf(g.site, g.device), debugUntil: debugUntil(g.site, g.device) })) });
+  });
+
+  app.put('/api/v1/remote-debug', requireAuth, (req, res) => {
+    const site = String(req.body?.site || ''), device = String(req.body?.device || ''), on = Boolean(req.body?.on);
+    const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    if (!u || !owns(u, site, device)) return bad(res, 403, 'not_owner');
+    if (on && !consentOf(site, device)) return bad(res, 403, 'radmin_not_allowed');
+    const until = on ? Date.now() + DEBUG_TTL_MS : 0;
+    db.prepare(`INSERT INTO remote_debug_consent (site, device, until, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(site, device) DO UPDATE SET until = excluded.until, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
+      .run(site, device, until, u.id, Date.now());
+    audit(db, on ? 'radmin_debug_on' : 'radmin_debug_off', { userId: u.id, ip: clientIp(req), detail: `${site}/${device}` });
+    res.json({ ok: true, until });
   });
 
   app.put('/api/v1/remote-support', requireAuth, (req, res) => {
@@ -280,6 +333,7 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
     db.prepare(`INSERT INTO remote_admin_consent (site, device, enabled, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(site, device) DO UPDATE SET enabled = excluded.enabled, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
       .run(site, device, on ? 1 : 0, u.id, Date.now());
+    if (!on) db.prepare('UPDATE remote_debug_consent SET until = 0 WHERE site = ? AND device = ?').run(site, device);
     audit(db, on ? 'radmin_consent_on' : 'radmin_consent_off', { userId: u.id, ip: clientIp(req), detail: `${site}/${device}` });
     res.json({ ok: true, allowed: on });
   });
@@ -376,5 +430,5 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
     res.json(r);
   });
 
-  return { requireAdminKey, requireAdminAny, writeGuard, limit, consentOf, owns };
+  return { requireAdminKey, requireAdminAny, writeGuard, limit, consentOf, owns };   // owns, limit: hwProfiles.js dùng lại
 }

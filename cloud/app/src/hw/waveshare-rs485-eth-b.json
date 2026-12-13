@@ -1,0 +1,14 @@
+{
+  "id": "waveshare-rs485-eth-b",
+  "kind": "eth",
+  "name": "Waveshare RS485 TO ETH (B)",
+  "modbusPort": 502,
+  "factory": { "ip": "192.168.1.200", "boardIp": "192.168.1.201" },
+  "baud": { "1200": "0", "2400": "1", "4800": "2", "9600": "4", "19200": "6", "38400": "8", "57600": "9", "115200": "B" },
+  "parity": { "None": "0", "Odd": "1", "Even": "2" },
+  "detect": { "port": 80, "path": "/", "find": "aveshare" },
+  "steps": [
+    { "port": 80, "path": "/index.html", "form": "lgk={password}&post=Login" },
+    { "port": 80, "path": "/ok.html", "form": "dvn=WSDEV0001&lca={newIp}&lcp=502&wbp=80&wkm=0&lcm=255.255.255.0&lcg={gateway}&dsa={gateway}&dsp=4196&ipm=0&bdr={baud}&dtb=0&prt={parity}&stb=0&flc=0&ndr=0&nrt=300&rct=12&ptc=1&rto=0&emh=0&rcg=0&nwk=&rtp=&post=Submit", "find": "Success" }
+  ]
+}

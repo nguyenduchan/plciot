@@ -13,6 +13,7 @@
 // Luồng: task "modem" làm mọi việc chờ lâu (mỗi lần chờ ngắn + báo watchdog); API chạy trên main chỉ đọc trạng thái / xếp một việc.
 #include "gw.h"
 #include "consts.h"
+#include "modem_profile.h"
 #include <LittleFS.h>
 #include <NetworkClient.h>
 #include <NetworkServer.h>
@@ -118,6 +119,17 @@ void printTrace() {
   if (k > 0) { logf("Modem: cầu%s", line.c_str()); }
 }
 
+// ---------------------------------------------------------------- tập lệnh theo MÃ modem (dữ liệu: modem_profile.h + hồ sơ server gửi)
+JsonDocument s_cmds;   // khoá MLock khi đổi / khi thread khác đọc
+String cmdNoLock(const char* key) { return s_cmds[key] | ""; }
+String word(const char* key) { const MLock l; return cmdNoLock(key); }
+std::vector<String> cmdList(const char* key) {
+  std::vector<String> v;
+  const MLock l;
+  for (const JsonVariantConst c : s_cmds[key].as<JsonArrayConst>()) { v.emplace_back(c | ""); }
+  return v;
+}
+
 // ---------------------------------------------------------------- tiện ích
 void setStep(const String& s) { { const MLock l; s_st.step = s; } if (s.length()) { logf("Modem: %s", s.c_str()); } }
 void setErr(const String& s) { { const MLock l; s_st.err = s; } if (s.length()) { logf("Modem: lỗi — %s", s.c_str()); } }
@@ -174,9 +186,10 @@ bool needLogin(const String& r) { return r.indexOf("ERROR") >= 0 && (r.indexOf("
 /// bằng mật khẩu mặc định của hãng rồi gửi lại (modem tự thoát chế độ lệnh nếu 30 s không đăng nhập — lệnh đầu tiên luôn tới trước đó).
 bool at(const String& cmd, String& resp) {
   if (atOnce(cmd, resp)) { return true; }
-  if (!needLogin(resp) || cmd.startsWith("AT+SIGNINAT")) { return false; }
+  const String login = word("login");
+  if (!needLogin(resp) || login.length() == 0U || cmd == login) { return false; }
   String r;
-  if (!atOnce(String("AT+SIGNINAT=") + kModemLoginDefault, r)) { s_loginBad = true; logf("Modem: khoá cấu hình bằng mật khẩu khác mặc định — không đăng nhập được"); return false; }
+  if (!atOnce(login, r)) { s_loginBad = true; logf("Modem: khoá cấu hình bằng mật khẩu khác mặc định — không đăng nhập được"); return false; }
   logf("Modem: đang khoá cấu hình (AT+SAFEATEN) — đã đăng nhập bằng mật khẩu mặc định");
   return atOnce(cmd, resp);
 }
@@ -202,18 +215,20 @@ String query(const char* tag) {
 bool tryEnter() {
   drain();
   nap(kModemGuardMs);          // không được có dữ liệu trong một khoảng đóng gói trước "+++"
-  if (!send("+++")) { return false; }
+  if (!send(word("enter"))) { return false; }
   String got;
-  if (readUntil(got, "a", nullptr, kModemEnterAckMs)) {
-    send("a");
+  const String ack = word("ack"), ready = word("ready");
+  String readyUp = ready; readyUp.toUpperCase();
+  if (readUntil(got, ack.c_str(), nullptr, kModemEnterAckMs)) {
+    send(ack);
     got = "";
-    if (readUntil(got, "+ok", "+OK", kModemEnterOkMs)) { return true; }
+    if (readUntil(got, ready.c_str(), readyUp.c_str(), kModemEnterOkMs)) { return true; }
   }
   // đang sẵn ở chế độ lệnh (board khởi động lại giữa phiên, hoặc work mode CMD): "+++" chỉ là rác trong dòng lệnh
   String r;
   send("\r\n");
   nap(kModemGuardMs);
-  return at("AT", r);
+  return at(word("probe"), r);
 }
 const char* frameName(uint32_t mode) { return mode == SERIAL_8E1 ? "8-E-1" : mode == SERIAL_8O1 ? "8-O-1" : "8-N-1"; }
 bool quickBaud(int b) { for (const int q : kModemBauds) { if (q == b) { return true; } } return false; }
@@ -259,7 +274,13 @@ bool enterAt(Scan scan) {
   if (!rs485ModemOpen(want)) { logf("Modem: không đặt lại được UART (modem vừa bị tắt)"); }
   return false;
 }
-void exitAt() { atOk("AT+ENTM"); }
+void exitAt() { atOk(word("exit")); }
+bool saveCfg() { return atOk(word("save")); }
+/// Chạy một chuỗi lệnh của hồ sơ; {to} = số nhận SMS. Trả false ngay khi modem từ chối một lệnh.
+bool runList(const char* key, const String& to = String()) {
+  for (String c : cmdList(key)) { c.replace("{to}", to); if (!atOk(c)) { return false; } }
+  return true;
+}
 
 /// Sau AT+S / AT+Z / AT+CLEAR: modem khởi động lại → chờ tới khi vào lại được chế độ lệnh (và ĐỂ NGUYÊN trong chế độ lệnh).
 bool waitBack(Scan scan = Scan::None) {
@@ -306,9 +327,9 @@ String newCmdPw() {
 
 // ---------------------------------------------------------------- đọc thông tin (đang ở chế độ lệnh)
 void readSignal(Info& n) {
-  const String csq = query("CSQ");
+  const String csq = query(word("csq").c_str());
   n.csq = csq.length() ? static_cast<int>(std::strtol(csq.c_str(), nullptr, 10)) : -1;
-  const String si = query("SYSINFO");                // tài liệu: "<n>,<tên mạng>" vd "4,LTE"; modem có thể chỉ trả tên mạng
+  const String si = query(word("sysinfo").c_str());                // tài liệu: "<n>,<tên mạng>" vd "4,LTE"; modem có thể chỉ trả tên mạng
   n.sysinfo = si;
   const bool numbered = si.length() > 0 && isdigit(static_cast<unsigned char>(si[0])) != 0;
   n.netNo = numbered ? static_cast<int>(std::strtol(si.c_str(), nullptr, 10)) : -1;   // -1 = không có số
@@ -325,8 +346,8 @@ String quotedNumber(const String& cnum) {            // +CNUM: "","15112341234",
 
 void readAll() {
   Info n;
-  n.imei = query("IMEI"); n.iccid = query("ICCID"); n.number = quotedNumber(query("CNUM")); n.version = query("VER");
-  n.apn = query("APN"); n.workMode = query("WKMOD"); n.ip = query("CIP"); n.time = query("CCLK");
+  n.imei = query(word("imei").c_str()); n.iccid = query(word("iccid").c_str()); n.number = quotedNumber(query(word("cnum").c_str())); n.version = query(word("ver").c_str());
+  n.apn = query("APN"); n.workMode = query("WKMOD"); n.ip = query(word("cip").c_str()); n.time = query(word("cclk").c_str());
   n.simSwitch = query("SIMSWITCH");                 // chỉ ĐỌC: loại có thẻ gắn sẵn (tài liệu DR154) — modem không có lệnh → rỗng
   readSignal(n);
   logf("Modem: ICCID=%s SIMSWITCH=%s SYSINFO=%s CSQ=%d IP=%s", n.iccid.c_str(), n.simSwitch.c_str(), n.sysinfo.c_str(), n.csq, n.ip.c_str());
@@ -371,13 +392,13 @@ void ensureOpt(const char* tag, const String& want, bool& changed) {
 /// lại không: còn trả lời "AT" thì đi tiếp (AT+S cuối cùng lưu tất cả), không thì chờ modem khởi động lại. false = modem không trở lại.
 bool factoryReset(bool& cleared) {
   setStep("khôi phục cài đặt gốc của modem…");
-  cleared = atOk("AT+CLEAR");
+  cleared = atOk(word("factory"));
   if (!cleared) { logf("Modem: không nhận AT+CLEAR — chỉ đặt các mục có lệnh AT"); return true; }
   { const MLock l; s_st.clears++; }
   logf("Modem: đã khôi phục gốc (AT+CLEAR)");
   nap(kModemClearWaitMs);
   String r;
-  return at("AT", r) || waitBack(Scan::Quick);
+  return at(word("probe"), r) || waitBack(Scan::Quick);
 }
 
 /// Tên máy của máy chủ API (HTTPS) — socket B. Chỉ https:443.
@@ -437,6 +458,74 @@ String uartWanted(int baud) {
   return String(baud) + ",8,1,NONE," + (c >= 0 ? strFrom(now, c + 1) : String("RS485"));
 }
 
+// ---- cấu hình theo mã phần cứng (dữ liệu): mặc định trong modem_profile.h, server gửi bản khác qua debug "modem.profile"
+const char* const kProfilePath = "/hw_modem.json";
+uint32_t s_trialSince = 0;
+/// Lệnh tự nhiên của modem mà hồ sơ KHÔNG được đặt: đường dữ liệu, mật khẩu, lưu / khởi động / xoá do firmware lo.
+bool profileTagOk(const String& t) {
+  if (t.length() < 2U || t.length() > 12U) { return false; }
+  for (const char c : t) { if (!isupper(static_cast<unsigned char>(c)) && !isdigit(static_cast<unsigned char>(c))) { return false; } }
+  for (const char* k : {"CLEAR", "S", "Z", "ENTM", "CMDPW", "UART", "WKMOD", "APN", "SOCKA", "SOCKB", "SOCKC", "SIGNINAT", "RELD", "SMSEND"}) { if (t == k) { return false; } }
+  return true;
+}
+bool cmdTextOk(const String& s) {
+  if (s.length() > kModemRemoteAtMax * 2U) { return false; }
+  for (const char c : s) { if (!isalnum(static_cast<unsigned char>(c)) && (c == 0 || strchr("+=?,.{}_ -\"#*", c) == nullptr)) { return false; } }
+  return true;
+}
+bool profileOk(JsonObjectConst p) {
+  const JsonArrayConst set = p["set"].as<JsonArrayConst>();
+  if (set.isNull() || set.size() > kModemProfileMax) { return false; }
+  for (const JsonObjectConst e : set) {
+    const String v = e["v"] | "";
+    if (!profileTagOk(String(e["at"] | "")) || v.length() > 32U) { return false; }
+    for (const char c : v) { if (!isalnum(static_cast<unsigned char>(c)) && c != ',' && c != '.') { return false; } }
+  }
+  return true;
+}
+/// Bản đang dùng: file ở flash (hợp lệ) hoặc mặc định. Trả true = lấy từ file.
+bool profileLoad(JsonDocument& d) {
+  File f = LittleFS.open(kProfilePath, "r");
+  if (f) {
+    const bool bad = static_cast<bool>(deserializeJson(d, f));
+    f.close();
+    if (!bad && profileOk(d.as<JsonObjectConst>())) { return true; }
+  }
+  d.clear(); deserializeJson(d, kModemProfileDefault);
+  return false;
+}
+bool profileSave(const JsonDocument& d) {
+  File f = LittleFS.open(kProfilePath, "w");
+  return f && serializeJson(d, f) > 0U;
+}
+/// Tập lệnh đang dùng = mặc định, rồi đè từng khoá của hồ sơ đã nhận.
+void cmdsLoad() {
+  JsonDocument base, cur;
+  deserializeJson(base, kModemProfileDefault);
+  if (profileLoad(cur)) { for (const JsonPairConst kv : cur["cmd"].as<JsonObjectConst>()) { base["cmd"][kv.key()] = kv.value(); } }
+  const MLock l;
+  s_cmds.set(base["cmd"]);
+}
+void applyProfile(bool& changed, String& rejected) {
+  JsonDocument d; profileLoad(d);
+  for (const JsonObjectConst e : d["set"].as<JsonArrayConst>()) {
+    const String tag = e["at"] | "", v = e["v"] | "";
+    if (e["opt"] | false) { ensureOpt(tag.c_str(), v, changed); } else { ensure(tag.c_str(), v, changed, rejected); }
+  }
+}
+bool linkShouldRun();
+/// Hồ sơ mới nhận từ xa đang "dùng thử": nối được cloud thì giữ, quá hạn mà không nối được thì bỏ (không để board mất liên lạc).
+void profileTrial() {
+  if (s_trialSince == 0U) { return; }
+  JsonDocument d;
+  const bool fromFile = profileLoad(d);
+  if (fromFile && s_linkReady) { d.remove("trial"); profileSave(d); s_trialSince = 0; logf("Modem: hồ sơ mới nối được cloud — giữ"); return; }
+  if (fromFile && s_applied && !linkShouldRun()) { d.remove("trial"); profileSave(d); s_trialSince = 0; logf("Modem: hồ sơ mới được modem nhận (đường dữ liệu không đi 4G) — giữ"); return; }
+  if (millis() - s_trialSince < kModemProfileTrialMs) { return; }
+  s_trialSince = 0;
+  if (fromFile) { LittleFS.remove(kProfilePath); cmdsLoad(); s_applied = false; s_nextCheck = millis(); logf("Modem: hồ sơ mới không nối được cloud — quay về mặc định"); }
+}
+
 /// Đưa modem về CẤU HÌNH CHUẨN (docs/MODEM-4G.md). Modem lạ (IMEI khác modem board đã nhận, hoặc forceClear) → khôi phục gốc trước.
 bool doApply(bool forceClear) {
   setStep("đang vào chế độ lệnh AT…");
@@ -452,7 +541,7 @@ bool doApply(bool forceClear) {
     return false;
   }
   Std st = stdGet();
-  const String imei = query("IMEI");
+  const String imei = query(word("imei").c_str());
   // modem vừa bật có thể chưa đọc được IMEI: đừng coi là modem lạ rồi khôi phục gốc
   if (booting && !s_loginBad && imei.length() == 0) { s_nextCheck = millis() + kModemBootRetryMs; exitAt(); return false; }
   if (s_loginBad) { setErr(kLoginBad); exitAt(); return false; }
@@ -472,23 +561,14 @@ bool doApply(bool forceClear) {
   }
   ensure("WKMOD", "NET", changed, rejected);
   ensure("APN", c.apn + "," + c.user + "," + c.pass + "," + String(c.auth), changed, rejected);
-  // Mặc định hãng nối tới máy chủ thử test.usr.cn: chỉ socket A được dùng, và chỉ khi 4G là đường dữ liệu
-  ensure("SOCKDEN", "OFF", changed, rejected);
   const String target = c.data ? linkTarget() : String("");
   if (c.data) { ensureLink(changed, rejected); }
   else { s_hasDirect = false; for (const char* t : {"SOCKAEN", "SOCKBEN", "SOCKCEN", "SDPEN"}) { ensure(t, "OFF", changed, rejected); } }
-  for (const char* t : {"SOCKABKEN", "SOCKBBKEN"}) { ensureOpt(t, "OFF", changed); }   // không tự chuyển socket sang máy chủ dự phòng
-  for (const char* t : {"REGEN", "HEARTEN", "CACHEN"}) { ensure(t, "OFF", changed, rejected); }   // không chèn byte vào luồng / ra cổng nối tiếp
-  ensure("UARTFT", String(kModemPackMs), changed, rejected);
-  ensure("UARTFL", String(kModemPackLen), changed, rejected);
-  ensure("NATEN", "OFF", changed, rejected);         // không nhận lệnh cấu hình từ phía mạng
-  ensureOpt("SAFEATEN", "OFF", changed);             // không khoá cấu hình bằng mật khẩu (chỉ board nói chuyện với modem)
-  ensureOpt("CMDPW", st.pw, changed);                // lệnh AT qua SMS / dòng dữ liệu: mật khẩu riêng thay "usr.cn#" công khai
-  ensure("RSTIM", "0", changed, rejected);           // không tự khởi động lại vì "không có dữ liệu" (mặc định 30 phút)
+  applyProfile(changed, rejected);   // các mục còn lại là dữ liệu theo mã modem (tắt máy chủ thử, không chèn byte vào luồng, đóng gói…)
   ensure("UART", uartWanted(c.baud), changed, rejected);
   if (changed) {
     setStep("lưu cấu hình, chờ modem khởi động lại…");
-    if (!atOk("AT+S")) { setErr("Modem không lưu được cấu hình (AT+S)."); exitAt(); return false; }
+    if (!saveCfg()) { setErr("Modem không lưu được cấu hình (AT+S)."); exitAt(); return false; }
     if (!waitBack()) { setErr("Modem không trả lời lại sau khi lưu cấu hình."); return false; }
   }
   if (rejected.length() == 0) {   // đã ở cấu hình chuẩn: nhớ modem này (lần sau không khôi phục gốc); không có AT+CLEAR thì không nhận là chuẩn
@@ -520,7 +600,7 @@ bool doInfo() {
 bool doRestart(const char* why) {
   setStep(String("khởi động lại modem (") + why + ")…");
   if (!enterAt(Scan::Quick)) { setErr(kNoReply); return false; }
-  if (!atOk("AT+Z")) { setErr("Modem không nhận lệnh khởi động lại."); exitAt(); return false; }
+  if (!atOk(word("restart"))) { setErr("Modem không nhận lệnh khởi động lại."); exitAt(); return false; }
   { const MLock l; s_st.restarts++; }
   if (!waitBack()) { setErr("Modem không trả lời lại sau khi khởi động lại."); return false; }
   readAll();
@@ -637,10 +717,10 @@ bool waitLte() {
 
 /// Gửi text tới tổng đài và gom tin trả lời. Gọi khi modem đang ở chế độ lệnh; khi trở về modem ở chế độ nào cũng được (người gọi đặt lại NET).
 String smsExchange(const char* to, const char* text, String& reply) {
-  if (!atOk("AT+WKMOD=SMS") || !atOk(String("AT+DSTNUM=") + to) || !atOk("AT+SMSFLT=OFF")) { return "Modem không nhận cài đặt chế độ SMS."; }
-  atOk("AT+VOLTEEN=ON");     // ví dụ "SMS mode" của sổ tay DR502-E: SMS trên 4G; bản firmware không có lệnh này thì bỏ qua
+  if (!runList("smsMode", to)) { return "Modem không nhận cài đặt chế độ SMS."; }
+  for (const String& c : cmdList("smsModeOpt")) { atOk(c); }   // modem không có lệnh thì bỏ qua
   setStep("chuyển modem sang chế độ SMS, chờ khởi động lại…");
-  if (!atOk("AT+S") || !waitBack()) { return "Modem không trả lời sau khi chuyển sang chế độ SMS."; }
+  if (!saveCfg() || !waitBack()) { return "Modem không trả lời sau khi chuyển sang chế độ SMS."; }
   setStep("chờ modem đăng ký mạng 4G…");
   if (!waitLte()) { return "Modem chưa vào được mạng 4G (SIM, anten, sóng) nên không gửi được tin."; }
   exitAt();
@@ -675,10 +755,11 @@ void doQuery(int i) {
   const ModemQuery& q = idx(kModemQueries, i);
   setStep(String("hỏi ") + q.title + "…");
   if (!enterAt(Scan::Quick)) { setErr(kNoReply); const MLock l; Reply& r = idx(s_st.replies, i); r.err = kNoReply; r.text = ""; r.at = millis(); return; }
-  String reply; const String err = smsExchange(kModemSmsNumber, q.sms, reply);
+  String reply; const String to = word("smsNumber"), text = word(q.id);
+  const String err = smsExchange(to.c_str(), text.c_str(), reply);
   // LUÔN đặt lại chế độ mạng, kể cả khi hỏi hỏng — ở chế độ SMS mọi byte trên dây là một tin nhắn
   setStep("đặt modem lại chế độ mạng 4G…");
-  const bool back = enterAt(Scan::Quick) && atOk("AT+WKMOD=NET") && atOk("AT+S") && waitBack();
+  const bool back = enterAt(Scan::Quick) && runList("netMode") && saveCfg() && waitBack();
   if (back) { readAll(); exitAt(); } else { s_applied = false; }   // chưa chắc đã về NET: lần kiểm tra sau đưa lại cấu hình
   const String all = err.length() ? err : back ? String("") : String("Chưa đặt lại được chế độ mạng — board sẽ thử lại.");
   setErr(all);
@@ -742,7 +823,7 @@ void doSmsRemote() {
   if (!enterAt(Scan::Quick)) { err = kNoReply; }
   else { err = smsExchange(to.c_str(), text.c_str(), reply); }
   setStep("đặt modem lại chế độ mạng 4G…");
-  const bool back = enterAt(Scan::Quick) && atOk("AT+WKMOD=NET") && atOk("AT+S") && waitBack();
+  const bool back = enterAt(Scan::Quick) && runList("netMode") && saveCfg() && waitBack();
   if (back) { readAll(); exitAt(); } else { s_applied = false; }
   setErr(err.length() ? err : back ? String("") : String("Chưa đặt lại được chế độ mạng — board sẽ thử lại."));
   const JsonObject o = d["sms"].to<JsonObject>();
@@ -1070,9 +1151,12 @@ void modemTick() {
 
 void modemTask(void*) {
   wdtArm(WD_MODEM, kMaxBlockMs);
+  cmdsLoad();
+  { JsonDocument d; if (profileLoad(d) && (d["trial"] | false)) { s_trialSince = millis() | 1U; } }   // khởi động lại giữa lúc dùng thử
   for (;;) {
     wdtFeed(WD_MODEM);
     simHangPoint("modem");
+    profileTrial();
     modemTick();
     if (linkShouldRun()) { runBridge(); }
     delay(kModemIdleMs);
@@ -1265,6 +1349,21 @@ bool modemRaw(const String& list) {
   return true;
 }
 
+bool modemProfile(JsonObjectConst q, JsonDocument& o) {
+  if (q["Reset"] | false) { LittleFS.remove(kProfilePath); s_trialSince = 0; cmdsLoad(); modemRun("apply"); }
+  else if (q["Profile"].is<JsonObjectConst>()) {
+    const JsonObjectConst p = q["Profile"].as<JsonObjectConst>();
+    if (!profileOk(p)) { return false; }
+    JsonDocument d; d.set(p); d["trial"] = true;
+    if (!profileSave(d)) { return false; }
+    s_trialSince = millis() | 1U;
+    modemRun("apply");
+  }
+  JsonDocument cur;
+  o["Custom"] = profileLoad(cur); o["Profile"] = cur.as<JsonObjectConst>();
+  return true;
+}
+
 String modemRun(const String& op) {
   const MLock l;
   if (!s_st.cfg.enabled) { return "Chưa bật modem 4G (lưu cài đặt modem trước)."; }
@@ -1334,7 +1433,7 @@ void modemStatus(JsonObject out) {
   const Settings& c = s_st.cfg;
   const uint32_t now = millis();
   out["Enabled"] = c.enabled; out["Baud"] = c.baud; out["Apn"] = c.apn; out["User"] = c.user; out["HasPass"] = c.pass.length() > 0;
-  out["Auth"] = c.auth; out["CheckHours"] = c.checkHours; out["SmsNumber"] = kModemSmsNumber;
+  out["Auth"] = c.auth; out["CheckHours"] = c.checkHours; out["SmsNumber"] = cmdNoLock("smsNumber");
   out["Data"] = c.data; out["Route"] = c.route; out["Linked"] = static_cast<bool>(s_linkReady);
   out["TxBytes"] = static_cast<uint32_t>(s_txBytes); out["RxBytes"] = static_cast<uint32_t>(s_rxBytes); out["BadFrames"] = static_cast<uint32_t>(s_badFrames);
   out["Injected"] = static_cast<uint32_t>(s_lossN); out["Skipped"] = static_cast<uint32_t>(s_skipped); out["Resent"] = static_cast<uint32_t>(s_resent); out["UartErr"] = rs485ModemErrors();
@@ -1356,7 +1455,7 @@ void modemStatus(JsonObject out) {
     const ModemQuery& q = idx(kModemQueries, static_cast<int>(k));
     const Reply& r = idx(s_st.replies, static_cast<int>(k));
     const JsonObject o = qs.add<JsonObject>();
-    o["Id"] = q.id; o["Title"] = q.title; o["Sms"] = q.sms;
+    o["Id"] = q.id; o["Title"] = q.title; o["Sms"] = cmdNoLock(q.id);
     if (r.at) { o["AgeSec"] = (now - r.at) / 1000; o["Text"] = r.text; o["Err"] = r.err; }
   }
 }

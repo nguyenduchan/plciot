@@ -332,7 +332,7 @@ void hCloud() {
 void hGetNetwork() {
   const NetCfg n = netLoad();
   JsonDocument d;
-  d["Dhcp"] = n.dhcp; d["Ip"] = n.ip; d["Mask"] = n.mask; d["Gateway"] = n.gw; d["Dns"] = n.dns;
+  d["Dhcp"] = n.dhcp; d["Auto"] = n.autoIp; d["Ip"] = n.ip; d["Mask"] = n.mask; d["Gateway"] = n.gw; d["Dns"] = n.dns;
   d["Mac"] = ETH.macAddress(); d["Current"] = netIp().toString(); d["Pref"] = netPref();
   String s; serializeJson(d, s); send(200, s);
 }
@@ -341,7 +341,8 @@ void hGetNetwork() {
 void hPutNetwork() {
   JsonDocument d; if (!body(d)) { return; }
   NetCfg n = netLoad();
-  n.dhcp = d["Dhcp"] | false;
+  n.autoIp = d["Auto"] | false;
+  n.dhcp = n.autoIp || (d["Dhcp"] | false);
   if (!n.dhcp) {
     n.ip = String(d["Ip"] | ""); n.mask = String(d["Mask"] | NET_DEFAULT_MASK); n.gw = String(d["Gateway"] | ""); n.dns = String(d["Dns"] | NET_DEFAULT_DNS);
     n.ip.trim(); n.mask.trim(); n.gw.trim(); n.dns.trim();
@@ -411,7 +412,7 @@ void hRoot() {
   row("Trạng thái", g_running ? engineStatus() : String("đã dừng"));
   row("Cloud", cloudStateName());
   row("Số field", String(g_cfg.pack.size()));
-  { const NetCfg n = netLoad(); row("Mạng", n.dhcp ? "DHCP — đang dùng " + netIp().toString() : "IP tĩnh " + n.ip + " / " + n.mask + ", gateway " + n.gw); }
+  { const NetCfg n = netLoad(); row("Mạng", n.dhcp ? String(n.autoIp ? "Tự động" : "DHCP") + " — đang dùng " + netIp().toString() : "IP tĩnh " + n.ip + " / " + n.mask + ", gateway " + n.gw); }
   row("MAC", ETH.macAddress());
   row("Mã phần cứng", idHw() + " (dấu nhận dạng khi GatewayApp kết nối)");
   { const int act = activeAdmins(); JsonDocument ad; loadAdmins(ad); const int all = static_cast<int>(ad.as<JsonArray>().size()); row("PC quản trị", String(act) + " đang dùng" + (all > act ? ", " + String(all - act) + " đang chờ" : String(""))); }
@@ -638,6 +639,12 @@ int apiRpc(const String& method, const String& path, const String& body, const S
     {"GET", "/api/m/state"}, {"POST", "/api/m/catalog"}, {"PUT", "/api/m/port"}, {"POST", "/api/m/device"}, {"POST", "/api/m/remove"},
     {"POST", "/api/m/dio"}, {"POST", "/api/m/probe"}, {"POST", "/api/m/regs"},
   };
+  // Debug phần cứng từ xa: chỉ khi server gắn mã "debug" vào phần được ký (chủ trạm đang bật). Không đi qua cổng LAN.
+  if (path == "/api/debug") {
+    if (method != "POST" || appr != "debug") { resp = "{\"Ok\":false,\"Err\":\"debug_not_enabled\"}"; return 403; }
+    if (g_locked) { resp = "{\"Ok\":false,\"Err\":\"device_locked\"}"; return 423; }
+    return debugRun(body, resp);
+  }
   bool allowed = false;
   for (auto& r : kRemote) { if (method == r[0] && path == r[1]) { allowed = true; break; } }
   if (!allowed) { resp = "{\"Ok\":false,\"Err\":\"remote_route_blocked\"}"; return 403; }

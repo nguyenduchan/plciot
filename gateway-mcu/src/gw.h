@@ -97,6 +97,8 @@ struct Field {
   int raddr = -1;                    // Params.raddr: ĐỌC trạng thái ở thanh ghi khác (vd biến tần: ghi lệnh 2000H, đọc trạng thái 2100H); -1 = đọc tại addr
   bool vmap = false;                 // Params.von/voff: nút bật/tắt ghi số thô riêng (vd GD20: chạy = 1, dừng = 5) thay cho 1/0
   uint16_t von = 1, voff = 0, ron = 1;   // ron (Params.ron, mặc định = von): giá trị đọc được nghĩa là "đang bật" → báo 1, khác → 0
+  // Modbus TCP: module riêng của thiết bị (Params.host / port); host rỗng = kết nối Modbus TCP chung (Cfg.tcp). Mảng cố định: chép không cấp phát.
+  std::array<char, 40> host{}; uint16_t port = 0;
   [[nodiscard]] int rdAddr() const { return raddr >= 0 ? raddr : addr; }
   [[nodiscard]] int words() const { return type == DType::Float64 ? 4 : (type == DType::UInt32 || type == DType::Int32 || type == DType::Float32) ? 2 : 1; }
   [[nodiscard]] bool localIo() const { return proto == Proto::ModbusRtu && unit == 0; }
@@ -106,7 +108,7 @@ struct Conn { bool has = false; String host; int port = 0; String parity = "Even
 
 struct Cfg {
   String site = "factory1", device = "plc01", mqttId, solution;
-  int pollMs = 1000;
+  int pollMs = 500;
   String mobile = "Off";             // Off | MonitorOnly | Control (ScadaConfig.Mobile)
   String cloudHost, cloudTransport = "mqtts", cloudUser = CLOUD_DEFAULT_USER, cmdKey, apiUrl, qr;   // cloudHost/Port: MQTTS — chỉ để biết đã đăng ký + giữ cho bản cũ khi quay về
   String cloudWsHost, cloudWsPath;   // broker WSS qua Cloudflare — server cấp qua kit / hỏi cấu hình
@@ -193,12 +195,16 @@ struct FieldLook { String devTitle, label, unit; bool hasLow = false, hasHigh = 
 FieldLook fieldLook(const Field& f);
 
 // ---------------------------------------------------------------- net.cpp: cấu hình IP (NVS, tách khỏi ApiConfig — admin đẩy cấu hình thiết bị không đụng tới)
-struct NetCfg { bool dhcp = false; String ip, mask, gw, dns; };
+struct NetCfg { bool dhcp = false, autoIp = false; String ip, mask, gw, dns; };   // autoIp: DHCP, không có thì NET_AUTO_IP (dhcp = true)
 NetCfg netLoad();
 String netValidate(const NetCfg& n);             // "" = hợp lệ
 void netSave(const NetCfg& n);
-void netReset();                                 // về mặc định 192.168.1.200/24
+void netReset();                                 // về mặc định: tự động
 void netApply();                                 // gọi sau ETH.begin(): IP tĩnh → ETH.config, DHCP → để nguyên
+void netLoop();
+bool netTempIp(const String& ip, uint32_t sec);    // đổi tạm IP Ethernet để với tới module còn ở IP xuất xưởng; false = Ethernet đang là đường ra mạng                                  // main: chế độ tự động — hết hạn chờ DHCP thì dùng NET_AUTO_IP, rút cáp thì xin lại
+bool netIsDhcp();                                // Ethernet đang lấy địa chỉ bằng DHCP (không phải IP tĩnh / NET_AUTO_IP)
+void netTcpAlive();                              // modbus.cpp: một thiết bị Modbus TCP vừa trả lời (giữ địa chỉ tự động)
 bool netDnsAuto();                               // IP tĩnh mà DNS để trống (hoặc DNS công cộng cũ) → dùng DNS của mạng (wifi.cpp đồng bộ)
 String netPref();                               // đường ra Internet ưu tiên: "auto" | "wifi" | "eth" (NVS net_pref, PUT /api/network {Pref})
 // wifi.cpp: Wi-Fi station song song với Ethernet (cấu hình qua LAN: API /api/wifi*)
@@ -303,6 +309,10 @@ const char* mbErrCode(MbErr e);                  // "" | timeout | short_frame |
 /// Đọc count thanh ghi vào out (out.size() ≥ count, không thì BadRange) · ghi words (1..123 thanh ghi).
 MbErr mbRead(const Field& f, int addr, int count, Span<uint16_t> out);
 MbErr mbWrite(const Field& f, int addr, Span<const uint16_t> words);
+// debug từ xa: gửi byte thô trên RS485 (khung truyền tạm), nhận tới khi dây im; crc16 Modbus
+MbErr rs485Raw(int baud, const String& parity, Span<const uint8_t> tx, Span<uint8_t> rx, size_t& got, uint32_t waitMs);
+uint16_t crc16(Span<const uint8_t> p);
+int debugRun(const String& body, String& resp);   // debug.cpp — chỉ gọi từ apiRpc
 
 // Modem 4G chiếm cổng RS485: modbusReconfigure đặt UART cho modem, giao dịch Modbus RTU ngoài bị từ chối ("modem_owns_rs485").
 [[nodiscard]] bool rs485ModemOpen(int baud, uint32_t mode = SERIAL_8N1);   // đặt UART theo baud + khung (8-N-1 / 8-E-1 / 8-O-1); false = modem đã tắt
@@ -352,6 +362,7 @@ bool cloudVia4g();                               // cloud.cpp: đường ra serv
 void modemLinkResult(bool ok);                   // thread cloud: nối cloud qua 4G được / hỏng
 String modemPut(JsonObjectConst in);             // main: lưu cài đặt {Enabled,Baud,Apn,User,Pass,Auth,CheckHours}; "" = ok
 bool modemRaw(const String& list);   // bản dev: dò lệnh AT qua cáp USB
+bool modemProfile(JsonObjectConst q, JsonDocument& o);   // xem / thay / bỏ hồ sơ cấu hình modem (dữ liệu); false = hồ sơ sai
 String modemRun(const String& op);               // xếp một việc: apply | reset (khôi phục gốc + cấu hình chuẩn) | info | restart | balance | data | promo; "" = ok
 String modemSimReport();                         // JSON {q:"sim",auto:1,tx,rx,days,info}: báo hằng ngày lên server (webapp Quản lý 4G đọc)
 bool modemAtRemote(const String& id, JsonArrayConst cmds, String& err);   // sys modem_at (server ký): xếp loạt lệnh AT chỉ đọc cho task modem

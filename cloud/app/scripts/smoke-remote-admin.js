@@ -151,6 +151,26 @@ ok((await rpc('GET', '/api/state')).j.error === 'radmin_not_allowed', 'chủ t�
   R.noteGatewayStatus(MQ, 'online');
 }
 
+// ---- debug phần cứng từ xa: chủ bật (có hạn) thì mới chuyển lệnh
+{
+  db.prepare("INSERT OR REPLACE INTO gateway_clients (site, device, version, first_seen, last_seen) VALUES ('siteA', 'gw01', 'mcu-0.7.0', ?, ?)").run(Date.now(), Date.now());
+  const dbg = () => signed('POST', '/api/v1/radmin/debug', { site: 'siteA', device: 'gw01', req: { Op: 'info' } });
+  await user('owner1', 'PUT', '/api/v1/remote-support', { site: 'siteA', device: 'gw01', allowed: true });
+  ok((await dbg()).j.error === 'debug_not_enabled', 'có hỗ trợ từ xa nhưng chưa bật debug → 403');
+  ok((await user('other1', 'PUT', '/api/v1/remote-debug', { site: 'siteA', device: 'gw01', on: true })).j.error === 'not_owner', 'người khác bật debug hộ → not_owner');
+  const on = await user('owner1', 'PUT', '/api/v1/remote-debug', { site: 'siteA', device: 'gw01', on: true });
+  ok(on.status === 200 && on.j.until > Date.now() && on.j.until <= Date.now() + R.DEBUG_TTL_MS, 'chủ bật debug: có hạn');
+  const n = seenRpc.length;
+  const r = await dbg();
+  const sent = JSON.parse(`${seenRpc.at(-1).raw.slice(0, seenRpc.at(-1).raw.lastIndexOf(',"sig":"'))}}`);
+  ok(r.status === 200 && seenRpc.length > n && sent.p === '/api/debug' && sent.appr === 'debug', 'lệnh debug tới board, mã "debug" nằm trong phần được ký');
+  ok((await rpc('POST', '/api/debug', '{}')).j.error === 'radmin_route_blocked', 'không gọi được /api/debug qua route rpc thường');
+  await user('owner1', 'PUT', '/api/v1/remote-support', { site: 'siteA', device: 'gw01', allowed: false });
+  await user('owner1', 'PUT', '/api/v1/remote-support', { site: 'siteA', device: 'gw01', allowed: true });
+  ok((await dbg()).j.error === 'debug_not_enabled', 'tắt hỗ trợ từ xa thì debug tắt theo, bật lại không tự sống lại');
+  ok(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE event = 'radmin_debug'").get().n >= 1, 'ghi nhật ký radmin_debug');
+}
+
 const acl = deviceAclBlock('u1', { mqttId: MQ });
 ok(acl.includes(`topic read gw/${MQ}/rpc`) && acl.includes(`topic write gw/${MQ}/rpcr`) && !acl.includes(`topic write gw/${MQ}/rpc\n`), 'ACL gateway: đọc rpc, ghi rpcr (không ghi rpc)');
 process.env.MQTT_CONFIG_DIR = tmp;

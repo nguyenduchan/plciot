@@ -205,6 +205,7 @@ void hState() {
   { const JsonObject a = d["Account"].to<JsonObject>(); a["Registered"] = g_cfg.mqttId.length() > 0; a["Site"] = g_cfg.site; a["Device"] = g_cfg.device; a["Pending"] = s_dc.length() > 0;
     // link / QR kích hoạt = quyền nhận board → chỉ đưa cho người cài tại chỗ, không qua relay / phiên mở từ webapp
     if (!a["Registered"].as<bool>() && !s_remoteTech && !apiRpcCaller().length()) { claimState(a); } }
+  d["TcpOk"] = true;    // board thêm được thiết bị sau module Ethernet (IP riêng từng thiết bị)
   d["Custom"] = true;   // board nhận danh sách thanh ghi khai tay (webapp hiện màn nhập từng thanh ghi)
   d["Rev"] = g_rev; d["Enabled"] = mobileEnabled(); d["Remote"] = apiRpcCaller().length() > 0;
   { String w, e; netLan(w, e); const JsonObject n = d["Net"].to<JsonObject>(); n["Wifi"] = w; n["Eth"] = e; n["Ap"] = mobileApWanted(); }   // địa chỉ board trong mạng (lần sau vào thẳng)
@@ -215,7 +216,7 @@ void hState() {
   const JsonObject port = d["Port"].to<JsonObject>();
   const JsonObject k = rtuConn(cfg);
   port["Set"] = !k.isNull(); port["Baud"] = k.isNull() ? 9600 : static_cast<int>(k["Port"] | 9600); port["Parity"] = k.isNull() ? String("None") : String(k["Options"]["parity"] | "None");
-  port["PollMs"] = cfg["PollMs"] | 1000;
+  port["PollMs"] = cfg["PollMs"] | 500;
   const uint8_t di = ioDi(); const uint8_t dout = ioDo();
   const JsonArray adi = d["Di"].to<JsonArray>(); const JsonArray ado = d["Do"].to<JsonArray>();
   for (int i = 0; i < 8; i++) { adi.add((di >> i) & 1); ado.add((dout >> i) & 1); }
@@ -236,7 +237,7 @@ void hState() {
       const String proto = p["Protocol"] | ""; const int u = String(p["Params"]["unit"] | "1").toInt(); const int a = p["Address"] | 0;
       if (proto == "ModbusRtu" && u == 0) { kind = "dio"; if (a >= 20 && a <= 27 && !ch) { ch = a - 19; } else if (a >= 10 && a <= 17 && !ch) { ch = -(a - 9); } }
       else if (proto == "ModbusRtu") { kind = "rs485"; unit = u; }
-      else if (proto == "ModbusTcp" && kind == "other") { kind = "tcp"; }
+      else if (proto == "ModbusTcp" && kind == "other") { kind = "tcp"; unit = u; const String h = p["Params"]["host"] | ""; if (h.length()) { o["Host"] = h; o["Port"] = String(p["Params"]["port"] | "502").toInt(); } }
       if (!(p["Enabled"] | true)) { paused = true; }
       const String f = p["Field"] | "";
       const JsonObject m = raw["Fields"][c + "." + f];
@@ -292,7 +293,7 @@ void hPort() {
   bool bok = false; for (const int b : kBauds) { if (b == baud) { bok = true; } }
   if (!bok) { fail("bad_baud", "Tốc độ baud không hợp lệ."); return; }
   if (par != "None" && par != "Even" && par != "Odd") { fail("bad_parity", "Khung truyền phải là 8-N-1, 8-E-1 hoặc 8-O-1."); return; }
-  if (poll < 500 || poll > 60000) { fail("bad_poll", "Chu kỳ đọc từ 0,5 đến 60 giây."); return; }
+  if (poll < 200 || poll > 60000) { fail("bad_poll", "Chu kỳ đọc từ 0,2 đến 60 giây."); return; }
   JsonDocument nd; copyRaw(nd);
   const JsonObject cfg = nd["Config"];
   const JsonObject k = ensureRtu(cfg, baud, par.c_str());
@@ -334,11 +335,29 @@ void tplPack(JsonObject tpl, int unit, const String& child, JsonArrayConst show,
   }
 }
 
+/// {"Tcp":{"Host","Port"}} trong thân yêu cầu = thiết bị sau một module Ethernet. false = đã trả lỗi. Không có Tcp → host rỗng (RS485).
+bool tcpTarget(JsonDocument& d, String& host, int& port) {
+  host = ""; port = 0;
+  if (d["Tcp"].isNull()) { return true; }
+  host = String(d["Tcp"]["Host"] | ""); host.trim(); port = d["Tcp"]["Port"] | 502;
+  IPAddress ip;
+  if (!ip.fromString(host.c_str()) || port < 1 || port > 65535) { fail("bad_host", "Địa chỉ IP hoặc cổng của module Ethernet không hợp lệ."); return false; }
+  return true;
+}
+/// Đổi các field vừa tạo của thiết bị sang Modbus TCP tới module host:port.
+void toTcp(JsonArray pack, const String& child, const String& host, int port) {
+  for (const JsonObject p : pack) {
+    if (child != (p["Child"] | "")) { continue; }
+    p["Protocol"] = "ModbusTcp"; p["Params"]["host"] = host; p["Params"]["port"] = String(port);
+  }
+}
+
 /// Slave ID đã dùng bởi thiết bị khác trên cổng RS485 → tên thiết bị đó ("" = trống) + gợi ý số trống nhỏ nhất.
-String unitOwner(JsonDocument& nd, int unit, const String& except, int& suggest) {
+String unitOwner(JsonDocument& nd, int unit, const String& except, int& suggest, const String& host = String(), int port = 0) {
   std::vector<bool> used(248, false); String owner;
   for (const JsonObject p : nd["Config"]["Pack"].as<JsonArray>()) {
-    if (String(p["Protocol"] | "") != "ModbusRtu") { continue; }
+    if (String(p["Protocol"] | "") != (host.length() ? "ModbusTcp" : "ModbusRtu")) { continue; }
+    if (host.length() && (host != String(p["Params"]["host"] | "") || port != String(p["Params"]["port"] | "502").toInt())) { continue; }   // Slave ID chỉ trùng trên cùng một module
     const String c = p["Child"] | ""; if (c == except) { continue; }
     const int u = String(p["Params"]["unit"] | "1").toInt();
     if (u >= 1 && u <= 247) { used[static_cast<size_t>(u)] = true; }
@@ -363,7 +382,8 @@ void hDevice() {
   if (!title.length()) { title = tpl["name"] | "Thiết bị"; }
   JsonDocument nd; copyRaw(nd);
   if (child.length() && !childExists(nd, child)) { fail("no_device", "Thiết bị này không còn (có thể vừa bị xoá ở máy khác)."); return; }
-  int sug = 0; const String owner = unitOwner(nd, unit, child, sug);
+  String host; int port = 0; if (!tcpTarget(d, host, port)) { return; }
+  int sug = 0; const String owner = unitOwner(nd, unit, child, sug, host, port);
   if (owner.length()) {
     JsonDocument o; o["Ok"] = false; o["Err"] = "unit_used"; o["Suggest"] = sug;
     o["Msg"] = "Địa chỉ ID " + String(unit) + " đã dùng cho \"" + owner + "\", vui lòng chọn số khác" + (sug ? " (gợi ý: ID " + String(sug) + ")." : String("."));
@@ -372,14 +392,15 @@ void hDevice() {
   const bool editing = child.length() > 0;
   if (editing) { removeChild(nd, child); } else { child = newChild(nd, custom.isNull() ? tid : String(tpl["id"] | "rs485")); }
   const JsonObject cfg = nd["Config"];
-  const bool hadPort = !rtuConn(cfg).isNull();
-  const JsonObject k = ensureRtu(cfg, tpl["serial"]["baud"] | 9600, tpl["serial"]["parity"] | "None");
+  const bool hadPort = !rtuConn(cfg).isNull() && !host.length();
+  const JsonObject k = host.length() ? JsonObject() : ensureRtu(cfg, tpl["serial"]["baud"] | 9600, tpl["serial"]["parity"] | "None");
   const JsonArrayConst show = d["Show"].as<JsonArrayConst>();
   tplPack(tpl, unit, child, show, cfg["Pack"].as<JsonArray>(), nd["Fields"].as<JsonObject>());
   if (!childExists(nd, child)) { fail("no_fields", "Chọn ít nhất một thông số để hiển thị."); return; }
+  if (host.length()) { toTcp(cfg["Pack"].as<JsonArray>(), child, host, port); }
   const JsonObject dm = nd["Devices"][child].to<JsonObject>();
   dm["Title"] = title; dm["Template"] = String(tpl["icon"] | "dev"); dm["Icon"] = ""; dm["Color"] = ""; dm["Model"] = tid;
-  if (!commit(nd, String(editing ? "sửa" : "thêm") + " thiết bị RS485 \"" + title + "\" (" + tid + ", ID " + String(unit) + ")")) { return; }
+  if (!commit(nd, String(editing ? "sửa" : "thêm") + " thiết bị " + String(host.length() ? "Ethernet \"" : "RS485 \"") + title + "\" (" + tid + ", ID " + String(unit) + ")")) { return; }
   JsonDocument o; o["Ok"] = true; o["Child"] = child;
   const int tb = tpl["serial"]["baud"] | 9600; const String tp = tpl["serial"]["parity"] | "None";
   if (hadPort && custom.isNull() && (static_cast<int>(k["Port"] | 0) != tb || String(k["Options"]["parity"] | "") != tp)) {
@@ -472,7 +493,9 @@ void hRegs() {
   const JsonArray out = o["Fields"].to<JsonArray>();
   for (const JsonObject p : nd["Config"]["Pack"].as<JsonArray>()) {
     const int unit = String(p["Params"]["unit"] | "1").toInt();
-    if (child != (p["Child"] | "") || String(p["Protocol"] | "") != "ModbusRtu" || unit == 0) { continue; }
+    const bool eth = String(p["Protocol"] | "") == "ModbusTcp";
+    if (child != (p["Child"] | "") || (!eth && (String(p["Protocol"] | "") != "ModbusRtu" || unit == 0))) { continue; }
+    if (eth) { o["Tcp"]["Host"] = String(p["Params"]["host"] | ""); o["Tcp"]["Port"] = String(p["Params"]["port"] | "502").toInt(); }
     o["Unit"] = unit;
     const String key = p["Field"] | ""; const JsonObject m = nd["Fields"][child + "." + key];
     const String acc = p["Access"] | "ReadWrite"; const bool swap = p["WordSwap"] | false; const bool bswap = String(p["Params"]["bswap"] | "") == "1";
@@ -488,7 +511,7 @@ void hRegs() {
     if (m["OnText"].is<const char*>()) { f["on"] = String(m["OnText"].as<const char*>()); }
     if (m["OffText"].is<const char*>()) { f["off"] = String(m["OffText"].as<const char*>()); }
   }
-  if (out.size() == 0U) { fail("no_device", "Không có thiết bị RS485 này."); return; }
+  if (out.size() == 0U) { fail("no_device", "Không có thiết bị này."); return; }
   sendDoc(o);
 }
 
@@ -512,9 +535,11 @@ void hProbe() {
     if (tpl["fields"].as<JsonArray>().size() > kCustomFieldsMax && !custom.isNull()) { fail("too_many", "Quá nhiều thanh ghi."); return; }
     JsonDocument tmp; const JsonArray pack = tmp["p"].to<JsonArray>();
     tplPack(tpl, unit, "probe", tpl["test"].as<JsonArrayConst>(), pack, JsonObject());
+    String host; int port = 0; if (!tcpTarget(d, host, port)) { return; }
     for (const JsonObject p : pack) {
       if (String(p["Access"] | "Read") == "Write") { continue; }   // lệnh chỉ ghi: không có gì để đọc
       Field f; f.child = "probe"; f.field = p["Field"] | ""; f.addr = p["Address"] | 0; f.scale = p["Scale"] | 1.0; f.proto = Proto::ModbusRtu; f.protocol = "ModbusRtu";
+      if (host.length()) { f.proto = Proto::ModbusTcp; f.protocol = "ModbusTcp"; std::copy(host.begin(), host.end(), f.host.begin()); f.port = static_cast<uint16_t>(port); }
       if (!p["Params"]["raddr"].isNull()) { f.addr = String(p["Params"]["raddr"] | "0").toInt(); }   // trạng thái đọc ở thanh ghi khác
       const String t = p["DataType"] | "UInt16";
       f.type = t == "Int16" ? DType::Int16 : t == "UInt32" ? DType::UInt32 : t == "Int32" ? DType::Int32 : t == "Float32" ? DType::Float32 : t == "Float64" ? DType::Float64 : t == "Bool" ? DType::Bool : DType::UInt16;

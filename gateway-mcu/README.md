@@ -84,7 +84,8 @@ hoặc Modbus TCP `127.0.0.1:5020`. Thử tự động: `GatewayApp.exe --iotest
 
 ## Mạng
 
-- Mặc định **IP tĩnh `192.168.1.200/24`**, gateway `192.168.1.1`, DNS `8.8.8.8` (quy ước thiết bị Ethernet sẵn firmware của Waveshare); có tuỳ chọn DHCP.
+- Mặc định **tự động**: xin DHCP; 20 giây không ai cấp (cắm thẳng module Ethernet) thì dùng **`192.168.10.1/24`** — đặt module trong dải `192.168.10.x`. Đang dùng địa chỉ này mà 5 phút không thiết bị Modbus TCP nào trả lời thì xin DHCP lại (router khởi động chậm). Vẫn đặt được IP tĩnh hoặc DHCP thuần.
+- Board vào LAN có router: module Ethernet đặt IP cùng dải với LAN đó (nên đặt cố định ngoài vùng DHCP của router).
 - Đổi bằng GatewayApp → cửa sổ Waveshare → **"Mạng (IP)…"** (API `GET/PUT /api/network`); lưu xong board tự khởi động lại, GatewayApp tự nối lại bằng IP mới.
 - Tìm thiết bị UDP **8751**: board trả lời cả **broadcast** kèm IP/subnet/MAC → PC khác mạng con vẫn thấy board (GatewayApp báo "⚠ khác mạng con").
 
@@ -103,7 +104,7 @@ Nguyên tắc: **ai cầm thiết bị được setup** (người cầm thiết 
     PC quản trị cũ **Đồng ý** (ngay) hoặc **Từ chối** trong GatewayApp → "PC quản trị…"; không ai từ chối → **tự kích hoạt sau 24 giờ** board có điện
     (đổi PC, mất máy/tài khoản cũ). Không gỡ được PC quản trị cuối cùng;
   - **chủ board xác nhận bằng webapp** (OTP, cần server — VPS hoặc server cài trên PC trong LAN): PC mới **dùng ngay**.
-- **Giữ BOOT 10 giây** (còi kêu dài) rồi thả = reset: xoá cấu hình, tài khoản cloud, IP về `192.168.1.200`, **xoá danh sách PC quản trị** (cài lại từ đầu; người lạ reset không lấy được dữ liệu cũ).
+- **Giữ BOOT 10 giây** (còi kêu dài) rồi thả = reset: xoá cấu hình, tài khoản cloud, mạng về chế độ tự động, **xoá danh sách PC quản trị** (cài lại từ đầu; người lạ reset không lấy được dữ liệu cũ).
 - Lưu ý: không giữ BOOT lúc cấp điện / bấm RESET (GPIO0 là chân chọn chế độ khởi động → vào chế độ nạp firmware).
 - **BOOT ảo qua USB-C (test tự động, CHỈ bản dev):** gửi một dòng JSON ở cổng COM (DTR bật): `{"cmd":"dev.boot","Ms":200}` = nhấn ngắn;
   `{"cmd":"dev.boot","Ms":11000}` = giữ 10 giây (**xoá cấu hình thật**, board khởi động lại). `Ms` 31–15000 (bỏ trống = 200); trả `@@{"Ok":true}`

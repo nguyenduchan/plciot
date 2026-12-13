@@ -33,3 +33,18 @@ GatewayAdmin ──HTTPS, ký bằng khoá máy──▶ server (remoteAdmin.js)
   `PUT /api/offline` có mã duyệt của chủ trạm (`GATEWAY-LOGIC.md`), `/api/mobile` + `/api/m/*` cài đặt hiện trường (`MOBILE-SETUP.md`). Ghi thử, DO, hoàn tất, gắn tài khoản: chỉ tại chỗ.
 - Board qua internet thật (bản Debug): `GatewayAdmin.exe --fieldtest KQ --gw site/device [--child c]` — xem toàn bộ cấu hình, lưu từ cửa sổ cài đặt đầy đủ (tuỳ chọn mẫu + `Model`
   không mất), 📱 Cài đặt hiện trường (sửa, xung đột `Rev`, đọc thử, ghi thử bị chặn), chụp hai cửa sổ. 2026-11-28: đạt hết với board giả lập (gw-sim) nối VPS thật, ~130 ms mỗi vòng.
+
+## Chế độ debug phần cứng (board Waveshare)
+
+Thay việc cắm cáp USB khi cần đọc / dò thiết bị nối với board từ xa.
+
+| | |
+|---|---|
+| Ai bật | Chủ trạm: Cài đặt → Hỗ trợ từ xa → **Debug phần cứng** (cần đang bật hỗ trợ từ xa). Tự tắt sau 1 giờ; tắt hỗ trợ từ xa là tắt luôn. |
+| Admin dùng | `admin-board.html` → tab **Debug phần cứng** (`webapp/admin-debug.js`) → `POST /api/v1/radmin/debug` `{site, device, req:{Op}}`. |
+| Thiết bị lạ | Tab debug → **Dò thiết bị lạ** (Modbus TCP: địa chỉ → vùng thanh ghi → gợi ý theo số đo điện lưới) → đối chiếu → **Lưu thành thiết bị mẫu** (`device_templates`). Chủ trạm thêm thiết bị cùng loại chỉ cần chọn mẫu. Thanh ghi đang bằng 0 không nhận ra được. |
+| Đường đi | rpc `POST /api/debug`, server gắn `appr:"debug"` vào phần được ký. Board không nhận lệnh này qua LAN. |
+| Lệnh (`Op`) | `info`, `log`, `wifi.scan`, `serial` (gửi / nhận thô RS485), `rtu.scan`, `tcp` (thô, chỉ IP nội bộ), `tcp.scan` — `gateway-mcu/src/debug.cpp`. |
+| Không làm được | Đóng / ngắt DO, đổi mạng / Wi-Fi / cloud / chủ, nạp firmware, xoá cấu hình, lệnh AT ghi vào modem, đọc RS485 khi modem 4G đang dùng cổng. |
+| Lưu ý | Gửi thô qua RS485 / TCP tới được **mọi** thiết bị nối ngoài, kể cả lệnh làm thiết bị hoạt động — không qua giới hạn của chương trình logic. |
+| Nhật ký | `audit_log`: `radmin_debug_on/off`, `radmin_debug` (từng lệnh); board ghi log từng lệnh. |
