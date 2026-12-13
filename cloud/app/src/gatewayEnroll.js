@@ -5,6 +5,7 @@
  * POST /api/v1/gateway/enroll  → mqtt + topics + pack (+ password)
  * POST /api/v1/gateway/config  → pack/topics/configRev
  */
+import { cfgPushForget } from './cfgPushState.js';
 import { recordGatewayClient } from './gatewayUpdate.js';
 import { shardOf } from './shards.js';
 import { defaultDays } from './retention.js';
@@ -446,7 +447,7 @@ export function mountGatewayEnroll(app, { db } = {}) {
         detail: `${r.site}/${r.device}`,
       });
     }
-    if (!r.error) recordGatewayClient(db, r.site, r.device, req.headers);
+    if (!r.error) { recordGatewayClient(db, r.site, r.device, req.headers); cfgPushForget(r.site, r.device); }
     send(res, r);
   });
 

@@ -205,6 +205,13 @@ void storeApply() {
     if (p == Proto::ModbusRtu) { n.rtu = x; } else if (p == Proto::ModbusTcp) { n.tcp = x; }
   }
   for (const JsonObjectConst p : c["Pack"].as<JsonArrayConst>()) {
+    if (n.pack.size() >= kFieldsMax) { logErr("Cấu hình có quá %u field: chỉ dùng %u field đầu, bỏ phần còn lại", static_cast<unsigned>(c["Pack"].as<JsonArrayConst>().size()), static_cast<unsigned>(kFieldsMax)); break; }
+#ifndef GW_SIM
+    if ((n.pack.size() & 31U) == 31U && heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < kPackMinFreeBytes) {
+      logErr("RAM trong còn ít (%u B): chỉ nhận %u field đầu, bỏ phần còn lại", static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)), static_cast<unsigned>(n.pack.size()));
+      break;
+    }
+#endif
     Field f;
     f.child = p["Child"] | ""; f.field = p["Field"] | ""; String mk = p["MqttKey"] | ""; mk.trim();
     f.wire = mk.length() ? mk : f.field;

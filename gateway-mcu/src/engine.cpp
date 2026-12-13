@@ -31,7 +31,11 @@ struct Slot {
 struct Group { size_t first = 0, last = 0; int start = 0, count = 0; bool local = false; MbErr err = MbErr::Ok; uint32_t errAt = 0, errN = 0; };
 std::vector<Slot> s_slots;          // đổi CẢ vector (dựng lại) chỉ ở thread poll, dưới Lock; thread khác chỉ đọc dưới Lock
 std::vector<Group> s_groups;        // chỉ thread poll
-std::map<String, size_t> s_index GW_GUARDED_BY(g_lockCap);   // "child.field" → ô (tìm không cấp phát)
+// "child.field" → ô: mảng (băm FNV-1a, số ô) xếp theo băm, tìm nhị phân + so khoá thật khi trùng băm. Thay std::map: mỗi nút map = một cấp phát
+// nhỏ (~40 B + khoá String chép lần nữa) nằm RAM trong; mảng này 8 B / field, liền một khối (PSRAM khi > 4 KB), tìm không cấp phát.
+using IndexEntry = std::pair<uint32_t, uint32_t>;
+std::vector<IndexEntry> s_index GW_GUARDED_BY(g_lockCap);
+uint32_t keyHash(const String& k) { uint32_t h = 2166136261u; for (size_t i = 0; i < k.length(); i++) { h = (h ^ static_cast<uint8_t>(k[i])) * 16777619u; } return h; }
 uint32_t s_planGen = UINT32_MAX;    // g_packGen của kế hoạch đang dùng
 bool s_packEmpty = true;            // cấu hình không có field nào (no_devices)
 int s_cycActive = 0, s_cycOk = 0;   // chu kỳ vừa đọc: số giao dịch / số giao dịch đọc được (poll ghi, main đọc trong tác vụ chốt)
@@ -94,12 +98,15 @@ bool samePlc(const Field& a, const Field& b) { return a.proto == b.proto && a.un
 /// Dựng kế hoạch đọc từ cấu hình hiện tại (thread poll, khi g_packGen đổi): gom field cùng PLC, cách nhau ≤ 8 word, tối đa 100 word/lần.
 /// Cấp phát ở ĐÂY (lúc cấu hình đổi), không ở chu kỳ đọc. Trạng thái đã chốt bắt đầu lại (như engineRestart khi cấu hình đổi).
 void buildPlan() {
-  std::vector<Field> fields; uint32_t gen = 0;
-  { const Lock l; fields = g_cfg.pack; gen = g_packGen; }
+  uint32_t gen = 0; bool packEmpty = true;
   std::vector<Slot> slots;
-  for (const auto& f : fields) {
-    if (f.enabled && f.access != Access::Write && (f.proto == Proto::ModbusRtu || f.proto == Proto::ModbusTcp)) {
-      Slot sl; sl.f = f; sl.key = f.child + "." + f.field; slots.push_back(std::move(sl));
+  {   // chép THẲNG từ g_cfg.pack vào ô (một bản), không dựng thêm bản sao cả danh sách field: nhiều thiết bị thì bản sao tạm này ăn RAM trong (mỗi String dài > 11 ký tự = một cấp phát nhỏ)
+    const Lock l; gen = g_packGen; packEmpty = g_cfg.pack.empty();
+    slots.reserve(g_cfg.pack.size());
+    for (const auto& f : g_cfg.pack) {
+      if (f.enabled && f.access != Access::Write && (f.proto == Proto::ModbusRtu || f.proto == Proto::ModbusTcp)) {
+        Slot sl; sl.f = f; sl.key = f.child + "." + f.field; slots.push_back(std::move(sl));
+      }
     }
   }
   std::sort(slots.begin(), slots.end(), [](const Slot& a, const Slot& b) -> bool {   // String Arduino so sánh trả unsigned char
@@ -122,9 +129,11 @@ void buildPlan() {
     groups.push_back(g);
     i = g.last + 1;
   }
-  std::map<String, size_t> index;
-  for (size_t i = 0; i < slots.size(); i++) { index[slots[i].key] = i; }
-  { const Lock l; s_slots.swap(slots); s_index.swap(index); s_packEmpty = fields.empty(); }
+  std::vector<IndexEntry> index;
+  index.reserve(slots.size());
+  for (size_t i = 0; i < slots.size(); i++) { index.emplace_back(keyHash(slots[i].key), static_cast<uint32_t>(i)); }
+  std::sort(index.begin(), index.end());
+  { const Lock l; s_slots.swap(slots); s_index.swap(index); s_packEmpty = packEmpty; }
   s_groups.swap(groups);
   s_planGen = gen;
 }
@@ -195,6 +204,30 @@ void yieldToWrites() {
   for (const uint32_t t0 = millis(); s_writeWaiting.load() != 0U && millis() - t0 < kBusYieldMaxMs;) { wdtFeedSelf(); delay(1); }
 }
 
+int s_devBad = 0; char s_devNames[96] = "";   // tóm tắt thiết bị không phản hồi (thread poll ghi dưới Lock; health đọc)
+
+/// Gom các nhóm đọc ngoài board đang lỗi liền >= kDevDownN lần: mỗi thiết bị (tên con) tính một lần. Không cấp phát (buffer cố định).
+void summarizeDevFaults() {
+  int n = 0; char names[sizeof(s_devNames)] = ""; size_t len = 0;
+  for (size_t gi = 0; gi < s_groups.size(); gi++) {
+    const Group& g = s_groups[gi];
+    if (g.local || g.err == MbErr::Ok || g.errN < kDevDownN) { continue; }
+    const char* nm = s_slots[g.first].f.child.c_str();
+    bool dup = false;
+    for (size_t gj = 0; gj < gi; gj++) {   // cùng thiết bị đã tính ở nhóm trước
+      const Group& h = s_groups[gj];
+      if (!h.local && h.err != MbErr::Ok && h.errN >= kDevDownN && strcmp(s_slots[h.first].f.child.c_str(), nm) == 0) { dup = true; break; }
+    }
+    if (dup) { continue; }
+    n++;
+    if (len + 3U < sizeof(names)) {
+      const int w = snprintf(names + len, sizeof(names) - len, "%s%s", len != 0U ? ", " : "", nm);
+      if (w > 0) { len += static_cast<size_t>(w); if (len >= sizeof(names)) { len = sizeof(names) - 1U; } }
+    }
+  }
+  const Lock l; s_devBad = n; memcpy(s_devNames, names, sizeof(s_devNames));
+}
+
 void pollOnce() {
   uint32_t gen = 0; { const Lock l; gen = g_packGen; }
   if (gen != s_planGen) { buildPlan(); }
@@ -220,6 +253,7 @@ void pollOnce() {
       sl.nextOk = true; sl.nextBad = !sl.f.validValue(sl.next);
     }
   }
+  summarizeDevFaults();
   if (active == 0) {   // không có gì để đọc: chỉ báo main khi trạng thái phải đổi
     bool idle = false;
     {
@@ -255,6 +289,11 @@ void task(void*) {
 }
 }  // namespace
 
+int engineDevFaults(char* names, size_t cap) {
+  const Lock l;
+  if (names != nullptr && cap > 0U) { strncpy(names, s_devNames, cap - 1U); names[cap - 1U] = '\0'; }
+  return s_devBad;
+}
 String engineStatus() { const Lock l; return g_status; }
 
 void engineBegin() {
@@ -282,6 +321,13 @@ uint32_t engineSeq() { return s_seq; }
 uint32_t engineLoops() { return s_loops; }
 
 /// Đọc thử ngay (trang cài đặt điện thoại): đọc các field (gom như vòng đọc), không đụng giá trị/telemetry. out[i] = giá trị, err[i] = "" hoặc mã lỗi.
+void engineMemStats(JsonObject o) {
+  const Lock l;
+  o["IndexEntries"] = static_cast<uint32_t>(s_index.size());   // 8 B / field, một khối liền
+  o["Slots"] = static_cast<uint32_t>(s_slots.size());           // ô giá trị hiện tại (dữ liệu nóng của vòng đọc)
+  o["SizeofSlot"] = static_cast<uint32_t>(sizeof(Slot));
+}
+
 void engineProbe(const std::vector<Field>& fs, std::vector<double>& out, std::vector<String>& errs) {
   out.assign(fs.size(), 0); errs.assign(fs.size(), "");
   for (size_t i = 0; i < fs.size(); i++) {
@@ -370,8 +416,12 @@ bool engineHasValues() {
 namespace {
 /// Ô của key (đang giữ Lock); nullptr = không có trong kế hoạch đọc.
 const Slot* slotOf(const String& key) GW_REQUIRES(g_lockCap) {
-  const auto it = s_index.find(key);
-  return it == s_index.end() || it->second >= s_slots.size() ? nullptr : &s_slots[it->second];
+  const uint32_t h = keyHash(key);
+  auto it = std::lower_bound(s_index.begin(), s_index.end(), IndexEntry{h, 0});
+  for (; it != s_index.end() && it->first == h; ++it) {
+    if (it->second < s_slots.size() && s_slots[it->second].key == key) { return &s_slots[it->second]; }
+  }
+  return nullptr;
 }
 }  // namespace
 

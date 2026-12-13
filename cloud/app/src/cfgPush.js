@@ -5,9 +5,12 @@
 import crypto from 'node:crypto';
 import { callGateway, isGatewayOffline } from './remoteAdmin.js';
 import { configKitFor } from './gatewayEnroll.js';
+import { cfgPushTakeForgotten } from './cfgPushState.js';
 
 export const CFGPUSH_MIN_VERSION = [0, 7, 6];   // bản firmware đầu tiên có /api/cfgpush
-const TICK_MS = 60_000, RESEND_MS = 6 * 3_600_000, ONLINE_MS = 3 * 60_000, MAX_PER_TICK = 4;
+// ONLINE_MS chỉ loại gateway bỏ hẳn; "đang online" do isGatewayOffline (status / di chúc MQTT) quyết định. Không dùng last_seen ngắn hạn: board chưa có cấu hình thì
+// IM LẶNG (không telemetry) nên last_seen cũ — đúng lúc cần được đẩy cấu hình (vòng luẩn quẩn, 2026-12-13).
+const TICK_MS = 60_000, RESEND_MS = 6 * 3_600_000, ONLINE_MS = 7 * 86_400_000, MAX_PER_TICK = 4;
 
 export function canCfgPush(version) {
   const m = /^mcu-(\d+)\.(\d+)\.(\d+)/.exec(String(version || ''));
@@ -43,7 +46,9 @@ export function mountCfgPush({ db }) {
         if (!payload) continue;
         const body = JSON.stringify(payload);
         const hash = crypto.createHash('sha1').update(body).digest('hex');
-        const key = `${r.site}/${r.device}`, was = sent.get(key);
+        const key = `${r.site}/${r.device}`;
+        if (cfgPushTakeForgotten(key)) sent.delete(key);   // board vừa đăng ký lại: chắc chắn mất cấu hình đã nhận
+        const was = sent.get(key);
         if (was && was.hash === hash && Date.now() - was.at < RESEND_MS) continue;
         n += 1;
         const res = await callGateway(r.mqttId, { method: 'POST', path: '/api/cfgpush', body, label: 'server:cfg', mcu: true, appr: 'cfg' });

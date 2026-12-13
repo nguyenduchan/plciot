@@ -693,6 +693,11 @@ String hostOf(const String& url) {
 }
 
 int httpsJson(const String& url, const String& body, const String& bearer, String& resp, bool get = false) {
+#ifndef GW_SIM
+  // TLS KHÔNG chạy ở lõi 0 (cùng lõi task di / modem / dns / lan): HTTPS gọi từ lõi 0 (trang /m, ghép tài khoản) do task cloud (lõi 1) chạy thay.
+  // Đo 2026-12-13: cùng một lần bắt tay ~3 s ở lõi 1 (tls.probe) không làm trễ task nào quá 18 ms, còn ở lõi 0 task di quá hạn watchdog.
+  if (xPortGetCoreID() == 0 && s_cloudTask != nullptr && selfThread() != s_cloudThread) { return httpsViaCloud(url, body, bearer, get, resp); }
+#endif
   HttpBuf b;
   const uint32_t w0 = millis();
   bool got = false;
@@ -737,7 +742,9 @@ int httpsJson(const String& url, const String& body, const String& bearer, Strin
   const String auth = "Bearer " + bearer;
   if (bearer.length()) { esp_http_client_set_header(h, "Authorization", auth.c_str()); }
   if (!get) { esp_http_client_set_post_field(h, body.c_str(), static_cast<int>(body.length())); }
+  const uint32_t perfT0 = millis();
   esp_err_t e = esp_http_client_perform(h);
+  if (e != ESP_OK) { logf("HTTPS perform lỗi sau %u ms: %s · errno %d · POST %u B · RAM trống %u B, khối liền %u B", static_cast<unsigned>(millis() - perfT0), esp_err_to_name(e), esp_http_client_get_errno(h), static_cast<unsigned>(get ? 0U : body.length()), static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap())); }
   // 4G: phiên TCP của socket B có thể vừa bị server đóng, modem đang nối lại → lỗi NỐI (yêu cầu chưa đi) thì thử lại
   for (int k = 1; via && e == ESP_ERR_HTTP_CONNECT && k < kModemHttpTries; k++) {
     for (const uint32_t t0 = millis(); millis() - t0 < kModemHttpRetryMs;) { wdtFeedSelf(); delay(200); }
@@ -890,7 +897,14 @@ bool doRegister(const String& api, const String& loginJson, String& msg) {
   const auto pick = [&](const char* a, const char* b) { return l[a].isNull() ? l[b] : l[a]; };
   const String token = pick("Token", "token") | ""; const int64_t uid = pick("Uid", "uid") | INT64_C(0); const String user = pick("User", "user") | "";
   if (!token.length()) { msg = "phiên đăng nhập không hợp lệ"; return false; }
-  if (!timeSynced()) { String dummy; httpsJson(apiBase(api) + "/api/v1/gateway/login/start", "{}", "", dummy); }   // lấy giờ từ header Date
+  const uint32_t t0 = millis();
+#ifndef GW_SIM
+  const auto stage = [&](const char* w) { logf("Đăng ký [%s] +%u ms · RAM trống %u B, khối liền %u B", w, static_cast<unsigned>(millis() - t0), static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getMaxAllocHeap())); };
+#else
+  const auto stage = [&](const char*) {};
+#endif
+  stage("bắt đầu");
+  if (!timeSynced()) { String dummy; httpsJson(apiBase(api) + "/api/v1/gateway/login/start", "{}", "", dummy); stage("đã lấy giờ"); }   // lấy giờ từ header Date
   const int64_t ts = nowMs();
   JsonDocument body;
   body["fp"] = fingerprint(); body["pubkey"] = idPublicKey(); body["ts"] = ts;
@@ -898,7 +912,11 @@ bool doRegister(const String& api, const String& loginJson, String& msg) {
   body["solution"] = g_cfg.solution;
   JsonDocument cfgMsg; deserializeJson(cfgMsg, configMessage()); body["config"] = cfgMsg;
   String req, resp; serializeJson(body, req);
+  stage("đã dựng yêu cầu");
+  logf("Đăng ký: yêu cầu %u B tới %s", static_cast<unsigned>(req.length()), apiBase(api).c_str());
   const int st = httpsJson(apiBase(api) + "/api/v1/gateway/register", req, token, resp);
+  stage(st < 0 ? "HTTPS lỗi" : "HTTPS xong");
+  logf("Đăng ký: HTTP %d, phản hồi %u B", st, static_cast<unsigned>(resp.length()));
   if (st < 200 || st >= 300) {
     const String e = st < 0 ? "không nối được server" : errorOf(resp, st);
     if (e == "device_blocked") { lockByServer(); msg = "Thiết bị đã bị khoá (báo mất) — liên hệ nhà cung cấp."; return false; }
@@ -1348,6 +1366,7 @@ void cloudLoop() {
   noteLoopGap();
   netMeterLoop();
   diagService(s_link, cloudPublishFwq);
+  healthService(s_link, cloudPublishFwq);
   const bool via = want4g();
   if (via != s_via4g) {
     s_via4g = via; s_restart = true;
@@ -1575,33 +1594,42 @@ int cfgPushApply(const String& body, String& resp) {
 // GET HTTPS do task CLOUD (core 1) chạy thay người gọi: bắt tay TLS ~3 s làm đứng cả core 0 (task di bị watchdog giết), nên lệnh từ
 // task lan (trang /m tải thư viện mẫu, gắn tài khoản) không tự gọi HTTPS mà nhờ đây. Một việc mỗi lúc (api giữ s_apiMx). 0 rảnh · 1 xếp hàng · 3 đang chạy · 2 xong.
 namespace {
-struct CloudGet { String url; String body; String resp; bool get = true; int st = -1; volatile int state = 0; } s_cg;
+struct CloudGet { String url; String body; String bearer; String resp; bool get = true; int st = -1; volatile int state = 0; } s_cg;
 }
 namespace {
-int onCloud(const String& url, const String& body, bool get, String& resp) {
-  if (selfThread() == s_cloudThread) { return httpsJson(url, body, "", resp, get); }
-  if (s_cg.state != 0) { s_httpsErr = "busy"; return -1; }
-  s_cg.url = url; s_cg.body = body; s_cg.get = get; s_cg.resp = ""; s_cg.st = -1; s_cg.state = 1;
-  if (s_cloudTask) { xTaskNotifyGive(s_cloudTask); }
-  const uint32_t t0 = millis();
-  for (;;) {
-    wdtFeedSelf();
-    if (s_cg.state == 2) { break; }
-    // state 3 (đang chạy): chờ tới khi xong — httpsJson tự có hạn kHttpTimeoutMs, không bỏ giữa chừng (để state không kẹt)
-    if (s_cg.state == 1 && millis() - t0 > kHttpWaitMs) { s_cg.state = 0; s_httpsErr = "busy"; return -1; }   // cloud chưa kịp nhận → bỏ
-    delay(25);
+int onCloud(const String& url, const String& body, const String& bearer, bool get, String& resp) {
+  if (selfThread() == s_cloudThread) { return httpsJson(url, body, bearer, resp, get); }
+  // Task cloud có thể đang nối MQTT/WSS (mỗi bước ≤ 8 s) nên chưa kịp nhận: chờ tối đa kHttpWaitMs mỗi lượt, tối đa kOnCloudTries lượt (báo sống giữa chừng).
+  for (int k = 0; k < kOnCloudTries; k++) {
+    if (s_cg.state != 0) { s_httpsErr = "busy"; return -1; }
+    s_cg.url = url; s_cg.body = body; s_cg.bearer = bearer; s_cg.get = get; s_cg.resp = ""; s_cg.st = -1; s_cg.state = 1;
+    if (s_cloudTask) { xTaskNotifyGive(s_cloudTask); }
+    const uint32_t t0 = millis();
+    for (;;) {
+      wdtFeedSelf();
+      if (s_cg.state == 2) {
+        resp = s_cg.resp; const int st = s_cg.st; s_cg.state = 0;
+        s_cg.bearer = ""; s_cg.body = ""; s_cg.resp = ""; s_cg.url = "";   // không để token / nội dung yêu cầu nằm lại trong RAM
+        return st;
+      }
+      // state 3 (đang chạy): chờ tới khi xong — httpsJson tự có hạn kHttpTimeoutMs, không bỏ giữa chừng (để state không kẹt)
+      if (s_cg.state == 1 && millis() - t0 > kHttpWaitMs) { s_cg.state = 0; break; }   // cloud chưa kịp nhận → thử lại lượt sau
+      delay(25);
+    }
   }
-  resp = s_cg.resp; const int st = s_cg.st; s_cg.state = 0;
-  return st;
+  s_cg.bearer = ""; s_cg.body = "";
+  s_httpsErr = "busy";
+  return -1;
 }
 }  // namespace
-int httpsGetOnCloud(const String& url, String& resp) { return onCloud(url, "", true, resp); }
-int httpsPostOnCloud(const String& path, const String& body, String& resp) { return onCloud(apiBase("") + path, body, false, resp); }
+int httpsViaCloud(const String& url, const String& body, const String& bearer, bool get, String& resp) { return onCloud(url, body, bearer, get, resp); }
+int httpsGetOnCloud(const String& url, String& resp) { return onCloud(url, "", "", true, resp); }
+int httpsPostOnCloud(const String& path, const String& body, String& resp) { return onCloud(apiBase("") + path, body, "", false, resp); }
 /// Gọi đầu cloudLoop (thread cloud).
 void cloudRunPendingGet() {
   if (s_cg.state != 1) { return; }
   s_cg.state = 3;
-  s_cg.st = httpsJson(s_cg.url, s_cg.body, "", s_cg.resp, s_cg.get);
+  s_cg.st = httpsJson(s_cg.url, s_cg.body, s_cg.bearer, s_cg.resp, s_cg.get);
   s_cg.state = 2;
 }
 int httpsPost(const String& path, const String& body, String& resp) { return httpsJson(apiBase("") + path, body, "", resp); }   // POST JSON tới server cloud (đường dẫn /api/…)

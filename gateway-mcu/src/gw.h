@@ -215,6 +215,10 @@ void serialCfgLoop();                            // serialcfg.cpp: cài Wi-Fi qu
 bool netEthUp();                                 // Ethernet đã cắm dây và có IP
 String wifiScanJson();                           // [{Ssid,Rssi,Open}]
 String wifiStatusJson();                         // {Supported,Saved,Connected,Ssid,Rssi,Ip,Mac} — không có mật khẩu
+void wifiScanStart();                              // quét NỀN (trang cài đặt điện thoại): đặt yêu cầu rồi trả ngay — quét làm hotspot cài đặt gián đoạn vài giây
+String wifiScanState();                            // {Scanning,Age(s, -1 chưa quét),Nets:[{Ssid,Rssi,Open}]} — giữ kết quả để trang hỏi lại sau khi rớt hotspot
+String wifiConnectRequest(const String& ssid, const String& pass);   // nối NỀN: "" = đã nhận; khác "" = mã lỗi (busy, wifi_ssid_too_long, wifi_password_length)
+String wifiJobJson();                              // {Busy,Op,Done,Ok,Err,Ssid} của lần nối nền gần nhất
 bool wifiConnect(const String& ssid, const String& pass, String& err);   // nối thử rồi mới lưu; ssid rỗng = quên mạng
 // Địa chỉ đang dùng: Ethernet nếu có IP, không thì Wi-Fi (board chỉ có Wi-Fi vẫn cài đặt/chạy cloud như khi cắm dây).
 IPAddress netIp();
@@ -558,7 +562,10 @@ String evRecent(int n);                          // JSON array các sự kiện 
 bool evNextAlert(String& out);                   // cảnh báo bảo mật chờ gửi (cloudLoop)
 void evAlertSent();
 int httpsGet(const String& url, String& resp);
+int engineDevFaults(char* names, size_t cap);      // số thiết bị (không phải I/O của board) không phản hồi + tên (phân cách ', ') — không cấp phát, gọi từ thread nào cũng được
+void engineMemStats(JsonObject o);                 // engine.cpp: kích thước bảng tra / kế hoạch đọc (debug mem.detail)
 int cfgPushApply(const String& body, String& resp);   // cloud.cpp: server đẩy cấu hình qua MQTT (rpc ký, appr "cfg")
+int httpsViaCloud(const String& url, const String& body, const String& bearer, bool get, String& resp);   // cloud.cpp: nhờ task cloud (lõi 1) chạy một yêu cầu HTTPS — httpsJson gọi khi bị gọi từ lõi 0
 int httpsGetOnCloud(const String& url, String& resp);   // cloud.cpp: như httpsGet nhưng chạy trên task cloud (core 1) — dùng từ task lan
 int httpsPostOnCloud(const String& path, const String& body, String& resp);   // như httpsPost nhưng task cloud chạy (gọi từ task lan)
 void cloudRunPendingGet();
@@ -587,6 +594,11 @@ enum class HeapSlot : uint8_t { Ctl, Poll, Apply };   // Ctl = nhịp điều kh
 void heapWatchStart(HeapSlot s = HeapSlot::Ctl);
 uint32_t heapWatchStop(HeapSlot s = HeapSlot::Ctl); // số lần malloc/calloc/realloc/new của thread đó từ lúc Start
 void ioCtlDiag(JsonObject out);                  // nhịp điều khiển (ioTick): số nhịp, thời gian dài nhất, số cấp phát heap lần cuối / lớn nhất
+struct WdtHealth { uint32_t gapPct = 0, stackFreeMin = 0; const char* gapTask = ""; const char* stackTask = ""; };
+void wdtHealth(WdtHealth& h);                      // health.cpp: task im lâu nhất (% hạn watchdog, trong cửa sổ đo) + stack còn dư ít nhất
+void healthService(bool linked, bool (*send)(const String&));   // health.cpp (thread cloud, mỗi lượt): đo + gửi khi vượt ngưỡng / đổi mức
+void debugMemSnapshot(JsonObject out);            // debug.cpp: như op mem.detail (cho health.cpp gửi kèm khi vượt ngưỡng)
+void healthLive(uint32_t sec, uint32_t holdSec);   // health.cpp: bật gửi mẫu sức khoẻ dày hơn (admin đang debug) — sec 0 = tắt; holdSec 0 = mặc định
 void wdtDiag(JsonObject out);                    // chẩn đoán: RAM (trống/thấp nhất/khối liền), stack còn lại, lượt dài nhất của từng task
 /// Khởi động lại CÓ ĐIỀU PHỐI: loop() làm (báo cloud "rebooting" → TẮT DO → restart) sau inMs. Gọi từ task nào cũng được.
 void sysReboot(const char* why, uint32_t inMs);

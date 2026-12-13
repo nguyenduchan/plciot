@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0f766e">
+<meta name="robots" content="noindex,nofollow">
+<title>Sự cố — Quản trị PLC</title>
+<link rel="icon" href="icon.svg?v=3">
+<link rel="stylesheet" href="style.css?v=20261117b">
+<style>
+body{padding:16px;max-width:980px;margin:auto}
+h1{font-size:20px;margin:0 0 4px}
+.sub{font-size:13px;color:var(--mut);margin:0 0 12px;min-height:1.3em}
+.bar{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px;align-items:center}
+.bar .lbl{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--mut);width:64px;flex:none}
+.chip{width:auto;margin:0;padding:6px 12px;border-radius:99px;border:1px solid var(--line);background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}
+.chip.on{background:var(--accbg);color:var(--acc);border-color:var(--acc)}
+.chip.crit.on{background:#dc262622;color:var(--bad);border-color:var(--bad)}
+.chip .n{opacity:.7;font-weight:500;margin-left:4px}
+#q{flex:1;min-width:160px;margin:0;padding:7px 10px;font-size:13px}
+.sum{font-size:13px;color:var(--mut);margin:10px 0 8px}
+.card{position:relative;margin:0 0 8px;padding:10px 12px 10px 16px;border-radius:12px;box-shadow:0 0 0 1px var(--line);background:var(--card,var(--bg))}
+.card::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:4px;border-radius:4px;background:var(--mut)}
+.card.crit::before{background:var(--bad)}.card.warn::before{background:#d99a00}.card.ok::before{background:var(--ok)}
+.card .top{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.card .ttl{font-weight:700;font-size:15px}
+.tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--accbg);color:var(--acc)}
+.tag.crit{background:#dc262622;color:var(--bad)}.tag.warn{background:#d99a0022;color:#9a6100}.tag.ok{background:#16a34a22;color:var(--ok)}
+.card .when{margin-left:auto;font-size:12px;color:var(--mut);white-space:nowrap}
+.card .gw{font-size:13px;margin:3px 0}
+.card .gw .id{color:var(--mut);font-family:ui-monospace,Consolas,monospace;font-size:12px}
+.card .val{font-size:13px}
+.card .adv{font-size:12.5px;color:var(--mut);line-height:1.45;margin:4px 0 0}
+.card .act{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.card .act button{width:auto;margin:0;padding:6px 12px;font-size:13px}
+.late{font-size:11px;color:#9a6100}
+.log{margin-top:8px;padding:8px 10px;border-radius:10px;background:var(--bg);font-size:12.5px;line-height:1.5}
+.log pre{margin:6px 0 0;white-space:pre-wrap;word-break:break-word;font:12px/1.45 ui-monospace,Consolas,monospace;max-height:240px;overflow:auto}
+.log li{margin:2px 0}
+.empty{padding:28px 10px;text-align:center;color:var(--mut)}
+.empty b{display:block;font-size:16px;color:var(--ok);margin-bottom:4px}
+.hidden{display:none!important}
+</style>
+<script src="no-zoom.js?v=1"></script>
+<link rel="stylesheet" href="ios-ui.css?v=20261212sw">
+<script src="ios-ui.js?v=20261203motion"></script>
+</head>
+<body data-parent="admin.html">
+<h1>Sự cố &amp; lỗi</h1>
+<p class="sub" id="sub">Đang tải…</p>
+
+<div class="bar" id="f-time" role="group" aria-label="Thời gian">
+  <span class="lbl">Thời gian</span>
+  <button type="button" class="chip on" data-t="open">Đang mở</button>
+  <button type="button" class="chip" data-t="1">24 giờ qua</button>
+  <button type="button" class="chip" data-t="7">7 ngày</button>
+  <button type="button" class="chip" data-t="30">30 ngày</button>
+</div>
+<div class="bar" id="f-level" role="group" aria-label="Mức độ">
+  <span class="lbl">Mức độ</span>
+  <button type="button" class="chip on" data-l="">Tất cả</button>
+  <button type="button" class="chip crit" data-l="crit">Nguy kịch<span class="n" id="n-crit"></span></button>
+  <button type="button" class="chip" data-l="warn">Cảnh báo<span class="n" id="n-warn"></span></button>
+  <button type="button" class="chip hidden" data-l="ok" id="chip-ok">Đã khắc phục</button>
+</div>
+<div class="bar" id="f-kind" role="group" aria-label="Loại sự cố">
+  <span class="lbl">Loại</span>
+  <span id="kinds"></span>
+</div>
+<div class="bar">
+  <span class="lbl">Tìm</span>
+  <input id="q" type="search" placeholder="Lọc theo tên gateway, mã, chủ trạm… (không bắt buộc)" autocomplete="off">
+</div>
+
+<p class="sum" id="sum"></p>
+<div id="list"></div>
+
+<script src="admin-nav.js?v=20261213inc"></script>
+<script src="admin-incidents.js?v=20261213inc"></script>
+<script src="back-nav.js?v=5"></script>
+</body>
+</html>

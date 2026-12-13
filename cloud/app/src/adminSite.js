@@ -38,7 +38,7 @@ const hostOf = (req) => String(req.headers.host || '').toLowerCase().replace(/:\
 /** Trang tĩnh chỉ có trên tên miền admin. */
 const ADMIN_PAGES = new Set([
   '/admin-login.html', '/admin-login.js', '/admin-settings.html', '/admin-settings.js',
-  '/admin.html', '/admin.js', '/console.html', '/console.js', '/admin-nav.js', '/admin-who.js', '/admin-plan.js', '/admin-system.html', '/admin-system.js', '/admin-chat.html', '/admin-chat.js',
+  '/admin.html', '/admin.js', '/console.html', '/console.js', '/admin-nav.js', '/admin-who.js', '/admin-plan.js', '/admin-system.html', '/admin-system.js', '/admin-chat.html', '/admin-chat.js', '/admin-incidents.html', '/admin-incidents.js',
   '/admin-logic.html', '/admin-logic.js', '/admin-logic-ui.js', '/admin-logic-tools.js', '/admin-logic-script.js', '/admin-logic-docs.js', '/admin-logic-rows.js', '/admin-logic-scenarios.js', '/admin-board.html', '/admin-board.js', '/admin-debug.js', '/admin-ota.html', '/admin-ota.js',
   '/admin-find.js', '/admin-db.js', '/admin-find.css', '/admin-license.js',   // tab Tìm kiếm / Giấy phép của admin.html
   // soạn logic offline, cài đặt board, OTA (thay GatewayAdmin)
@@ -48,7 +48,7 @@ const SHARED_FILES = new Set([
   '/style.css', '/admin-logic.css', '/admin-board.css', '/back-nav.js', '/no-zoom.js', '/icon.svg', '/icon-180.png', '/icon-192.png', '/errors.js', '/ios-ui.css', '/ios-ui.js', '/metric-icons.js', '/control.js', '/plan.js', '/plan-ranges.js', '/sol-bind.js', '/chat-image.js', '/favicon.ico',
   '/gateway-login.html', '/gateway-login.js',   // trang tạo mã ghép (OTP) kết nối gateway: dùng được ở cả hai tên miền
 ]);
-const ADMIN_API_PREFIXES = ['/api/v1/gateway/connect-code', '/api/v1/radmin/', '/api/admin-site/', '/api/admin/', '/api/health', '/api/me', '/api/logout', '/api/login/activity', '/api/control/'];
+const ADMIN_API_PREFIXES = ['/api/v1/gateway/connect-code', '/api/gateway-plans', '/api/gateway-plans/quote', '/api/v1/radmin/', '/api/admin-site/', '/api/admin/', '/api/health', '/api/me', '/api/logout', '/api/login/activity', '/api/control/'];
 
 const isApi = (p) => p === '/api' || p.startsWith('/api/');
 const apiAllowedOnAdminHost = (p) => ADMIN_API_PREFIXES.some((x) => (x.endsWith('/') ? p.startsWith(x) : p === x));

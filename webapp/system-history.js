@@ -130,6 +130,7 @@
       if (!r.ok) return msg(r.body.message || S.errText(r.body.error), true);
       msg(`Đã cho phép ${gw} cập nhật lên ${r.body.version} — gateway sẽ tự cài trong vài phút.`);
       setTimeout(load, 1500);
+      document.dispatchEvent(new Event('ota-approved'));   // pending-updates.js: hiện thanh tiến độ trong Thông báo ngay
     };
     body.querySelectorAll('[data-reboot]').forEach((b) => b.addEventListener('click', async () => {
       const gw = b.dataset.reboot;

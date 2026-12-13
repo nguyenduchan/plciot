@@ -21,10 +21,9 @@ uint32_t s_gen = UINT32_MAX;
 
 /// Dựng lại danh sách (main, khi cấu hình đổi) — giữ trạng thái + mốc báo của field còn tồn tại (không báo lại khi chỉ sửa nhãn).
 void rebuild(uint32_t gen) {
-  std::vector<Field> pack;
-  { const Lock l; pack = g_cfg.pack; }
   std::vector<Watch> next;
-  for (const auto& f : pack) {
+  const Lock l;   // duyệt thẳng g_cfg.pack dưới khoá: không chép cả danh sách field (tốn RAM trong khi nhiều thiết bị)
+  for (const auto& f : g_cfg.pack) {
     FieldLook lim = fieldLook(f);
     if (!lim.hasLow && !lim.hasHigh) { continue; }
     Watch w; w.key = f.child + "." + f.field; w.path = f.child + "." + f.wire; w.lim = std::move(lim);

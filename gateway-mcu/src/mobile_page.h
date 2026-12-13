@@ -97,14 +97,38 @@ function wiHtml(){if(!WF){wifiLoad();return'<p class="muted">Đang đọc Wi-Fi�
   <p>${c?`<span class="dot on"></span>Đã nối <b>${esc(WF.Ssid)}</b> · IP ${esc(WF.Ip)} · tín hiệu ${esc(WF.Rssi)} dBm`:(WF.Saved?'<span class="dot bad"></span>Đã lưu mạng nhưng chưa nối được':'Chưa cài Wi-Fi')}</p>
   <p class="muted">Nhập Wi-Fi hotspot điện thoại hoặc Wi-Fi nhà để board có internet. Nối thử thành công mới lưu. Khi board đổi mạng, Wi-Fi cài đặt <b>PLCIOT-…</b> có thể ngắt vài giây — bắt lại rồi mở lại trang.</p>
   <div class="acts"><button onclick="wifiScan()">Quét Wi-Fi quanh đây</button>${WF.Saved?`<button class="dan" onclick="wifiForget()">Quên mạng đã lưu</button>`:''}</div>
-  ${WL?(WL.length?WL.map(w=>`<div class="tpl" onclick="$('wss').value=this.dataset.s" data-s="${esc(w.Ssid)}"><b>${esc(w.Ssid)}</b><br><small>${w.Open?'không mật khẩu':'có mật khẩu'} · ${esc(w.Rssi)} dBm</small></div>`).join(''):'<p class="muted">Không thấy mạng nào.</p>'):''}
-  <label>Tên Wi-Fi (SSID)</label><input id="wss" autocapitalize="none" autocorrect="off" value="${esc(WF.Ssid||'')}">
-  <label>Mật khẩu (để trống nếu Wi-Fi không có mật khẩu)</label><input id="wsp" type="password" autocomplete="off">
+  ${WL?(WL.length?WL.map(w=>`<div class="tpl" onclick="wifiPick(this)" data-s="${esc(w.Ssid)}" data-o="${w.Open?1:0}"><b>${esc(w.Ssid)}</b><br><small>${w.Open?'không mật khẩu':'có mật khẩu'} · ${esc(w.Rssi)} dBm</small></div>`).join(''):'<p class="muted">Không thấy mạng nào.</p>'):''}
+  <label>Tên Wi-Fi (SSID)</label><input id="wss" autocapitalize="none" autocorrect="off" value="${esc(WF.Ssid||'')}" oninput="wifiSsidChange()">
+  <div id="wsprow"><label>Mật khẩu (để trống nếu Wi-Fi không có mật khẩu)</label><input id="wsp" type="password" autocomplete="off"></div>
+  <p id="wsopen" class="muted" style="display:none">Mạng này không có mật khẩu — không cần nhập, bấm "Nối và lưu".</p>
   <p><button class="pri big" onclick="wifiSave()">Nối và lưu</button></p></div>`}
-async function wifiScan(){toast('Đang quét Wi-Fi…');const j=await api('GET','/api/m/wifi/scan');WL=Array.isArray(j)?j:[];$('toast').style.display='none';render()}
-async function wifiSave(){const s=$('wss').value.trim();if(!s){toast('Nhập tên Wi-Fi','bad');return}
-  toast('Đang nối thử… (tối đa ~15 giây)');const j=await api('PUT','/api/m/wifi',{Ssid:s,Password:$('wsp').value});
-  if($('wsp'))$('wsp').value='';toast(j.Ok?'Đã nối '+(j.Ssid||s)+' và lưu':(j.Msg||j.Err||'Không nối được'),j.Ok?'ok':'bad');await wifiLoad();render()}
+// Bấm một mạng trong danh sách → cửa sổ nhập mật khẩu (như trên máy tính) → "Nối" là nối thử + lưu luôn.
+let WP=null;
+// Tên đang gõ khớp một mạng ĐÃ QUÉT là mạng mở (không mật khẩu) → báo và ẩn ô mật khẩu.
+function wifiSsidChange(){const v=($('wss')||{}).value;const w=(WL||[]).find(x=>x.Ssid===v);const open=!!(w&&w.Open);
+  const r=$('wsprow'),o=$('wsopen');if(r)r.style.display=open?'none':'';if(o)o.style.display=open?'':'none';if(open&&$('wsp'))$('wsp').value=''}
+function wifiPick(el){const s=el.dataset.s,open=el.dataset.o==='1';WP={s,open};$('wss').value=s;wifiSsidChange();
+  openSheet(`<h3 style="margin:0 0 8px">${esc(s)}</h3>
+  ${open?'<p class="muted">Mạng không có mật khẩu.</p>':`<label>Mật khẩu Wi-Fi</label><input id="wpp" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" style="width:100%">
+  <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" style="width:auto" onchange="$('wpp').type=this.checked?'text':'password'"> Hiện mật khẩu</label>`}
+  <div class="acts"><button class="pri big" onclick="wifiSheetGo()">Nối</button><button onclick="closeSheet()">Huỷ</button></div>`);
+  const i=$('wpp');if(i)setTimeout(()=>i.focus(),60)}
+async function wifiSheetGo(){const p=$('wpp'),pw=p?p.value:'';if(!WP)return;
+  if(!WP.open&&pw.length<8){toast('Mật khẩu Wi-Fi từ 8 ký tự','bad');return}
+  const s=WP.s;closeSheet();await wifiConnect(s,pw)}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+// Quét / nối chạy NỀN trên board; lúc đó hotspot cài đặt rớt vài giây → trang hỏi lại, mất kết nối thì thử tiếp (không báo lỗi ngay).
+async function wifiScan(){toast('Đang quét Wi-Fi… điện thoại có thể mất kết nối vài giây, trang tự thử lại');await api('POST','/api/m/wifi/scan');
+  for(let i=0;i<24;i++){await sleep(1500);const j=await api('GET','/api/m/wifi/scan');
+    if(j&&Array.isArray(j.Nets)&&j.Scanning===false&&j.Age>=0&&j.Age<60){WL=j.Nets;$('toast').style.display='none';render();wifiSsidChange();return}}
+  toast('Quét Wi-Fi chưa xong — bấm Quét lại hoặc gõ tay tên mạng ở ô bên dưới','bad')}
+async function wifiConnect(s,pw){toast('Đang nối "'+s+'"… điện thoại có thể mất kết nối vài giây, trang tự thử lại (tối đa ~40 giây)');
+  const j=await api('PUT','/api/m/wifi',{Ssid:s,Password:pw});
+  if(j.Ok===false&&j.Err){toast(j.Msg||j.Err,'bad');return}   // board từ chối ngay (sai độ dài, đang bận…); mất kết nối thì j.Err trống → cứ hỏi lại
+  for(let i=0;i<28;i++){await sleep(1500);const w=await api('GET','/api/m/wifi');const b=w&&w.Job;
+    if(b&&b.Op==='connect'&&b.Ssid===s&&b.Done&&!b.Busy){if($('wsp'))$('wsp').value='';toast(b.Ok?'Đã nối '+s+' và lưu':(b.Msg||b.Err||'Không nối được'),b.Ok?'ok':'bad');WF=w;render();return}}
+  toast('Chưa biết kết quả nối — mở lại tab Wi-Fi để xem trạng thái','bad')}
+async function wifiSave(){const s=$('wss').value.trim();if(!s){toast('Nhập tên Wi-Fi','bad');return}await wifiConnect(s,$('wsp').value)}
 async function wifiForget(){if(!(await ask('Quên mạng Wi-Fi đã lưu? Board sẽ không tự nối Wi-Fi này nữa.','Quên',true)))return;
   const j=await api('PUT','/api/m/wifi',{Ssid:''});toast(j.Ok?'Đã quên mạng':(j.Msg||j.Err),j.Ok?'ok':'bad');await wifiLoad();render()}
 // ---------------- modem 4G USR-DR502 trên cổng RS485

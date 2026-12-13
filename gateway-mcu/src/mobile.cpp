@@ -162,6 +162,26 @@ void copyRaw(JsonDocument& nd) {
   if (!nd["Fields"].is<JsonObject>()) { nd["Fields"].to<JsonObject>(); }
   if (!nd["Devices"].is<JsonObject>()) { nd["Devices"].to<JsonObject>(); }
 }
+/// Bản sao để SỬA. Field giữ chỗ từ tem (Address < 0: enroll lấy danh sách field, chờ khai báo thanh ghi) làm storeValidate từ chối MỌI lần
+/// lưu sau đó — kể cả xoá hay thêm một thiết bị khác — nên board đăng ký lại (xoá cấu hình rồi ghép tài khoản) không sửa được gì từ xa
+/// (2026-12-13). Bỏ chúng ngay khi mở bản sao: chưa khai báo thì chưa đọc được gì, còn tên field khai báo lại từ thư viện mẫu / DI-DO.
+void copyRawEdit(JsonDocument& nd) {
+  copyRaw(nd);
+  const JsonArray pack = nd["Config"]["Pack"].as<JsonArray>();
+  std::vector<String> gone;
+  for (int i = static_cast<int>(pack.size()) - 1; i >= 0; i--) {
+    const JsonObject p = pack[static_cast<size_t>(i)];
+    if (static_cast<int>(p["Address"] | -1) < 0) { gone.push_back(String(p["Child"] | "")); pack.remove(static_cast<size_t>(i)); }
+  }
+  for (const auto& child : gone) {
+    if (child.length() == 0 || childExists(nd, child)) { continue; }   // thiết bị còn field đã khai báo: giữ
+    const JsonObject fm = nd["Fields"].as<JsonObject>();
+    std::vector<String> drop;
+    for (const JsonPair kv : fm) { const String k = kv.key().c_str(); if (k.startsWith(child + ".")) { drop.push_back(k); } }
+    for (const auto& k : drop) { fm.remove(k); }
+    nd["Devices"].as<JsonObject>().remove(child);
+  }
+}
 
 // ---------------------------------------------------------------- handlers
 /// Đổi chủ cần người ĐỨNG CẠNH board: phiên mở từ webapp (hotspot mở, ai ở gần cũng bắt được) không gắn tài khoản được.
@@ -294,7 +314,7 @@ void hPort() {
   if (!bok) { fail("bad_baud", "Tốc độ baud không hợp lệ."); return; }
   if (par != "None" && par != "Even" && par != "Odd") { fail("bad_parity", "Khung truyền phải là 8-N-1, 8-E-1 hoặc 8-O-1."); return; }
   if (poll < 200 || poll > 60000) { fail("bad_poll", "Chu kỳ đọc từ 0,2 đến 60 giây."); return; }
-  JsonDocument nd; copyRaw(nd);
+  JsonDocument nd; copyRawEdit(nd);
   const JsonObject cfg = nd["Config"];
   const JsonObject k = ensureRtu(cfg, baud, par.c_str());
   k["Port"] = baud; if (!k["Options"].is<JsonObject>()) { k["Options"].to<JsonObject>(); } k["Options"]["parity"] = par;
@@ -380,7 +400,7 @@ void hDevice() {
   if (tpl.isNull()) { fail("no_template", "Không có mẫu thiết bị này trên board — mở lại danh sách để tải mẫu mới."); return; }
   if (!custom.isNull() && tpl["fields"].as<JsonArray>().size() > kCustomFieldsMax) { fail("too_many", "Một thiết bị tối đa " + String(static_cast<unsigned>(kCustomFieldsMax)) + " thanh ghi."); return; }
   if (!title.length()) { title = tpl["name"] | "Thiết bị"; }
-  JsonDocument nd; copyRaw(nd);
+  JsonDocument nd; copyRawEdit(nd);
   if (child.length() && !childExists(nd, child)) { fail("no_device", "Thiết bị này không còn (có thể vừa bị xoá ở máy khác)."); return; }
   String host; int port = 0; if (!tcpTarget(d, host, port)) { return; }
   int sug = 0; const String owner = unitOwner(nd, unit, child, sug, host, port);
@@ -413,7 +433,7 @@ void hRemove() {
   JsonDocument d; if (!body(d)) { return; }
   if (!revOk(d)) { return; }
   const String child = d["Child"] | "";
-  JsonDocument nd; copyRaw(nd);
+  JsonDocument nd; copyRawEdit(nd);
   if (!childExists(nd, child)) { fail("no_device", "Không có thiết bị này."); return; }
   const String t = childTitle(nd, child);
   removeChild(nd, child);
@@ -429,7 +449,7 @@ void hDio() {
   title.trim(); if (title.length() > 40) { title = title.substring(0, 40); }
   if ((kind != "do" && kind != "di") || ch < 1 || ch > 8 || fb < 0 || fb > 8 || (kind == "di" && fb)) { fail("bad_request", "Chọn kênh 1–8."); return; }
   if (!title.length()) { title = (kind == "do" ? "DO" : "DI") + String(ch); }
-  JsonDocument nd; copyRaw(nd);
+  JsonDocument nd; copyRawEdit(nd);
   if (child.length() && !childExists(nd, child)) { fail("no_device", "Thiết bị này không còn."); return; }
   const int wantDo = kind == "do" ? 20 + ch - 1 : -1; const int wantDi = kind == "di" ? 10 + ch - 1 : fb ? 10 + fb - 1 : -1;
   for (const JsonObject p : nd["Config"]["Pack"].as<JsonArray>()) {
@@ -488,7 +508,7 @@ String errVi(const String& e) {
 void hRegs() {
   JsonDocument d; if (!body(d)) { return; }
   const String child = d["Child"] | "";
-  JsonDocument nd; copyRaw(nd);
+  JsonDocument nd; copyRawEdit(nd);
   JsonDocument o; o["Ok"] = true; o["Child"] = child; o["Title"] = childTitle(nd, child);
   const JsonArray out = o["Fields"].to<JsonArray>();
   for (const JsonObject p : nd["Config"]["Pack"].as<JsonArray>()) {
@@ -643,21 +663,32 @@ void hAccountPoll() {
 }
 
 // ---------------------------------------------------------------- Wi-Fi hotspot (chỉ tại chỗ: đổi mạng có thể làm đứt đường nối của chính trang này)
-void hWifiScan() { JsonDocument o; deserializeJson(o, wifiScanJson()); sendDoc(o); }
-void hWifiGet() { JsonDocument o; deserializeJson(o, wifiStatusJson()); o["Ok"] = true; sendDoc(o); }
+// Quét / nối chạy NỀN (wifi.cpp): API đặt yêu cầu rồi trả ngay; trang hỏi lại (hotspot cài đặt rớt vài giây lúc board quét / đổi kênh).
+void hWifiScan() { JsonDocument o; deserializeJson(o, wifiScanState()); o["Ok"] = true; sendDoc(o); }
+void hWifiScanStart() { wifiScanStart(); JsonDocument o; o["Ok"] = true; o["Scanning"] = true; sendDoc(o); }
+String wifiErrMsg(const String& e) {
+  return e == "wifi_not_found" ? String("Không thấy mạng này (sai tên hoặc ngoài tầm sóng).") : e == "wifi_auth_failed" ? String("Sai mật khẩu Wi-Fi.") :
+         e == "wifi_timeout" ? String("Nối quá lâu không được — kiểm tra hotspot đã bật và đúng mật khẩu.") : e.length() ? "Không nối được Wi-Fi (" + e + ")." : String();
+}
+void hWifiGet() {
+  JsonDocument o; deserializeJson(o, wifiStatusJson()); o["Ok"] = true;
+  JsonDocument j; deserializeJson(j, wifiJobJson()); j["Msg"] = wifiErrMsg(j["Err"] | "");
+  o["Job"] = j; sendDoc(o);
+}
 void hWifiPut() {
   JsonDocument d; if (!body(d)) { return; }
   const String ssid = d["Ssid"] | ""; const String pass = d["Password"] | ""; String e;
   if (ssid.length() > 32 || (pass.length() && (pass.length() < 8 || pass.length() > 63))) { fail("bad_request", "Tên Wi-Fi tối đa 32 ký tự; mật khẩu 8–63 ký tự."); return; }
-  if (!wifiConnect(ssid, pass, e)) {
-    fail(e, e == "wifi_not_found" ? "Không thấy mạng này (sai tên hoặc ngoài tầm sóng)." : e == "wifi_auth_failed" ? "Sai mật khẩu Wi-Fi." :
-         e == "wifi_timeout" ? "Nối quá lâu không được — kiểm tra hotspot đã bật và đúng mật khẩu." : "Không nối được Wi-Fi (" + e + ").");
-    return;
+  if (!ssid.length()) {   // quên mạng đã lưu: nhanh, làm ngay
+    if (!wifiConnect(ssid, pass, e)) { fail(e, wifiErrMsg(e)); return; }
+    logf("%s đặt Wi-Fi: (quên mạng)", s_who.c_str());
+    JsonDocument o; deserializeJson(o, wifiStatusJson()); o["Ok"] = true; sendDoc(o); return;
   }
-  logf("%s đặt Wi-Fi: %s", s_who.c_str(), ssid.length() ? ssid.c_str() : "(quên mạng)");
-  JsonDocument o; deserializeJson(o, wifiStatusJson()); o["Ok"] = true; sendDoc(o);
+  e = wifiConnectRequest(ssid, pass);
+  if (e.length()) { fail(e, e == "busy" ? String("Board đang quét / nối Wi-Fi — chờ vài giây rồi thử lại.") : wifiErrMsg(e)); return; }
+  logf("%s đặt Wi-Fi: %s (nối nền, trang hỏi lại kết quả)", s_who.c_str(), ssid.c_str());
+  JsonDocument o; o["Ok"] = true; o["Pending"] = true; sendDoc(o);
 }
-
 
 /// Gắn board vào tài khoản bằng MÃ GHÉP (8 số, dùng một lần) do chủ tài khoản tạo trên webapp (đã qua OTP / Face ID). Wi-Fi cài đặt của board là Wi-Fi
 /// MỞ nên KHÔNG gõ mật khẩu ở đây. Board đổi mã lấy token đăng ký ngắn hạn (HTTPS) rồi tự ký register như cũ. Mã không lưu, không ghi nhật ký.
@@ -718,7 +749,7 @@ const MRoute kRoutes[] = {
   {"POST", "/api/m/device", hDevice, true}, {"POST", "/api/m/remove", hRemove, true}, {"POST", "/api/m/dio", hDio, true},
   {"POST", "/api/m/probe", hProbe, true}, {"POST", "/api/m/regs", hRegs, true}, {"POST", "/api/m/write", hWrite, false}, {"POST", "/api/m/do", hDo, false},
   {"POST", "/api/m/finish", hFinish, false}, {"POST", "/api/m/logout", hLogout, false},
-  {"GET", "/api/m/wifi/scan", hWifiScan, false}, {"GET", "/api/m/wifi", hWifiGet, false}, {"PUT", "/api/m/wifi", hWifiPut, false},
+  {"GET", "/api/m/wifi/scan", hWifiScan, false}, {"POST", "/api/m/wifi/scan", hWifiScanStart, false}, {"GET", "/api/m/wifi", hWifiGet, false}, {"PUT", "/api/m/wifi", hWifiPut, false},
   {"POST", "/api/m/account/start", hAccountStart, false}, {"POST", "/api/m/account/poll", hAccountPoll, false}, {"POST", "/api/m/account/login", hAccountLogin, false},
   {"POST", "/api/m/account/code", hAccountCode, false},
   {"PUT", "/api/m/modem", hModem, false}, {"POST", "/api/m/modem/run", hModemRun, false},   // modem 4G: chỉ tại chỗ (gửi tin nhắn, chiếm RS485)

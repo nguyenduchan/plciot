@@ -221,7 +221,7 @@
       },
       board(box) { box.appendChild(frame(`admin-board.html?embed=1&gw=${key}`, 'Cài đặt board')); },
       logic(box) { box.appendChild(frame(`admin-logic.html?embed=1&gw=${key}`, 'Logic offline')); },
-      net(box) { dropsPane(box, site, device); },
+      net(box) { healthPane(box, site, device); dropsPane(box, site, device); },
       fw(box) { box.appendChild(frame(`admin-ota.html?embed=1&gw=${key}`, 'Firmware')); },
       lock(box) { lockPane(box, card, async () => { const d = await refresh(); if (d) { box.textContent = ''; build.lock(box); bar.querySelector('[data-t="lock"]').textContent = d.locked ? 'Mở khoá' : 'Khoá'; } }); },
     };
@@ -235,6 +235,94 @@
     host.after(bar, panes);
     show('info');
     solPanel(card);
+  }
+
+  /** Hiện log chi tiết của MỘT lần lỗi (board tự gửi kèm, kể cả khi lỗi xảy ra lúc offline): nhận định → task → heap → sự kiện → lỗi → console. */
+  async function renderDump(out, site, device, ref, fmt) {
+    out.textContent = 'Đang tải log…';
+    const pre = (t) => { const p = el('pre', t); p.style.cssText = 'white-space:pre-wrap;max-height:240px;overflow:auto;font-size:12px;margin:4px 0'; return p; };
+    let j; try { j = await core().api(`/api/admin/gateway-health-dump?site=${encodeURIComponent(site)}&device=${encodeURIComponent(device)}&ref=${encodeURIComponent(ref)}`); } catch (e) { out.textContent = e.message; return; }
+    out.textContent = '';
+    const ul = el('ul'); for (const f of j.findings) ul.appendChild(el('li', `${f.level === 'crit' ? '🔴' : f.level === 'warn' ? '🟠' : 'ℹ️'} ${f.text}`)); out.appendChild(ul);
+    const d = j.dump || {};
+    const tasks = Object.entries(d.wd?.Tasks || {}).map(([n, t]) => `${n}: stack dư ${fmt(t.StackFree, 'B')} · im tối đa ${t.MaxGapMs} ms / hạn ${t.LimitMs} ms`).join('\n');
+    const mem = (k) => (d.mem?.[k]?.Buckets || []).map((b) => `≤${b.Max} B: ${b.Count} khối · ${fmt(b.Bytes, 'B')}`).join('\n');
+    const parts = [['Sự kiện gần đây', d.ev?.length ? d.ev.map((e) => `${e.t ? new Date(e.t * 1000).toLocaleTimeString('vi-VN', { hour12: false }) : ''} [${e.k}] ${e.x}`).join('\n') : ''],
+      ['Lỗi gần đây', d.err?.length ? JSON.stringify(d.err, null, 1) : ''], ['Console trước lúc lỗi', d.con || ''], ['Task', tasks], ['RAM trong theo nhóm kích thước', mem('Internal')], ['PSRAM theo nhóm kích thước', mem('Psram')]];
+    for (const [title, text] of parts) { if (!text) continue; const det = el('details'); det.appendChild(el('summary', title)); det.appendChild(pre(text)); if (title === 'Console trước lúc lỗi') det.open = true; out.appendChild(det); }
+  }
+
+  /** Xem sức khoẻ trực tiếp: bảo board gửi mẫu dày hơn (debug op health.live, cần chủ trạm đã bật debug) rồi lấy từ server mỗi 5 giây. */
+  function liveBlock(box, site, device, table, fmt) {
+    const wrap = el('div'); box.appendChild(wrap);
+    wrap.appendChild(el('h4', 'Xem trực tiếp'));
+    const msg = el('p', 'Bấm Bắt đầu: board gửi mẫu sức khoẻ mỗi 15 giây trong 10 phút (cần chủ trạm đã bật debug từ xa).', 'help'); wrap.appendChild(msg);
+    const go = el('button', 'Bắt đầu xem trực tiếp', 'fit'); go.type = 'button'; wrap.appendChild(go);
+    const out = el('div'); wrap.appendChild(out);
+    let timer = null, since = 0; const rows = [];
+    const stop = () => { if (timer) { clearInterval(timer); timer = null; } go.textContent = 'Bắt đầu xem trực tiếp'; };
+    const draw = () => {
+      out.textContent = '';
+      out.appendChild(table(['Lúc', 'RAM trống', 'Khối liền', 'RAM thấp nhất', 'PSRAM trống', 'Flash', 'Stack dư', 'Task im', 'Nhiệt độ', 'Chạy'],
+        rows.slice(-12).reverse().map((r) => [new Date(r.at).toLocaleTimeString('vi-VN', { hour12: false }), fmt(r.s.hf, 'B'), fmt(r.s.hb, 'B'), fmt(r.s.hm, 'B'), fmt(r.s.pf, '%'), fmt(r.s.fu, '%'),
+          `${fmt(r.s.sf, 'B')}${r.s.sn ? ` (${r.s.sn})` : ''}`, `${fmt(r.s.gp, '%')}${r.s.gn ? ` (${r.s.gn})` : ''}`, fmt(r.s.tc, '°C'), r.s.up == null ? '—' : `${Math.round(r.s.up / 60)} phút`])));
+    };
+    const poll = async () => {
+      try {
+        const j = await core().api(`/api/admin/gateway-health-live?site=${encodeURIComponent(site)}&device=${encodeURIComponent(device)}&since=${since}`);
+        for (const x of j.samples) { rows.push(x); since = Math.max(since, x.at); }
+        if (j.samples.length) draw();
+        if (!box.isConnected) stop();
+      } catch (e) { msg.textContent = e.message; msg.classList.add('bad'); stop(); }
+    };
+    go.addEventListener('click', async () => {
+      if (timer) { stop(); try { await core().api('/api/v1/radmin/debug', 'POST', { site, device, req: { Op: 'health.live', Sec: 0 } }); } catch { /* bỏ qua */ } return; }
+      msg.classList.remove('bad'); msg.textContent = 'Đang yêu cầu board…';
+      try { await core().api('/api/v1/radmin/debug', 'POST', { site, device, req: { Op: 'health.live', Sec: 15, Hold: 600 } }); }
+      catch (e) { msg.textContent = `Không bật được: ${e.message} (board chưa chạy firmware có health.live, hoặc chủ trạm chưa bật debug).`; msg.classList.add('bad'); return; }
+      msg.textContent = 'Đang nhận mẫu mỗi ~15 giây (đường 4G có thể chậm hơn).'; go.textContent = 'Dừng';
+      timer = setInterval(poll, 5000); poll();
+    });
+  }
+
+  /** Tab Kết nối, phần đầu: LỖI & LOG của board. Board tự báo khi vượt ngưỡng (kể cả lỗi xảy ra lúc offline: lưu trên board rồi gửi bù) kèm log để sửa. gatewayHealth.js */
+  async function healthPane(box, site, device) {
+    const when = (ms) => (ms ? new Date(ms).toLocaleString('vi-VN', { hour12: false }) : '—');
+    const lv = { ok: 'Đã hết', warn: 'Cảnh báo', crit: 'Nghiêm trọng' };
+    const fmt = (v, u) => (v == null ? '—' : u === 'B' ? (v >= 1024 ? `${(v / 1024).toFixed(1)} KB` : `${v} B`) : `${Math.round(v)}${u ? ` ${u}` : ''}`);
+    const mins = (ms) => (ms < 90_000 ? 'ngay' : ms < 7_200_000 ? `trễ ${Math.round(ms / 60_000)} phút` : `trễ ${Math.round(ms / 3_600_000)} giờ`);
+    const note = el('p', 'Đang tải…', 'help'); box.appendChild(el('h4', 'Lỗi & log của board')); box.appendChild(note);
+    let d;
+    try { d = await core().api(`/api/admin/gateway-health?site=${encodeURIComponent(site)}&device=${encodeURIComponent(device)}`); }
+    catch (e) { note.textContent = e.message; note.classList.add('bad'); return; }
+    const bad = d.state.filter((x) => x.level !== 'ok');
+    note.textContent = `${d.online ? '🟢 Gateway đang trực tuyến.' : `🔴 Gateway đang offline${d.lastSeen ? ` (thấy lần cuối ${when(d.lastSeen)})` : ''} — lỗi xảy ra lúc này board vẫn lưu lại và gửi bù khi có mạng.`} ${bad.length ? `Đang có ${bad.length} lỗi chưa hết.` : 'Không có lỗi nào đang tồn tại.'}`;
+    if (bad.length) note.classList.add(d.worst === 'crit' ? 'bad' : 'help');
+    const logBox = el('div');
+    if (d.events.length) {
+      const t = el('table', null, 'fd-drops'); const hr = el('tr');
+      ['Xảy ra lúc', 'Lỗi', 'Mức', 'Gợi ý sửa', 'Báo về', ''].forEach((h) => hr.appendChild(el('th', h))); t.appendChild(hr);
+      for (const r of d.events.slice(0, 30)) {
+        const row = el('tr');
+        [when(r.boardAt || r.at), `${r.label}${r.value != null ? ` (${fmt(r.value, r.unit)})` : ''}${r.detail ? ` — ${r.detail}` : ''}`, lv[r.level], r.advice || '', r.late ? mins(r.at - r.boardAt) : 'ngay'].forEach((v) => row.appendChild(el('td', v == null || v === '' ? '—' : String(v))));
+        const c = el('td');
+        if (r.hasDump) { const b = el('button', 'Xem log', 'fit'); b.type = 'button'; b.addEventListener('click', () => renderDump(logBox, site, device, r.ref, fmt)); c.appendChild(b); } else c.textContent = '—';
+        row.appendChild(c); t.appendChild(row);
+      }
+      const wrap = el('div', null, 'fd-scroll'); wrap.appendChild(t); box.appendChild(wrap); box.appendChild(logBox);
+    } else box.appendChild(el('p', 'Chưa có lỗi nào được board báo (board cần firmware từ mcu-0.7.11 để báo + gửi log).', 'help'));
+    const more = el('details'); more.appendChild(el('summary', 'Chi tiết kỹ thuật (tổng hợp theo ngày, xem trực tiếp)')); box.appendChild(more);
+    const table = (head, rows) => {
+      const t = el('table', null, 'fd-drops'); const tr = el('tr'); head.forEach((h) => tr.appendChild(el('th', h))); t.appendChild(tr);
+      for (const r of rows) { const row = el('tr'); r.forEach((v) => row.appendChild(el('td', v == null || v === '' ? '—' : String(v)))); t.appendChild(row); }
+      const wrap = el('div', null, 'fd-scroll'); wrap.appendChild(t); return wrap;
+    };
+    if (d.daily.length) {
+      more.appendChild(el('h4', 'Tổng hợp mỗi ngày (trung bình · min · max)'));
+      const cols = [['heap', 'RAM trong trống', 'B'], ['block', 'Khối liền lớn nhất', 'B'], ['psram', 'PSRAM trống', '%'], ['fs', 'Flash đã dùng', '%'], ['stack', 'Stack dư ít nhất', 'B'], ['gap', 'Task im / hạn', '%'], ['temp', 'Nhiệt độ', '°C']];
+      more.appendChild(table(['Ngày', ...cols.map((c) => c[1]), 'Firmware'], d.daily.map((r) => [r.day, ...cols.map(([k, , u]) => (r.agg?.[k] ? r.agg[k].map((v) => fmt(v, u)).join(' · ') : '—')), r.fw])));
+    }
+    liveBlock(more, site, device, table, fmt);
   }
 
   /** Tab Kết nối: lý do rớt do board báo khi nối lại (firmware có fwq q:"dc") + các lần server thấy mất kết nối (mọi gateway). docs/KEEPALIVE.md */

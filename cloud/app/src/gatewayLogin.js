@@ -12,6 +12,7 @@
  * Chống lạm dụng: giới hạn tốc độ theo IP + dải mạng; trần số phiên đăng nhập đang mở toàn cục; deviceCode chỉ lưu băm;
  * userCode hết hạn 10 phút, dùng một lần; poll quá nhanh bị 429 (`slow_down`).
  */
+import { cfgPushForget } from './cfgPushState.js';
 import crypto from 'node:crypto';
 import { rateLimit, clientIp, signToken, verifyToken, audit, countAudit, findUserByUsername, checkControlSession, verifyPassword, hashPassword, securityConfig } from '@plciot/security';
 import { isDashboardAdmin } from './roles.js';
@@ -313,7 +314,7 @@ export function mountGatewayLogin(app, { db, requireAuth, jwtSecret, publicUrl }
       return res.status(202).json(t);
     }
     const r = registerForUser(db, user, req.body || {});
-    if (r.ok) audit(db, 'gateway_register_user', { userId: user.id, ip: clientIp(req), detail: `${r.site}/${r.device}` });
+    if (r.ok) { audit(db, 'gateway_register_user', { userId: user.id, ip: clientIp(req), detail: `${r.site}/${r.device}` }); cfgPushForget(r.site, r.device); }
     // Tự gắn gateway vào CHÍNH tài khoản vừa đăng nhập (như quét QR) — không cần quét mã. Admin chỉ xem thử nên không được gắn.
     if (r.ok && r.approved && r.qr) {
       try {

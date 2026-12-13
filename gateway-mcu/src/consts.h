@@ -106,6 +106,25 @@ const uint32_t kDnsWdMs = 25000;             // task dns: lwIP chặn ≤ 7 s ×
 const uint32_t kWdCheckMs = 250;             // chu kỳ task giám sát
 const uint32_t kMemLowBytes = 12 * 1024;     // RAM trong trống dưới ngần này…
 const uint32_t kMemBlockBytes = 6 * 1024;    // …hoặc khối liền lớn nhất dưới ngần này (bắt tay TLS cần ~17 KB liền)
+// SỨC KHOẺ (health.cpp): đo mỗi kHealthSampleMs; chỉ gửi lên server khi ĐỔI MỨC (warn / crit / hết) — có trễ (hysteresis) để không nhấp nháy
+const uint32_t kHealthSampleMs = 30000, kHealthDayMs = 24UL * 3600 * 1000, kHealthRepeatMs = 3600UL * 1000, kHealthStableMs = 10UL * 60 * 1000;
+// Khi admin đang debug từ xa: gửi mẫu sức khoẻ dày hơn ({k:"live"}) — mặc định mỗi kHealthLiveMs, tới kHealthLiveHoldMs sau lần debug cuối (hoặc op health.live)
+const uint32_t kHealthLiveMs = 15000, kHealthLiveMinSec = 5, kHealthLiveMaxSec = 120, kHealthLiveHoldMs = 10UL * 60 * 1000, kHealthLiveHoldMaxSec = 3600;
+const uint32_t kPackMinFreeBytes = 40 * 1024;   // storeApply: RAM trong trống dưới ngần này thì NGỪNG nhận thêm field (ghi lỗi) — tránh cấu hình lớn làm cạn RAM / khởi động lại
+// LOG CHI TIẾT khi vượt ngưỡng (board không bật debug → server phải có đủ dữ liệu để phân tích): gói {k:"dump"} chia mảnh, tối đa kHealthDumpMax byte JSON
+const size_t kHealthDumpMax = 14000, kHealthDumpChunk = 2200, kHealthDumpConsole = 2400;   // mảnh ~2,7 KB sau khi thoát ký tự: lọt giới hạn gói 4 KB của server
+const uint32_t kHealthDumpGapMs = 10UL * 60 * 1000;   // cùng một loại: hai lần gửi log chi tiết cách nhau ít nhất
+const uint32_t kHealthDumpPerHour = 6;                // tối đa / giờ (tiết kiệm data 4G)
+const uint32_t kHealthHeapWarn = 24 * 1024, kHealthHeapCrit = 16 * 1024;     // RAM trong trống (B); thấp hơn kMemLowBytes (12 KB = tự khởi động lại)
+const uint32_t kHealthBlockWarn = 14 * 1024, kHealthBlockCrit = 9 * 1024;    // khối liền lớn nhất (B); bắt tay TLS cần ~17 KB
+const uint32_t kHealthPsramWarnPct = 25, kHealthPsramCritPct = 10;           // PSRAM TRỐNG dưới ngần này (%)
+const uint32_t kHealthFsWarnPct = 80, kHealthFsCritPct = 92;                 // flash LittleFS ĐÃ DÙNG trên ngần này (%)
+const uint32_t kHealthStackWarn = 1024, kHealthStackCrit = 512;              // stack còn dư ít nhất (B)
+const uint32_t kHealthGapWarnPct = 50, kHealthGapCritPct = 80;               // task im lâu / hạn watchdog (%)
+const int kHealthTempWarn = 75, kHealthTempCrit = 85;                        // nhiệt độ chip (°C)
+const uint32_t kDevDownN = 10;                                              // thiết bị Modbus coi là không phản hồi sau ngần này lần đọc lỗi liền
+const int kHealthDevWarn = 1, kHealthDevCrit = 3;                           // số thiết bị không phản hồi: warn từ 1, crit từ 3
+const uint32_t kHealthCrashWarn = 1, kHealthCrashCrit = 3;                   // số lần khởi động lại bất thường LIÊN TIẾP
 const uint32_t kMemLowMs = 60000;            // …liên tục ngần này → khởi động lại "wdt:mem"
 const uint32_t kHealthLogMs = 10UL * 60 * 1000;   // nhật ký sức khoẻ (USB)
 // hàng đợi tác vụ của main thread (actions.cpp)
@@ -128,7 +147,8 @@ const uint32_t kIoTickMs = 500;              // main: kiểm TCA9554 + chương 
 const uint32_t kHwWdtSec = 10;               // Task WDT CỨNG (ESP-IDF, panic → khởi động lại): main + task giám sát phải báo trong ngần này
                                              // (> hạn mềm của main kWdLoopMs: watchdog mềm bắn trước, ghi được tên task; cứng là lưới cuối)
 // stack (byte) — xem Diag.Tasks.*.StackFree trong GET /api/state trước khi giảm (đo 2026-11-29: lan/cloud còn ~7,7 KB)
-const uint32_t kStackLan = 12 * 1024, kStackCloud = 12 * 1024, kStackSync = 12 * 1024, kStackPoll = 8192, kStackIo = 8192, kStackDi = 3072, kStackWdt = 4096, kStackDns = 4096;
+// đo 2026-12-13 (mcu-0.7.7/0.7.9, có TLS): lan dùng ~4,4 KB · cloud ~5,6 KB · sync ~4,1 KB → cấp lại còn 9 / 10 / 8 KB (trả ~9 KB RAM trong); health.cpp báo khi stack dư < 1 KB
+const uint32_t kStackLan = 9 * 1024, kStackCloud = 10 * 1024, kStackSync = 8 * 1024, kStackPoll = 8192, kStackIo = 8192, kStackDi = 3072, kStackWdt = 4096, kStackDns = 4096;
 
 // ---------------------------------------------------------------- 5. THỜI GIAN CHỜ (mọi thao tác chặn < kMaxBlockMs)
 // MQTT
@@ -168,6 +188,7 @@ const uint32_t kMqttBootJitterMaxMs = 15000; // khởi động: lần nối đ�
 const uint32_t kMqttResolveMs = 4000;        // DNS tên broker (thường 0: broker theo IP / đã đệm)
 const uint16_t kMqttBufferBytes = 16384 + 512;   // bản tin config tối đa 16 KB (max_packet_size của broker)
 // HTTPS tới server
+const int kOnCloudTries = 3;                 // HTTPS nhờ task cloud: số lượt chờ (mỗi lượt kHttpWaitMs) trước khi báo busy
 const uint32_t kHttpWaitMs = 9000;           // chờ lượt (một yêu cầu HTTPS mỗi lúc)
 const uint32_t kSyncIdleMs = 1000;           // task đồng bộ cấu hình: chờ việc, báo sống mỗi lượt
 const uint32_t kHttpDnsMs = 4000;            // chờ DNS
@@ -193,6 +214,7 @@ const size_t kDnsMaxEntries = 16, kDnsMaxQueue = 8;
 // Wi-Fi / mạng
 const uint32_t kWifiConnectMs = 12000;       // nối thử mạng Wi-Fi mới
 const uint32_t kWifiScanChanMs = 300;        // quét: ms mỗi kênh
+const uint32_t kWifiScanMaxMs = 12000;       // quét nền (trang cài đặt điện thoại): quá hạn này coi như xong
 const uint32_t kReachResolveMs = 3000;       // thử Ethernet ra được broker không: DNS
 // tự nối lại Wi-Fi (wifi_rejoin.h) — auto-reconnect của thư viện chỉ thử lại với vài mã lý do, gặp mã khác thì bỏ hẳn
 const uint32_t kWifiRejoinAfterMs = 45000;   // mất Wi-Fi liên tục ngần này → tự ngắt + nối lại
@@ -218,6 +240,7 @@ const uint32_t kExpediteMs = 3000;           // sau lệnh / logic đổi đầu
 const uint32_t kSeenIdTtlMs = 300000;        // nhớ id lệnh đã thấy (chống phát lại)
 const size_t kSeenIdMax = 512;
 const unsigned kRpcPartChars = 1400;         // trả lời cài đặt từ xa chia phần (server chặn gói > 4 KB; board 0.5.1 rớt khi trả lời nhiều phần 3000)
+const size_t kFieldsMax = 1024;              // tổng số field (Pack) tối đa của board: quá thì bỏ phần dư + ghi lỗi (mỗi field tốn ~1 KB RAM trong ở các bản sao)
 const size_t kCustomFieldsMax = 40;          // thiết bị RS485 chủ gateway tự khai: số thanh ghi tối đa
 const uint32_t kRpcMaxAgeMs = 60000;         // rpc lệch giờ quá ngần này → stale_rpc
 const unsigned kRpcMaxBytes = 16000, kCmdMaxBytes = 1024;

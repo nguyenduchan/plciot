@@ -6,7 +6,7 @@
   const params = new URLSearchParams(location.search);
   const here = (location.pathname.split('/').pop() || 'admin.html') + (params.get('view') === 'gateways' ? '?view=gateways' : '');
   const framed = window.top !== window;   // trang nằm trong khung của thanh tab cha: không dựng thanh riêng
-  const items = [['admin.html', 'Khách hàng'], ['admin.html?view=gateways', 'Gateway'], ['admin-chat.html', 'Hỗ trợ'], ['admin-system.html', 'Hệ thống'], ['admin-settings.html', 'Tài khoản của tôi']];
+  const items = [['admin.html', 'Khách hàng'], ['admin.html?view=gateways', 'Gateway'], ['admin-incidents.html', 'Sự cố'], ['admin-chat.html', 'Hỗ trợ'], ['admin-system.html', 'Hệ thống'], ['admin-settings.html', 'Tài khoản của tôi']];
   // trang nhúng trong một tab (thẻ gateway, trang Hệ thống): bỏ tiêu đề, danh sách chọn và thẻ nhận diện trùng
   if (params.get('embed')) document.body.classList.add('embed');
 
@@ -142,9 +142,20 @@
   }).catch(() => {});
   if (s?.token && !framed) { unread(); setInterval(unread, 30000); }
 
+  // Số sự cố đang mở trên mục "Sự cố" (đỏ khi có nguy kịch hoặc gateway mất kết nối)
+  const incLink = bar?.querySelector('a[href="admin-incidents.html"]');
+  const incidents = () => fetch('/api/admin/health-incidents/count', { headers: auth() }).then((r) => (r.ok ? r.json() : null)).then((j) => {
+    if (!j || !incLink) return;
+    incLink.textContent = j.total ? `Sự cố (${j.total})` : 'Sự cố';
+    incLink.style.color = j.crit ? 'var(--bad,#c4262e)' : '';
+  }).catch(() => {});
+  if (s?.token && !framed) { incidents(); setInterval(incidents, 30000); }
+
   // Phiên quản trị (DB + cấp gói): chỉ gia hạn khi người quản trị ĐANG thao tác. Bỏ máy IDLE_MS → tự đăng xuất, có cảnh báo trước 1 phút.
   // Trước đây trang ping 60 giây/lần vô điều kiện nên một tab bỏ quên giữ phiên sống mãi.
-  const IDLE_MS = 15 * 60_000;
+  // Chế độ test tự động: localStorage 'adm.noIdle' = '1' (đặt tay trên máy quản trị) tắt tự đăng xuất khi nhàn rỗi; phiên vẫn hết hạn theo ADMIN_SESSION_HOURS ở server.
+  const NO_IDLE = (() => { try { return localStorage.getItem('adm.noIdle') === '1'; } catch { return false; } })();
+  const IDLE_MS = NO_IDLE ? Infinity : 15 * 60_000;
   for (const ev of ['pointerdown', 'pointermove', 'keydown', 'scroll', 'touchstart']) {
     document.addEventListener(ev, () => { lastActive = Date.now(); try { if (framed) window.top.__admTouch?.(); } catch {} }, { passive: true, capture: true });
   }
@@ -160,7 +171,7 @@
       }
     }, 1000);
     setInterval(() => {
-      if (Date.now() - lastActive < 60_000) fetch('/api/login/activity', { method: 'POST', headers: auth() }).catch(() => {});
+      if (NO_IDLE || Date.now() - lastActive < 60_000) fetch('/api/login/activity', { method: 'POST', headers: auth() }).catch(() => {});
     }, 60000);
   }
 })();

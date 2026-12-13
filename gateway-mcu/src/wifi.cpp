@@ -12,6 +12,10 @@
 void wifiBegin() {}
 void wifiLoop() {}
 bool wifiApOn() { return false; }
+void wifiScanStart() {}
+String wifiScanState() { return "{\"Scanning\":false,\"Age\":-1,\"Nets\":[]}"; }
+String wifiConnectRequest(const String&, const String&) { return "wifi_unsupported"; }
+String wifiJobJson() { return "{\"Busy\":false,\"Done\":false}"; }
 String wifiScanJson() { return "[]"; }
 String wifiStatusJson() { return "{\"Supported\":false,\"Saved\":\"\",\"Connected\":false}"; }
 bool wifiConnect(const String&, const String&, String& err) { err = "wifi_unsupported"; return false; }
@@ -33,13 +37,18 @@ namespace {
 namespace {
 /// Đường ra Internet QUA MỘT CỔNG CỤ THỂ có thông không: TCP tới CHÍNH máy chủ cloud (broker MQTTS của VPS — đúng địa chỉ trong cấu hình cloud),
 /// socket GẮN địa chỉ nguồn của cổng đó (lwIP ESP-IDF định tuyến theo địa chỉ nguồn) → thử được dây mà KHÔNG phải đổi đường mặc định.
-/// Gateway chỉ nói chuyện với máy chủ của hệ thống — không thăm dò máy chủ bên thứ ba. Chưa cài cloud: coi như thông.
+/// Gateway chỉ nói chuyện với máy chủ của hệ thống — không thăm dò máy chủ bên thứ ba. Chưa có cấu hình cloud: thử tới máy chủ API nạp sẵn (SERVER_API_URL).
 bool reachableVia(const IPAddress& src) {
   // thử tới đúng máy chủ board nối: broker WSS (443 qua Cloudflare); chưa có địa chỉ WSS (vừa lên từ bản MQTTS) → broker MQTTS cũ
   const bool ws = g_cfg.cloudWsHost.length() > 0;
-  const String host = ws ? g_cfg.cloudWsHost : g_cfg.cloudHost;
-  const int port = ws ? g_cfg.cloudWsPort : g_cfg.cloudPort;
-  if (!host.length() || port <= 0) return true;
+  String host = ws ? g_cfg.cloudWsHost : g_cfg.cloudHost;
+  int port = ws ? g_cfg.cloudWsPort : g_cfg.cloudPort;
+  // Chưa có địa chỉ broker (board vừa xoá cấu hình / chưa có chủ): thử tới máy chủ API nạp sẵn trong firmware (HTTPS 443). KHÔNG coi là "thông":
+  // dây Ethernet cắm vào module RS485-ETH (không ra Internet) từng cướp đường mặc định của Wi-Fi → mọi HTTPS hỏng (sự cố 2026-12-13, ghép lại tài khoản).
+  if (!host.length() || port <= 0) {
+    host = String(SERVER_API_URL).substring(String("https://").length());
+    port = 443;
+  }
   IPAddress dst;
   if (!netResolve(host, dst, kReachResolveMs)) return false;   // có hạn: task lan không treo theo DNS
   int s = lwip_socket(AF_INET, SOCK_STREAM, 0);
@@ -208,7 +217,91 @@ void rejoinTick(uint32_t now) {
 }
 }  // namespace
 
+namespace {   // ---- việc Wi-Fi chạy NỀN (quét / nối) cho trang cài đặt điện thoại
+// Quét / nối làm radio rời kênh của hotspot cài đặt vài giây → điện thoại rớt khỏi hotspot và phản hồi HTTP đồng bộ bị mất (trang "không bấm được",
+// 2026-12-13, tools/board-setup-probe.ps1). Nên API chỉ ĐẶT YÊU CẦU rồi trả ngay; wifiLoop (main) làm; trang hỏi lại kết quả, tự thử lại khi mất kết nối.
+std::atomic<uint8_t> s_req{0};   // 1 = quét · 2 = nối
+std::atomic<uint8_t> s_job{0};   // 0 rảnh · 1 đang quét · 2 đang nối
+uint32_t s_jobT0 = 0;
+String s_cSsid, s_cPass, s_oSsid, s_oPass;                  // yêu cầu nối + mạng đã lưu trước đó (để quay về nếu hỏng)
+String s_scanJson = "[]"; uint32_t s_scanAt = 0;            // kết quả quét gần nhất
+struct JobRes { bool done = false, ok = false; String op, ssid, err; };
+JobRes s_res;
+SemaphoreHandle_t s_jobMx = xSemaphoreCreateMutex();
+struct JobLock {
+  JobLock() { xSemaphoreTake(s_jobMx, portMAX_DELAY); }
+  ~JobLock() { xSemaphoreGive(s_jobMx); }
+  JobLock(const JobLock&) = delete; JobLock& operator=(const JobLock&) = delete; JobLock(JobLock&&) = delete; JobLock& operator=(JobLock&&) = delete;
+};
+
+/// Danh sách mạng từ kết quả quét n (đã quét xong): bỏ trùng SSID giữ sóng mạnh nhất, bỏ mạng ẩn.
+String scanCollect(int n) {
+  JsonDocument d; JsonArray arr = d.to<JsonArray>();
+  if (n > 0) {
+    for (int k = 0; k < n && k < 256; k++) {
+      const uint8_t i = static_cast<uint8_t>(k);
+      String s = WiFi.SSID(i);
+      if (!s.length()) continue;
+      bool dup = false;
+      for (JsonObject o : arr) if (s == o["Ssid"].as<String>()) { dup = true; if (WiFi.RSSI(i) > o["Rssi"].as<int>()) o["Rssi"] = WiFi.RSSI(i); break; }
+      if (dup) continue;
+      JsonObject o = arr.add<JsonObject>();
+      o["Ssid"] = s; o["Rssi"] = WiFi.RSSI(i); o["Open"] = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
+    }
+  }
+  String out; serializeJson(d, out);
+  logf("Wi-Fi: quét thấy %d mạng", static_cast<int>(arr.size()));
+  return out;
+}
+
+void jobStep() {
+  const uint8_t req = s_req.exchange(0);
+  if (req != 0U && s_job.load() == 0U) {
+    if (req == 1U) {
+      s_manual = true; WiFi.scanDelete();
+      if (WiFi.scanNetworks(true, true, false, kWifiScanChanMs) == WIFI_SCAN_FAILED) { s_manual = false; logf("Wi-Fi: không bắt đầu quét được"); return; }
+      s_job = 1; s_jobT0 = millis();
+    } else {
+      String ssid, pass;
+      { const JobLock l; ssid = s_cSsid; pass = s_cPass; }
+      s_oSsid = secretGet("wifi_ssid"); s_oPass = secretGet("wifi_pass");
+      s_manual = true; WiFi.disconnect(false, false); WiFi.begin(ssid.c_str(), pass.c_str());
+      s_job = 2; s_jobT0 = millis();
+    }
+    return;
+  }
+  const uint8_t j = s_job.load();
+  if (j == 1U) {
+    const int n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_RUNNING && millis() - s_jobT0 < kWifiScanMaxMs) return;
+    const String js = scanCollect(n);
+    WiFi.scanDelete();
+    { const JobLock l; s_scanJson = js; s_scanAt = millis() | 1U; }
+    s_job = 0; s_manual = false;
+  } else if (j == 2U) {
+    const wl_status_t st = WiFi.status();
+    const bool timeout = millis() - s_jobT0 >= kWifiConnectMs;
+    if (st != WL_CONNECTED && st != WL_NO_SSID_AVAIL && st != WL_CONNECT_FAILED && !timeout) return;
+    String ssid, pass;
+    { const JobLock l; ssid = s_cSsid; pass = s_cPass; }
+    if (st == WL_CONNECTED) {
+      secretSet("wifi_ssid", ssid); secretSet("wifi_pass", pass);
+      logf("Wi-Fi: đã nối \"%s\" — IP %s, sóng %d dBm", ssid.c_str(), WiFi.localIP().toString().c_str(), WiFi.RSSI());
+      const JobLock l; s_res.done = true; s_res.ok = true; s_res.err = "";
+    } else {
+      const String err = st == WL_NO_SSID_AVAIL ? "wifi_not_found" : st == WL_CONNECT_FAILED ? "wifi_auth_failed" : "wifi_timeout";
+      logf("Wi-Fi: nối \"%s\" thất bại (%s)", ssid.c_str(), err.c_str());
+      WiFi.disconnect(false, false);
+      if (s_oSsid.length()) WiFi.begin(s_oSsid.c_str(), s_oPass.c_str());   // quay về mạng đã lưu trước đó
+      const JobLock l; s_res.done = true; s_res.ok = false; s_res.err = err;
+    }
+    s_job = 0; s_manual = false;
+  }
+}
+}  // namespace
+
 void wifiLoop() {
+  jobStep();   // việc nền (quét / nối) chạy mỗi vòng, không chờ nhịp 1 giây bên dưới
   if (s_apOn) s_dns.processNextRequest();   // captive portal: trả lời DNS của máy nối hotspot (nhiều lần mỗi giây)
   static uint32_t last = 0;
   if (millis() - last < 1000) return;
@@ -284,29 +377,38 @@ struct ManualHold {   // giữ cờ "người dùng đang thao tác Wi-Fi" trong
 };
 }  // namespace
 
-String wifiScanJson() {
+String wifiScanJson() {   // đồng bộ (GatewayApp qua LAN / debug / USB): không có hotspot cài đặt để làm rớt
   const ManualHold hold;
   wdtFeedSelf();
-  int n = WiFi.scanNetworks(false, true, false, kWifiScanChanMs);   // đồng bộ (~14 kênh × 300 ms ≈ 4 s), hiện cả mạng ẩn tên bị bỏ ở dưới
+  const int n = WiFi.scanNetworks(false, true, false, kWifiScanChanMs);   // ~14 kênh × 300 ms ≈ 4 s
   wdtFeedSelf();
-  JsonDocument d; JsonArray arr = d.to<JsonArray>();
-  if (n > 0) {
-    // bỏ trùng SSID (nhiều AP cùng tên): giữ sóng mạnh nhất; bỏ mạng ẩn (SSID rỗng)
-    for (int k = 0; k < n && k < 256; k++) {
-      const uint8_t i = static_cast<uint8_t>(k);
-      String s = WiFi.SSID(i);
-      if (!s.length()) continue;
-      bool dup = false;
-      for (JsonObject o : arr) if (s == o["Ssid"].as<String>()) { dup = true; if (WiFi.RSSI(i) > o["Rssi"].as<int>()) o["Rssi"] = WiFi.RSSI(i); break; }
-      if (dup) continue;
-      JsonObject o = arr.add<JsonObject>();
-      o["Ssid"] = s; o["Rssi"] = WiFi.RSSI(i); o["Open"] = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
-    }
-  }
+  const String out = scanCollect(n);
   WiFi.scanDelete();
-  String out; serializeJson(d, out);
-  logf("Wi-Fi: quét thấy %d mạng", n < 0 ? 0 : static_cast<int>(arr.size()));
   return out;
+}
+
+void wifiScanStart() { if (s_job.load() == 0U) s_req = 1; }
+
+String wifiScanState() {
+  const bool busy = s_job.load() == 1U || s_req.load() == 1U;
+  const JobLock l;
+  return String("{\"Scanning\":") + (busy ? "true" : "false") + ",\"Age\":" + (s_scanAt ? String((millis() - s_scanAt) / 1000U) : String("-1")) + ",\"Nets\":" + s_scanJson + "}";
+}
+
+String wifiConnectRequest(const String& ssid, const String& pass) {
+  if (ssid.length() > 32) return "wifi_ssid_too_long";
+  if (ssid.length() && pass.length() && (pass.length() < 8 || pass.length() > 63)) return "wifi_password_length";
+  if (s_job.load() != 0U || s_req.load() != 0U) return "busy";
+  { const JobLock l; s_cSsid = ssid; s_cPass = pass; s_res = JobRes(); s_res.op = "connect"; s_res.ssid = ssid; }
+  s_req = 2;
+  return "";
+}
+
+String wifiJobJson() {
+  JsonDocument d;
+  d["Busy"] = s_job.load() == 2U || s_req.load() == 2U;
+  { const JobLock l; d["Op"] = s_res.op; d["Done"] = s_res.done; d["Ok"] = s_res.ok; d["Err"] = s_res.err; d["Ssid"] = s_res.ssid; }
+  String out; serializeJson(d, out); return out;
 }
 
 String wifiStatusJson() {

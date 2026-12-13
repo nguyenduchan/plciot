@@ -1,6 +1,6 @@
 'use strict';
 /*
- * Việc đang chờ chủ trạm của gateway đang chọn, hiện trong mục Thông báo → tab "Cập nhật firmware" (alarm-tab.js). Mỗi việc ghi rõ
+ * Việc đang chờ chủ trạm của MỌI gateway của tài khoản (không chỉ gateway đang chọn), hiện trong mục Thông báo → tab "Cập nhật firmware" (alarm-tab.js); mỗi việc ghi tên gateway. Mỗi việc ghi rõ
  * LOẠI: FIRMWARE (thay phần mềm board) · LOGIC OFFLINE (luật của quản trị viên) · SCRIPT. Gateway khác có việc chờ: chấm vàng trên tab của nó.
  * Dùng lại API cũ (gateway-logic, gateway-script, system-history, ota/approve) và cùng bước xác nhận như điều khiển. Không có gì → không hiện.
  */
@@ -15,7 +15,8 @@
     .pu-it{border:2px solid #fbbf24;border-radius:14px;padding:10px 12px;background:var(--card,#1a222b)}
     .pu-it .pu-k{display:inline-block;margin-right:6px;padding:1px 8px;border-radius:8px;background:#fbbf24;color:#3b2300;font-size:12px;font-weight:800}
     .pu-it .pu-r{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
-    .pu-it small{display:block;opacity:.75;margin-top:4px}`;
+    .pu-it small{display:block;opacity:.75;margin-top:4px}
+    .pu-gw{font-weight:700;font-size:14px;margin-bottom:6px}.pu-gw span{font-weight:400;opacity:.6;font-size:12px;margin-left:4px}`;
   document.head.appendChild(css);
 
   const bar = document.createElement('div'); bar.className = 'pu-bar'; bar.hidden = true;
@@ -79,7 +80,11 @@
     } finally { busy = false; }
   }
 
-  function row(i) {
+  /** Mỗi việc nằm trong khung ghi rõ gateway nào (hiện đủ mọi gateway của tài khoản). */
+  const wrap = (i, html) => html.replace('<div class="pu-it">', `<div class="pu-it" data-gw="${esc(i.gw)}"><div class="pu-gw">${esc(nameOf(i.gw))} <span>${esc(i.gw)}</span></div>`);
+
+  function row(i) { return wrap(i, row1(i)); }
+  function row1(i) {
     const who = `${esc(i.by || 'Quản trị viên')}${i.note ? ` · ${esc(i.note)}` : ''}`;
     if (i.type === 'script') return `<div class="pu-it"><span class="pu-k">SCRIPT</span><b>${i.remove ? 'Đề nghị gỡ script' : `Chờ duyệt: ${esc(i.name)} v${esc(i.ver)}`}</b><small>${who}</small><small>Xem mã: Cài đặt → Logic điều khiển gateway.</small>
       <div class="pu-r"><button type="button" class="primary fit" data-sok="${i.id}">Duyệt script</button><button type="button" class="fit" data-sno="${i.id}">Từ chối</button></div></div>`;
@@ -96,7 +101,8 @@
   function draw() {
     const pane = document.getElementById('alm-upd');
     if (pane && bar.parentNode !== pane) pane.appendChild(bar);
-    const list = items.filter((i) => i.gw === shownGw);
+    // mọi gateway của tài khoản: gateway đang chọn lên trước, sau đó theo loại việc
+    const list = [...items].sort((a, b) => (Number(b.gw === shownGw) - Number(a.gw === shownGw)));
     const html = list.map(row).join('');
     bar.hidden = !list.length;
     if (bar.__h !== html) { bar.__h = html; bar.innerHTML = html; }
@@ -114,7 +120,7 @@
   bar.addEventListener('click', async (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    const gw = shownGw; const name = nameOf(gw);
+    const gw = b.closest('[data-gw]')?.dataset.gw || shownGw; const name = nameOf(gw);
     const find = (type) => items.find((i) => i.gw === gw && i.type === type);
     const done = async (m) => { await window.IosUI.alert(m); await load(); window.DevicesUi?.render?.(); };
     const send = async (path, payload, title) => { b.disabled = true; const r = await withStepUp('POST', path, payload, title); b.disabled = false; return r; };
@@ -144,6 +150,14 @@
   });
 
   document.addEventListener('ota-progress-ended', () => setTimeout(load, 2500));
+  // vừa cho phép cập nhật ở Cài đặt → hiện thanh tiến độ trong Thông báo ngay, không chờ vòng 2 phút
+  document.addEventListener('ota-approved', () => { load(); setTimeout(load, 4000); });
+  // mở mục Thông báo / tab Cập nhật firmware → lấy việc chờ mới nhất của mọi gateway
+  let lastOpen = 0;
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest?.('[data-tab="alm"], [data-alm="upd"]')) return;
+    if (Date.now() - lastOpen > 5000) { lastOpen = Date.now(); load(); }
+  });
   document.addEventListener('plc-gw-active', () => { if (!items.length) load(); });
   [2500, 9000, 25000].forEach((ms) => setTimeout(load, ms));   // phiên / danh sách gateway có thể chưa sẵn lúc mới mở: thử lại vài lần đầu
   setInterval(load, 120000);

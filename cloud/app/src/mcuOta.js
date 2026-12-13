@@ -23,6 +23,9 @@ import { publishSigned } from './controlPublisher.js';
 import { simIngest } from './simRelay.js';
 import { netIngest } from './netUsage.js';
 import { dropIngest } from './gatewayDrops.js';
+import { healthIngest } from './gatewayHealth.js';
+import { pushToGatewayUsers } from './webPush.js';
+import { gatewayName } from './gatewayNames.js';
 import crypto from 'node:crypto';
 import { isFwHidden, listFwHidden, setFwHidden, isFwLts, setFwLts } from './fwHidden.js';
 import { FW_CHANGELOG } from './fwChangelog.js';
@@ -242,6 +245,8 @@ export async function onFwRequest(db, mqttId, buf, { publish = publishSigned, re
   if (q?.q === 'net') return netIngest(db, dev, q);
   // lý do rớt kết nối lần trước (board báo ngay khi nối lại) — chỉ để chẩn đoán, admin xem ở thẻ gateway (gatewayDrops.js)
   if (q?.q === 'dc') return dropIngest(db, dev, q);
+  // sức khoẻ board (RAM, flash, stack, watchdog, nhiệt độ, sập) — chỉ gửi khi vượt ngưỡng / đổi mức (gatewayHealth.js)
+  if (q?.q === 'hl') return healthIngest(db, dev, q);
   // board báo phiên bản ngay khi nối MQTT (không phải chờ lượt hỏi cấu hình HTTPS) → webapp biết bản mới đã chạy
   if (q?.q === 'ver') {
     const v = String(q.v || '');
@@ -295,9 +300,35 @@ function targetRelease(db, releasesDir, key, channel) {
 const kindOf = (version) => (String(version || '').startsWith('mcu') ? 'mcu' : 'pc');
 
 /** @param security giá trị của mountSecurityRoutes(): authorize(req) = cùng mức xác thực với lệnh điều khiển (Face ID / TOTP). */
+/**
+ * Đề xuất firmware mới tới MỌI gateway Waveshare trong hệ thống: gateway nào đang chạy bản cũ hơn bản đang đưa ra thì báo chủ trạm (web push) MỘT LẦN cho mỗi
+ * (gateway, bản). Chi tiết + nút "Cho phép cập nhật" nằm ở Thông báo → Cập nhật firmware (hiện đủ mọi gateway). Chỉ ghi nhận đã báo khi có thiết bị nhận được,
+ * để gateway chưa có chủ / chủ chưa bật thông báo vẫn được báo khi đủ điều kiện. Lịch sử "đã báo" nằm ở audit_log (fw_offer).
+ */
+export async function sweepFirmwareOffers(db, releasesDir) {
+  let rows = [];
+  try { rows = db.prepare("SELECT site, device, version FROM gateway_clients WHERE version LIKE 'mcu-%'").all(); } catch { return 0; }
+  let told = 0;
+  for (const g of rows) {
+    const rel = offeredRelease(db, releasesDir, channelOf(g.version));
+    if (!rel || rel.version === g.version || fwCompare(rel.version, g.version) <= 0) continue;
+    const tag = `${g.site}/${g.device} ${rel.version}`;
+    if (db.prepare("SELECT 1 FROM audit_log WHERE event = 'fw_offer' AND detail = ? LIMIT 1").get(tag)) continue;
+    const name = gatewayName(db, g.site, g.device) || g.device;
+    const n = await pushToGatewayUsers(db, g.site, g.device, { t: '⬆ Firmware mới cho gateway', b: `${name}: có bản ${rel.version} (đang chạy ${g.version}). Mở Thông báo → Cập nhật firmware để cho phép.`, tag: `${g.site}/${g.device}/fwoffer`, url: '/' }).catch(() => 0);
+    if (n > 0) { audit(db, 'fw_offer', { detail: tag }); told += 1; }
+  }
+  return told;
+}
+
 export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
   const { authorize } = security;
   s_releasesDir = releasesDir;
+  // đề xuất firmware mới tới mọi gateway: quét sau khi khởi động rồi mỗi 10 phút
+  let sweeping = false;
+  const sweep = () => { if (sweeping) return; sweeping = true; sweepFirmwareOffers(db, releasesDir).catch((e) => console.error('[fw_offer]', e.message)).finally(() => { sweeping = false; }); };
+  setTimeout(sweep, 90_000).unref();
+  setInterval(sweep, 10 * 60_000).unref();
   const limit = rateLimit({ windowMs: 60_000, max: 20, keyFn: (req) => `${clientIp(req)}:ota:${req.user?.id || 'na'}` });
   const out = (res, st, b) => res.status(st).json(b);
   const mine = (req, gw) => gatewaysOfUser(db, req.user).find((g) => `${g.site}/${g.device}` === gw);

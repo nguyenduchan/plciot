@@ -23,10 +23,11 @@ struct Slot {
   volatile uint32_t last;
   volatile uint32_t timeout;     // 0 = chưa canh / đang rảnh
   volatile uint32_t maxGap;      // khoảng im lặng dài nhất (ms) từ lúc khởi động — chẩn đoán "suýt treo"
+  volatile uint32_t winGap;      // như maxGap nhưng chỉ trong một cửa sổ đo của health.cpp (wdtHealth đọc xong thì xoá)
   void* task;                    // task gắn với slot (wdtArm) → wdtFeedSelf
 };
-Slot s_slots[WD_COUNT] = {{"loop", 0, 0, 0, nullptr}, {"lan", 0, 0, 0, nullptr}, {"cloud", 0, 0, 0, nullptr}, {"dns", 0, 0, 0, nullptr},
-                          {"poll", 0, 0, 0, nullptr}, {"di", 0, 0, 0, nullptr}, {"modem", 0, 0, 0, nullptr}, {"script", 0, 0, 0, nullptr}, {"sync", 0, 0, 0, nullptr}};
+Slot s_slots[WD_COUNT] = {{"loop", 0, 0, 0, 0, nullptr}, {"lan", 0, 0, 0, 0, nullptr}, {"cloud", 0, 0, 0, 0, nullptr}, {"dns", 0, 0, 0, 0, nullptr},
+                          {"poll", 0, 0, 0, 0, nullptr}, {"di", 0, 0, 0, 0, nullptr}, {"modem", 0, 0, 0, 0, nullptr}, {"script", 0, 0, 0, 0, nullptr}, {"sync", 0, 0, 0, 0, nullptr}};
 String s_boot = "unknown";
 
 // RAM
@@ -92,6 +93,7 @@ void supervisor(void*) {
       if (!to) { continue; }
       const uint32_t el = now - s.last;
       if (el > s.maxGap && el < 0x80000000UL) { s.maxGap = el; }
+      if (el > s.winGap && el < 0x80000000UL) { s.winGap = el; }
       if (el <= to) { continue; }
       // flawfinder: ignore — bộ đệm cố định, chỉ ghi qua snprintf(…, sizeof) hoặc read(…, sizeof − 1)
       char m[96] = {}; if (snprintf(m, sizeof m, "task \"%s\" không phản hồi %u ms (hạn %u)", s.name, static_cast<unsigned>(el), static_cast<unsigned>(to)) < 0) { m[0] = 0; }
@@ -210,6 +212,25 @@ void wdtDiag(JsonObject out) {
     if (s.task) o["StackFree"] = static_cast<uint32_t>(uxTaskGetStackHighWaterMark(static_cast<TaskHandle_t>(s.task)));
 #endif
   }
+}
+
+void wdtHealth(WdtHealth& h) {
+  h = WdtHealth{};
+  h.stackFreeMin = UINT32_MAX;
+  for (auto& s : s_slots) {
+    const uint32_t g = s.winGap; s.winGap = 0;
+    if (s.timeout != 0U) {
+      const uint32_t pct = static_cast<uint32_t>((static_cast<uint64_t>(g) * 100U) / s.timeout);
+      if (pct > h.gapPct) { h.gapPct = pct; h.gapTask = s.name; }
+    }
+#ifndef GW_SIM
+    if (s.task != nullptr) {
+      const uint32_t f = static_cast<uint32_t>(uxTaskGetStackHighWaterMark(static_cast<TaskHandle_t>(s.task)));
+      if (f < h.stackFreeMin) { h.stackFreeMin = f; h.stackTask = s.name; }
+    }
+#endif
+  }
+  if (h.stackFreeMin == UINT32_MAX) { h.stackFreeMin = 0; }
 }
 
 void sysReboot(const char* why, uint32_t inMs) {

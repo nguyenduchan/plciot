@@ -151,8 +151,8 @@
   /** Một dòng nhận diện để đưa vào hộp xác nhận. */
   function line(d) {
     if (!d) return '';
-    if (d.profile) return `Người dùng ${d.profile.fullName ? `${d.profile.fullName} · ` : ''}${d.profile.username} (#${d.profile.id}) · ${d.gateways.length} gateway${d.profile.address ? `\nĐịa chỉ: ${d.profile.address}` : ''}`;
-    if (d.gateways) return `Mã ${d.hw}${d.gateways.length ? `\n${d.gateways.map(line).join('\n')}` : ' (chưa gắn gateway nào)'}`;
+    if (d.profile && typeof d.profile === 'object' && Array.isArray(d.gateways)) return `Người dùng ${d.profile.fullName ? `${d.profile.fullName} · ` : ''}${d.profile.username} (#${d.profile.id}) · ${d.gateways.length} gateway${d.profile.address ? `\nĐịa chỉ: ${d.profile.address}` : ''}`;
+    if (Array.isArray(d.gateways)) return `Mã ${d.hw}${d.gateways.length ? `\n${d.gateways.map(line).join('\n')}` : ' (chưa gắn gateway nào)'}`;
     return `${gwTitle(d)} — ${d.site}/${d.device}\nChủ: ${names(d.owners) || 'chưa có chủ'}\nĐịa chỉ: ${d.address || 'chưa có'}\n${d.online ? 'Đang trực tuyến' : 'Ngoại tuyến'}`;
   }
 

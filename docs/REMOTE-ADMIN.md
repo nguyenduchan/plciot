@@ -53,3 +53,25 @@ Thay việc cắm cáp USB khi cần đọc / dò thiết bị nối với board
 | Không làm được | (bản phát hành) Đóng / ngắt DO, đổi mạng / Wi-Fi / cloud / chủ, nạp firmware, xoá cấu hình, lệnh AT ghi vào modem, `wifi.set` / `dev.boot` từ xa, đọc RS485 khi modem 4G đang dùng cổng. |
 | Lưu ý | Gửi thô qua RS485 / TCP tới được **mọi** thiết bị nối ngoài, kể cả lệnh làm thiết bị hoạt động — không qua giới hạn của chương trình logic. |
 | Nhật ký | `audit_log`: `radmin_debug_on/off`, `radmin_debug` (từng lệnh); board ghi log từng lệnh. |
+
+
+## Đo bộ nhớ từ xa
+
+- `mem`: RAM trong / DMA / PSRAM (trống, thấp nhất, khối liền lớn nhất) và stack còn dư của từng task.
+- `mem.detail`: khối heap đang dùng theo nhóm kích thước (≤64 … >4096 B) tách RAM trong và PSRAM, cùng kích thước cấu trúc cấu hình (`sizeof(Field)`, số field, số mục bảng tra, số ô đọc) — dùng để biết cấp phát nhỏ nào ngốn RAM trong khi có nhiều thiết bị. Tự động báo khi vượt ngưỡng: `docs/BOARD-HEALTH.md`.
+
+## Chỉ làm khi đứng tại board (cửa sổ BOOT / USB), không làm từ xa
+
+Nguyên tắc: thao tác mà làm sai thì board mất liên lạc (không cứu từ xa được) hoặc đổi trạng thái thiết bị thật → phải có người ở cạnh board.
+Từ xa (rpc) chỉ cho xem, dò, sửa cấu hình thiết bị / logic (logic cần chủ trạm duyệt), OTA có duyệt, debug do chủ bật.
+
+| Thao tác | Từ xa | Ghi chú |
+|---|---|---|
+| Chọn thứ tự đường mạng dây / Wi-Fi / 4G (`Route`), APN | KHÔNG | `PUT /api/m/modem`, `modem.set` (USB) — sai là board offline |
+| IP / DHCP / đường ưu tiên (`/api/network`) | KHÔNG | không nằm trong `kRemote` (api.cpp) |
+| SSID / mật khẩu Wi-Fi (`/api/wifi`, `wifi.set`) | KHÔNG | |
+| Thông số cloud, danh tính, MqttId, đổi chủ / ghép PC / gắn tài khoản | KHÔNG | `PUT /api/config` từ xa giữ nguyên các khoá ghim; đổi chủ cần BOOT (`needBootForAccount`) |
+| Đóng / ngắt DO, ghi thử (`/api/write`, `/api/m/do`, `do.set`) | KHÔNG | `do.set` (bản dev) cần cửa sổ BOOT |
+| Gửi khung Modbus GHI (FC05/06/0F/10/16/17) qua debug `serial` / `tcp` | KHÔNG | trả `press_boot` 403; đọc (FC01-04) và quét vẫn từ xa được |
+| Xoá cấu hình (giữ BOOT 10 s), `dev.boot` | KHÔNG | USB / tại chỗ |
+| Nạp firmware trực tiếp qua LAN (`/api/ota`) | KHÔNG | từ xa chỉ qua OTA có chủ trạm duyệt |

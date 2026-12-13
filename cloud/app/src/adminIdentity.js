@@ -10,6 +10,7 @@ import { queryLastEvent } from './historyStore.js';
 import { devicesOfHw, normHw, isHwBlocked } from './hwBlock.js';
 import { gatewayPlan, gatewayTags } from './tagPlans.js';
 import { recentDrops } from './gatewayDrops.js';
+import { healthOverview, healthFleet, healthLive, healthDump, healthIncidents, healthIncidentCount } from './gatewayHealth.js';
 
 /** Có số liệu trong 5 phút gần nhất = đang trực tuyến (cùng mốc với trang Logic offline). */
 export const ONLINE_MS = 5 * 60_000;
@@ -95,4 +96,35 @@ export function mountAdminIdentity(app, { db, adminOnly, profileOf }) {
         WHERE site = ? AND device = ? AND source = 'status' AND key = 'offline' ORDER BY id DESC LIMIT 30`).all(site, device), []);
     return res.json({ drops: safe(() => recentDrops(db, site, device, 50), []), offline });
   });
+
+  // Sức khoẻ board (RAM / flash / stack / watchdog / nhiệt độ / sập) do board báo khi vượt ngưỡng + hướng xử lý (gatewayHealth.js)
+  app.get('/api/admin/gateway-health', ...adminOnly, (req, res) => {
+    const site = String(req.query.site || ''), device = String(req.query.device || '');
+    if (!gatewayIdentity(db, site, device)) return res.status(404).json({ error: 'gateway_not_found' });
+    return res.json(healthOverview(db, site, device, 60));
+  });
+  // Mẫu sức khoẻ dày khi admin đang debug (board gửi {k:"live"}); since = mốc ms của lần lấy trước
+  app.get('/api/admin/gateway-health-live', ...adminOnly, (req, res) => {
+    const site = String(req.query.site || ''), device = String(req.query.device || '');
+    if (!gatewayIdentity(db, site, device)) return res.status(404).json({ error: 'gateway_not_found' });
+    return res.json(healthLive(site, device, Number(req.query.since) || 0));
+  });
+  // Log chi tiết board gửi kèm khi vượt ngưỡng (task, heap theo nhóm, sự kiện, lỗi, console) + nhận định tự động
+  app.get('/api/admin/gateway-health-dump', ...adminOnly, (req, res) => {
+    const site = String(req.query.site || ''), device = String(req.query.device || '');
+    if (!gatewayIdentity(db, site, device)) return res.status(404).json({ error: 'gateway_not_found' });
+    const r = healthDump(db, site, device, String(req.query.ref || ''));
+    return r ? res.json(r) : res.status(404).json({ error: 'dump_not_found' });
+  });
+  // Cả đội: gateway nào đang vượt ngưỡng, nhóm theo loại để lập kế hoạch sửa
+  app.get('/api/admin/health-fleet', ...adminOnly, (_req, res) => res.json(healthFleet(db)));
+  // Trang admin "Sự cố": mọi sự cố đang mở / lịch sử của MỌI gateway, không cần chọn gateway trước
+  const ownersOf = (site, device) => safe(() => db.prepare(`SELECT DISTINCT u.username FROM users u WHERE (u.notify_site = ? AND u.notify_device = ?)
+      OR EXISTS (SELECT 1 FROM user_devices ud WHERE ud.user_id = u.id AND ud.site = ? AND ud.gateway_device = ?) ORDER BY u.id LIMIT 5`)
+    .all(site, device, site, device).map((r) => r.username), []);
+  app.get('/api/admin/health-incidents', ...adminOnly, (req, res) => {
+    const status = String(req.query.status || 'open') === 'history' ? 'history' : 'open';
+    return res.json(healthIncidents(db, { status, days: Number(req.query.days) || 7 }, { nameOf: (s, d) => gatewayName(db, s, d), ownersOf }));
+  });
+  app.get('/api/admin/health-incidents/count', ...adminOnly, (_req, res) => res.json(healthIncidentCount(db)));
 }
