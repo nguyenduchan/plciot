@@ -89,7 +89,7 @@ double valueOf(const Field& f, const uint16_t* w) {
 }
 
 /// Cùng PLC = cùng giao thức + unit + FC (FC03 và FC04 là hai vùng nhớ khác nhau: không gom chung). So trường, không dựng chuỗi.
-bool samePlc(const Field& a, const Field& b) { return a.proto == b.proto && a.unit == b.unit && a.fc == b.fc && a.protocol == b.protocol; }
+bool samePlc(const Field& a, const Field& b) { return a.proto == b.proto && a.unit == b.unit && a.fc == b.fc && a.protocol == b.protocol && a.host == b.host && a.port == b.port; }
 
 /// Dựng kế hoạch đọc từ cấu hình hiện tại (thread poll, khi g_packGen đổi): gom field cùng PLC, cách nhau ≤ 8 word, tối đa 100 word/lần.
 /// Cấp phát ở ĐÂY (lúc cấu hình đổi), không ở chu kỳ đọc. Trạng thái đã chốt bắt đầu lại (như engineRestart khi cấu hình đổi).
@@ -104,6 +104,8 @@ void buildPlan() {
   }
   std::sort(slots.begin(), slots.end(), [](const Slot& a, const Slot& b) -> bool {   // String Arduino so sánh trả unsigned char
     if (a.f.protocol != b.f.protocol) { return a.f.protocol < b.f.protocol; }
+    if (a.f.host != b.f.host) { return a.f.host < b.f.host; }
+    if (a.f.port != b.f.port) { return a.f.port < b.f.port; }
     if (a.f.unit != b.f.unit) { return a.f.unit < b.f.unit; }
     if (a.f.fc != b.f.fc) { return a.f.fc < b.f.fc; }
     return a.f.rdAddr() < b.f.rdAddr();

@@ -174,6 +174,14 @@ TxQueue& queueFor(const TxMsg& m) GW_REQUIRES(s_outCap) {
   return s_qMonitor;
 }
 
+/// Đường truyền chậm thì telemetry dồn lại trong hàng đợi: bỏ gói cũ chưa gửi trước khi xếp đợt mới (chỉ số mới nhất có nghĩa).
+void txDropTelemetry() {
+  const OutLock ol;
+  for (auto it = s_qMonitor.q.begin(); it != s_qMonitor.q.end();) {
+    if (it->kind == "telemetry") { s_qMonitor.bytes -= it->payload.length(); it = s_qMonitor.q.erase(it); } else { ++it; }
+  }
+}
+
 /// Mọi task.
 void txPush(TxMsg m) {
   const OutLock ol;
@@ -319,7 +327,8 @@ void reject(const String& id, const String& err) { logf("Từ chối lệnh từ
 /// TelemetryGate.GapMs: vừa có lệnh → 0; có người xem → minMs; không ai xem → max(idleMs, minMs); idleMs ≤ 0 → minMs.
 uint32_t gapMs() {
   if (static_cast<int32_t>(s_expediteUntil - millis()) > 0) { return 0; }
-  if (g_cfg.idleMs <= 0 || live()) { return static_cast<uint32_t>(max(0, g_cfg.teleMinMs)); }
+  // trừ kTeleSlackMs: vòng đọc cũng dài cỡ teleMinMs, so đúng bằng thì lệch vài ms là bỏ mất một vòng (gửi 2 s thay vì 1 s)
+  if (g_cfg.idleMs <= 0 || live()) { return static_cast<uint32_t>(max(0, g_cfg.teleMinMs - kTeleSlackMs)); }
   return static_cast<uint32_t>(max(0, max(g_cfg.idleMs, g_cfg.teleMinMs)));
 }
 
@@ -967,6 +976,7 @@ void refreshApply(JsonDocument& k) {
     const char* ck = k["cmdKey"] | static_cast<const char*>(nullptr);
     if (ck != nullptr && ck[0] != '\0') { setIf("CloudCmdKey", k["cmdKey"]); }
     if (k["storeEveryMs"].is<int>() && k["storeEveryMs"].as<int>() >= 0) { setIf("CloudIdleTelemetryMs", k["storeEveryMs"]); }
+    if (k["telemetryMinMs"].is<int>() && k["telemetryMinMs"].as<int>() > 0) { setIf("CloudTelemetryMinMs", k["telemetryMinMs"]); setIf("CloudTelemetryFastMs", k["telemetryMinMs"]); }
     if (k["retentionDays"].is<int>() && k["retentionDays"].as<int>() >= 0) { setIf("CloudRetentionDays", k["retentionDays"]); }
     if (k["claimed"].is<bool>()) { setIf("CloudSendData", k["claimed"]); }
     if (k["solution"].is<const char*>()) { setIf("Solution", k["solution"]); }
@@ -1493,6 +1503,7 @@ void cloudLoop() {
   if (s_telePending && g_cfg.sendData && !g_locked && millis() - s_lastTele >= gapMs()) {
     // MỘT gói chung cho cả gateway; vượt giới hạn bản tin (4096) thì tách theo thiết bị con (part/parts) — gửi liền nhau, cùng một nhịp
     const auto parts = engineTelemetryParts();
+    if (!parts.empty()) { txDropTelemetry(); }
     for (const auto& p : parts) { publish("telemetry", p, true); }
     if (!parts.empty()) { s_lastTele = millis(); }
     s_telePending = false;

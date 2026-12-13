@@ -8,9 +8,31 @@
 #include <NetworkClient.h>
 #include <driver/uart.h>
 
+uint16_t crc16(Span<const uint8_t> p) {
+  uint16_t c = 0xFFFF;
+  for (const uint8_t b : p) { c ^= b; for (int i = 0; i < 8; i++) { c = (c & 1) ? (c >> 1) ^ 0xA001 : c >> 1; } }
+  return c;
+}
+
 namespace {
-NetworkClient s_tcp;
-String s_tcpHost; int s_tcpPort = 0;
+struct TcpSlot { NetworkClient c; std::array<char, kHostMax> host{}; uint16_t port = 0; uint32_t used = 0; };
+std::array<TcpSlot, kTcpSlots> s_tcp;   // chỉ dùng khi đang giữ BusLock
+/// Kết nối tới đúng module của thiết bị: khe đang giữ module đó, không có thì khe lâu không dùng nhất. nullptr = chưa có địa chỉ.
+TcpSlot* tcpSlot(const Field& f) {
+  std::array<char, kHostMax> host = f.host; uint16_t port = f.port;
+  if (!host[0]) {
+    const Lock l;   // main có thể đang thay g_cfg
+    if (!g_cfg.tcp.has || g_cfg.tcp.host.length() >= host.size()) { return nullptr; }
+    std::copy(g_cfg.tcp.host.begin(), g_cfg.tcp.host.end(), host.begin()); port = static_cast<uint16_t>(g_cfg.tcp.port);
+  }
+  TcpSlot* lru = &s_tcp[0];
+  for (auto& s : s_tcp) {
+    if (s.port == port && s.host == host) { s.used = millis(); return &s; }
+    if (millis() - s.used > millis() - lru->used) { lru = &s; }
+  }
+  lru->c.stop(); lru->host = host; lru->port = port; lru->used = millis();
+  return lru;
+}
 uint16_t s_tid = 0;
 int s_baud = 0; String s_parity;
 uint32_t s_modemMode = 0;     // khung UART đang đặt cho modem (task modem dò cả parity khi modem lạ)
@@ -32,12 +54,6 @@ void uartStart(int baud, uint32_t mode, bool modem) {
   Serial1.setPins(RS485_RX, RS485_TX, -1, RS485_RTS);
   Serial1.setMode(UART_MODE_RS485_HALF_DUPLEX);
   s_modemUart = modem; s_baud = baud;
-}
-
-uint16_t crc16(Span<const uint8_t> p) {
-  uint16_t c = 0xFFFF;
-  for (const uint8_t b : p) { c ^= b; for (int i = 0; i < 8; i++) { c = (c & 1) ? (c >> 1) ^ 0xA001 : c >> 1; } }
-  return c;
 }
 
 MbErr exErr(uint8_t e) {
@@ -76,34 +92,34 @@ MbErr rtuTransact(Span<const uint8_t> req, Span<uint8_t> resp, size_t want) {
 }
 
 // ---------------------------------------------------------------- TCP
-/// resp nhận PDU trả lời (không có MBAP). Chỉ chép tên máy khi cấu hình đổi (không cấp phát mỗi giao dịch); gọi khi đang giữ BusLock.
-MbErr tcpTransact(uint8_t unit, Span<const uint8_t> pdu, Span<uint8_t> resp, size_t wantPdu) {
-  bool has = false, moved = false;
-  {
-    const Lock l;   // main có thể đang thay g_cfg
-    has = g_cfg.tcp.has;
-    if (has && (s_tcpHost != g_cfg.tcp.host || s_tcpPort != g_cfg.tcp.port)) { s_tcpHost = g_cfg.tcp.host; s_tcpPort = g_cfg.tcp.port; moved = true; }
-  }
-  if (!has) { return MbErr::NoTcp; }
-  if (moved) { s_tcp.stop(); }
-  if (!s_tcp.connected()) {
-    s_tcp.stop();
-    if (!s_tcp.connect(s_tcpHost.c_str(), static_cast<uint16_t>(s_tcpPort), kModbusTcpMs)) { return MbErr::ConnectFailed; }
-    s_tcp.setNoDelay(true);
+/// resp nhận PDU trả lời (không có MBAP); gọi khi đang giữ BusLock.
+MbErr tcpTransact(const Field& f, Span<const uint8_t> pdu, Span<uint8_t> resp, size_t wantPdu) {
+  TcpSlot* const slot = tcpSlot(f);
+  if (slot == nullptr) { return MbErr::NoTcp; }
+  NetworkClient& s_sock = slot->c;
+  const uint8_t unit = lo8(static_cast<uint32_t>(f.unit));
+  if (!s_sock.connected()) {
+    s_sock.stop();
+    if (!s_sock.connect(slot->host.data(), slot->port, kModbusTcpMs)) { return MbErr::ConnectFailed; }
+    s_sock.setNoDelay(true);
   }
   const uint16_t tid = ++s_tid;
-  const std::array<uint8_t, 7> hdr = {hi8(tid), lo8(tid), 0, 0, hi8(static_cast<uint32_t>(pdu.size() + 1)), lo8(static_cast<uint32_t>(pdu.size() + 1)), unit};
-  for (size_t k = 0; k < kMbFrameMax && s_tcp.available(); k++) { s_tcp.read(); }   // bỏ byte cũ — có giới hạn (thiết bị gửi dồn dập)
-  if (s_tcp.write(hdr.data(), hdr.size()) != hdr.size() || s_tcp.write(pdu.data(), pdu.size()) != pdu.size()) { s_tcp.stop(); return MbErr::TxFailed; }
+  // Cả khung (MBAP + PDU) đi trong MỘT lần ghi: module RS485 → Ethernet (ZLAN / Waveshare) coi mỗi gói TCP là một lệnh, tách đôi là không trả lời.
+  std::array<uint8_t, kMbFrameMax + 7> adu = {hi8(tid), lo8(tid), 0, 0, hi8(static_cast<uint32_t>(pdu.size() + 1)), lo8(static_cast<uint32_t>(pdu.size() + 1)), unit};
+  if (pdu.size() > kMbFrameMax) { return MbErr::BadFrame; }
+  std::copy(pdu.begin(), pdu.end(), adu.begin() + 7);
+  for (size_t k = 0; k < kMbFrameMax && s_sock.available(); k++) { s_sock.read(); }   // bỏ byte cũ — có giới hạn (thiết bị gửi dồn dập)
+  if (s_sock.write(adu.data(), pdu.size() + 7) != pdu.size() + 7) { s_sock.stop(); return MbErr::TxFailed; }
   std::array<uint8_t, 7> rh{}; size_t got = 0; const uint32_t t0 = millis();
-  while (got < rh.size() && millis() - t0 < kModbusTcpMs) { if (s_tcp.available()) { rh[got++] = lo8(static_cast<uint32_t>(s_tcp.read())); } else { delay(1); } }
-  if (got < rh.size()) { s_tcp.stop(); return MbErr::Timeout; }
+  while (got < rh.size() && millis() - t0 < kModbusTcpMs) { if (s_sock.available()) { rh[got++] = lo8(static_cast<uint32_t>(s_sock.read())); } else { delay(1); } }
+  if (got < rh.size()) { s_sock.stop(); return MbErr::Timeout; }
   size_t len = static_cast<size_t>((static_cast<unsigned>(rh[4]) << 8) | rh[5]); len = len ? len - 1 : 0;
   // PDU ít nhất 2 byte (mã hàm + dữ liệu / mã lỗi): khung ngắn hơn trước đây làm đọc resp[0] chưa ghi
-  if (len < 2 || len > resp.size() || ((rh[0] << 8) | rh[1]) != tid) { s_tcp.stop(); return MbErr::BadFrame; }
+  if (len < 2 || len > resp.size() || ((rh[0] << 8) | rh[1]) != tid) { s_sock.stop(); return MbErr::BadFrame; }
   got = 0;
-  while (got < len && millis() - t0 < kModbusTcpMs) { if (s_tcp.available()) { resp[got++] = lo8(static_cast<uint32_t>(s_tcp.read())); } else { delay(1); } }
-  if (got < len) { s_tcp.stop(); return MbErr::Timeout; }
+  while (got < len && millis() - t0 < kModbusTcpMs) { if (s_sock.available()) { resp[got++] = lo8(static_cast<uint32_t>(s_sock.read())); } else { delay(1); } }
+  if (got < len) { s_sock.stop(); return MbErr::Timeout; }
+  netTcpAlive();
   if (resp[0] & 0x80) { return exErr(resp[1]); }
   if (len < wantPdu) { return MbErr::ShortFrame; }
   return MbErr::Ok;
@@ -149,6 +165,29 @@ MbErr localWrite(int addr, Span<const uint16_t> w) {
   }
 }
 }  // namespace
+
+MbErr rs485Raw(int baud, const String& parity, Span<const uint8_t> tx, Span<uint8_t> rx, size_t& got, uint32_t waitMs) {
+  got = 0;
+  if (tx.empty() || rx.empty()) { return MbErr::BadFrame; }
+  const BusLock b;
+  if (modemEnabled()) { return MbErr::ModemOwnsBus; }
+  { const UartLock u; uartStart(baud, parity == "Even" ? SERIAL_8E1 : parity == "Odd" ? SERIAL_8O1 : SERIAL_8N1, false); s_parity = ""; }
+  MbErr e = MbErr::Ok;
+  for (size_t k = 0; k < kMbFrameMax && Serial1.available(); k++) { Serial1.read(); }
+  if (Serial1.write(tx.data(), tx.size()) != tx.size()) { e = MbErr::TxFailed; }
+  else {
+    Serial1.flush();
+    const uint32_t t0 = millis(); uint32_t last = t0;
+    while (millis() - t0 < waitMs && got < rx.size()) {
+      if (Serial1.available()) { rx[got++] = lo8(static_cast<uint32_t>(Serial1.read())); last = millis(); continue; }
+      if (got > 0 && millis() - last >= kDbgRtuIdleMs) { break; }   // dây đã im: hết khung trả lời
+      delay(1);
+    }
+  }
+  s_baud = 0;              // UART đang ở khung tạm: buộc đặt lại theo cấu hình
+  modbusReconfigure();
+  return e;
+}
 
 void modbusBegin() { modbusReconfigure(); }
 
@@ -245,7 +284,7 @@ MbErr mbRead(const Field& f, int addr, int count, Span<uint16_t> out) {
     return MbErr::Ok;
   }
   if (f.proto == Proto::ModbusTcp) {
-    const MbErr e = tcpTransact(lo8(static_cast<uint32_t>(f.unit)), pdu, resp, 2u + words * 2u);
+    const MbErr e = tcpTransact(f, pdu, resp, 2u + words * 2u);
     if (e != MbErr::Ok) { return e; }
     for (size_t i = 0; i < words; i++) { out[i] = static_cast<uint16_t>((resp[2 + i * 2] << 8) | resp[3 + i * 2]); }
     return MbErr::Ok;
@@ -269,6 +308,6 @@ MbErr mbWrite(const Field& f, int addr, Span<const uint16_t> w) {
     std::copy(pdu.begin(), pdu.begin() + static_cast<std::ptrdiff_t>(n), req.begin() + 1);   // n ≤ 6 + 2·123 = 252 < kMbFrameMax (count đã kiểm)
     return rtuTransact(Span<const uint8_t>(req.data(), n + 1), resp, 8);
   }
-  if (f.proto == Proto::ModbusTcp) { return tcpTransact(lo8(static_cast<uint32_t>(f.unit)), Span<const uint8_t>(pdu.data(), n), resp, 5); }
+  if (f.proto == Proto::ModbusTcp) { return tcpTransact(f, Span<const uint8_t>(pdu.data(), n), resp, 5); }
   return MbErr::Unsupported;
 }

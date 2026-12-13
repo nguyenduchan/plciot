@@ -104,7 +104,8 @@
 
   document.querySelector('.bd-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-t]'); if (!b) return; TAB = b.dataset.t; document.querySelectorAll('.bd-tabs button').forEach((x) => x.classList.toggle('on', x === b)); render(); });
   function render() {
-    const body = $('#bd-body');
+    const body = $('#bd-body'); body.onclick = null;
+    if (TAB === 'dbg') return window.BoardDebug(body, { site: cur.site, device: cur.device, web, rpc, ask, toast });
     if (TAB === 'tpl') return tplTab();
     if (TAB === 'adv') return advTab();
     if (!S) { body.innerHTML = '<p class="help">Chưa đọc được trạng thái board.</p>'; return null; }
@@ -115,7 +116,7 @@
   const vals = (d) => d.Fields.filter((f) => f.Access !== 'Write').map((f) => `${esc(f.Label)}: <b>${esc(fmt(f.Value))}</b> ${esc(f.Unit)}`).join(' · ') || '<span class="help">—</span>';
   function live() { if (TAB === 'rs') for (const d of devs('rs485')) { const e = document.getElementById(`v-${d.Child}`); if (e) e.innerHTML = vals(d); } else if (TAB === 'io') render(); }
   const tplName = (id) => (CAT && CAT.find((t) => t.id === id) || {}).name || id || '';
-  const POLLS = [500, 1000, 2000, 5000, 10000];
+  const POLLS = [200, 500, 1000, 2000, 5000, 10000];
 
   /* ---------- RS485 ---------- */
   function rsHtml() {

@@ -17,3 +17,5 @@
 .bd-chk{display:flex;gap:8px;align-items:center;margin:4px 0;font-size:14px}.bd-chk input{width:auto}
 .bd-json{width:100%;box-sizing:border-box;font:13px/1.45 ui-monospace,Consolas,monospace;min-height:380px;white-space:pre}
 .bd-probe{font-size:13px;margin-top:6px}
+.bd-probe pre{white-space:pre-wrap;word-break:break-all;max-height:420px;overflow:auto;font:12px/1.45 ui-monospace,Consolas,monospace}
+.bd-tbl{border-collapse:collapse;margin-top:6px;font:12px ui-monospace,Consolas,monospace}.bd-tbl td,.bd-tbl th{border:1px solid var(--line);padding:2px 8px;text-align:right}

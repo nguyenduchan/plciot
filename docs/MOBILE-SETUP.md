@@ -138,7 +138,7 @@ Cấu hình USR-DR502 (SIM Viettel) trên cổng RS485: đường dữ liệu 4G
 
 ## Giới hạn hiện tại
 
-- Chỉ RS485 (Modbus RTU) và DI/DO của board. Modbus TCP, coil (FC01/05), mã lỗi dạng bitmask: chưa.
+- Trang điện thoại: chỉ RS485 (Modbus RTU) và DI/DO của board. Modbus TCP thêm ở **webapp** (mỗi thiết bị một IP/cổng module riêng, tối đa 4 kết nối mở cùng lúc; mạng của board: `gateway-mcu/README.md`). Coil (FC01/05), mã lỗi dạng bitmask: chưa.
 - Địa chỉ thanh ghi 0–65535 cho thiết bị Modbus (firmware, `ScadaConfig.Validate`, trang Thiết bị của GatewayApp); I/O board Unit 0 vẫn D0–D299.
 
 ## Thử

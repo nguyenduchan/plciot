@@ -76,12 +76,13 @@ void setDefaultNetif(int which) {   // 1 = Ethernet, 2 = Wi-Fi
 /// Ethernet IP TĨNH, DNS tự động (netDnsAuto): DNS = DNS DHCP của Wi-Fi (mạng thật cấp, vd. DNS nhà mạng / DNS nội bộ công ty), không có
 /// Wi-Fi thì router Ethernet. Người dùng đặt DNS riêng (GatewayApp → Mạng) thì giữ nguyên. Gọi định kỳ: DHCP Wi-Fi gia hạn có thể đổi DNS.
 void ethDnsSync() {
-  if (secretGet("net_mode") == "dhcp" || !netDnsAuto() || !ETH.linkUp()) return;
+  if (netIsDhcp() || !netDnsAuto() || !ETH.linkUp()) return;
   esp_netif_t* h = esp_netif_get_handle_from_ifkey("ETH_DEF");
   if (!h) return;
   IPAddress z(0, 0, 0, 0), a = z, b = z;
   if (WiFi.status() == WL_CONNECTED) { a = WiFi.dnsIP(0); b = WiFi.dnsIP(1); }
   if (a == z) { a = ETH.gatewayIP(); b = z; }
+  if (a == z) return;   // NET_AUTO_IP không có router, Wi-Fi chưa nối: chưa có DNS nào để đặt
   if (b == z || b == a) b = ETH.gatewayIP() != a ? ETH.gatewayIP() : z;
   static IPAddress s_a, s_b;
   if (a == s_a && b == s_b) return;

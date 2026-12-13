@@ -67,9 +67,22 @@
     body.innerHTML = gws.map((g) => `<label class="row" style="justify-content:space-between;gap:8px;border-top:1px solid var(--line,#333);padding:8px 0;cursor:pointer">
         <span><b>${esc(g.name || g.device)}</b><span class="muted" style="display:block">ID ${esc(g.device)} · ${g.allowed ? 'Đang cho phép hỗ trợ từ xa' : 'Không cho phép'}</span></span>
         <input type="checkbox" data-gw="${esc(`${g.site}/${g.device}`)}" ${g.allowed ? 'checked' : ''}>
-      </label>`).join('') + (gws.some((g) => g.allowed) ? '<div id="rs-code" style="border-top:1px solid var(--line,#333);padding:10px 0"></div>' : '');
+      </label>${g.allowed ? `<label class="row" style="justify-content:space-between;gap:8px;padding:0 0 8px 14px;cursor:pointer">
+        <span>Debug phần cứng<span class="muted" style="display:block">${g.debugUntil ? `Đang bật, tự tắt lúc ${new Date(g.debugUntil).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}` : 'Tắt · bật 1 giờ khi cần dò thiết bị'}</span></span>
+        <input type="checkbox" data-dbg="${esc(`${g.site}/${g.device}`)}" ${g.debugUntil ? 'checked' : ''}>
+      </label>` : ''}`).join('') + (gws.some((g) => g.allowed) ? '<div id="rs-code" style="border-top:1px solid var(--line,#333);padding:10px 0"></div>' : '');
     const code = body.querySelector('#rs-code');
     if (code) showCode(code);
+    body.querySelectorAll('[data-dbg]').forEach((cb) => cb.addEventListener('change', async () => {
+      const [site, device] = cb.dataset.dbg.split('/');
+      if (cb.checked && !await window.IosUI.confirm(`Bật debug phần cứng cho ${cb.dataset.dbg} trong 1 giờ?\n\nQuản trị viên sẽ đọc và GỬI LỆNH THÔ được tới mọi thiết bị nối với bộ điều khiển (RS485, module trong mạng), kể cả lệnh làm thiết bị đó hoạt động. Chỉ bật khi đang nhờ hỗ trợ.`)) { cb.checked = false; return; }
+      cb.disabled = true;
+      const p = await api('PUT', '/api/v1/remote-debug', { site, device, on: cb.checked });
+      cb.disabled = false;
+      if (!p.ok) { cb.checked = !cb.checked; return msg(S.errText(p.body.error), true); }
+      msg(cb.checked ? 'Đã bật debug trong 1 giờ.' : 'Đã tắt debug.');
+      load();
+    }));
     body.querySelectorAll('[data-gw]').forEach((cb) => cb.addEventListener('change', async () => {
       const [site, device] = cb.dataset.gw.split('/');
       if (cb.checked && !await window.IosUI.confirm(`Cho phép quản trị viên cài đặt gateway ${cb.dataset.gw} từ xa?\n\nQuản trị viên sẽ xem và sửa được cấu hình gateway (thiết bị, logic khi mất mạng…) như kỹ thuật viên tại chỗ. Bạn tắt lại lúc nào cũng được, có hiệu lực ngay.`)) { cb.checked = false; return; }

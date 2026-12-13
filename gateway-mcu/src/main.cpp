@@ -74,6 +74,7 @@ void lanTask(void*) {
     wdtFeed(WD_LAN);
     simHangPoint("lan");
     wifiLoop();
+    netLoop();
     serialCfgLoop();
     bool busy = apiLoop();
     busy = slaveLoop() || busy;
@@ -116,7 +117,7 @@ void setup() {
   scriptBegin();         // script logic (/script.json) — sau offlineBegin (các lớp chặn đã nạp)
   otaBegin();            // vừa cập nhật / vừa quay về bản cũ? + sự kiện khởi động (cần LittleFS từ storeBegin)
   errBootCheck();        // khởi động lại bất thường + tóm tắt core dump sau crash → nhật ký lỗi nghiêm trọng (/api/errors)
-  netApply();            // IP tĩnh mặc định 192.168.1.200 (hoặc DHCP / IP đã đặt) — cần NVS nên sau storeBegin
+  netApply();            // mặc định tự động: DHCP, không có thì 192.168.10.1 (hoặc IP đã đặt) — cần NVS nên sau storeBegin
   cryptoBegin();
   modbusBegin();
   apiBegin();
