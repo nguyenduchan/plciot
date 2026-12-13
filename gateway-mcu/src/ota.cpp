@@ -440,6 +440,8 @@ void pullFromServer() {
   String base = g_cfg.apiUrl.length() ? g_cfg.apiUrl : String(SERVER_API_URL);
   while (base.endsWith("/")) { base.remove(base.length() - 1); }
   String resp;
+  // MQTT đang nối thì hỏi và tải QUA MQTT, không mở phiên TLS HTTPS (tạm ngốn ~58 KB RAM trong — đo bằng debug "mem"; từng làm OTA lỗi vì thiếu RAM).
+  if (cloudLinkOk()) { evLog("ota_info", "Đã duyệt — hỏi thông tin bản mới qua MQTT (không dùng HTTPS)"); mqStart(false); return; }
   const int st = httpsGet(base + "/api/v1/mcu-firmware" + chq(), resp);
   JsonDocument m;
   if (st != 200 || deserializeJson(m, resp)) {
@@ -592,10 +594,10 @@ void healthCheck() {
     String base = g_cfg.apiUrl.length() ? g_cfg.apiUrl : String(SERVER_API_URL);
     while (base.endsWith("/")) { base.remove(base.length() - 1); }
     String resp; JsonDocument m;
-    const int st = httpsGet(base + "/api/v1/mcu-firmware" + chq(), resp);
+    const int st = cloudLinkOk() ? -2 : httpsGet(base + "/api/v1/mcu-firmware" + chq(), resp);   // MQTT đang nối: hỏi qua MQTT, không mở TLS HTTPS
     s_srvOk = (st == 200 || st == 404) && (st == 404 || (!deserializeJson(m, resp) && m["version"].is<const char*>()));   // 404 = server chưa phát bản nào: vẫn là HTTPS tới server được
     // HTTPS hỏng nhưng MQTT nối: đường cập nhật qua MQTT vẫn còn → hỏi thông tin qua MQTT (trả lời đặt s_srvOk). Không quay về oan vì HTTPS.
-    if (!s_srvOk) { logf("Kiểm tra sau cập nhật: chưa tải được thông tin firmware qua HTTPS (HTTP %d) — hỏi qua MQTT", st); if (!s_mq.on) { mqStart(true); } }
+    if (!s_srvOk) { logf("Kiểm tra sau cập nhật: hỏi thông tin firmware qua MQTT (HTTPS: %d)", st); if (!s_mq.on) { mqStart(true); } }
   }
   s_chkOta = part && (apiStarted() || !netUp()) && (need != 2 || s_srvOk);   // cppcheck-suppress knownConditionTrueFalse ; part luôn đúng ở bản giả lập (không có phân vùng OTA), thật thì kiểm
   // I/O + vòng đọc

@@ -71,6 +71,8 @@ uint32_t s_lastTele = 0, s_expediteUntil = 0, s_liveUntil = 0;
 volatile bool s_telePending = false;
 String s_lastStatus;
 uint32_t s_nextRefresh = 0, s_nextBackfill = 0;
+volatile uint8_t s_refreshQuiet = 0;           // số lần hỏi cấu hình liền nhau không có gì đổi: giãn chu kỳ (mỗi lần hỏi = một phiên TLS, tạm ngốn ~58 KB RAM trong)
+volatile bool s_refreshChanged = false;        // refreshApply báo có thay đổi
 uint32_t s_refreshDueAt = 0, s_lastCmdAt = 0;   // hoãn đồng bộ cấu hình (HTTPS) khi đang có người điều khiển
 std::map<String, uint32_t> s_seenIds;   // id lệnh → millis (chặn phát lại)
 uint32_t s_rateSec = 0; int s_rateCount = 0;
@@ -956,7 +958,9 @@ void refreshConfig() {
     return;
   }
   JsonDocument k; if (deserializeJson(k, resp)) { return; }
-  if (!actRun("cấu hình từ server", [&] { refreshApply(k); })) { logf("Cấu hình từ server: main bận — áp dụng ở lần hỏi sau"); }
+  s_refreshChanged = false;
+  if (!actRun("cấu hình từ server", [&] { refreshApply(k); })) { logf("Cấu hình từ server: main bận — áp dụng ở lần hỏi sau"); return; }
+  s_refreshQuiet = s_refreshChanged ? uint8_t{0} : static_cast<uint8_t>(min<unsigned>(s_refreshQuiet + 1U, kRefreshQuietMax));
 }
 
 /// MAIN: áp trả lời của server (hỏi lại cấu hình) — sửa + lưu + áp dụng liền một khối.
@@ -1003,6 +1007,7 @@ void refreshApply(JsonDocument& k) {
     }
   }
   if (changed) { storeSave(); storeApply(); g_rev++; logf("Cấu hình từ server đã đổi (gói / khoá ký / user%s)", endpoint ? " / địa chỉ broker WSS" : ""); }
+  s_refreshChanged = changed || endpoint;
   if (endpoint) { cloudRestart(); }
 }
 
@@ -1406,7 +1411,7 @@ void cloudLoop() {
     s_state = St::Connecting;
     const bool joined = connectMqtt();
     if (!s_busyAnswer) { noteConnect(joined); }   // server bận không phải lỗi đường mạng: không đổi đường / không khởi động lại modem
-    if (joined) { s_state = St::Connected; s_connFails = 0; s_nextRefresh = millis() + kFirstRefreshMs; s_nextBackfill = millis() + jitterMs(kBackfillJoinJitterMs); wdtFeedSelf(); cmdMacWarmup(g_cfg.mqttId, g_cfg.cmdKey);   // khoá HMAC lệnh tính sẵn: lệnh đầu cũng nhanh
+    if (joined) { s_state = St::Connected; s_connFails = 0; s_refreshQuiet = 0; s_nextRefresh = millis() + kFirstRefreshMs; s_nextBackfill = millis() + jitterMs(kBackfillJoinJitterMs); wdtFeedSelf(); cmdMacWarmup(g_cfg.mqttId, g_cfg.cmdKey);   // khoá HMAC lệnh tính sẵn: lệnh đầu cũng nhanh
       publish("fwq", String("{\"q\":\"ver\",\"v\":\"") + FW_VERSION + "\"}", false);   // báo phiên bản ngay: webapp biết bản mới đã chạy
       s_connAt = millis(); (void)modemTakeFault();   // lỗi modem trong lúc nối (bắt tay hỏng…) không phải lý do của lần rớt sau
       diagDropEnd(); }
@@ -1530,7 +1535,8 @@ void cloudLoop() {
     const bool busy = live() || (s_lastCmdAt && now - s_lastCmdAt < kRefreshBusyMs);
     if (busy && now - s_refreshDueAt < kRefreshDeferMaxMs) { s_nextRefresh = now + kRefreshDeferMs;
     } else if (s_httpBusy.active()) { s_nextRefresh = s_httpBusy.until;   // server vừa trả lời bận: hỏi lại sau hạn chờ, không dồn thêm
-    } else { s_refreshDueAt = 0; s_nextRefresh = now + (g_cfg.sendData ? kRefreshClaimedMs : kRefreshUnclaimedMs) + jitterMs((g_cfg.sendData ? kRefreshClaimedMs : kRefreshUnclaimedMs) / 10U); if (netUplink() || s_via4g) { s_syncReq = true; if (s_syncTask) { xTaskNotifyGive(s_syncTask); } } }
+    } else { s_refreshDueAt = 0;   // máy ĐÃ CÓ CHỦ không hỏi bằng HTTPS: server đẩy cấu hình qua MQTT (cfgPushApply)
+      const uint32_t every = g_cfg.sendData ? (kRefreshClaimedMs << s_refreshQuiet) : kRefreshUnclaimedMs; s_nextRefresh = now + every + jitterMs(every / 10U); if (!g_cfg.sendData && (netUplink() || s_via4g)) { s_syncReq = true; if (s_syncTask) { xTaskNotifyGive(s_syncTask); } } }
   }
 }
 
@@ -1553,6 +1559,18 @@ void cloudGoingDown(const char* st) {
 }
 
 int httpsGet(const String& url, String& resp) { return httpsJson(url, "", "", resp, true); }
+
+/// Server ĐẨY cấu hình qua MQTT (rpc có chữ ký server, mã duyệt "cfg") — thay cho hỏi định kỳ bằng HTTPS: mỗi phiên TLS tạm ngốn ~58 KB RAM
+/// trong (đo bằng debug "mem"). Cùng nội dung với trả lời /api/v1/gateway/config; {"blocked":true} = thiết bị bị khoá (báo mất).
+int cfgPushApply(const String& body, String& resp) {
+  JsonDocument k;
+  if (deserializeJson(k, body)) { resp = "{\"Ok\":false,\"Err\":\"bad_json\"}"; return 400; }
+  if (k["blocked"] | false) { lockByServer(); resp = "{\"Ok\":true,\"Blocked\":true}"; return 200; }
+  s_refreshChanged = false;
+  if (!actRun("cấu hình từ server (đẩy)", [&] { refreshApply(k); })) { resp = "{\"Ok\":false,\"Err\":\"busy\"}"; return 503; }
+  resp = s_refreshChanged ? "{\"Ok\":true,\"Changed\":true}" : "{\"Ok\":true,\"Changed\":false}";
+  return 200;
+}
 
 // GET HTTPS do task CLOUD (core 1) chạy thay người gọi: bắt tay TLS ~3 s làm đứng cả core 0 (task di bị watchdog giết), nên lệnh từ
 // task lan (trang /m tải thư viện mẫu, gắn tài khoản) không tự gọi HTTPS mà nhờ đây. Một việc mỗi lúc (api giữ s_apiMx). 0 rảnh · 1 xếp hàng · 3 đang chạy · 2 xong.

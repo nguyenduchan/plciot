@@ -32,6 +32,9 @@ ssh $VpsHost "mkdir -p $tmp && chmod 700 $tmp"
 if ($LASTEXITCODE) { throw 'ssh lỗi' }
 scp -q $Bin "${VpsHost}:$tmp/firmware.bin"
 if ($LASTEXITCODE) { throw 'scp lỗi' }
+# .elf đi kèm: giải mã backtrace của bản này khi board lỗi ở xa (không còn cắm USB)
+$elf = [IO.Path]::ChangeExtension((Resolve-Path $Bin).Path, '.elf')
+if (Test-Path $elf) { scp -q $elf "${VpsHost}:$tmp/firmware.elf"; if ($LASTEXITCODE) { throw 'scp lỗi' } }
 
 $remote = @"
 set -e
@@ -43,6 +46,7 @@ echo '$changesB64' | base64 -d > $tmp/changes.json
 docker run --rm --network none --entrypoint node -e FW_SIGN_KEY=/k/key.pem \
   -v "`$K":/k/key.pem:ro -v $($tmp):/in -v "`$D":/out -w /app plciot-app \
   scripts/sign-mcu-firmware.js sign /in/firmware.bin '$Version' --notes "`$NOTES" --changes /in/changes.json --out /out
+if [ -f $tmp/firmware.elf ]; then cp $tmp/firmware.elf "`$D/firmware-$Version.elf"; fi
 rm -rf $tmp
 echo "pub: `$(grep -o '"pub": *"[^"]*"' "`$D/manifest.json")"
 "@

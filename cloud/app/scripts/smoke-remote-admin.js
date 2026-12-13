@@ -159,7 +159,7 @@ ok((await rpc('GET', '/api/state')).j.error === 'radmin_not_allowed', 'chủ t�
   ok((await dbg()).j.error === 'debug_not_enabled', 'có hỗ trợ từ xa nhưng chưa bật debug → 403');
   ok((await user('other1', 'PUT', '/api/v1/remote-debug', { site: 'siteA', device: 'gw01', on: true })).j.error === 'not_owner', 'người khác bật debug hộ → not_owner');
   const on = await user('owner1', 'PUT', '/api/v1/remote-debug', { site: 'siteA', device: 'gw01', on: true });
-  ok(on.status === 200 && on.j.until > Date.now() && on.j.until <= Date.now() + R.DEBUG_TTL_MS, 'chủ bật debug: có hạn');
+  ok(on.status === 200 && on.j.until === R.DEBUG_ON_UNTIL, 'chủ bật debug: không tự hết hạn');
   const n = seenRpc.length;
   const r = await dbg();
   const sent = JSON.parse(`${seenRpc.at(-1).raw.slice(0, seenRpc.at(-1).raw.lastIndexOf(',"sig":"'))}}`);

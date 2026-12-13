@@ -558,6 +558,7 @@ String evRecent(int n);                          // JSON array các sự kiện 
 bool evNextAlert(String& out);                   // cảnh báo bảo mật chờ gửi (cloudLoop)
 void evAlertSent();
 int httpsGet(const String& url, String& resp);
+int cfgPushApply(const String& body, String& resp);   // cloud.cpp: server đẩy cấu hình qua MQTT (rpc ký, appr "cfg")
 int httpsGetOnCloud(const String& url, String& resp);   // cloud.cpp: như httpsGet nhưng chạy trên task cloud (core 1) — dùng từ task lan
 int httpsPostOnCloud(const String& path, const String& body, String& resp);   // như httpsPost nhưng task cloud chạy (gọi từ task lan)
 void cloudRunPendingGet();
@@ -641,6 +642,7 @@ String rtcStatusJson();                          // GET /api/time
 /// Nhật ký (USB). NGOẠI LỆ có chủ đích với CERT DCL50-CPP / AUTOSAR A8-4-1 (hàm variadic kiểu C): giữ dạng printf để log gọn và nhẹ;
 /// bù lại thuộc tính format(printf) cho trình biên dịch kiểm kiểu từng đối số ở MỌI lời gọi (-Wformat=2) — sai kiểu là lỗi biên dịch.
 void logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));   // NOLINT(cert-dcl50-cpp)
+String conRecent(size_t maxBytes);                // phần cuối của console logf trong RAM (debug từ xa)
 /// Chuỗi hex của n byte (thường/hoa) — thay các vòng snprintf("%02x") (không variadic, không bỏ qua giá trị trả về).
 inline String hexStr(const uint8_t* p, size_t n, bool upper = false) {
   static const char kLo[] = "0123456789abcdef", kUp[] = "0123456789ABCDEF";

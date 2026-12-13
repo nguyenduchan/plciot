@@ -645,6 +645,11 @@ int apiRpc(const String& method, const String& path, const String& body, const S
     if (g_locked) { resp = "{\"Ok\":false,\"Err\":\"device_locked\"}"; return 423; }
     return debugRun(body, resp);
   }
+  // Server đẩy cấu hình (thay hỏi HTTPS định kỳ): chỉ rpc do server ký, kèm mã "cfg".
+  if (path == "/api/cfgpush") {
+    if (method != "POST" || appr != "cfg") { resp = "{\"Ok\":false,\"Err\":\"cfg_not_allowed\"}"; return 403; }
+    return cfgPushApply(body, resp);
+  }
   bool allowed = false;
   for (auto& r : kRemote) { if (method == r[0] && path == r[1]) { allowed = true; break; } }
   if (!allowed) { resp = "{\"Ok\":false,\"Err\":\"remote_route_blocked\"}"; return 403; }

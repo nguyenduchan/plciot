@@ -19,6 +19,53 @@
 #include <ETH.h>
 #include <SPI.h>
 #include <stdarg.h>
+#include <mutex>
+#ifndef GW_SIM
+#include <esp_heap_caps.h>
+#endif
+
+namespace {
+// Console trong RAM: mọi dòng logf, để đọc từ xa (debug Op "console") thay cho cổng USB. Vòng đệm cố định, cấp một lần
+// lúc ghi dòng đầu (PSRAM), mất khi khởi động lại (lỗi crash đã có errors.log).
+std::mutex s_conLock;
+char* s_con = nullptr;
+size_t s_conHead = 0, s_conLen = 0;
+
+void conPut(uint32_t ms, const char* text) {
+  char line[400];   // flawfinder: ignore — chỉ ghi qua snprintf(…, sizeof)
+  const int n = snprintf(line, sizeof line, "[%8u] %s\n", static_cast<unsigned>(ms), text);
+  if (n <= 0) { return; }
+  const size_t len = min(static_cast<size_t>(n), sizeof line - 1U);
+  const std::lock_guard<std::mutex> l(s_conLock);
+  if (s_con == nullptr) {
+#ifdef GW_SIM
+    static char sim[kConsoleBytes];
+    s_con = sim;
+#else
+    s_con = static_cast<char*>(heap_caps_malloc(kConsoleBytes, MALLOC_CAP_SPIRAM));
+#endif
+    if (s_con == nullptr) { return; }
+  }
+  for (size_t i = 0; i < len; i++) {
+    s_con[s_conHead] = line[i];
+    s_conHead = (s_conHead + 1U) % kConsoleBytes;
+  }
+  s_conLen = min(s_conLen + len, kConsoleBytes);
+}
+}  // namespace
+
+String conRecent(size_t maxBytes) {
+  String out;
+  const std::lock_guard<std::mutex> l(s_conLock);
+  if (s_con == nullptr) { return out; }
+  size_t n = min(maxBytes, s_conLen);
+  size_t at = (s_conHead + kConsoleBytes - n) % kConsoleBytes;
+  // bắt đầu từ đầu dòng: không cắt giữa dòng hay giữa một ký tự UTF-8
+  while (n > 0U && n < s_conLen && s_con[(at + kConsoleBytes - 1U) % kConsoleBytes] != '\n') { at = (at + 1U) % kConsoleBytes; n--; }
+  out.reserve(static_cast<unsigned>(n));
+  for (size_t i = 0; i < n; i++) { out += s_con[(at + i) % kConsoleBytes]; }
+  return out;
+}
 
 void logf(const char* fmt, ...) {   // NOLINT(cert-dcl50-cpp): xem khai báo trong gw.h
   // flawfinder: ignore — bộ đệm cố định, chỉ ghi qua snprintf(…, sizeof) hoặc read(…, sizeof − 1)
@@ -28,7 +75,9 @@ void logf(const char* fmt, ...) {   // NOLINT(cert-dcl50-cpp): xem khai báo tro
   // flawfinder: ignore — định dạng là chuỗi hằng ở mọi lời gọi logf — trình biên dịch kiểm bằng format(printf)
   if (vsnprintf(buf, sizeof buf, fmt, ap) < 0) { buf[0] = 0; }
   va_end(ap);
-  Serial.printf("[%8u] %s\n", static_cast<unsigned>(millis()), buf);
+  const uint32_t ms = millis();
+  Serial.printf("[%8u] %s\n", static_cast<unsigned>(ms), buf);
+  conPut(ms, buf);
 }
 
 namespace {

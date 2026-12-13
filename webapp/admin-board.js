@@ -12,7 +12,13 @@
   if (!session?.token) { location.replace('admin-login.html'); return; }
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const when = (t) => (t ? new Date(t).toLocaleString('vi-VN') : '');
-  const fmt = (v) => (typeof v === 'number' ? (Number.isInteger(v) ? v : Math.round(v * 100) / 100) : v);
+  const full = (v) => {
+    if (Number.isInteger(v)) return String(v);
+    const digits = String(v).replace(/e.*$/, '').replace(/[-.]/g, '').replace(/^0+/, '').length;
+    const f32 = digits >= 9 && Math.abs(Math.fround(v) - v) <= Math.abs(v) * 6e-9;
+    return String(Number(v.toPrecision(f32 ? 7 : 12)));
+  };
+  const fmt = (v) => (typeof v === 'number' ? full(v) : v);
   const ERR = {
     radmin_not_allowed: 'Chủ trạm chưa bật "Hỗ trợ từ xa" cho gateway này.', gateway_not_found: 'Không tìm thấy gateway.', radmin_route_blocked: 'Thao tác này chỉ làm được tại chỗ.',
     step_up_required: 'Cần xác nhận lại (vân tay / Authenticator) rồi thử lại.', unauthorized: 'Phiên hết hạn, đăng nhập lại.', rate_limited: 'Thao tác quá nhanh, chờ một chút.',

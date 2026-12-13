@@ -9,7 +9,7 @@
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const fmt = (v) => (typeof v !== 'number' ? '—' : Math.abs(v) >= 1000 || Number.isInteger(v) ? String(Math.round(v * 100) / 100) : v.toFixed(Math.abs(v) < 10 ? 2 : 1));
+  const fmt = (v) => (typeof v !== 'number' ? '—' : window.fullNum(v));
   const session = () => { try { return JSON.parse(localStorage.getItem('session')); } catch { return null; } };
   const POLLS = [200, 500, 1000, 2000, 5000, 10000];
   const ICONS = [['bulb', 'Đèn'], ['pump', 'Bơm'], ['valve', 'Van'], ['fan', 'Quạt'], ['motor', 'Động cơ'], ['alarm', 'Còi'], ['door', 'Cửa'], ['do', 'Khác']];

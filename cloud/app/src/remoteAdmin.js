@@ -88,8 +88,9 @@ export function initRemoteAdminTables(db) {
   `);
 }
 
-/** Chủ trạm bật debug phần cứng từ xa: có hạn, tự tắt. */
-export const DEBUG_TTL_MS = 60 * 60_000;
+/** Chủ trạm bật debug phần cứng từ xa: KHÔNG tự tắt (tránh làm gián đoạn lúc quản trị đang quét / sửa); thay vào đó nhắc chủ trạm mỗi giờ. */
+export const DEBUG_ON_UNTIL = 8_640_000_000_000_000;   // mốc "không hết hạn" (ngày lớn nhất JavaScript hiểu)
+export const DEBUG_REMIND_MS = 60 * 60_000;
 
 export const keyIdOf = (spki) => crypto.createHash('sha256').update(Buffer.from(spki, 'base64url')).digest('hex').slice(0, 16);
 
@@ -220,6 +221,23 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
   /** Chỉ phiên web cần xác thực lại khi ghi; khoá máy đã ký từng yêu cầu. */
   const writeGuard = (req, res, next) => (req.radmin?.web && reauth ? reauth(req, res, next) : next());
 
+  const debugRemindAt = new Map();   // site/device → lúc nhắc kế tiếp (trong RAM; khởi động lại thì tính từ lúc đó)
+  const consentOfRow = (site, device) => Boolean(db.prepare('SELECT enabled FROM remote_admin_consent WHERE site = ? AND device = ?').get(site, device)?.enabled);
+  /** Nhắc chủ trạm mỗi giờ khi debug còn bật: không tự tắt, chủ tự tắt khi xong. */
+  setInterval(() => {
+    const now = Date.now();
+    for (const r of db.prepare('SELECT site, device, updated_by AS by FROM remote_debug_consent WHERE until > ?').all(now)) {
+      const key = `${r.site}/${r.device}`;
+      if (!consentOfRow(r.site, r.device) || !r.by) continue;
+      const at = debugRemindAt.get(key);
+      if (at === undefined) { debugRemindAt.set(key, now + DEBUG_REMIND_MS); continue; }
+      if (now < at) continue;
+      debugRemindAt.set(key, now + DEBUG_REMIND_MS);
+      pushToUser(db, r.by, { t: pushTitle('normal', 'Debug phần cứng đang bật'), b: `${gatewayName(db, r.site, r.device) || key}: quản trị vẫn có thể đọc / gửi lệnh tới phần cứng. Xong việc thì tắt: Cài đặt → Hỗ trợ từ xa → Debug phần cứng.`, tag: `${key}/debug`, url: '/' })
+        .catch((e) => console.error('push debug remind', e.message));
+    }
+  }, 60_000).unref?.();
+
   const consentOf = (site, device) => Boolean(db.prepare('SELECT enabled FROM remote_admin_consent WHERE site = ? AND device = ?').get(site, device)?.enabled);
 
   /** Hạn debug còn lại (0 = tắt). Cần CẢ "Hỗ trợ từ xa" đang bật: tắt hỗ trợ là tắt luôn debug. */
@@ -318,7 +336,8 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
     const u = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
     if (!u || !owns(u, site, device)) return bad(res, 403, 'not_owner');
     if (on && !consentOf(site, device)) return bad(res, 403, 'radmin_not_allowed');
-    const until = on ? Date.now() + DEBUG_TTL_MS : 0;
+    const until = on ? DEBUG_ON_UNTIL : 0;
+    if (on) debugRemindAt.set(`${site}/${device}`, Date.now() + DEBUG_REMIND_MS);
     db.prepare(`INSERT INTO remote_debug_consent (site, device, until, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(site, device) DO UPDATE SET until = excluded.until, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
       .run(site, device, until, u.id, Date.now());

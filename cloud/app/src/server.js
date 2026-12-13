@@ -48,6 +48,7 @@ import { mountAlertCalls } from './alertCalls.js';
 import { mountPartnerRoutes } from './partnerRoutes.js';
 import { mountAdminOps } from './adminOps.js';
 import { mountRemoteAdmin, callGateway } from './remoteAdmin.js';
+import { mountCfgPush } from './cfgPush.js';
 import { mountGatewayLogic } from './gatewayLogic.js';
 import { mountLogicScripts } from './logicScripts.js';
 import { mountLogicScenarios } from './logicScenarios.js';
@@ -342,6 +343,7 @@ setSolutionChangedHook((d, site, device, sol) => {
 /* ---------- Trang kích hoạt gateway trên điện thoại: Internet + đăng nhập admin + BẮT BUỘC Face ID ---------- */
 /* ---------- Console vận hành: gói / thiết bị / DB ---------- */
 const radmin = mountRemoteAdmin(app, { db, requireAuth, requireAdmin, reauth });   // GatewayAdmin cài đặt gateway từ xa (ký bằng khoá máy, chủ gateway phải cho phép)
+mountCfgPush({ db });   // đẩy cấu hình xuống board Waveshare qua MQTT (thay hỏi HTTPS định kỳ — RAM trong của board)
 const logicScripts = mountLogicScripts(app, { db, admin: radmin, requireAuth, security: controlApi });   // script logic Berry: admin soạn + testcase → chủ trạm duyệt → board (docs/GATEWAY-SCRIPT.md)
 mountLogicScenarios(app, { db, admin: radmin, requireAuth, security: controlApi, scripts: logicScripts });   // kịch bản: admin lưu → chủ trạm chọn trên webapp (logicScenarios.js)
 mountGatewayLogic(app, { db, requireAuth, security: controlApi, admin: radmin });   // chương trình logic: admin đề xuất (text) → chủ trạm duyệt; chủ trạm tự cài hẹn giờ

@@ -223,14 +223,22 @@
     return warn && html.endsWith('</div>') ? `${html.replace('class="dw', 'class="dw has-warn').slice(0, -'</div>'.length)}${warn}</div>` : html;
   }
 
+  // Số đo: KHÔNG làm tròn; chỉ bỏ sai số nhị phân (thanh ghi float32: 201.1999969 → 201.2)
+  window.fullNum = (v) => {
+    if (Number.isInteger(v)) return String(v);
+    const digits = String(v).replace(/e.*$/, '').replace(/[-.]/g, '').replace(/^0+/, '').length;
+    const f32 = digits >= 9 && Math.abs(Math.fround(v) - v) <= Math.abs(v) * 6e-9;
+    return String(Number(v.toPrecision(f32 ? 7 : 12)));
+  };
+
   function widgetBody(dev, w) {
     // Vượt giới hạn widget của gói: làm mờ, KHÔNG hiện/cập nhật số liệu, không điều khiển; bấm vào để biết lý do + nâng gói
     if (w.locked) {
       return `<div class="dw locked" data-locked="1" data-wid="${esc(w.id)}" role="button" tabindex="0" aria-label="Widget bị khoá — bấm để xem lý do"><div class="k">${esc(w.label)}</div><div class="v">🔒 <small>Đã khoá</small></div></div>`;
     }
     const v = val(dev, w.bind);
-    // số lẻ: càng lớn càng ít chữ số thập phân (1234 · 62.6 · 4.75) — "62.59 %" trên đồng hồ chỉ là nhiễu
-    const show = v == null || v === '' ? '—' : (typeof v === 'number' && !Number.isInteger(v) ? (Math.abs(v) >= 100 ? Math.round(v) : Math.abs(v) >= 10 ? Math.round(v * 10) / 10 : Math.round(v * 100) / 100) : v);
+    // hiện đủ chữ số như thiết bị trả về, không làm tròn (fullNum)
+    const show = v == null || v === '' ? '—' : (typeof v === 'number' ? window.fullNum(v) : v);
     const unit = w.unit ? ` <small>${esc(w.unit)}</small>` : '';
     if (w.kind === 'gauge') {
       const min = Number(w.min ?? 0); const max = Number(w.max ?? 100);

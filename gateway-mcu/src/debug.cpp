@@ -9,6 +9,8 @@
 #include <vector>
 #ifndef GW_SIM
 #include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #endif
 
 namespace {
@@ -50,7 +52,7 @@ int fail(JsonDocument& o, const char* err, int code, String& resp) {
 }
 
 void info(JsonDocument& o) {
-  o["Version"] = FW_VERSION; o["Hw"] = idHw(); o["UptimeSec"] = millis() / 1000U;
+  o["Version"] = FW_VERSION; o["Hw"] = idHw(); o["UptimeSec"] = millis() / 1000U; o["Boot"] = bootReason();
 #ifndef GW_SIM
   o["HeapFree"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   o["HeapBlock"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -66,6 +68,30 @@ void info(JsonDocument& o) {
   }
   o["ModemOwnsRs485"] = modemEnabled();
   if (modemEnabled()) { modemStatus(o["Modem"].to<JsonObject>()); }
+}
+
+/// Điều tra RAM: các vùng nhớ + stack còn dư (byte thấp nhất từng chạm) của từng task + số lần cấp phát lớn nhất.
+void memInfo(JsonDocument& o) {
+#ifndef GW_SIM
+  const JsonObject h = o["Heap"].to<JsonObject>();
+  const auto cap = [&h](const char* name, uint32_t caps) {
+    const JsonObject c = h[name].to<JsonObject>();
+    c["Free"] = heap_caps_get_free_size(caps); c["Min"] = heap_caps_get_minimum_free_size(caps);
+    c["Block"] = heap_caps_get_largest_free_block(caps); c["Total"] = heap_caps_get_total_size(caps);
+  };
+  cap("Internal", MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  cap("Dma", MALLOC_CAP_DMA);
+  cap("Psram", MALLOC_CAP_SPIRAM);
+  static const char* const kTasks[] = {"cloud", "sync", "lan", "poll", "script", "modem", "wdt", "dns", "di", "loopTask", "tiT", "async_tcp", "eth_tcpip_task", "IDLE0", "IDLE1"};
+  const JsonObject t = o["StackFree"].to<JsonObject>();
+  for (const char* n : kTasks) {
+    const TaskHandle_t th = xTaskGetHandle(n);
+    if (th != nullptr) { t[n] = static_cast<uint32_t>(uxTaskGetStackHighWaterMark(th)); }
+  }
+  o["Tasks"] = static_cast<uint32_t>(uxTaskGetNumberOfTasks());
+#else
+  o["Sim"] = true;
+#endif
 }
 
 /// Một lần gửi / nhận thô trên RS485 (mọi giao thức: Modbus, DL/T645…).
@@ -160,6 +186,37 @@ int tcpScan(JsonObjectConst q, JsonDocument& o, String& resp) {
   }
   o["Ok"] = true; serializeJson(o, resp); return 200;
 }
+
+#ifdef FW_DEV_PUBKEY2
+}  // namespace
+void devSetWifiOff(bool off);   // wifi.cpp
+namespace {
+/// Các lệnh mà bản dev có qua cáp USB (serialcfg.cpp) — qua internet cho quản trị, cùng điều kiện: chủ trạm bật debug. Kết quả AT / thăm dò nằm ở console.
+/// true = đã xử lý (o đã điền).
+bool devOp(const String& op, JsonObjectConst r, JsonDocument& o, String& resp, int& code) {
+  if (op == "modem.at") { o["Ok"] = modemRaw(r["List"] | ""); }
+  else if (op == "modem.status") { o["Ok"] = true; modemStatus(o["Modem"].to<JsonObject>()); }
+  else if (op == "modem.run") { const String e = modemRun(r["Op2"] | ""); o["Ok"] = !e.length(); o["Err"] = e; }
+  else if (op == "dev.wifi") { devSetWifiOff(r["Off"] | false); o["Ok"] = true; }
+  else if (op == "dev.https") {
+    String body; const int st = httpsGetOnCloud(String(SERVER_API_URL) + String(r["Path"] | "/api/v1/mcu-firmware"), body);
+    o["Ok"] = st > 0; o["Status"] = st; o["Bytes"] = body.length(); o["Err"] = httpsLastError();
+  }
+  else if (op == "dev.probe") { cloudDevProbe(r["N"] | 0, r["Ms"] | 2000); o["Ok"] = true; }
+  else if (op == "dev.otadry") { otaDryRun(); o["Ok"] = true; }
+  else if (op == "do.set") {   // cùng liên động / chế độ an toàn như lệnh tay; ghi nhật ký
+    const int ch = r["Ch"] | -1;
+    if (ch < 0 || ch > 7) { code = fail(o, "bad_ch", 400, resp); return true; }
+    const uint8_t cur = ioDo();
+    const uint8_t want = (r["On"] | false) ? static_cast<uint8_t>(cur | (1U << ch)) : static_cast<uint8_t>(cur & ~(1U << ch));
+    String why; const DoWhy w = doRequestMask(want, why);
+    if (w != DoWhy::Ok) { o["Why"] = why; code = fail(o, doWhyCode(w), 409, resp); return true; }
+    o["Ok"] = true; o["Do"] = ioDo();
+  }
+  else { return false; }
+  serializeJson(o, resp); code = 200; return true;
+}
+#endif
 }  // namespace
 
 int debugRun(const String& body, String& resp) {
@@ -176,13 +233,18 @@ int debugRun(const String& body, String& resp) {
   if (op == "rtu.scan") { return rtuScan(r, o, resp); }
   if (op == "tcp") { return tcpOp(r, o, resp); }
   if (op == "tcp.scan") { return tcpScan(r, o, resp); }
-  if (op == "info") { info(o); }
+#ifdef FW_DEV_PUBKEY2
+  { int code = 0; if (devOp(op, r, o, resp, code)) { return code; } }
+#endif
+  if (op == "mem") { memInfo(o); }
+  else if (op == "info") { info(o); }
   else if (op == "net.temp") { if (!netTempIp(String(r["Ip"] | ""), min<uint32_t>(r["Sec"] | 0U, kDbgTempIpMaxSec))) { return fail(o, "eth_is_uplink", 409, resp); } }
   else if (op == "modem.profile") { if (!modemProfile(r, o)) { return fail(o, "bad_profile", 400, resp); } }
   else if (op == "log") {
     deserializeJson(o["Events"].to<JsonVariant>(), evRecent(kDbgLogLines));
     deserializeJson(o["Errors"].to<JsonVariant>(), errRecent(kDbgLogLines));
   }
+  else if (op == "console") { o["Console"] = conRecent(min<size_t>(r["Max"] | kDbgConsoleDef, kDbgConsoleMax)); }
   else if (op == "wifi.scan") { deserializeJson(o["Nets"].to<JsonVariant>(), wifiScanJson()); }
   else { return fail(o, "unknown_op", 400, resp); }
   o["Ok"] = true; serializeJson(o, resp); return 200;

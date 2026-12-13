@@ -36,15 +36,20 @@ GatewayAdmin ──HTTPS, ký bằng khoá máy──▶ server (remoteAdmin.js)
 
 ## Chế độ debug phần cứng (board Waveshare)
 
+USB-C chỉ dùng cho lần nạp đầu. Sau đó: đọc lỗi bằng debug (`console`, `log`, `info`) → sửa mã → build → ký
+(`cloud/scripts/sign-fw-vps.ps1`) → chủ trạm duyệt trên webapp → board tự tải, hỏng thì tự quay về bản cũ
+(`OTA-APPROVAL.md`). File `firmware.elf` của mỗi bản được giữ cạnh `.bin` để giải mã backtrace trong `errors.log`.
+
 Thay việc cắm cáp USB khi cần đọc / dò thiết bị nối với board từ xa.
 
 | | |
 |---|---|
-| Ai bật | Chủ trạm: Cài đặt → Hỗ trợ từ xa → **Debug phần cứng** (cần đang bật hỗ trợ từ xa). Tự tắt sau 1 giờ; tắt hỗ trợ từ xa là tắt luôn. |
+| Ai bật | Chủ trạm: Cài đặt → Hỗ trợ từ xa → **Debug phần cứng** (cần đang bật hỗ trợ từ xa). KHÔNG tự tắt (tránh gián đoạn lúc quản trị đang quét / sửa): server nhắc chủ trạm bằng web push mỗi giờ, chủ tự tắt khi xong; tắt hỗ trợ từ xa là tắt luôn. |
 | Admin dùng | `admin-board.html` → tab **Debug phần cứng** (`webapp/admin-debug.js`) → `POST /api/v1/radmin/debug` `{site, device, req:{Op}}`. |
 | Thiết bị lạ | Tab debug → **Dò thiết bị lạ** (Modbus TCP: địa chỉ → vùng thanh ghi → gợi ý theo số đo điện lưới) → đối chiếu → **Lưu thành thiết bị mẫu** (`device_templates`). Chủ trạm thêm thiết bị cùng loại chỉ cần chọn mẫu. Thanh ghi đang bằng 0 không nhận ra được. |
 | Đường đi | rpc `POST /api/debug`, server gắn `appr:"debug"` vào phần được ký. Board không nhận lệnh này qua LAN. |
-| Lệnh (`Op`) | `info`, `log`, `wifi.scan`, `serial` (gửi / nhận thô RS485), `rtu.scan`, `tcp` (thô, chỉ IP nội bộ), `tcp.scan` — `gateway-mcu/src/debug.cpp`. |
-| Không làm được | Đóng / ngắt DO, đổi mạng / Wi-Fi / cloud / chủ, nạp firmware, xoá cấu hình, lệnh AT ghi vào modem, đọc RS485 khi modem 4G đang dùng cổng. |
+| Lệnh (`Op`) | `info` (kèm lý do khởi động), `log`, `console` (dòng console mà trước đây phải cắm USB mới thấy, 32 KB gần nhất, mất khi khởi động lại), `wifi.scan`, `serial` (gửi / nhận thô RS485), `rtu.scan`, `tcp` (thô, chỉ IP nội bộ), `tcp.scan` — `gateway-mcu/src/debug.cpp`. |
+| Bản firmware dev (`FW_DEV_PUBKEY2`) | Thêm các lệnh như cáp USB: `modem.at` (kết quả ở `console`), `modem.status`, `modem.run` (`Op2`), `dev.wifi`, `dev.https`, `dev.probe`, `dev.otadry`, `do.set` (`Ch`, `On` — cùng liên động / chế độ an toàn như lệnh tay). Bản phát hành không có. Không có nút trên giao diện: Claude / quản trị gọi thẳng `POST /api/v1/radmin/debug` bằng phiên admin. |
+| Không làm được | (bản phát hành) Đóng / ngắt DO, đổi mạng / Wi-Fi / cloud / chủ, nạp firmware, xoá cấu hình, lệnh AT ghi vào modem, `wifi.set` / `dev.boot` từ xa, đọc RS485 khi modem 4G đang dùng cổng. |
 | Lưu ý | Gửi thô qua RS485 / TCP tới được **mọi** thiết bị nối ngoài, kể cả lệnh làm thiết bị hoạt động — không qua giới hạn của chương trình logic. |
 | Nhật ký | `audit_log`: `radmin_debug_on/off`, `radmin_debug` (từng lệnh); board ghi log từng lệnh. |

@@ -72,7 +72,7 @@
     const opt = (list, cur) => list.map(([v, n]) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${n}</option>`).join('');
     const inp = (id, label, extra = '') => `<label>${label}<input id="dg-${id}" value="${esc(F[id])}" ${extra}></label>`;
     body.innerHTML = `<p class="help" id="dg-state">Đang kiểm tra quyền debug…</p>
-      <h2>Board</h2><div class="bd-acts"><button type="button" data-d="info">Trạng thái phần cứng</button><button type="button" data-d="log">Nhật ký + lỗi</button><button type="button" data-d="wifi">Quét Wi-Fi</button></div>
+      <h2>Board</h2><div class="bd-acts"><button type="button" data-d="info">Trạng thái phần cứng</button><button type="button" data-d="log">Nhật ký + lỗi</button><button type="button" data-d="console">Console</button><button type="button" data-d="wifi">Quét Wi-Fi</button></div>
       <h2 style="margin-top:16px">RS485</h2><div class="bd-row">
         <label>Baud<select id="dg-baud">${opt([1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200].map((b) => [b, b]), F.baud)}</select></label>
         <label>Khung<select id="dg-parity">${opt([['None', '8-N-1'], ['Even', '8-E-1'], ['Odd', '8-O-1']], F.parity)}</select></label></div>
@@ -123,6 +123,7 @@
     const acts = {
       info: async () => { const { Ok: _o, ...j } = await run({ Op: 'info' }); return `<pre>${esc(JSON.stringify(j, null, 2))}</pre>`; },
       log: async () => { const j = await run({ Op: 'log' }); return `<pre>${esc(JSON.stringify({ Events: j.Events, Errors: j.Errors }, null, 1))}</pre>`; },
+      console: async () => { const j = await run({ Op: 'console', Max: 12000 }); return j.Console ? `<pre>${esc(j.Console)}</pre>` : 'Console trống.'; },
       wifi: async () => (await run({ Op: 'wifi.scan' })).Nets.map((n) => `${esc(n.Ssid)} (${n.Rssi} dBm${n.Open ? ', mở' : ''})`).join('<br>') || 'Không thấy mạng nào.',
       tcpscan: async () => {
         const open = [];

@@ -44,7 +44,7 @@ button.sel{background:var(--ac);color:#04201d;border-color:var(--ac)}button.dan{
 let REV=-1,TOKEN=sessionStorage.getItem('mtok')||'',S=null,TAB='wi',SH=null,timer=null;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmt=v=>typeof v!=='number'?'—':Math.abs(v)>=1000||Number.isInteger(v)?String(Math.round(v*100)/100):v.toFixed(Math.abs(v)<10?2:1);
+const fmt=v=>typeof v!=='number'?'—':String(Number.isInteger(v)?v:Number(v.toPrecision(Math.abs(Math.fround(v)-v)<=Math.abs(v)*6e-9&&String(v).replace(/[-.]/g,'').replace(/^0+/,'').length>=9?7:12)));
 function toast(m,k){const t=$('toast');t.textContent=m;t.className='toast '+(k||'');t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',k==='bad'?6000:3000)}
 async function api(m,p,b){
   const r=await fetch(p,{method:m,headers:{'Content-Type':'application/json',Authorization:'Bearer '+TOKEN},body:b?JSON.stringify(b):undefined}).catch(()=>null);

@@ -149,6 +149,7 @@ export function startMqttIngest(db) {
       const parsed = resolveIngestTopic(db, t);
       if (!parsed) return;
       const { site, device, kind } = parsed;
+      if (parsed.mqttId && (kind === 'telemetry' || kind === 'status' || kind === 'ack')) touchGatewaySeen(db, site, device);   // board nối bằng MQTT, không còn gọi HTTPS: last_seen lấy từ đây
       if (kind === 'ack') { traceAck(parsed.mqttId, buf); onGatewayAck(parsed.mqttId, buf); simNoteAck(db, parsed, buf); }   // board đã trả lời: ngừng phát lại lệnh; modem_* bị từ chối thì ghi lỗi cho webapp
       if (kind === 'rpcr') { onRpcReply(parsed.mqttId, buf); return; }   // trả lời cài đặt từ xa: không lưu, chỉ chuyển cho yêu cầu đang chờ
       if (kind === 'fwq') { onFwRequest(db, parsed.mqttId, buf); return; }   // board hỏi firmware qua MQTT (HTTPS hỏng): không lưu
@@ -391,4 +392,13 @@ export function startHistoryPurge(db) {
   };
   run();
   return setInterval(run, 3600e3);
+}
+
+/** Cập nhật gateway_clients.last_seen (tối đa 30 s một lần mỗi gateway) khi có gói MQTT của board — "Kết nối server gần nhất" trên trang quản trị, và cfgPush.js dùng để biết board còn sống. */
+const lastSeenTouch = new Map();
+function touchGatewaySeen(db, site, device) {
+  const key = `${site}/${device}`, now = Date.now();
+  if (now - (lastSeenTouch.get(key) || 0) < 30_000) return;
+  lastSeenTouch.set(key, now);
+  try { db.prepare('UPDATE gateway_clients SET last_seen = ? WHERE site = ? AND device = ?').run(now, site, device); } catch (e) { console.error('touchGatewaySeen', e.message); }
 }

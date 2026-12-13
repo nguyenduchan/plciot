@@ -259,6 +259,7 @@ const uint32_t kBackfillGapMs = 100, kBackfillIdleMs = 6000;   // gửi bù ~10 
 const uint32_t kRefreshBusyMs = 120000;      // vừa có lệnh: coi như "đang điều khiển"
 const uint32_t kRefreshDeferMs = 60000, kRefreshDeferMaxMs = 1800000;   // hoãn hỏi cấu hình server khi có người điều khiển (tối đa 30 phút)
 const uint32_t kRefreshClaimedMs = 300000, kRefreshUnclaimedMs = 60000; // chu kỳ hỏi lại cấu hình server
+const unsigned kRefreshQuietMax = 2;         // không có gì đổi: giãn 5 → 10 → 20 phút (mỗi lần hỏi = một phiên TLS tạm ngốn ~58 KB RAM trong)
 const uint32_t kFirstRefreshMs = 5000;       // sau khi nối MQTT
 const int kLiveTtlMinSec = 5, kLiveTtlMaxSec = 600, kLiveTtlDefSec = 60;   // "có người xem webapp"
 const int kTeleSlackMs = 100;
@@ -271,6 +272,7 @@ const uint32_t kDbgTempIpMaxSec = 120;
 const size_t kDbgRxMax = 2048;               // byte nhận tối đa một lệnh gửi thô
 const uint32_t kDbgWaitDefMs = 1000, kDbgWaitMaxMs = 4000, kDbgTcpIdleMs = 200, kDbgRtuIdleMs = 60;
 const uint32_t kDbgScanWaitMs = 250, kDbgTcpConnectMs = 200, kDbgSessionGapMs = 600000;
+const size_t kConsoleBytes = 32768, kDbgConsoleDef = 4000, kDbgConsoleMax = 12000;   // console logf giữ trong PSRAM / byte trả về một lệnh
 const int kDbgScanUnits = 16, kDbgScanHosts = 32, kDbgLogLines = 30;                 // dung sai nhịp gửi telemetry so với vòng đọc
 const uint32_t kLoopStatWinMs = 10000;       // cửa sổ đo lượt dài nhất (gửi kèm ack)
 // API LAN

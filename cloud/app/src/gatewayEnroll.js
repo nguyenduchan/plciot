@@ -179,6 +179,16 @@ function payloadExample(children) {
   return { schema: 2, d };
 }
 
+/** Kit cấu hình hiện hành của một gateway (không mật khẩu) để ĐẨY xuống board qua MQTT (cfgPush.js). null = không có tem; {blocked:true} = thiết bị bị khoá. */
+export function configKitFor(db, site, device) {
+  const hw = db.prepare('SELECT * FROM hardware_devices WHERE site = ? AND device = ?').get(site, device);
+  if (!hw) return null;
+  if (isHwBlocked(db, hw.activated_hw, hwOfPubkey(hw.gw_pubkey))) return { blocked: true };
+  const mqttResult = ensureMqttForHardware(db, { site, device, profile: hw.profile, rotate: false });
+  if (mqttResult.error) return null;
+  return buildGatewayKit(db, hw, mqttResult, { includePassword: false });
+}
+
 function buildGatewayKit(db, hw, mqttResult, { includePassword = true } = {}) {
   const solution = gatewaySolution(db, hw.site, hw.device);   // giao diện gateway = giải pháp của webapp (mapping 1-1)
   const { children, configRev } = seedFromHardware(hw);
