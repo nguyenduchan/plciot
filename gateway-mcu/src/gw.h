@@ -171,10 +171,11 @@ struct BusLockIf {
   BusLockIf(const BusLockIf&) = delete; BusLockIf& operator=(const BusLockIf&) = delete; BusLockIf(BusLockIf&&) = delete; BusLockIf& operator=(BusLockIf&&) = delete;
 };
 /// Khoá đúng bus của một field: I/O trên board không khoá; Modbus TCP lấy g_tcpBus; RS485 lấy g_bus.
+void tcpLaneHeld(int lane);                      // modbus.cpp: luồng TCP đang giữ khoá của thread này (-1 = không) — khe kết nối dùng ĐÚNG luồng đó, không tra lại bảng
 struct BusLockFor {
-  SemaphoreHandle_t m;
-  BusLockFor(bool local, bool tcp, uint8_t lane = 0) : m(local ? nullptr : tcp ? g_tcpBus[lane % kTcpLanes] : g_bus) { if (m != nullptr) { lockTake(m, "bus", kBusLockMaxMs); } }
-  ~BusLockFor() { if (m != nullptr) { xSemaphoreGiveRecursive(m); } }
+  SemaphoreHandle_t m; bool tcpHeld;
+  BusLockFor(bool local, bool tcp, uint8_t lane = 0) : m(local ? nullptr : tcp ? g_tcpBus[lane % kTcpLanes] : g_bus), tcpHeld(!local && tcp) { if (m != nullptr) { lockTake(m, "bus", kBusLockMaxMs); } if (tcpHeld) { tcpLaneHeld(lane % kTcpLanes); } }
+  ~BusLockFor() { if (tcpHeld) { tcpLaneHeld(-1); } if (m != nullptr) { xSemaphoreGiveRecursive(m); } }
   BusLockFor(const BusLockFor&) = delete; BusLockFor& operator=(const BusLockFor&) = delete; BusLockFor(BusLockFor&&) = delete; BusLockFor& operator=(BusLockFor&&) = delete;
 };
 struct TcpBusLock {
@@ -436,6 +437,7 @@ bool engineValue(const String& key, double& v);  // giá trị mới nhất "chi
 bool engineBad(const String& key);               // giá trị đang ngoài dải hợp lệ (NE43)
 uint32_t engineSeq();
 [[nodiscard]] uint32_t engineLoops();              // vòng đọc đã chạy xong (tăng cả khi chưa cấu hình thiết bị nào) — "thread đọc còn sống"
+void cloudDiag(JsonObject out);                  // nhịp gói giám sát: Sent, GapLastMs, GapMaxMs, Late (cách > kTeleLateMs)
 void engineDiag(JsonObject out);                 // vòng đọc: số chu kỳ, số cấp phát heap của thread poll lần cuối / lớn nhất (phải 0 khi ổn định)
 void engineProbe(const std::vector<Field>& fs, std::vector<double>& out, std::vector<String>& errs);   // đọc thử (không đụng giá trị đang chạy)                            // tăng mỗi chu kỳ đọc xong
 
@@ -619,7 +621,7 @@ String httpsLastError();                          // cloud.cpp: tên lỗi ESP-I
 //   Thread phụ chờ xong → đẩy phần xử lý vào hàng đợi main (actRun / actPost).
 // Mỗi task gọi wdtFeed() (hoặc wdtFeedSelf() trong hàm dùng chung) — mỗi thao tác chặn có timeout < kMaxBlockMs và báo sống giữa các bước.
 // Quá hạn → ghi tên task vào NVS ("wdt") → khởi động lại (DO về TẮT ở ioBegin). Thiếu RAM kéo dài (rò bộ nhớ) → khởi động lại "mem".
-enum WdId : uint8_t { WD_LOOP, WD_LAN, WD_CLOUD, WD_DNS, WD_POLL, WD_POLLT, WD_POLLT2, WD_DI, WD_MODEM, WD_SCRIPT, WD_SYNC, WD_COUNT };   // MỌI task phải có một slot (analyze.ps1 quy tắc R8)
+enum WdId : uint8_t { WD_LOOP, WD_LAN, WD_CLOUD, WD_DNS, WD_POLL, WD_POLLT, WD_POLLT2, WD_POLLT3, WD_POLLT4, WD_DI, WD_MODEM, WD_SCRIPT, WD_SYNC, WD_COUNT };   // MỌI task phải có một slot (analyze.ps1 quy tắc R8)
 void wdtBegin();                                 // gọi ĐẦU TIÊN trong setup(): ghi nhận lý do khởi động, chạy task giám sát
 void wdtArm(int id, uint32_t timeoutMs);         // bắt đầu canh (hoặc đổi hạn) — gọi trong CHÍNH task đó (gắn task ↔ slot)
 void wdtDisarm(int id);                          // thôi canh (task rảnh chờ việc vô hạn, vd. "dns")

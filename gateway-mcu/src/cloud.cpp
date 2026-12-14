@@ -78,6 +78,7 @@ volatile bool s_wanted = false;   // cloud cần nối (chưa xét có mạng ha
 uint32_t s_nextTry = 0, s_backoff = kMqttBackoffMinMs;
 int s_connFails = 0;   // số lần nối hỏng liền nhau
 uint32_t s_lastTele = 0, s_expediteUntil = 0, s_liveUntil = 0;
+uint32_t s_teleSent = 0, s_teleGapMax = 0, s_teleLate = 0, s_teleGapLast = 0;   // đo nhịp gói giám sát: số gói, khoảng cách giữa hai gói (lớn nhất / gần nhất), số lần cách > kTeleLateMs
 volatile bool s_telePending = false;
 String s_lastStatus;
 uint32_t s_nextRefresh = 0, s_nextBackfill = 0;
@@ -1578,13 +1579,21 @@ void cloudLoop() {
     }
   }
 
+  // Nhịp gói giám sát độc lập với chu kỳ đọc: đang yêu cầu nhịp teleMinMs (không ở chế độ nhàn rỗi) mà quá teleMinMs + kTeleFillMs chưa có dữ liệu mới
+  // (chu kỳ đọc dài / thiết bị chậm) thì gửi giá trị mới nhất — gói không bị thưa theo chu kỳ đọc.
+  if (!s_telePending && s_link && g_cfg.sendData && g_cfg.teleMinMs > 0 && (g_cfg.idleMs <= 0 || live()) && s_lastTele != 0U &&
+      millis() - s_lastTele >= static_cast<uint32_t>(g_cfg.teleMinMs) + kTeleFillMs && engineHasValues()) { s_telePending = true; }
   // telemetry theo TelemetryGate; chưa có user → chỉ setting, không data
   if (s_telePending && g_cfg.sendData && !g_locked && millis() - s_lastTele >= gapMs()) {
     // MỘT gói chung cho cả gateway; vượt giới hạn bản tin (4096) thì tách theo thiết bị con (part/parts) — gửi liền nhau, cùng một nhịp
     const auto parts = engineTelemetryParts();
     if (!parts.empty()) { txDropTelemetry(); }
     for (const auto& p : parts) { publish("telemetry", p, true); }
-    if (!parts.empty()) { s_lastTele = millis(); }
+    if (!parts.empty()) {
+      const uint32_t now = millis();
+      if (s_lastTele != 0U) { s_teleGapLast = now - s_lastTele; if (s_teleGapLast > s_teleGapMax) { s_teleGapMax = s_teleGapLast; } if (s_teleGapLast > kTeleLateMs) { s_teleLate++; } }
+      s_teleSent++; s_lastTele = now;
+    }
     s_telePending = false;
   }
 
@@ -1689,3 +1698,5 @@ void cloudRunPendingGet() {
 }
 int httpsPost(const String& path, const String& body, String& resp) { return httpsJson(apiBase("") + path, body, "", resp); }   // POST JSON tới server cloud (đường dẫn /api/…)
 String httpsLastError() { return s_httpsErr; }
+
+void cloudDiag(JsonObject out) { out["Sent"] = s_teleSent; out["GapLastMs"] = s_teleGapLast; out["GapMaxMs"] = s_teleGapMax; out["Late"] = s_teleLate; out["MinMs"] = g_cfg.teleMinMs; out["IdleMs"] = g_cfg.idleMs; }

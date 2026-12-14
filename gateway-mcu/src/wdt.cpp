@@ -30,7 +30,7 @@ struct Slot {
   const char* volatile winBlkName;
 };
 Slot s_slots[WD_COUNT] = {{"loop", 0, 0, 0, 0, nullptr, 0, nullptr}, {"lan", 0, 0, 0, 0, nullptr, 0, nullptr}, {"cloud", 0, 0, 0, 0, nullptr, 0, nullptr}, {"dns", 0, 0, 0, 0, nullptr, 0, nullptr},
-                          {"poll", 0, 0, 0, 0, nullptr, 0, nullptr}, {"pollt", 0, 0, 0, 0, nullptr, 0, nullptr}, {"pollt2", 0, 0, 0, 0, nullptr, 0, nullptr}, {"di", 0, 0, 0, 0, nullptr, 0, nullptr}, {"modem", 0, 0, 0, 0, nullptr, 0, nullptr}, {"script", 0, 0, 0, 0, nullptr, 0, nullptr}, {"sync", 0, 0, 0, 0, nullptr, 0, nullptr}};
+                          {"poll", 0, 0, 0, 0, nullptr, 0, nullptr}, {"pollt", 0, 0, 0, 0, nullptr, 0, nullptr}, {"pollt2", 0, 0, 0, 0, nullptr, 0, nullptr}, {"pollt3", 0, 0, 0, 0, nullptr, 0, nullptr}, {"pollt4", 0, 0, 0, 0, nullptr, 0, nullptr}, {"di", 0, 0, 0, 0, nullptr, 0, nullptr}, {"modem", 0, 0, 0, 0, nullptr, 0, nullptr}, {"script", 0, 0, 0, 0, nullptr, 0, nullptr}, {"sync", 0, 0, 0, 0, nullptr, 0, nullptr}};
 String s_boot = "unknown";
 
 // RAM
@@ -182,7 +182,7 @@ void wdtArm(int id, uint32_t timeoutMs) {
   if (id < 0 || id >= WD_COUNT) { return; }
   // hạn tối đa kMaxBlockMs. Ngoại lệ: poll (= chu kỳ đọc + kMaxBlockMs — ngủ chờ chu kỳ không phải treo) và dns (task gom phần chặn
   // của lwIP, tối đa ~21 s với 3 máy chủ DNS; không task nào chờ nó quá vài giây — xem netdns.cpp)
-  if (timeoutMs > kMaxBlockMs && id != WD_POLL && id != WD_POLLT && id != WD_POLLT2 && id != WD_DNS) { timeoutMs = kMaxBlockMs; }
+  if (timeoutMs > kMaxBlockMs && id != WD_POLL && (id < WD_POLLT || id > WD_POLLT4) && id != WD_DNS) { timeoutMs = kMaxBlockMs; }
   s_slots[id].task = curTask();
   s_slots[id].last = millis();
   s_slots[id].timeout = timeoutMs;

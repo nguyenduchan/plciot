@@ -310,6 +310,8 @@ void readGroups(bool tcp, uint8_t lane, bool lease, int& active, int& okReads) {
   }
 }
 
+static_assert(kTcpLanes <= 4, "thêm WD_POLLTn + tên task cho luồng mới");
+constexpr std::array<const char*, 4> kLaneNames = {"pollt", "pollt2", "pollt3", "pollt4"};
 std::array<TaskHandle_t, kTcpLanes> s_laneTask{};
 std::array<SemaphoreHandle_t, kTcpLanes> s_laneDone{};
 volatile bool s_laneLease = false;
@@ -318,7 +320,7 @@ std::array<int, kTcpLanes> s_laneActive{}, s_laneOk{};   // kết quả từng l
 /// Luồng đọc Modbus TCP số n: chờ luồng chính báo bắt đầu chu kỳ, đọc mọi nhóm TCP của máy mình phụ trách, báo xong.
 void laneTask(void* arg) {
   const size_t n = reinterpret_cast<uintptr_t>(arg);
-  const WdId wd = n == 0U ? WD_POLLT : WD_POLLT2;
+  const WdId wd = static_cast<WdId>(WD_POLLT + n);   // WD_POLLT..WD_POLLT4 liền nhau
   wdtArm(wd, kMaxBlockMs);
   for (;;) {
     wdtFeed(wd);
@@ -403,7 +405,7 @@ void engineBegin() {
   xTaskCreatePinnedToCore(task, "poll", kStackPoll, nullptr, 1, &s_task, 1);
   for (size_t k = 0; k < kTcpLanes; k++) {
     s_laneDone.at(k) = xSemaphoreCreateBinary();
-    xTaskCreatePinnedToCore(laneTask, k == 0U ? "pollt" : "pollt2", kStackPollT, reinterpret_cast<void*>(k), 1, &s_laneTask.at(k), 1);
+    xTaskCreatePinnedToCore(laneTask, kLaneNames.at(k), kStackPollT, reinterpret_cast<void*>(k), 1, &s_laneTask.at(k), 1);
   }
 }
 

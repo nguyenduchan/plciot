@@ -27,7 +27,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--spec', action='append', help='cổng:loại:tham số:số_unit[:maxconn]; lặp được')
 ap.add_argument('--drop', type=float, default=0.0)
 ap.add_argument('--fail', type=int, action='append', default=[], help='unit không bao giờ trả lời (trên mọi cổng rtu)')
-ap.add_argument('--regs', type=int, default=100)
+ap.add_argument('--idle', type=float, default=30.0, help='giây: ngắt kết nối nhàn rỗi (module thật có tuỳ chọn này)')
+ap.add_argument('--regs', type=int, default=100, help='số thanh ghi mỗi unit (đọc được 0..regs-1, ghi được từ 90); chạy thường trực dùng 10000')
 a = ap.parse_args()
 t0 = time.time()
 
@@ -37,7 +38,7 @@ class Port:
         p = spec.split(':')
         self.port, self.kind, self.param, self.units = int(p[0]), p[1], float(p[2]), int(p[3])
         self.maxconn = int(p[4]) if len(p) > 4 else 2
-        self.regs = {u: [0] * a.regs for u in range(1, self.units + 1)}
+        self.regs = {u: [(i * 7 + u) & 0xFFFF for i in range(a.regs)] for u in range(1, self.units + 1)}   # địa chỉ 0–89 đổi theo thời gian (refresh), còn lại là mẫu cố định, ghi được từ 90
         self.bus = asyncio.Lock()        # bus RS485 dùng chung (kind=rtu)
         self.waiting = 0
         self.conn = 0; self.peak = 0; self.refused = 0
@@ -79,7 +80,7 @@ class Port:
         self.conn += 1; self.peak = max(self.peak, self.conn)
         try:
             while True:
-                hdr = await reader.readexactly(7)
+                hdr = await asyncio.wait_for(reader.readexactly(7), a.idle)   # nhàn rỗi quá a.idle giây: module ngắt (kết nối mồ côi của board vừa khởi động lại không giữ khe mãi)
                 tid, pid, ln, unit = struct.unpack('>HHHB', hdr)
                 if ln < 2 or ln > 260: break
                 pdu = await reader.readexactly(ln - 1)
@@ -101,7 +102,7 @@ class Port:
                 writer.write(struct.pack('>HHHB', tid, 0, len(resp) + 1, unit) + resp)
                 await writer.drain()
                 d = (time.perf_counter() - ts) * 1000; self.lat_sum += d; self.lat_max = max(self.lat_max, d)
-        except (asyncio.IncompleteReadError, ConnectionError, OSError):
+        except (asyncio.IncompleteReadError, asyncio.TimeoutError, ConnectionError, OSError):
             pass
         finally:
             self.conn -= 1

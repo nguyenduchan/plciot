@@ -177,3 +177,26 @@ luồng TCP) thay vì tổng. Nhóm lỗi liền ≥ `kPollBackoffAfter` lần t
 nối được thì bỏ qua cả máy trong chu kỳ. Kết quả trên bản giả lập (4 máy: 2 module RS485 12+10 unit, 2 thiết bị TCP): chu kỳ 1,4 s → 0,8 s; thiết bị TCP chết
 không còn làm chu kỳ của thiết bị khác dài thêm. Giới hạn vật lý còn lại: MỘT bus RS485 chỉ đọc tuần tự (12 unit × ~65 ms ≈ 0,8 s ở 9600 baud) —
 muốn nhanh hơn phải tăng baud / chia bus / tăng chu kỳ đặt. Ngoài 4 máy TCP khác nhau board phải nối lại mỗi chu kỳ (log cảnh báo).
+
+### Thử tải trên board thật (bộ giả lập chạy thường trực trên PC)
+
+- `.\tools\modbus-sim-service.ps1 -Install` — đăng ký tác vụ Windows `PlciotModbusSim` (tự chạy khi đăng nhập, tự chạy lại khi chết): 8 cổng 502/503/504 (RS485 qua module Ethernet 9600 / 19200 / 9600 baud, 16 / 12 / 8 unit), 510–513 (thiết bị Modbus TCP), 520 (Modbus TCP 32 unit, 8 kết nối); **mỗi unit 10000 thanh ghi** (đọc 0..9999, ghi từ 90). `-Status` xem cổng đang mở và IP của PC; PC khác trong mạng cũng nối được (rule tường lửa của python.exe).
+- `.\tools\board-load-ramp.ps1 -SimHost <IP PC>` — nạp lần lượt các bậc tải vào board qua USB (`api PUT /api/config`), mỗi bậc đo chu kỳ đọc, RAM, độ trễ lệnh điều khiển (`POST /api/write`) và bắt dòng `Sức khoẻ: … warn|crit` trên cổng COM; dừng ở bậc đầu tiên có cảnh báo. Cấu hình gốc được sao lưu ở `%USERPROFILE%\.plciot\board-config-backup.json` (chứa khoá máy — không đưa vào repo), `-Restore` nạp lại.
+- Từ mcu-0.7.26: `heap_caps_malloc_extmem_enable(kExtMemMinBytes)` — mọi cấp phát ≥ 160 B vào PSRAM (mặc định ESP-IDF 4096). Trước đó nạp cấu hình ~80 field làm RAM trong tụt dưới 40 KB nên board bỏ phần field còn lại (chỉ 31 field đầu được nhận); RAM trong rảnh lúc nghỉ 60 → 114 KB.
+
+
+### Báo cáo tải tối đa đo trên board (2026-12-14, Wi-Fi, fw dev)
+
+Bộ giả lập: `tools/modbus-sim-service.ps1` (3 module RS485-Ethernet 9600/19200/9600 baud + 5 máy Modbus TCP, 10000 thanh ghi/unit). Chu kỳ đọc đặt 1 s, 8 DI + 8 DO cố định, gói giám sát đặt 1 s.
+
+| Bậc | Nhóm đọc | Chu kỳ | Tải | Điều khiển (TB / lớn nhất) | Giám sát |
+|---|---|---|---|---|---|
+| 3 | 22 | 544 ms | 54% | 130 / 1385 ms | 1,02/s, 0 trễ |
+| 6 | 44 (88 field) | 646–778 ms | 65–78% | 11–25 / 33–64 ms | 1,00/s, 0 trễ |
+| 7 | 56 (112 field) | 929 ms | 93% | 20 / 48 ms | 1,02/s, 0 trễ |
+
+- Tải tối đa không cảnh báo health (dưới 80% chu kỳ): **bậc 6 = 44 nhóm / 88 field**: RS485 502:12 unit@9600, 503:12@19200, 504:8@9600, TCP 510–513 mỗi máy 1 unit, 520:8 unit. Giới hạn là thời gian khung RS485 nối tiếp (khoảng 50–65 ms mỗi unit ở 9600), không phải RAM hay CPU.
+- Bậc 7 đọc đủ 58/58 nhóm, không cảnh báo health, nhưng tải 93% vượt mốc 80%. Bậc 8 (72 nhóm) tải 149%.
+- Script offline Berry 8 DO (hysteresis, liên động, trễ bật, xung, đếm, tuần tự, đa số 2/3): 19/19 kiểm tra đạt ở tải bậc 6 (`tools/board-script-test.ps1`). Độ trễ ghi thanh ghi → DO đo qua USB trung bình 2–6 s, có lần ngoại lệ tới 23 s (chưa tìm ra nguyên nhân).
+- Chưa đo: cập nhật firmware khi đang tải, đường 4G (cloud qua 4G không nối được lúc thử), cáp Ethernet (cổng Ethernet board chưa lên).
+- RAM trong khi đã nối cloud chỉ còn khoảng 38 KB (so với khoảng 98 KB khi chưa nối cloud); đáy 16,6 KB khi áp cấu hình lớn, sát ngưỡng crit 16 KB.

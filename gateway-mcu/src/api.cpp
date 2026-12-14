@@ -223,6 +223,7 @@ void hState() {
   wdtDiag(d["Diag"].to<JsonObject>());
   engineSensorFaults(d["Diag"]["SensorFaults"].to<JsonArray>());
   ioCtlDiag(d["Diag"]["CtlHeap"].to<JsonObject>());
+  cloudDiag(d["Diag"]["Tele"].to<JsonObject>());
   engineDiag(d["Diag"]["Poll"].to<JsonObject>());     // vòng đọc RS485 / Modbus TCP: Heap phải 0 khi ổn định (Soft AUTOSAR — bộ nhớ tĩnh)   // nhịp điều khiển: phải 0 cấp phát heap   // NE43: cảm biến ngoài dải hợp lệ
   actDiag(d["Diag"]["Act"].to<JsonObject>());   // hàng đợi tác vụ: đã chạy / bị huỷ vì chờ quá lâu / lượt chạy và chờ dài nhất   // RAM, stack còn lại, lượt dài nhất từng task (theo dõi rò bộ nhớ / suýt treo; GatewayApp bỏ qua trường lạ)
   engineAges(d["AgeMs"].to<JsonObject>());

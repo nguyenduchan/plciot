@@ -147,6 +147,9 @@ void cloudTask(void*) {
 void setup() {
   actBindMain();         // setup() + loop() cùng chạy trên loopTask = MAIN THREAD của hàng đợi tác vụ
   setCpuFrequencyMhz(kCpuMhz);   // ít điện hơn 240 MHz (APB giữ 80 MHz: UART/SPI/I2C không đổi)
+#ifndef GW_SIM
+  heap_caps_malloc_extmem_enable(kExtMemMinBytes);   // trước mọi cấp phát lớn: cấu hình nhiều thiết bị không làm cạn RAM trong
+#endif
   Serial.begin(kSerialBaud);
   delay(300);
   logf("Gateway Waveshare %s khởi động", FW_VERSION);

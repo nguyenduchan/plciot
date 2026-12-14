@@ -112,7 +112,8 @@ const uint32_t kMemBlockBytes = 6 * 1024;    // …hoặc khối liền lớn nh
 const uint32_t kHealthSampleMs = 30000, kHealthDayMs = 24UL * 3600 * 1000, kHealthRepeatMs = 3600UL * 1000, kHealthStableMs = 10UL * 60 * 1000;
 // Khi admin đang debug từ xa: gửi mẫu sức khoẻ dày hơn ({k:"live"}) — mặc định mỗi kHealthLiveMs, tới kHealthLiveHoldMs sau lần debug cuối (hoặc op health.live)
 const uint32_t kHealthLiveMs = 15000, kHealthLiveMinSec = 5, kHealthLiveMaxSec = 120, kHealthLiveHoldMs = 10UL * 60 * 1000, kHealthLiveHoldMaxSec = 3600;
-const uint32_t kPackMinFreeBytes = 40 * 1024;   // storeApply: RAM trong trống dưới ngần này thì NGỪNG nhận thêm field (ghi lỗi) — tránh cấu hình lớn làm cạn RAM / khởi động lại
+const size_t kExtMemMinBytes = 160;          // malloc từ ngần này byte trở lên vào PSRAM (mặc định ESP-IDF 4096): tài liệu JSON cấu hình, chuỗi dài, bản sao field không ăn RAM trong → nhiều thiết bị hơn, health RAM không cảnh báo. Nhỏ hơn (cấu trúc nhỏ, socket, TLS nhỏ) vẫn ở RAM trong cho nhanh
+const uint32_t kPackMinFreeBytes = 20 * 1024;   // storeApply: RAM trong trống dưới ngần này thì NGỪNG nhận thêm field (ghi lỗi). 20 KB (trên ngưỡng crit 16 KB của health): field nằm trong PSRAM (kExtMemMinBytes) nên mỗi field gần như không tốn RAM trong — ngưỡng cũ 40 KB cắt cấu hình khi RAM nghỉ chỉ 44 KB — tránh cấu hình lớn làm cạn RAM / khởi động lại
 // LOG CHI TIẾT khi vượt ngưỡng (board không bật debug → server phải có đủ dữ liệu để phân tích): gói {k:"dump"} chia mảnh, tối đa kHealthDumpMax byte JSON
 const size_t kHealthDumpMax = 14000, kHealthDumpChunk = 2200, kHealthDumpConsole = 2400;   // mảnh ~2,7 KB sau khi thoát ký tự: lọt giới hạn gói 4 KB của server
 const uint32_t kHealthDumpGapMs = 10UL * 60 * 1000;   // cùng một loại: hai lần gửi log chi tiết cách nhau ít nhất
@@ -239,10 +240,10 @@ const uint32_t kWifiRebootMs = 2UL * 3600 * 1000;   // phương án cuối: mấ
 const uint32_t kWifiRebootDelayMs = 1000;
 // Modbus
 const uint32_t kTcpProbeConnectMs = 300;   // nối thử lại máy đã mất: chờ ngắn (mạng LAN nối được trong vài ms) — không để máy chết kéo chu kỳ của luồng
-const size_t kTcpLanes = 2;                 // số luồng đọc Modbus TCP song song (mỗi luồng giữ kTcpSlots / kTcpLanes khe kết nối riêng)
+const size_t kTcpLanes = 4;                 // số luồng đọc Modbus TCP song song (mỗi luồng giữ kTcpSlots / kTcpLanes khe kết nối riêng)
 const uint32_t kStackPollT = 6144;          // luồng đọc Modbus TCP (chạy song song với luồng đọc RS485)
 const uint32_t kPollBackoffAfter = 3, kPollBackoffMaxMs = 10000;   // nhóm đọc lỗi liền ≥ ngần này lần → thưa dần (chu kỳ đặt × 2^n, tối đa kPollBackoffMaxMs): thiết bị chết không kéo chu kỳ của cả hệ
-const size_t kTcpSlots = 4;                  // số kết nối Modbus TCP giữ mở cùng lúc (mỗi module Ethernet một kết nối)
+const size_t kTcpSlots = 8;                  // số kết nối Modbus TCP giữ mở cùng lúc (mỗi module Ethernet một kết nối)
 const size_t kHostMax = 40;                  // độ dài địa chỉ module Modbus TCP riêng của thiết bị (kể cả ký tự kết thúc)
 const uint32_t kModbusTcpMs = 2000;          // Modbus TCP: nối + mỗi lần chờ trả lời
 const uint32_t kModbusRtuBaseMs = 150;       // RTU: chờ = 150 ms + thời gian truyền khung theo baud
@@ -302,6 +303,8 @@ const uint32_t kRefreshClaimedMs = 300000, kRefreshUnclaimedMs = 60000; // chu k
 const unsigned kRefreshQuietMax = 2;         // không có gì đổi: giãn 5 → 10 → 20 phút (mỗi lần hỏi = một phiên TLS tạm ngốn ~58 KB RAM trong)
 const uint32_t kFirstRefreshMs = 5000;       // sau khi nối MQTT
 const int kLiveTtlMinSec = 5, kLiveTtlMaxSec = 600, kLiveTtlDefSec = 60;   // "có người xem webapp"
+const uint32_t kTeleFillMs = 150;            // quá teleMinMs + ngần này mà chưa có chu kỳ đọc mới thì vẫn gửi giá trị mới nhất (giữ nhịp gói giám sát)
+const uint32_t kTeleLateMs = 1500;           // gói giám sát cách nhau quá ngần này (khi nhịp 1 s) = trễ: đếm ở Diag.Tele.Late
 const int kTeleSlackMs = 100;
 // debug từ xa (debug.cpp)
 const size_t kModemProfileCmds = 8;                  // số lệnh tối đa trong một chuỗi lệnh của hồ sơ modem
