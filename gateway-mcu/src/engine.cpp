@@ -493,7 +493,12 @@ String engineWrite(const String& child, const String& key, double v, bool byWire
   if (!bus) { return res; }
   if (actOnMain()) { logf("Ghi %s: giao dịch RS485 không được chạy trên main — bỏ", fk.c_str()); return "busy"; }
   MbErr e = MbErr::Ok;
-  { const WriteWaiting ww; const BusLockFor b(copy.localIo(), copy.proto == Proto::ModbusTcp, tcpLaneOf(copy)); e = mbWrite(copy, copy.addr, Span<const uint16_t>(w, static_cast<size_t>(n))); }   // chờ thiết bị ở thread này
+  {
+    const WriteWaiting ww; const BusLockFor b(copy.localIo(), copy.proto == Proto::ModbusTcp, tcpLaneOf(copy));
+    e = mbWrite(copy, copy.addr, Span<const uint16_t>(w, static_cast<size_t>(n)));   // chờ thiết bị ở thread này
+    // Chưa gửi được (khe bị đóng / nối hỏng): ghi cùng một giá trị là việc lặp lại được → thử lại đúng một lần, không để lệnh điều khiển hỏng vì một gói rớt
+    if (e == MbErr::TxFailed || e == MbErr::ConnectFailed) { delay(kWriteRetryMs); e = mbWrite(copy, copy.addr, Span<const uint16_t>(w, static_cast<size_t>(n))); }
+  }
   if (e != MbErr::Ok) { logf("Ghi %s lỗi: %s", fk.c_str(), mbErrCode(e)); return "plc_error"; }
   const bool noted = actRun("lệnh ghi: xong", [&] {
     logf("Điều khiển: %s = %g → D%d", fk.c_str(), v, copy.addr);

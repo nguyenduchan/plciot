@@ -196,7 +196,11 @@ void rejoinTick(uint32_t now) {
   in.now = now;
   in.saved = ssid.length() > 0;
   in.staUp = up;
-  in.cloudStale = s_pref == 2 && cloudWanted() && !cloudLinkOk();
+  // Chỉ coi là "Wi-Fi hỏng" khi Wi-Fi nằm trong thứ tự đường nối cloud. Đường chọn riêng 4G ("g") thì cloud mất không do Wi-Fi: ngắt Wi-Fi
+  // lúc đó làm mất luôn đường LAN (đọc Modbus TCP) — đo 2026-12-14: chu kỳ đọc 0,8 s → 2,7 s, cloud 4G chưa hồi mà Wi-Fi bị ngắt.
+  const String route = modemRoute();
+  const bool wifiCarriesCloud = route.length() == 0U || route.indexOf('w') >= 0;
+  in.cloudStale = wifiCarriesCloud && s_pref == 2 && cloudWanted() && !cloudLinkOk();
   in.techBusy = mobileApWanted() || (s_apOn && WiFi.softAPgetStationNum() > 0);
   in.canReboot = !in.techBusy && !netEthUp() && !cloudLinkOk() && !leaseActive() && ioDo() == 0 && !sysRebootPending();
   const WifiAct act = s_rj.tick(in);

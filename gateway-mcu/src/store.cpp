@@ -48,7 +48,7 @@ String sealedName(const char* k) { return String("s.") + k; }   // NVS: tên t�
 }  // namespace
 
 String secretGet(const char* key) {
-  if (!isSecretKey(key)) { return s_nvs.getString(key, ""); }
+  if (!isSecretKey(key)) { return s_nvs.isKey(key) ? s_nvs.getString(key, "") : String(""); }   // khoá chưa có: không gọi getString (nó in lỗi NVS NOT_FOUND mỗi lần, ~2 dòng/giây ngập log serial)
   String plain = s_nvs.isKey(key) ? s_nvs.getString(key, "") : String("");
   const String sk = sealedName(key);
   // Wi-Fi: bản chữ thường còn đó là do firmware cũ vừa ghi (mới hơn). Khoá danh tính / mật khẩu MQTT: bản mã luôn thắng.

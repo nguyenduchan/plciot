@@ -355,10 +355,19 @@ void readAll() {
   // Modem bị thay (IMEI khác modem đã đưa về chuẩn) / bị khôi phục gốc bằng nút Reload hay đặt lại ngoài board (mật khẩu lệnh AT+CMDPW
   // không còn là mật khẩu board đặt — chỉ so sánh, không ghi ra đâu) / bị đổi chế độ, khung UART → đưa cấu hình chuẩn xuống lại ngay
   const Std st = stdGet();
-  const String pwNow = query("CMDPW");
-  const bool swapped = st.imei.length() && n.imei.length() && n.imei != st.imei;
-  const bool wiped = st.pw.length() && pwNow.length() && pwNow != st.pw;
-  const bool otherMode = n.workMode.length() && n.workMode != "NET";
+  String pwNow = query("CMDPW");
+  bool swapped = st.imei.length() && n.imei.length() && n.imei != st.imei;
+  bool wiped = st.pw.length() && pwNow.length() && pwNow != st.pw;
+  bool otherMode = n.workMode.length() && n.workMode != "NET";
+  if (s_applied && (swapped || wiped || otherMode)) {
+    // Một lần đọc AT lỗi (UART nhiễu lúc tải nặng: đo 2026-12-14 có BadFrames / UartErr) giống hệt "modem bị khôi phục gốc": cấu hình lại làm modem
+    // khởi động lại, phiên cloud 4G rớt tới vài phút. Chỉ tin khi đọc lại lần nữa vẫn thế.
+    delay(kModemAtRepeatMs);
+    n.imei = query(word("imei").c_str()); pwNow = query("CMDPW"); n.workMode = query("WKMOD");
+    swapped = st.imei.length() && n.imei.length() && n.imei != st.imei;
+    wiped = st.pw.length() && pwNow.length() && pwNow != st.pw;
+    otherMode = n.workMode.length() && n.workMode != "NET";
+  }
   if (s_applied && (swapped || wiped || otherMode || s_offFormat)) {
     s_applied = false; s_nextCheck = millis();
     const String what = wiped ? String("khôi phục gốc / đặt lại bằng phần mềm khác") : otherMode ? "chế độ " + n.workMode : String("khung cổng nối tiếp");

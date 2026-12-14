@@ -115,11 +115,12 @@ MbErr tcpTransact(const Field& f, Span<const uint8_t> pdu, Span<uint8_t> resp, s
   if (!sb.ok) { return MbErr::TxFailed; }
   NetworkClient& s_sock = slot->c;
   const uint8_t unit = lo8(static_cast<uint32_t>(f.unit));
+  const uint32_t cm = s_connMs.at(lane % kTcpLanes);
+  bool fresh = false;   // socket vừa nối trong lần gọi này
   if (!s_sock.connected()) {
     s_sock.stop();
-    const uint32_t cm = s_connMs.at(lane % kTcpLanes);
     if (!s_sock.connect(slot->host.data(), slot->port, cm != 0U ? cm : kModbusTcpMs)) { return MbErr::ConnectFailed; }
-    s_sock.setNoDelay(true);
+    s_sock.setNoDelay(true); fresh = true;
   }
   const uint16_t tid = ++s_tid;
   // Cả khung (MBAP + PDU) đi trong MỘT lần ghi: module RS485 → Ethernet (ZLAN / Waveshare) coi mỗi gói TCP là một lệnh, tách đôi là không trả lời.
@@ -127,7 +128,14 @@ MbErr tcpTransact(const Field& f, Span<const uint8_t> pdu, Span<uint8_t> resp, s
   if (pdu.size() > kMbFrameMax) { return MbErr::BadFrame; }
   std::copy(pdu.begin(), pdu.end(), adu.begin() + 7);
   for (size_t k = 0; k < kMbFrameMax && s_sock.available(); k++) { s_sock.read(); }   // bỏ byte cũ — có giới hạn (thiết bị gửi dồn dập)
-  if (s_sock.write(adu.data(), pdu.size() + 7) != pdu.size() + 7) { s_sock.stop(); return MbErr::TxFailed; }
+  size_t wr = s_sock.write(adu.data(), pdu.size() + 7);
+  if (wr != pdu.size() + 7 && !fresh) {   // socket cũ đã bị phía thiết bị đóng (timeout rảnh của module RS485-Ethernet…): nối lại, gửi lại đúng một lần
+    s_sock.stop();
+    if (!s_sock.connect(slot->host.data(), slot->port, cm != 0U ? cm : kModbusTcpMs)) { return MbErr::ConnectFailed; }
+    s_sock.setNoDelay(true);
+    wr = s_sock.write(adu.data(), pdu.size() + 7);
+  }
+  if (wr != pdu.size() + 7) { s_sock.stop(); return MbErr::TxFailed; }
   std::array<uint8_t, 7> rh{}; size_t got = 0; const uint32_t t0 = millis();
   while (got < rh.size() && millis() - t0 < kModbusTcpMs) { if (s_sock.available()) { rh[got++] = lo8(static_cast<uint32_t>(s_sock.read())); } else { delay(1); } }
   if (got < rh.size()) { s_sock.stop(); return MbErr::Timeout; }

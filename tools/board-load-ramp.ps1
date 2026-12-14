@@ -67,7 +67,9 @@ function StageConfig($specs) {
   [ordered]@{ cmd = 'api'; Method = 'PUT'; Path = '/api/config'; Body = @{ Config = $cfg } } | ConvertTo-Json -Depth 12 -Compress
 }
 
-if ($Route4G) { $r = Send '{"cmd":"net.set","Route":"g"}' 15000; 'net.set g: ' + $r.Json; Start-Sleep -Seconds 20 }
+$wantRoute = if ($Route4G) { 'g' } else { 'dwg' }   # luon dat ro duong noi cloud: khong thi lan chay "Wi-Fi" van di tiep 4G cua lan truoc
+for ($try = 1; $try -le 6; $try++) { $r = Send ('{"cmd":"net.set","Route":"' + $wantRoute + '"}') 15000; if ($r.Json -match '"Ok":true') { break }; Start-Sleep -Seconds 15 }   # modem bao ban thi cho roi dat lai
+'net.set ' + $wantRoute + ': ' + $r.Json; Start-Sleep -Seconds 20
 $best = 0; $failed = 0; $report = @()
 for ($n = $From; $n -le $(if ($Only) { $From } else { $stages.Count }); $n++) {
   $specs = $stages[$n - 1]; $fpd = $(if ($n -ge 8) { 1 } else { 2 })   # bac 8: 1 field / thiet bi de dong lenh USB khong qua 32 KB
@@ -80,7 +82,7 @@ for ($n = $From; $n -le $(if ($Only) { $From } else { $stages.Count }); $n++) {
   Start-Sleep -Seconds 35; Pump; $t0 = $script:log.Length; $tele0 = (ApiGet '/api/state').Diag.Tele; $teleT0 = Get-Date   # bo cua so health dau (nối may moi / chu ky dau sau khi nap cau hinh); chi xet tu day
   Start-Sleep -Seconds ($SettleSec - 35); Pump
   $cyc = @(); $act = 0; $ok = 0; $heap = 0; $heapMin = 0; $gaps = @{}
-  1..3 | % { $d = (ApiGet '/api/state').Diag; $cyc += [int]$d.Poll.CycMs; $act = $d.Poll.Active; $ok = $d.Poll.Ok; $heap = $d.HeapFree; $heapMin = $d.HeapMin
+  1..3 | % { $d = (ApiGet '/api/state').Diag; $cyc += [int]$d.Poll.CycMs; if (($d.Poll.Active - $d.Poll.Ok) -le ($act - $ok) -or $act -eq 0) { $act = $d.Poll.Active; $ok = $d.Poll.Ok }; $heap = $d.HeapFree; $heapMin = $d.HeapMin
     foreach ($p in $d.Tasks.PSObject.Properties) { if ($p.Value.MaxGapMs -gt 2000) { $gaps[$p.Name] = $p.Value.MaxGapMs } }; Start-Sleep -Seconds 2 }
   $lat = @(); 1..12 | % { $w = Send ('{"cmd":"api","Method":"POST","Path":"/api/write","Body":{"Child":"ctl","Field":"w","Value":' + (200 + $_) + '}}') 8000
     if ($w.Json -match '"Ok":true') { $lat += $w.Ms }   # tu luc gui xong dong lenh toi luc co tra loi (ghi Modbus xong)
@@ -95,6 +97,7 @@ for ($n = $From; $n -le $(if ($Only) { $From } else { $stages.Count }); $n++) {
   $row = "Bac {0}: {1} nhom ({2} field) | chu ky {3} ms = tai {4} % | doc {5}/{6} | RAM trong {7} KB (thap nhat {8}) | lenh dieu khien {9} | goi giam sat {12:N2}/s tre {13} lan (khoang cach lon nhat {14} ms) | health: {10} => {11}" -f `
     $n, $groups, ($groups * $fpd), $avg, $load, $ok, $act, [int]($heap / 1024), [int]($heapMin / 1024), $latTxt, $(if ($health) { $health -join ' ; ' } else { 'sach' }), $(if ($pass) { 'DAT' } else { 'KHONG DAT' }), $teleRate, $teleLate, $tele1.GapMaxMs
   $row; $report += $row
+  Add-Content -Path (Join-Path $env:TEMP 'ramp-serial.log') -Encoding utf8 -Value ("=== Bac $n ===`n" + ((($script:log.ToString($t0, $script:log.Length - $t0)) -split "`n" | ? { $_ -and $_ -notmatch 'Preferences.cpp|^@@' }) -join "`n"))   # log serial (bo dong NVS lap) de tim nguyen nhan khi mot bac khong dat
   if ($gaps.Count) { '   task im > 2 s (toan thoi gian chay): ' + (($gaps.GetEnumerator() | % { "$($_.Key)=$($_.Value)ms" }) -join ', ') }
   if ($pass) { if (-not $failed) { $best = $n } } else { if (-not $failed) { $failed = $n }; if (-not $Continue) { break } }
 }

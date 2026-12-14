@@ -200,3 +200,24 @@ Bộ giả lập: `tools/modbus-sim-service.ps1` (3 module RS485-Ethernet 9600/1
 - Script offline Berry 8 DO (hysteresis, liên động, trễ bật, xung, đếm, tuần tự, đa số 2/3): 19/19 kiểm tra đạt ở tải bậc 6 (`tools/board-script-test.ps1`). Độ trễ ghi thanh ghi → DO đo qua USB trung bình 2–6 s, có lần ngoại lệ tới 23 s (chưa tìm ra nguyên nhân).
 - Chưa đo: cập nhật firmware khi đang tải, đường 4G (cloud qua 4G không nối được lúc thử), cáp Ethernet (cổng Ethernet board chưa lên).
 - RAM trong khi đã nối cloud chỉ còn khoảng 38 KB (so với khoảng 98 KB khi chưa nối cloud); đáy 16,6 KB khi áp cấu hình lớn, sát ngưỡng crit 16 KB.
+
+
+### Tải tối đa theo đường nối: 4G và Wi-Fi (2026-12-14, board có nguồn ngoài)
+
+Cùng cấu hình thử như trên (chu kỳ đọc 1 s, gói giám sát 1 s, 8 DI + 8 DO). Cột Giám sát = số gói/giây, số lần trễ. Đạt = health sạch, đọc đủ nhóm, tải dưới 80%, giám sát ≥ 0,95/s và 0 lần trễ.
+
+| Bậc | Nhóm / field | Wi-Fi: chu kỳ · giám sát | 4G: chu kỳ · giám sát |
+|---|---|---|---|
+| 2 | 12 / 24 | 476 ms · 1,00 (0) · đạt | 435 ms · 1,01 (0) · đạt |
+| 3 | 22 / 44 | 629 ms · 1,02 (0) · đạt | 583 ms · 1,00 (0) · đạt |
+| 4 | 30 / 60 | 713 ms · 1,00 (0) · đạt | 812 ms · 1,01 (0) · tải 81% |
+| 5 | 36 / 72 | 709 ms · 1,02 (0) · đạt | 673 ms · 1,01 (0) · thiếu 1 nhóm khi lấy mẫu |
+| 6 | 44 / 88 | 742 ms · 0,97 (0) · **đạt** | 705 ms · 0,87 (1 trễ) |
+| 7 | 56 / 112 | 1351 ms (có lần đo 929 ms) | 860 ms · 0,24 (6 trễ), cloud rớt, CPU crit do task cloud |
+| 8 | 72 / 72 | 1560 ms | 1579 ms · 0,00 |
+
+- **Wi-Fi: tối đa bậc 6 (44 nhóm, 88 field)**, giám sát 1 s đều, lệnh điều khiển ≤ 107 ms. Giới hạn là bus RS485 nối tiếp.
+- **4G: giám sát 1 s đều tới khoảng 72 field (bậc 5)**; 88 field gần ngưỡng (0,87/s); từ 112 field phiên cloud không giữ được (cầu modem mất byte ngoài khung, đường thẳng hỏng 3 lần rồi sang Cloudflare, CPU task cloud vượt ngưỡng). Đọc Modbus và điều khiển (≤ 114 ms) không bị ảnh hưởng.
+- Điều kiện đo: modem 4G cần nguồn ngoài. Chạy bằng nguồn USB, modem sụt áp làm TLS rớt, cổng COM treo và Ethernet không lên.
+- Sửa trong đợt này: watchdog `wifi_stale` không ngắt Wi-Fi khi đường nối cloud chỉ là 4G; modem chỉ bị cấu hình lại khi hai lần đọc AT cùng cho kết quả bị đổi; lệnh ghi Modbus TCP nối lại và gửi lại một lần khi socket cũ đã đóng; bỏ log NVS lặp mỗi giây.
+- Chưa giải quyết: phiên cloud 4G đôi khi không tự hồi phục trong nhiều phút sau khi modem khởi động lại; mức tải 112 field trở lên qua 4G.

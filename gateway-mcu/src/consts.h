@@ -242,6 +242,8 @@ const uint32_t kWifiRebootDelayMs = 1000;
 const uint32_t kTcpProbeConnectMs = 300;   // nối thử lại máy đã mất: chờ ngắn (mạng LAN nối được trong vài ms) — không để máy chết kéo chu kỳ của luồng
 const size_t kTcpLanes = 4;                 // số luồng đọc Modbus TCP song song (mỗi luồng giữ kTcpSlots / kTcpLanes khe kết nối riêng)
 const uint32_t kStackPollT = 6144;          // luồng đọc Modbus TCP (chạy song song với luồng đọc RS485)
+const uint32_t kModemAtRepeatMs = 500;   // đọc lại AT trước khi kết luận modem bị khôi phục gốc / đổi chế độ
+const uint32_t kWriteRetryMs = 60;   // chờ trước khi gửi lại lệnh ghi Modbus TCP vừa lỗi gửi / nối (một lần)
 const uint32_t kPollBackoffAfter = 3, kPollBackoffMaxMs = 10000;   // nhóm đọc lỗi liền ≥ ngần này lần → thưa dần (chu kỳ đặt × 2^n, tối đa kPollBackoffMaxMs): thiết bị chết không kéo chu kỳ của cả hệ
 const size_t kTcpSlots = 8;                  // số kết nối Modbus TCP giữ mở cùng lúc (mỗi module Ethernet một kết nối)
 const size_t kHostMax = 40;                  // độ dài địa chỉ module Modbus TCP riêng của thiết bị (kể cả ký tự kết thúc)
