@@ -58,8 +58,19 @@
   }
   window.PairCode = { show: showCode, activate: showActivate };
 
+  /** Không bao giờ để khung kẹt ở "Đang tải…": quá 15 giây hoặc có lỗi thì hiện rõ nguyên nhân + nút Thử lại. */
   async function load() {
     body.innerHTML = '<span class="muted">Đang tải…</span>';
+    let giveUp = null;
+    try {
+      await Promise.race([draw(), new Promise((_, rej) => { giveUp = setTimeout(() => rej(new Error('quá 15 giây không có phản hồi')), 15000); })]);
+    } catch (e) {
+      body.innerHTML = `<span class="muted">Không tải được: ${esc(e?.message || e)}.</span> <button type="button" class="fit" id="rs-retry">Thử lại</button>`;
+      body.querySelector('#rs-retry')?.addEventListener('click', load);
+    } finally { clearTimeout(giveUp); }
+  }
+
+  async function draw() {
     const r = await api('GET', '/api/v1/remote-support');
     if (!r.ok) { body.textContent = ''; return msg(S.errText(r.body.error), true); }
     const gws = (r.body.gateways || []).filter(inScope);
