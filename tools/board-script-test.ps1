@@ -1,9 +1,11 @@
-# Thu SCRIPT OFFLINE (Berry) phuc tap tren board Waveshare THAT, khi board dang chiu tai doc Modbus (xem board-load-ramp.ps1).
+﻿# Thu SCRIPT OFFLINE (Berry) phuc tap tren board Waveshare THAT, khi board dang chiu tai doc Modbus (xem board-load-ramp.ps1).
 #   .\tools\board-script-test.ps1 -SimHost 192.168.1.7
 # Dau vao: thanh ghi 90..97 cua cong 510 unit 1 trong bo gia lap co dinh -> board doc thanh field inp.a0..a7 (board-load-ramp.ps1 tu them).
 # Dau ra: 8 DO cua board (co dinh 8DI/8DO). Script nap qua USB (api PUT /api/script, cap USB = co mat tai board), kiem tung kich ban:
 # ghi thanh ghi -> cho DO doi -> do thoi gian tu luc ghi toi luc DO doi. In bang DAT / KHONG DAT + tong ket.
 param([Parameter(Mandatory = $true)][string]$SimHost, [string]$Com = 'COM3', [int]$SimPort = 510)
+. "$PSScriptRoot\board-lock-hold.ps1" -Owner loadtest-script -Purpose 'bai thu script 8 DO' -TtlMin 120
+
 $ErrorActionPreference = 'Stop'
 $src = @'
 # stress 8 DO: dau vao inp.a0..a7 (thanh ghi 90..97)

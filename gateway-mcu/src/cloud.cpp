@@ -1211,6 +1211,16 @@ bool connectMqtt() {
   if (s_directOffUntil != 0U && static_cast<int32_t>(millis() - s_directOffUntil) >= 0) { s_directOffUntil = 0; }
   // ĐƯỜNG THẲNG: chỉ qua 4G (đi qua Cloudflare từ nhà mạng di động bị mất gói / treo). Không được thì nối Cloudflare ngay trong lượt này.
   if (s_via4g && dAllow && s_directOffUntil == 0U && dHost.length() && dPort > 0 && dPins.length() && modemHasDirect()) {
+  {   // Modem vừa khởi động lại / nối lại 4G = đường mới, IP mới: các lần "đường thẳng hỏng" trước đó (thường do chính lần khởi động lại, hoặc do tải nặng
+      // khiến cầu modem mất byte) không nói gì về đường mới. Không làm mới thì board kẹt 30 phút ở Cloudflare — qua 4G đường này chậm, hay hỏng TLS
+      // (đo 2026-12-14: khởi động lại modem → mất cloud 160 s, đường thẳng thì nối lại trong vài giây).
+    static uint32_t s_epochSeen = 0;
+    const uint32_t ep = modemLinkEpoch();
+    if (ep != s_epochSeen) {
+      s_epochSeen = ep;
+      if (s_via4g && (s_directFails != 0 || s_directOffUntil != 0U)) { s_directFails = 0; s_directOffUntil = 0; logf("Cloud: modem vừa nối lại 4G — thử lại đường thẳng tới VPS"); }
+    }
+  }
     String derr;
     s_tlsDirect.setHandshakeTimeout(kMqttHandshake4gSec);
     // Modem giữ sẵn kết nối TCP của socket C. Nếu nó còn mang phiên TLS cũ (board vừa khởi động / nối lại), lượt bắt tay đầu hỏng,

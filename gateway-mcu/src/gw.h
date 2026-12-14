@@ -378,6 +378,7 @@ void modemLinkWant(bool on);                     // thread cloud: có cần đư
 bool modemLinkReady();
 uint16_t modemLinkPort();                        // socket A (MQTT)
 uint16_t modemApiPort();
+uint32_t modemLinkEpoch();                       // đếm số lần đường dữ liệu 4G vừa sẵn sàng (đổi = modem khởi động lại / nối lại)
 uint16_t modemDirectPort();                      // socket C (MQTTS thẳng tới VPS)
 bool modemHasDirect();                           // modem đã nhận cấu hình socket C
 void modemForceCloudflare(bool on);              // đường thẳng hỏng → bật socket A (modem khởi động lại); ổn lại → tắt (tiết kiệm data nền)

@@ -86,6 +86,7 @@ uint32_t s_nextCheck = 0, s_nextRestartOk = 0, s_restartGap = kModemRestartGapMs
 String s_appliedTarget;                  // "host,port" đã đặt vào socket của modem
 // đường dữ liệu: thread cloud đặt yêu cầu / báo kết quả, task modem làm cầu
 volatile bool s_linkWanted = false, s_linkReady = false;
+volatile uint32_t s_linkEpoch = 0;   // tăng mỗi lần đường dữ liệu 4G vừa sẵn sàng (modem mới khởi động lại / nối lại): cloud dùng để làm mới trạng thái "đường thẳng hỏng"
 volatile int s_linkFails = 0;
 volatile uint32_t s_skipped = 0, s_resent = 0;
 volatile uint32_t s_txBytes = 0, s_rxBytes = 0, s_badFrames = 0;   // dữ liệu (chưa kể TCP/IP) qua modem từ lúc board khởi động
@@ -1089,7 +1090,7 @@ void runBridge() {
   { const MLock l; s_st.step = ""; }
   logf("Modem: đường dữ liệu 4G sẵn sàng");
   s_parser.pos = 0; s_parser.n = 0; s_parser.skip = 0; s_tx.len = 0; s_tx.again = false;
-  s_linkReady = true;
+  s_linkReady = true; s_linkEpoch = s_linkEpoch + 1U;
   uint32_t lastRx = 0, lastTx = 0;
   size_t turn = 0;
   uint32_t checkedAt = millis();
@@ -1285,6 +1286,7 @@ String modemRoute() {
 }
 void modemLinkWant(bool on) { s_linkWanted = on; }
 bool modemLinkReady() { return s_linkReady; }
+uint32_t modemLinkEpoch() { return s_linkEpoch; }
 uint16_t modemLinkPort() { return kModemBridgePort; }
 uint16_t modemApiPort() { return kModemApiPort; }
 uint16_t modemDirectPort() { return kModemDirectPort; }

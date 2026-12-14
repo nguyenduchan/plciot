@@ -1,4 +1,4 @@
-# Thu tai board Waveshare TANG DAN, dua tren bo gia lap CO DINH (tools/modbus-sim-service.ps1 -Install) chay tren PC nay.
+﻿# Thu tai board Waveshare TANG DAN, dua tren bo gia lap CO DINH (tools/modbus-sim-service.ps1 -Install) chay tren PC nay.
 #   .\tools\board-load-ramp.ps1 -SimHost 192.168.1.7              # chay het cac bac, dung o bac dau tien co canh bao health
 #   .\tools\board-load-ramp.ps1 -SimHost 192.168.1.7 -From 3 -Restore   # bat dau tu bac 3, xong nap lai cau hinh goc
 # Moi bac: nap cau hinh (USB, lenh api) -> doi on dinh -> do chu ky doc (Diag.Poll), RAM, do tre lenh dieu khien (POST /api/write),
@@ -13,6 +13,7 @@ param(
                                            # bo qua dieu kien goi giam sat 1 s/lan
 
   [string]$Backup = (Join-Path $env:USERPROFILE '.plciot\board-config-backup.json'))
+. "$PSScriptRoot\board-lock-hold.ps1" -Owner loadtest-ramp -Purpose 'thang tai board-load-ramp' -TtlMin 120
 $ErrorActionPreference = 'Stop'
 # Bac tai: cong:so_unit (cong khop modbus-sim-service.ps1). 50 ms/unit tren RS485 9600 baud, 40 ms/unit 19200.
 $stages = @(
