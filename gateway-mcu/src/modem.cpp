@@ -587,6 +587,16 @@ bool doApply(bool forceClear) {
   st.baud = s_foundBaud;          // lưu xuống flash: mất điện vẫn dùng đúng tốc độ này
   const Std old = stdGet();
   if ((st.baud != old.baud || st.imei != old.imei || st.pw != old.pw || st.v != old.v) && !stdSave(st)) { logf("Modem: không lưu được %s", kStdPath); }
+  {   // Mật khẩu CMDPW chỉ dùng để PHÁT HIỆN "modem bị khôi phục gốc". Modem không giữ đúng mật khẩu này (chưa đặt xuống modem / firmware modem không có lệnh)
+      // thì không có gì để so: bỏ đi, nếu không readAll coi MỌI lần đọc là "bị đổi ngoài board" và cấu hình lại modem (khởi động lại, cloud 4G rớt) mỗi 5 phút
+      // — đo 2026-12-15: 61 sự kiện modem_std liên tiếp, CMDPW trên modem vẫn là mặc định hãng.
+    const String pwHave = query("CMDPW");
+    if (st.pw.length() && pwHave.length() && pwHave != st.pw) {
+      st.pw = "";
+      if (!stdSave(st)) { logf("Modem: không lưu được %s", kStdPath); }
+      logf("Modem: mật khẩu lệnh AT riêng chưa đặt được trên modem — bỏ kiểm tra khôi phục gốc theo mật khẩu");
+    }
+  }
   setStep("đang đọc thông tin SIM…");
   readAll();
   exitAt();

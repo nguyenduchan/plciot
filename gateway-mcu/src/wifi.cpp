@@ -69,6 +69,13 @@ bool reachableVia(const IPAddress& src) {
   return ok;
 }
 
+std::atomic<int> s_reach{0};      // 0 rảnh · 1 đang thử · 2 ra được · 3 không ra được
+uint32_t s_reachSrc = 0;
+void reachTask(void*) {
+  s_reach.store(reachableVia(IPAddress(s_reachSrc)) ? 2 : 3);
+  vTaskDelete(nullptr);
+}
+
 void setDns(esp_netif_t* h, const IPAddress& a, const IPAddress& b) {
   esp_netif_dns_info_t d = {};
   d.ip.type = ESP_IPADDR_TYPE_V4; d.ip.u_addr.ip4.addr = static_cast<uint32_t>(a); esp_netif_set_dns_info(h, ESP_NETIF_DNS_MAIN, &d);
@@ -327,12 +334,20 @@ void wifiLoop() {
     if (pref == "wifi") want = 2;
     else if (pref == "eth") want = 1;
     else {
-      if (!s_probeAt || now - s_probeAt >= (s_ethOk ? 60000UL : 30000UL)) {
-        s_probeAt = now ? now : 1;
-        bool ok = reachableVia(ETH.localIP());
+      // Thử Ethernet có ra Internet không chạy ở task riêng: DNS (≤ 3 s) + nối TCP (≤ 2,5 s) mỗi 30 s từng chặn task "lan" cả 2,5–5 s
+      // (lệnh USB, HTTP, Modbus slave đứng theo) khi dây cắm thẳng vào module RS485-ETH / PC — đo trên board lúc OTA qua 4G.
+      const int rs = s_reach.load();
+      if (rs >= 2) {
+        s_reach.store(0);
+        const bool ok = rs == 2;
         if (ok) { s_fails = 0; if (!s_ethOk) { s_ethOk = true; logf("Ethernet ra được Internet — dùng dây làm đường chính"); } }
         else if (s_ethOk && ++s_fails >= 3) { s_ethOk = false; s_fails = 0; logf("Ethernet không còn ra Internet — chuyển về Wi-Fi"); }
         else if (!s_ethOk && s_pref != 2) logf("Ethernet không ra Internet (vd. cắm thẳng PC) — Internet đi Wi-Fi, dây chỉ dùng trong LAN");
+      } else if (rs == 0 && (!s_probeAt || now - s_probeAt >= (s_ethOk ? 60000UL : 30000UL))) {
+        s_probeAt = now ? now : 1;
+        s_reachSrc = static_cast<uint32_t>(ETH.localIP());
+        s_reach.store(1);
+        if (xTaskCreatePinnedToCore(reachTask, "reach", kStackReach, nullptr, 1, nullptr, 0) != pdPASS) { s_reach.store(0); }
       }
       want = s_ethOk ? 1 : 2;
     }

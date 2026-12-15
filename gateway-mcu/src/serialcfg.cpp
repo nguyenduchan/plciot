@@ -90,6 +90,8 @@ void handle(const String& line) {
   } else if (cmd == "dev.direct") {        // bản dev: {"cmd":"dev.direct","On":false} tắt đường thẳng tới VPS (như admin tắt) → board đi WSS qua Cloudflare
     { const Lock l; g_cfg.cloudDirect = q["On"] | true; }
     cloudRestart(); r["Ok"] = true;
+  } else if (cmd == "dev.pintele") {        // bản dev: {"cmd":"dev.pintele","On":true} — server đổi nhịp lưu cũng không hạ nhịp gói giám sát (tới khi khởi động lại)
+    cloudPinIdleTele(q["On"] | true); r["Ok"] = true;
   } else if (cmd == "dev.otadry") {
     otaDryRun(); r["Ok"] = true;
   } else if (cmd == "modem.run") {         // bản dev: {"cmd":"modem.run","Op":"apply|reset|info|restart"}

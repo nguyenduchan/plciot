@@ -241,6 +241,7 @@ const uint32_t kWifiRebootDelayMs = 1000;
 // Modbus
 const uint32_t kTcpProbeConnectMs = 300;   // nối thử lại máy đã mất: chờ ngắn (mạng LAN nối được trong vài ms) — không để máy chết kéo chu kỳ của luồng
 const size_t kTcpLanes = 4;                 // số luồng đọc Modbus TCP song song (mỗi luồng giữ kTcpSlots / kTcpLanes khe kết nối riêng)
+const uint32_t kStackReach = 4096;          // task thử Ethernet có ra Internet không (wifi.cpp), chạy ngắn rồi tự xoá
 const uint32_t kStackPollT = 6144;          // luồng đọc Modbus TCP (chạy song song với luồng đọc RS485)
 const uint32_t kModemAtRepeatMs = 500;   // đọc lại AT trước khi kết luận modem bị khôi phục gốc / đổi chế độ
 const uint32_t kWriteRetryMs = 60;   // chờ trước khi gửi lại lệnh ghi Modbus TCP vừa lỗi gửi / nối (một lần)
@@ -350,7 +351,7 @@ const uint32_t kOtaMqBackoffMaxMs = 60000;   // đang tải dở: hỏi lại gi
 const uint32_t kOtaYieldAfterCmdMs = 3000, kOtaYieldMaxMs = 5000;
 const uint32_t kOtaReqGapMs = 120;           // 4G: giãn giữa hai yêu cầu đoạn (server chặn > 300 yêu cầu / 10 s / board)
 const uint32_t kOtaReqGapFastMs = 20;        // Wi-Fi / dây: nhịp tối thiểu giữa hai lần bổ sung cửa sổ tải
-const size_t kOtaMqWindow4g = 1;             // 4G: số đoạn (3840 B) hỏi trước cùng lúc — đường hẹp qua RS485, đo lại khi đổi
+const size_t kOtaMqWindow4g = 2;             // 4G: số đoạn (3840 B) hỏi trước cùng lúc — đường hẹp qua RS485, đo lại khi đổi
 const size_t kOtaMqWindow = 4;               // Wi-Fi / dây: số đoạn hỏi trước cùng lúc (tải song song). Trả lời về đúng thứ tự, ghi flash theo thứ tự
 const size_t kEventLogMax = size_t{24} * 1024;       // /events.log đầy → xoay vòng
 // nhật ký lỗi nghiêm trọng (errlog.cpp)

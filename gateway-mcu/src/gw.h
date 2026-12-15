@@ -503,6 +503,7 @@ void cloudExpedite();                            // logic tại biên vừa đ�
 String cloudStateName();                         // Disabled | Disconnected | Connecting | Connected (CloudState của C#)
 bool cloudPublishFwq(const String& json);        // gw/<id>/fwq: hỏi server thông tin / một đoạn firmware qua MQTT (khi HTTPS hỏng)
 // Việc cloud do admin yêu cầu (POST /api/cloud): register (value = LoginResult JSON) | enroll (value = QR). Trả (ok, câu báo).
+void cloudPinIdleTele(bool on);                     // bản dev (thang tải): bỏ qua nhịp lưu server đẩy xuống — gói giám sát luôn đi theo CloudTelemetryMinMs
 bool cloudAction(const String& action, const String& api, const String& value, String& msg);
 /// Ghép PC bằng webapp (OTP) thay cho nút BOOT: hỏi server (VPS hoặc server cài trên PC trong LAN) tài khoản của phiên webapp
 /// có sở hữu board này không. false + why khi không (chưa đăng ký cloud, không có server, không phải chủ…).

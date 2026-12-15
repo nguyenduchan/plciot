@@ -78,6 +78,7 @@ volatile bool s_wanted = false;   // cloud cần nối (chưa xét có mạng ha
 uint32_t s_nextTry = 0, s_backoff = kMqttBackoffMinMs;
 int s_connFails = 0;   // số lần nối hỏng liền nhau
 uint32_t s_lastTele = 0, s_expediteUntil = 0, s_liveUntil = 0;
+bool s_pinIdleTele = false;   // dev.pintele: bỏ qua storeEveryMs của server (thang tải)
 uint32_t s_teleSent = 0, s_teleGapMax = 0, s_teleLate = 0, s_teleGapLast = 0;   // đo nhịp gói giám sát: số gói, khoảng cách giữa hai gói (lớn nhất / gần nhất), số lần cách > kTeleLateMs
 volatile bool s_telePending = false;
 String s_lastStatus;
@@ -859,7 +860,7 @@ bool applyKitMain(JsonObjectConst kit, const String& qr, const String& api, Stri
     if (kit["device"].is<const char*>()) { c["Device"] = String(kit["device"].as<const char*>()); }
     c["MqttId"] = mqttId;
     if (kit["solution"].is<const char*>()) { c["Solution"] = String(kit["solution"].as<const char*>()); }
-    if (kit["storeEveryMs"].is<int>() && kit["storeEveryMs"].as<int>() >= 0) { c["CloudIdleTelemetryMs"] = kit["storeEveryMs"].as<int>(); }
+    if (!s_pinIdleTele && kit["storeEveryMs"].is<int>() && kit["storeEveryMs"].as<int>() >= 0) { c["CloudIdleTelemetryMs"] = kit["storeEveryMs"].as<int>(); }
     if (kit["retentionDays"].is<int>() && kit["retentionDays"].as<int>() >= 0) { c["CloudRetentionDays"] = kit["retentionDays"].as<int>(); }
     if (kit["telemetryMinMs"].is<int>() && kit["telemetryMinMs"].as<int>() > 0) { c["CloudTelemetryMinMs"] = kit["telemetryMinMs"].as<int>(); c["CloudTelemetryFastMs"] = kit["telemetryMinMs"].as<int>(); }
     const JsonObjectConst m = kit["mqtt"];
@@ -1010,7 +1011,7 @@ void refreshApply(JsonDocument& k) {
     };
     const char* ck = k["cmdKey"] | static_cast<const char*>(nullptr);
     if (ck != nullptr && ck[0] != '\0') { setIf("CloudCmdKey", k["cmdKey"]); }
-    if (k["storeEveryMs"].is<int>() && k["storeEveryMs"].as<int>() >= 0) { setIf("CloudIdleTelemetryMs", k["storeEveryMs"]); }
+    if (!s_pinIdleTele && k["storeEveryMs"].is<int>() && k["storeEveryMs"].as<int>() >= 0) { setIf("CloudIdleTelemetryMs", k["storeEveryMs"]); }
     if (k["telemetryMinMs"].is<int>() && k["telemetryMinMs"].as<int>() > 0) { setIf("CloudTelemetryMinMs", k["telemetryMinMs"]); setIf("CloudTelemetryFastMs", k["telemetryMinMs"]); }
     if (k["retentionDays"].is<int>() && k["retentionDays"].as<int>() >= 0) { setIf("CloudRetentionDays", k["retentionDays"]); }
     if (k["claimed"].is<bool>()) { setIf("CloudSendData", k["claimed"]); }
@@ -1382,6 +1383,7 @@ bool cloudLinkOk() { return s_link; }   // MQTT đang nối = đường mạng h
 bool cloudPublishFwq(const String& json) { return publish("fwq", json, false); }
 void cloudRestart() {
   const String k = connKey();
+void cloudPinIdleTele(bool on) { s_pinIdleTele = on; }
   if (k != s_connKey) { s_restart = true; } else { s_republish = true; }
 }
 
