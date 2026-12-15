@@ -13,7 +13,7 @@ param(
   [switch]$WithScript,   # nap script Berry 8 DO (tools/stress8do.be) truoc khi do: tai nang = doc Modbus + script + cloud
   [switch]$WithOta,      # trong luc do, tai thu firmware qua MQTT (dev.otadry) va do goi giam sat / lenh dieu khien TRONG luc tai
   [int]$CtlMaxMs = 1500, [int]$OtaMaxSec = 900,   # 4G: ~4 KB/s => 1,9 MB ~ 8 phut # lenh dieu khien (USB->ghi Modbus xong) lon nhat cho phep
-  [switch]$NoTele, [switch]$Continue, [int]$MaxLate = 1, [switch]$Only,                            # -Only: chi chay bac -From (de nap san mot muc tai roi thu tiep, vd script)
+  [switch]$NoTele, [switch]$Continue, [int]$MaxLate = 1, [switch]$OtaTimeFree, [int]$OtaWindowSec = 180, [switch]$Only,                            # -Only: chi chay bac -From (de nap san mot muc tai roi thu tiep, vd script)
                            # -Continue: khong dung o bac khong dat, chay het cac bac (lay bang day du)
                                            # bo qua dieu kien goi giam sat 1 s/lan
 
@@ -109,7 +109,7 @@ for ($n = $From; $n -le $(if ($Only) { $From } else { $stages.Count }); $n++) {
     'Bac ' + $n + ': tai thu firmware (OTA) trong luc do...'
     $null = Send '{"cmd":"dev.otadry"}' 8000
     $done = $false; $sw = [Diagnostics.Stopwatch]::StartNew(); $k = 0
-    while ($sw.Elapsed.TotalSeconds -lt $OtaMaxSec -and -not $done) {
+    while ($sw.Elapsed.TotalSeconds -lt $(if ($OtaTimeFree) { $OtaWindowSec } else { $OtaMaxSec }) -and -not $done) {
       $w = Send ('{"cmd":"api","Method":"POST","Path":"/api/write","Body":{"Child":"ctl","Field":"w","Value":' + (400 + ($k++ % 50)) + '}}') 8000
       if ($w.Json -match '"Ok":true') { $otaLat += $w.Ms }
       Start-Sleep -Milliseconds 1500; Pump
@@ -120,7 +120,7 @@ for ($n = $From; $n -le $(if ($Only) { $From } else { $stages.Count }); $n++) {
     $om = [regex]::Match($oTxt, 'trong (\d+) s, SHA-256 (\S+)')
     $oRate = if ($otTele0 -and $otTele1 -and $oSec -gt 5) { ($otTele1.Sent - $otTele0.Sent) / $oSec } else { -1 }; $oLate = if ($otTele0 -and $otTele1) { $otTele1.Late - $otTele0.Late } else { 0 }
     $oLatMax = if ($otaLat.Count) { ($otaLat | Measure-Object -Maximum).Maximum } else { 99999 }
-    $otaOk = $om.Success -and $om.Groups[2].Value -like 'KH*' -and ($NoTele -or ($oRate -ge 0.95 -and $oLate -le $MaxLate)) -and $oLatMax -le $CtlMaxMs
+    $otaOk = (($om.Success -and $om.Groups[2].Value -like 'KH*') -or ($OtaTimeFree -and -not $om.Success)) -and ($NoTele -or ($oRate -ge 0.95 -and $oLate -le $MaxLate)) -and $oLatMax -le $CtlMaxMs
     $otaTxt = " | OTA: {0} {1} s, goi {2:N2}/s tre {3} lan, dieu khien lon nhat {4} ms" -f $(if ($om.Success) { $om.Groups[2].Value } else { 'KHONG XONG' }), $(if ($om.Success) { $om.Groups[1].Value } else { [int]$sw.Elapsed.TotalSeconds }), $oRate, $oLate, $oLatMax
   }
   Pump; $tele1 = (ApiGet '/api/state').Diag.Tele; $teleSec = ((Get-Date) - $teleT0).TotalSeconds

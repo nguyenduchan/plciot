@@ -1129,7 +1129,10 @@ void runBridge() {
     String op; { const MLock l; op = s_st.op; }
     noteFault(moved ? String("4G: đóng đường dữ liệu để đặt địa chỉ server mới") : op.length() ? "4G: đóng đường dữ liệu cho việc modem: " + op : String("4G: đóng đường dữ liệu (modem tắt / bị khoá)"));
   }
-  if (moved) { s_applied = false; }   // server cấp địa chỉ khác: đặt lại socket
+  if (moved) {   // server cấp địa chỉ khác: đặt lại socket NGAY (không đợi kModemCheckMs = 5 phút — đo 2026-12-15: cloud 4G mất ~5 phút sau mỗi lần đổi địa chỉ)
+    logf("Modem: địa chỉ đích đổi: %s → %s", s_appliedTarget.c_str(), linkTarget().c_str());
+    s_applied = false; s_nextCheck = millis();
+  }
   logf("Modem: tạm đóng đường dữ liệu 4G");
 }
 
