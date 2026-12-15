@@ -405,7 +405,7 @@ void engineBegin() {
   xTaskCreatePinnedToCore(task, "poll", kStackPoll, nullptr, 1, &s_task, 1);
   for (size_t k = 0; k < kTcpLanes; k++) {
     s_laneDone.at(k) = xSemaphoreCreateBinary();
-    xTaskCreatePinnedToCore(laneTask, kLaneNames.at(k), kStackPollT, reinterpret_cast<void*>(k), 1, &s_laneTask.at(k), 1);
+    xTaskCreatePinnedToCore(laneTask, kLaneNames.at(k), kStackPollT, reinterpret_cast<void*>(k), kPrioLane, &s_laneTask.at(k), 1);
   }
 }
 
@@ -413,6 +413,7 @@ void engineDiag(JsonObject out) {
   out["Cycles"] = s_cycles; out["Skipped"] = s_skipped; out["Heap"] = s_heapLast; out["HeapMax"] = s_heapMax;
   out["CycMs"] = s_cycLast; out["CycPeakMs"] = s_cycPeak; out["Active"] = s_cycActive; out["Ok"] = s_cycOk;
   out["ApplyHeap"] = s_applyHeapLast; out["ApplyHeapMax"] = s_applyHeapMax;
+  tcpStatsDiag(out["Tcp"].to<JsonObject>());
   const Lock l;
   out["Fields"] = static_cast<uint32_t>(s_slots.size());
 }

@@ -28,7 +28,9 @@ Cfg g_cfg;
 int g_rev = 0;
 SemaphoreHandle_t g_lock = xSemaphoreCreateRecursiveMutex();
 SemaphoreHandle_t g_bus = xSemaphoreCreateRecursiveMutex();
-SemaphoreHandle_t g_tcpBus[kTcpLanes] = {xSemaphoreCreateRecursiveMutex(), xSemaphoreCreateRecursiveMutex()};
+static_assert(kTcpLanes == 4, "thêm một xSemaphoreCreateRecursiveMutex() cho mỗi luồng TCP mới");
+// Mỗi luồng một khoá. Trước đây chỉ khởi tạo 2/4: luồng 3 và 4 có khoá rỗng → BusLockFor bỏ qua, hai luồng cùng chạm một khe TCP (ghi điều khiển / thử script) không được chặn nhau (phát hiện 2026-12-16).
+SemaphoreHandle_t g_tcpBus[kTcpLanes] = {xSemaphoreCreateRecursiveMutex(), xSemaphoreCreateRecursiveMutex(), xSemaphoreCreateRecursiveMutex(), xSemaphoreCreateRecursiveMutex()};
 Cap g_lockCap;   // chỉ cho phân tích tĩnh (gw.h)
 
 bool g_locked = false;

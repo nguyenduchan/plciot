@@ -342,6 +342,7 @@ MbErr mbRead(const Field& f, int addr, int count, Span<uint16_t> out);
 void tcpConnectMs(uint8_t lane, uint32_t ms);          // modbus.cpp: thời gian chờ nối của luồng (0 = mặc định kModbusTcpMs)
 uint8_t tcpLaneOf(const Field& f);                      // modbus.cpp: luồng TCP phụ trách máy (host:port) của field — chọn khoá bus + khe kết nối
 void tcpLaneSet(const std::vector<std::pair<Field, uint8_t>>& hosts);   // engine.cpp (lúc dựng kế hoạch): phân máy cho các luồng
+void tcpStatsDiag(JsonObject out);                    // modbus.cpp: Diag.Poll.Tcp — thời gian trung bình / lớn nhất mỗi giao dịch Modbus TCP, tách phần chờ trả lời
 MbErr mbWrite(const Field& f, int addr, Span<const uint16_t> words);
 // debug từ xa: gửi byte thô trên RS485 (khung truyền tạm), nhận tới khi dây im; crc16 Modbus
 MbErr rs485Raw(int baud, const String& parity, Span<const uint8_t> tx, Span<uint8_t> rx, size_t& got, uint32_t waitMs);

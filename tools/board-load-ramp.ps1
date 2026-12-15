@@ -13,7 +13,7 @@ param(
   [switch]$WithScript,   # nap script Berry 8 DO (tools/stress8do.be) truoc khi do: tai nang = doc Modbus + script + cloud
   [switch]$WithOta,      # trong luc do, tai thu firmware qua MQTT (dev.otadry) va do goi giam sat / lenh dieu khien TRONG luc tai
   [int]$CtlMaxMs = 1500, [int]$OtaMaxSec = 900,   # 4G: ~4 KB/s => 1,9 MB ~ 8 phut # lenh dieu khien (USB->ghi Modbus xong) lon nhat cho phep
-  [switch]$NoTele, [switch]$Continue, [int]$MaxLate = 1, [switch]$OtaTimeFree, [int]$OtaWindowSec = 180, [switch]$Only,                            # -Only: chi chay bac -From (de nap san mot muc tai roi thu tiep, vd script)
+  [switch]$NoTele, [switch]$Continue, [int]$MaxLate = 1, [switch]$OtaTimeFree, [switch]$Fast, [switch]$Quick, [int]$UsbLineMax = 32000, [int]$FastGroups = 0, [int]$FastHosts = 6, [int]$OtaWindowSec = 180, [switch]$Only,                            # -Only: chi chay bac -From (de nap san mot muc tai roi thu tiep, vd script)
                            # -Continue: khong dung o bac khong dat, chay het cac bac (lay bang day du)
                                            # bo qua dieu kien goi giam sat 1 s/lan
 
@@ -28,6 +28,14 @@ $stages = @(
   @('502:12','503:12','504:8','510:1','511:1','512:1','513:1','520:20'),
   @('502:16','503:12','504:8','510:1','511:1','512:1','513:1','520:32'))
 $fpd = 2
+if ($Fast) {   # bo stage NHANH: 8 may Modbus TCP (cong 530-537, tra loi ~1 ms), 1 field / thiet bi — tim bug (socket, bo nho, task) thay vi mo phong RS485 sat thuc te
+  $stages = @(1, 2, 4, 6, 8, 10, 12, 14) | % { $k = $_; ,@(530..(529 + $FastHosts) | % { "${_}:$k" }) }
+}
+if ($Fast -and $FastGroups -gt 0) {   # MOT bac duy nhat voi dung so nhom (chia deu cho 8 may): dung khi da uoc luong tai toi da, khong tang dan
+  $per = [int][Math]::Floor($FastGroups / $FastHosts); $extra = $FastGroups % $FastHosts
+  $stages = @(, @(530..(529 + $FastHosts) | % { $u = $per + $(if (($_ - 530) -lt $extra) { 1 } else { 0 }); "${_}:$u" }))
+}
+$ctlPort = $(if ($Fast) { '530' } else { '510' })   # ctl / inp dung chung may voi stage (khong them may thu 9: board chi co 8 khe ket noi)
 $sp = New-Object IO.Ports.SerialPort $Com, 115200
 $sp.DtrEnable = $true; $sp.Encoding = [Text.Encoding]::UTF8; $sp.ReadTimeout = 100; $sp.WriteTimeout = 5000; $sp.Open()
 $script:log = New-Object Text.StringBuilder; $script:wFail = 0
@@ -66,8 +74,8 @@ function StageConfig($specs) {
     for ($u = 1; $u -le [int]$units; $u++) { for ($i = 0; $i -lt $fpd; $i++) {
       [void]$pack.Add([ordered]@{ Child = "s${port}_$u"; Field = "r$i"; Address = $i; Scale = 1; Protocol = 'ModbusTcp'; Access = 'Read'; DataType = 'UInt16'; Enabled = $true; Min = 0; Max = 65535; Params = [ordered]@{ host = $SimHost; port = $port; unit = "$u"; fc = '3' } }) } }
   }
-  [void]$pack.Add([ordered]@{ Child = 'ctl'; Field = 'w'; Address = 90; Scale = 1; Protocol = 'ModbusTcp'; Access = 'ReadWrite'; DataType = 'UInt16'; Enabled = $true; Min = 0; Max = 65535; Params = [ordered]@{ host = $SimHost; port = '510'; unit = '1'; fc = '3' } })
-  for ($i = 0; $i -lt 8; $i++) { [void]$pack.Add([ordered]@{ Child = 'inp'; Field = "a$i"; Address = 90 + $i; Scale = 1; Protocol = 'ModbusTcp'; Access = 'Read'; DataType = 'UInt16'; Enabled = $true; Min = 0; Max = 65535; Params = [ordered]@{ host = $SimHost; port = '510'; unit = '1'; fc = '3' } }) }   # dau vao cho script offline: test ghi thanh ghi 90..97 cua cong 510
+  [void]$pack.Add([ordered]@{ Child = 'ctl'; Field = 'w'; Address = 90; Scale = 1; Protocol = 'ModbusTcp'; Access = 'ReadWrite'; DataType = 'UInt16'; Enabled = $true; Min = 0; Max = 65535; Params = [ordered]@{ host = $SimHost; port = $ctlPort; unit = '1'; fc = '3' } })
+  for ($i = 0; $i -lt 8; $i++) { [void]$pack.Add([ordered]@{ Child = 'inp'; Field = "a$i"; Address = 90 + $i; Scale = 1; Protocol = 'ModbusTcp'; Access = 'Read'; DataType = 'UInt16'; Enabled = $true; Min = 0; Max = 65535; Params = [ordered]@{ host = $SimHost; port = $ctlPort; unit = '1'; fc = '3' } }) }   # dau vao cho script offline: test ghi thanh ghi 90..97 cua cong 510
   $cfg = $orig.Config | ConvertTo-Json -Depth 10 | ConvertFrom-Json; $cfg.CloudIdleTelemetryMs = 0;   # 0 = luon gui theo CloudTelemetryMinMs (1 s), khong ha nhip 60 s khi khong ai xem
   $cfg.Pack = $pack.ToArray(); $cfg.PollMs = $PollMs
   [ordered]@{ cmd = 'api'; Method = 'PUT'; Path = '/api/config'; Body = @{ Config = $cfg } } | ConvertTo-Json -Depth 12 -Compress
@@ -80,13 +88,13 @@ $null = Send '{"cmd":"dev.pintele","On":true}' 8000   # server day nhip luu 60 s
 $rd = Send '{"cmd":"dev.direct","On":true}' 15000; 'dev.direct On (MQTTS THANG toi VPS, khong qua Cloudflare): ' + $rd.Json; Start-Sleep -Seconds 20
 $best = 0; $failed = 0; $report = @()
 for ($n = $From; $n -le $(if ($Only) { $From } else { $stages.Count }); $n++) {
-  $specs = $stages[$n - 1]; $fpd = $(if ($n -ge 8) { 1 } else { 2 })   # bac 8: 1 field / thiet bi de dong lenh USB khong qua 32 KB
+  $specs = $stages[$n - 1]; $fpd = $(if ($Fast -or $n -ge 8) { 1 } else { 2 })   # bac 8: 1 field / thiet bi de dong lenh USB khong qua 32 KB
   $line = StageConfig $specs
   $groups = (($specs | % { [int](($_ -split ':')[1]) } | Measure-Object -Sum).Sum)
-  if ($line.Length -gt 32000) { "Bac ${n}: cau hinh $($line.Length) B > 32 KB (gioi han USB): dung."; break }
+  if ($line.Length -gt $UsbLineMax) { "Bac ${n}: cau hinh $($line.Length) B > 32 KB (gioi han USB): dung."; break }
   $t0 = $script:log.Length
   "Bac ${n}: nap cau hinh ($($line.Length) B)..."
-  $r = SendRetry $line 45000
+  $r = SendRetry $line $(if ($line.Length -gt 40000) { 150000 } else { 45000 })
   if (-not $r.Json -or $r.Json -notmatch '"Running":true') { "Bac ${n}: nap cau hinh LOI: $($r.Json)"; $failed = $n; break }
   if ($WithScript) {
     "Bac ${n}: nap script..."
@@ -95,8 +103,8 @@ for ($n = $From; $n -le $(if ($Only) { $From } else { $stages.Count }); $n++) {
     if ($rs.Json -notmatch '"Ok":true') { "Bac ${n}: nap script LOI: $($rs.Json)"; $failed = $n; break }
   }
   "Bac ${n}: on dinh + do..."
-  Start-Sleep -Seconds 35; Pump; $t0 = $script:log.Length; $tele0 = (ApiGet '/api/state').Diag.Tele; $teleT0 = Get-Date   # bo cua so health dau (nối may moi / chu ky dau sau khi nap cau hinh); chi xet tu day
-  Start-Sleep -Seconds ($SettleSec - 35); Pump
+  Start-Sleep -Seconds $(if ($Quick) { 10 } else { 35 }); Pump; $t0 = $script:log.Length; $tele0 = (ApiGet '/api/state').Diag.Tele; $teleT0 = Get-Date   # bo cua so health dau (nối may moi / chu ky dau sau khi nap cau hinh); chi xet tu day
+  if (-not $Quick) { Start-Sleep -Seconds ($SettleSec - 35) }; Pump
   $cyc = @(); $act = 0; $ok = 0; $heap = 0; $heapMin = 0; $gaps = @{}
   1..3 | % { $d = (ApiGet '/api/state').Diag; $cyc += [int]$d.Poll.CycMs; if (($d.Poll.Active - $d.Poll.Ok) -le ($act - $ok) -or $act -eq 0) { $act = $d.Poll.Active; $ok = $d.Poll.Ok }; $heap = $d.HeapFree; $heapMin = $d.HeapMin
     foreach ($p in $d.Tasks.PSObject.Properties) { if ($p.Value.MaxGapMs -gt 2000) { $gaps[$p.Name] = $p.Value.MaxGapMs } }; Start-Sleep -Seconds 2 }

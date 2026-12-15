@@ -19,6 +19,15 @@ void devSetWifiOff(bool off);
 #ifndef GW_SIM
 namespace {
 String s_line;
+size_t s_lineCap = 0;   // dung lượng đã giữ cho s_line: String += từng ký tự cấp lại bộ đệm mỗi 16 byte → dòng 260 KB (1000 field) chép lại hàng GB, task loop im > 8 s (wdt:loop, đo 2026-12-15)
+void lineAppend(char c) {
+  if (s_line.length() + 1U >= s_lineCap) {
+    s_lineCap = s_lineCap < 1024U ? 1024U : s_lineCap * 2U;
+    if (!s_line.reserve(static_cast<unsigned int>(s_lineCap))) { s_line = ""; s_lineCap = 0; return; }
+  }
+  s_line += c;
+}
+void lineClear() { s_line = ""; s_lineCap = 0; }
 
 void reply(JsonDocument& d) {
   String s; serializeJson(d, s);
@@ -54,7 +63,7 @@ void handle(const String& line) {
     const String m = q["Method"] | "GET", p = q["Path"] | "";
     if (m != "GET" && m != "PUT" && m != "POST" && m != "DELETE") { r["Ok"] = false; r["Err"] = "bad_method"; reply(r); return; }
     String b;
-    if (q["Body"].is<const char*>()) { b = q["Body"].as<const char*>(); } else if (!q["Body"].isNull()) { serializeJson(q["Body"], b); }
+    if (q["Body"].is<const char*>()) { b = q["Body"].as<const char*>(); } else if (!q["Body"].isNull()) { { b.reserve(static_cast<unsigned int>(measureJson(q["Body"])) + 16U); serializeJson(q["Body"], b); } }
     q.clear();   // giải phóng RAM của dòng lệnh dài trước khi chạy route
     String resp; const int st = apiUsb(m, p, b, resp);
     resp.trim();
@@ -107,9 +116,9 @@ void serialCfgLoop() {
   for (size_t k = 0; k < kSerialCfgMaxBytes && Serial.available(); k++) {   // có giới hạn mỗi lượt: máy gửi dồn dập không giữ main
     char c = static_cast<char>(Serial.read());
     if (c == '\r') continue;
-    if (c == '\n') { String l = s_line; s_line = ""; l.trim(); if (l.length() && l[0] == '{') handle(l); continue; }
+    if (c == '\n') { String l = std::move(s_line); lineClear(); l.trim(); if (l.length() && l[0] == '{') handle(l); continue; }
     // dòng thường tối đa 512 byte; riêng lệnh "api" (cấu hình lớn) tới kSerialApiLineMax. Quá dài: bỏ
-    if (s_line.length() < kSerialCfgLineMax || (s_line.startsWith("{\"cmd\":\"api\"") && s_line.length() < kSerialApiLineMax)) { s_line += c; } else { s_line = ""; }
+    if (s_line.length() < kSerialCfgLineMax || (s_line.startsWith("{\"cmd\":\"api\"") && s_line.length() < kSerialApiLineMax)) { lineAppend(c); } else { lineClear(); }
   }
 }
 #else

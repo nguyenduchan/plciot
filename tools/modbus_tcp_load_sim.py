@@ -27,6 +27,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--spec', action='append', help='cổng:loại:tham số:số_unit[:maxconn]; lặp được')
 ap.add_argument('--drop', type=float, default=0.0)
 ap.add_argument('--fail', type=int, action='append', default=[], help='unit không bao giờ trả lời (trên mọi cổng rtu)')
+ap.add_argument('--nodelay', action='store_true', help='bỏ MỌI độ trễ trả lời (cả kiểu rtu): đo giới hạn của chính board, không mô phỏng RS485')
 ap.add_argument('--idle', type=float, default=30.0, help='giây: ngắt kết nối nhàn rỗi (module thật có tuỳ chọn này)')
 ap.add_argument('--regs', type=int, default=100, help='số thanh ghi mỗi unit (đọc được 0..regs-1, ghi được từ 90); chạy thường trực dùng 10000')
 a = ap.parse_args()
@@ -94,9 +95,10 @@ class Port:
                         if code is None:   # unit không có: bus chờ hết thời gian trả lời (module thật ~ 200–500 ms)
                             await asyncio.sleep(0.3)
                         else:
-                            await asyncio.sleep((random.uniform(2, 4) + self.proc.get(unit, 15) + self.wire_ms(len(pdu) + 3, len(resp) + 3)) / 1000)
+                            await asyncio.sleep(0 if a.nodelay else (random.uniform(2, 4) + self.proc.get(unit, 15) + self.wire_ms(len(pdu) + 3, len(resp) + 3)) / 1000)
                 else:
-                    await asyncio.sleep(max(0.5, random.gauss(self.param, self.param / 3)) / 1000 + len(resp) * 0.00003)
+                    d = max(0.5, random.gauss(self.param, self.param / 3)) / 1000 + len(resp) * 0.00003
+                    await asyncio.sleep(0 if a.nodelay or d < 0.003 else d)   # Windows: sleep(<~15 ms) thực tế ngủ ~15,6 ms (đo 2026-12-15) — trễ dưới 3 ms thì không ngủ, chỉ nhường vòng lặp
                 if code is None: self.err += 1; resp = bytes([pdu[0] | 0x80, 0x0B])
                 elif code: self.err += 1
                 writer.write(struct.pack('>HHHB', tid, 0, len(resp) + 1, unit) + resp)

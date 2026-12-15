@@ -120,7 +120,22 @@ struct SlotBusy {   // giữ cờ bận của khe suốt giao dịch
   ~SlotBusy() { if (ok) { b.store(false); } }
   SlotBusy(const SlotBusy&) = delete; SlotBusy& operator=(const SlotBusy&) = delete; SlotBusy(SlotBusy&&) = delete; SlotBusy& operator=(SlotBusy&&) = delete;
 };
+// Chẩn đoán: thời gian mỗi giao dịch Modbus TCP (ghi từ các luồng đọc, đọc từ main — số nguyên đơn, chấp nhận lệch nhẹ).
+std::array<std::atomic<uint32_t>, 6> s_hW{}, s_hH{};   // phân bố thời gian ghi / chờ 7 byte đầu: <0,5 · <1 · <2 · <5 · <10 · ≥10 ms
+void histAdd(std::array<std::atomic<uint32_t>, 6>& h, uint32_t us) { const size_t i = us < 500U ? 0U : us < 1000U ? 1U : us < 2000U ? 2U : us < 5000U ? 3U : us < 10000U ? 4U : 5U; h.at(i).fetch_add(1U); }
+std::atomic<uint32_t> s_stN{0}, s_stTotUs{0}, s_stWaitUs{0}, s_stMaxMs{0}, s_stConn{0}, s_stPreUs{0}, s_stWrUs{0}, s_stBodyUs{0};
+}  // namespace
+void tcpStatsDiag(JsonObject out) {
+  const uint32_t n = s_stN.load();
+  out["N"] = n; out["Connects"] = s_stConn.load(); out["MaxMs"] = s_stMaxMs.load();
+  out["PreAvgUs"] = n ? s_stPreUs.load() / n : 0U; out["WriteAvgUs"] = n ? s_stWrUs.load() / n : 0U; out["BodyAvgUs"] = n ? s_stBodyUs.load() / n : 0U;
+  out["AvgUs"] = n ? s_stTotUs.load() / n : 0U; out["WaitAvgUs"] = n ? s_stWaitUs.load() / n : 0U;   // Wait = từ lúc ghi xong tới khi đủ 7 byte đầu
+  { JsonArray hw = out["HistWrite"].to<JsonArray>(), hh = out["HistWait"].to<JsonArray>(); for (size_t i = 0; i < s_hW.size(); i++) { hw.add(s_hW.at(i).exchange(0U)); hh.add(s_hH.at(i).exchange(0U)); } }
+  s_stPreUs = 0; s_stWrUs = 0; s_stBodyUs = 0; s_stN = 0; s_stTotUs = 0; s_stWaitUs = 0; s_stMaxMs = 0; s_stConn = 0;
+}
+namespace {
 MbErr tcpTransact(const Field& f, Span<const uint8_t> pdu, Span<uint8_t> resp, size_t wantPdu) {
+  const uint32_t us0 = micros();
   const uint8_t lane = t_laneHeld >= 0 ? static_cast<uint8_t>(t_laneHeld) : tcpLaneOf(f);   // luồng đang giữ khoá = luồng của khe (tra bảng lại có thể khác nếu kế hoạch vừa đổi)
   TcpSlot* const slot = tcpSlot(f, lane);
   if (slot == nullptr) { return MbErr::NoTcp; }
@@ -134,7 +149,7 @@ MbErr tcpTransact(const Field& f, Span<const uint8_t> pdu, Span<uint8_t> resp, s
     s_sock.stop();
     if (!sockCanOpen()) { return MbErr::ConnectFailed; }
     if (!s_sock.connect(slot->host.data(), slot->port, cm != 0U ? cm : kModbusTcpMs)) { return MbErr::ConnectFailed; }
-    s_sock.setNoDelay(true); fresh = true;
+    s_sock.setNoDelay(true); fresh = true; s_stConn.fetch_add(1U);
   }
   const uint16_t tid = ++s_tid;
   // Cả khung (MBAP + PDU) đi trong MỘT lần ghi: module RS485 → Ethernet (ZLAN / Waveshare) coi mỗi gói TCP là một lệnh, tách đôi là không trả lời.
@@ -142,6 +157,7 @@ MbErr tcpTransact(const Field& f, Span<const uint8_t> pdu, Span<uint8_t> resp, s
   if (pdu.size() > kMbFrameMax) { return MbErr::BadFrame; }
   std::copy(pdu.begin(), pdu.end(), adu.begin() + 7);
   for (size_t k = 0; k < kMbFrameMax && s_sock.available(); k++) { s_sock.read(); }   // bỏ byte cũ — có giới hạn (thiết bị gửi dồn dập)
+  const uint32_t usPre = micros(); s_stPreUs.fetch_add(usPre - us0);
   size_t wr = s_sock.write(adu.data(), pdu.size() + 7);
   if (wr != pdu.size() + 7 && !fresh) {   // socket cũ đã bị phía thiết bị đóng (timeout rảnh của module RS485-Ethernet…): nối lại, gửi lại đúng một lần
     s_sock.stop();
@@ -150,9 +166,10 @@ MbErr tcpTransact(const Field& f, Span<const uint8_t> pdu, Span<uint8_t> resp, s
     wr = s_sock.write(adu.data(), pdu.size() + 7);
   }
   if (wr != pdu.size() + 7) { s_sock.stop(); return MbErr::TxFailed; }
-  std::array<uint8_t, 7> rh{}; size_t got = 0; const uint32_t t0 = millis();
+  std::array<uint8_t, 7> rh{}; size_t got = 0; const uint32_t t0 = millis(); const uint32_t usW = micros(); s_stWrUs.fetch_add(usW - usPre); histAdd(s_hW, usW - usPre);
   while (got < rh.size() && millis() - t0 < kModbusTcpMs) { if (s_sock.available()) { rh[got++] = lo8(static_cast<uint32_t>(s_sock.read())); } else { delay(1); } }
   if (got < rh.size()) { s_sock.stop(); return MbErr::Timeout; }
+  const uint32_t usH = micros(); s_stWaitUs.fetch_add(usH - usW); histAdd(s_hH, usH - usW);
   size_t len = static_cast<size_t>((static_cast<unsigned>(rh[4]) << 8) | rh[5]); len = len ? len - 1 : 0;
   // PDU ít nhất 2 byte (mã hàm + dữ liệu / mã lỗi): khung ngắn hơn trước đây làm đọc resp[0] chưa ghi
   if (len < 2 || len > resp.size() || ((rh[0] << 8) | rh[1]) != tid) { s_sock.stop(); return MbErr::BadFrame; }
@@ -160,6 +177,8 @@ MbErr tcpTransact(const Field& f, Span<const uint8_t> pdu, Span<uint8_t> resp, s
   while (got < len && millis() - t0 < kModbusTcpMs) { if (s_sock.available()) { resp[got++] = lo8(static_cast<uint32_t>(s_sock.read())); } else { delay(1); } }
   if (got < len) { s_sock.stop(); return MbErr::Timeout; }
   netTcpAlive();
+  s_stBodyUs.fetch_add(micros() - usH);
+  { const uint32_t us = micros() - us0; s_stN.fetch_add(1U); s_stTotUs.fetch_add(us); const uint32_t ms = us / 1000U; if (ms > s_stMaxMs.load()) { s_stMaxMs = ms; } }
   if (resp[0] & 0x80) { return exErr(resp[1]); }
   if (len < wantPdu) { return MbErr::ShortFrame; }
   return MbErr::Ok;

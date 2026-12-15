@@ -99,7 +99,7 @@ const uint32_t kErrLockMs = 2000;            // nhật ký lỗi: không lấy �
 const uint32_t kModemDrainMaxMs = 1000;      // xả byte cũ của modem: modem phát liên tục quá ngần này = bất thường, thôi xả (không quay mãi)
 const size_t kWsPumpMaxSteps = 4096;         // WebSocket: số bước bóc khung tối đa mỗi lần gọi (phần còn lại để lần sau)
 const size_t kSerialCfgLineMax = 512;        // cổng USB: dòng lệnh thường tối đa ngần này byte
-const size_t kSerialApiLineMax = 32768;      // riêng lệnh {"cmd":"api"} (PUT /api/config…): dòng dài tới ngần này byte
+const size_t kSerialApiLineMax = 393216;     // riêng lệnh {"cmd":"api"} (PUT /api/config…): dòng dài tới ngần này byte (384 KB: cấu hình kFieldsMax = 1024 field ≈ 260 KB; String tăng dần trong PSRAM)
 const size_t kSerialCfgMaxBytes = 512;      // cổng USB cấu hình: tối đa ngần này byte mỗi lượt loop() (máy gửi dồn dập không giữ main)
 const uint32_t kMaxBlockMs = 15000;          // KHÔNG task nào được im lặng quá ngần này (hạn watchdog tối đa) — xem gw.h, mục wdt.cpp
 const uint32_t kWdLoopMs = 8000;             // loop(): máy trạng thái không chặn
@@ -240,6 +240,7 @@ const uint32_t kWifiRebootMs = 2UL * 3600 * 1000;   // phương án cuối: mấ
 const uint32_t kWifiRebootDelayMs = 1000;
 // Modbus
 const uint32_t kTcpProbeConnectMs = 300;   // nối thử lại máy đã mất: chờ ngắn (mạng LAN nối được trong vài ms) — không để máy chết kéo chu kỳ của luồng
+const unsigned kPrioLane = 1;            // ưu tiên task đọc Modbus TCP = ưu tiên loop/cloud/poll trên lõi 1. ĐỪNG nâng lên 2: thử 2026-12-16 ở tải 80% làm cloud/loop/sync bị đói CPU → wdt:cloud / wdt:loop / wdt:sync lặp (16 lần khởi động lại trong 12 phút); lợi chỉ ~2 ms mỗi giao dịch
 const size_t kTcpLanes = 4;                 // số luồng đọc Modbus TCP song song (mỗi luồng giữ kTcpSlots / kTcpLanes khe kết nối riêng)
 const uint32_t kSockSampleMs = 1000, kSockLogGapMs = 60000;   // sockmon.cpp: lấy mẫu số socket mở / ghi log liệt kê khi gần cạn
 const uint32_t kSockLimit = 16, kSockWarn = 13, kSockReserve = 2;                // CONFIG_LWIP_MAX_SOCKETS của Arduino-ESP32 3.3

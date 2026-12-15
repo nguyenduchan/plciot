@@ -251,6 +251,10 @@ bool txSend(const String& b, TxQueue& t, uint32_t passStart) {
     if (it->reliable && it->sent && millis() - it->at < kRelAckMs) { flying++; ++it; continue; }
     if (it->reliable && flying >= t.inflight) { return true; }
     if (it->sent) { it->dup = true; s_ackResent = s_ackResent + 1; modemTraceDump(); logf("Chưa được xác nhận sau %u s — gửi lại %s", static_cast<unsigned>(kRelAckMs / 1000), it->kind.c_str()); }
+    if (!it->reliable && it->payload.length() + b.length() + it->kind.length() + 16U > kMqttBufferBytes) {   // quá bộ đệm MQTT / max_packet_size của broker: gửi lại mãi cũng không được (đo 2026-12-15: config 21 KB → vòng lặp hàng trăm lần mỗi giây, nghẽn log + CPU, kẹt cổng USB)
+      logErr("Bỏ gói %s: %u byte vượt giới hạn %u byte của bản tin MQTT", it->kind.c_str(), static_cast<unsigned>(it->payload.length()), static_cast<unsigned>(kMqttBufferBytes));
+      t.bytes -= it->payload.length(); it = t.q.erase(it); continue;
+    }
     if (!txWrite(b + "/" + it->kind, *it)) { return false; }
     sent++;
     if (it->reliable) { it->sent = true; it->at = millis(); if (it->first == 0U) { it->first = it->at != 0U ? it->at : 1U; } flying++; ++it; }
