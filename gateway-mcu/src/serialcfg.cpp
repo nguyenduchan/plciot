@@ -10,6 +10,10 @@
 //   {"cmd":"net.status"}                       → @@{"Ok":true,"Route":"dw","Data":0}
 //   {"cmd":"net.set","Route":"dwg"}             → @@{"Ok":true,"Route":..}  chọn đường nối cloud (d dây · w Wi-Fi · g 4G, thứ tự ưu tiên) — như tab 4G / mạng, không cần BOOT
 // An toàn: cắm được cáp USB vào board = có quyền vật lý (nạp lại firmware cũng làm được), nên không cần đăng nhập. Mật khẩu không bao giờ được in ra log.
+#include <Arduino.h>
+#if !defined(GW_SIM) && ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT
+#include <hal/usb_serial_jtag_ll.h>
+#endif
 #include "gw.h"
 #include "consts.h"
 #include <ArduinoJson.h>
@@ -114,7 +118,30 @@ void handle(const String& line) {
 
 void serialCfgLoop() {
   for (size_t k = 0; k < kSerialCfgMaxBytes && Serial.available(); k++) {   // có giới hạn mỗi lượt: máy gửi dồn dập không giữ main
+#if ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT
+// HWCDC (Arduino-ESP32 3.3): begin() xoá cờ ngắt nhận mà không đọc FIFO — gói máy tính gửi lúc board đang khởi động nằm lại đó,
+// không còn ngắt nào nữa, cổng từ chối (NAK) mọi gói sau: máy tính ghi bị timeout, board vẫn in log bình thường (tái hiện 2026-12-16).
+// Đọc cạn FIFO là cổng nhận lại ngay.
+void serialCfgUnstick() {
+  uint8_t b[64];
+  for (int k = 0; k < 4 && usb_serial_jtag_ll_rxfifo_data_available(); k++) { usb_serial_jtag_ll_read_rxfifo(b, sizeof b); }
+}
+namespace {
+/// Lưới an toàn khi đang chạy: FIFO còn dữ liệu mà hàng đợi rỗng quá kUsbStuckMs = ngắt nhận đã lỡ → giải phóng (mất một gói, máy tính gửi lại).
+void usbStuckCheck() {
+  static uint32_t since = 0;
+  if (Serial.available() || !usb_serial_jtag_ll_rxfifo_data_available()) { since = 0; return; }
+  if (since == 0U) { since = millis() | 1U; return; }
+  if (millis() - since >= kUsbStuckMs) { since = 0; serialCfgUnstick(); logf("USB: cổng nhận bị kẹt — đã giải phóng"); }
+}
+}  // namespace
+#else
+void serialCfgUnstick() {}
+namespace { void usbStuckCheck() {} }  // namespace
+#endif
+
     char c = static_cast<char>(Serial.read());
+  usbStuckCheck();
     if (c == '\r') continue;
     if (c == '\n') { String l = std::move(s_line); lineClear(); l.trim(); if (l.length() && l[0] == '{') handle(l); continue; }
     // dòng thường tối đa 512 byte; riêng lệnh "api" (cấu hình lớn) tới kSerialApiLineMax. Quá dài: bỏ
@@ -124,3 +151,4 @@ void serialCfgLoop() {
 #else
 void serialCfgLoop() {}
 #endif
+void serialCfgUnstick() {}

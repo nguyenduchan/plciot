@@ -635,6 +635,7 @@ void wdtArm(int id, uint32_t timeoutMs);         // bắt đầu canh (hoặc đ
 void wdtDisarm(int id);                          // thôi canh (task rảnh chờ việc vô hạn, vd. "dns")
 void wdtFeed(int id);
 void wdtFeedSelf();
+void serialCfgUnstick();   // serialcfg.cpp: đọc cạn FIFO nhận USB (xem lỗi kẹt cổng ở đó)
 void wdtHwAttachSelf();                          // đưa thread đang chạy vào Task WDT CỨNG (kHwWdtSec, panic → khởi động lại)
 void wdtWhere(const char* step);   // như wdtFeedSelf + ghi tên bước (chuỗi hằng): in kèm khi watchdog cắn task này
 void wdtHwFeed();                              // báo sống cho slot của task đang chạy (hàm dùng chung nhiều task: HTTPS, DNS, đọc thử…)

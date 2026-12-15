@@ -151,6 +151,7 @@ void setup() {
   heap_caps_malloc_extmem_enable(kExtMemMinBytes);   // trước mọi cấp phát lớn: cấu hình nhiều thiết bị không làm cạn RAM trong
 #endif
   Serial.begin(kSerialBaud);
+  serialCfgUnstick();   // ngay sau begin: gói máy tính gửi trong lúc khởi động không được làm kẹt cổng
   delay(300);
   logf("Gateway Waveshare %s khởi động", FW_VERSION);
   wdtBegin();            // trước mọi task: ghi nhận lý do khởi động, chạy task giám sát

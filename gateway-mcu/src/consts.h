@@ -240,6 +240,7 @@ const uint32_t kWifiRebootMs = 2UL * 3600 * 1000;   // phương án cuối: mấ
 const uint32_t kWifiRebootDelayMs = 1000;
 // Modbus
 const uint32_t kTcpProbeConnectMs = 300;   // nối thử lại máy đã mất: chờ ngắn (mạng LAN nối được trong vài ms) — không để máy chết kéo chu kỳ của luồng
+const uint32_t kUsbStuckMs = 200;          // FIFO nhận USB còn dữ liệu mà không ai đọc quá ngần này = ngắt nhận đã lỡ (serialcfg.cpp)
 const unsigned kPrioCloud = 2;           // task cloud cao hơn luồng đọc (1): chủ yếu ngủ chờ mạng, chỉ bùng CPU lúc bắt tay TLS — ở tải ~80% (190 field) với ưu tiên 1 nó chỉ nhận ~1/6 lõi 1, khoảng im 10–14 s → wdt:cloud lặp (2026-12-16)
 const unsigned kPrioLane = 1;            // ưu tiên task đọc Modbus TCP = ưu tiên loop/cloud/poll trên lõi 1. ĐỪNG nâng lên 2: thử 2026-12-16 ở tải 80% làm cloud/loop/sync bị đói CPU → wdt:cloud / wdt:loop / wdt:sync lặp (16 lần khởi động lại trong 12 phút); lợi chỉ ~2 ms mỗi giao dịch
 const size_t kTcpLanes = 4;                 // số luồng đọc Modbus TCP song song (mỗi luồng giữ kTcpSlots / kTcpLanes khe kết nối riêng)
