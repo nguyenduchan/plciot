@@ -6,8 +6,9 @@ Cấu hình đo: board `mcu-0.7.27-dev`, bộ giả lập nhanh `PlciotModbusSim
 | Số field | Chu kỳ đọc | Tải (chu kỳ ÷ 1000 ms) | Ghi chú |
 |---:|---:|---:|---|
 | 48 | 176 ms | 18 % | |
-| 100 | 394 ms | 39 % | **chạy ổn 8 phút**: 0 lần khởi động lại, đọc đủ 102/102, RAM thấp nhất 33,7 KB, 13/16 socket |
-| 190 | 796 ms | 80 % | ngưỡng cảnh báo `load warn`; ở mức này task cloud bị đói CPU → `wdt:cloud` lặp (xem dưới) |
+| 100 | 394 ms | 39 % | ổn 8 phút: 0 lần khởi động lại, đọc đủ 102/102, RAM thấp nhất 33,7 KB, 13/16 socket |
+| **150** | tb 737 ms (15/16 mẫu < 1 s, một cú vọt 1866 ms) | ~74 % | **cấu hình tối đa khuyến nghị** (cloud đang kết nối + gửi telemetry): ổn 8 phút, 0 khởi động lại, đọc đủ 152/152, gói giám sát 0,93/s |
+| 190 | 741 ms lúc nạp; 0,8–1,2 s khi cloud gửi telemetry | 74–120 % | ổn 10 phút, 0 khởi động lại, cloud luôn Connected, đọc 191/192, gói giám sát 0,88/s |
 | 200 | 840 ms | 84 % | |
 | 240 | 938 ms | 94 % | |
 
@@ -21,11 +22,16 @@ Field cùng thiết bị, địa chỉ liền nhau được gộp thành MỘT g
 - Bản tin MQTT lớn hơn bộ đệm (cấu hình từ ~350 field) bị gửi lại không dừng (nghẽn log + CPU, kẹt USB): nay bị bỏ kèm log lỗi (`cloud.cpp txSend`).
 - Rò socket: khe Modbus TCP bỏ không giữ socket mãi (commit `ee90305`).
 
+## `wdt:cloud` ở tải cao — ĐÃ SỬA (2026-12-16)
+Task cloud (bắt tay TLS tốn CPU) cùng ưu tiên 1 với 4 luồng đọc trên lõi 1 → ở ~190 field chỉ nhận ~1/6 lõi, khoảng im 10–14 s sát hạn 15 s,
+board khởi động lại liên tục (16 lần / 12 phút). Sửa: **task cloud ưu tiên 2** (`kPrioCloud`, `main.cpp`; nó chủ yếu ngủ chờ mạng). Kết quả: 190 field ổn 10 phút, 0 khởi động lại.
+Nâng ưu tiên LUỒNG ĐỌC lên 2 thì tệ hơn (đói `loop`/`sync`/`cloud`) — `kPrioLane = 1`.
+Watchdog nay in kèm bước task đang ở (`wdtWhere`, vd `WATCHDOG: task "cloud" không phản hồi 15043 ms (hạn 15000) · bước cuối: ws.open`) để lần sau không phải đoán.
+
 ## Còn tồn đọng
-- **`wdt:cloud` lặp ở tải ≥ ~80 %**: task cloud (bắt tay TLS tốn CPU) chung ưu tiên 1 với 4 luồng đọc trên lõi 1 → khoảng im 10–14 s sát hạn 15 s.
-  Nâng ưu tiên luồng đọc lên 2 làm TỆ hơn (đói `loop`/`sync`/`cloud`) — đã hoàn tác (`kPrioLane = 1`).
 - Khi DNS hỏng (7 s mỗi lần) ở đường dây/Wi-Fi, `connectMqtt` có thể im > 15 s; cần `wdtFeedSelf()` giữa các bước chặn trong `tryDirect` (phụ thuộc phần tái cấu trúc đường thẳng của phiên khác, chưa commit).
-- Cổng USB kẹt không nhận lệnh ghi sau mỗi lần nạp / khi board khởi động lại liên tục (đọc vẫn được): reset bằng `esptool ... read_mac`.
+- Task `dns` im tới 13,9 s (hạn 25 s) khi DNS hỏng ở tải cao.
+- Cổng USB kẹt không nhận lệnh ghi sau khi nạp / khi board khởi động lại liên tục (đọc vẫn được): reset bằng `esptool ... read_mac` (script thử tải tự làm).
 - Chỉ 16 socket lwIP: 6 máy Modbus TCP là trần thực tế (13/16 ở 4 máy).
 
 ## Chạy lại

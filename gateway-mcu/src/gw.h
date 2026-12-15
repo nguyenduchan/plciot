@@ -636,6 +636,7 @@ void wdtDisarm(int id);                          // thôi canh (task rảnh ch�
 void wdtFeed(int id);
 void wdtFeedSelf();
 void wdtHwAttachSelf();                          // đưa thread đang chạy vào Task WDT CỨNG (kHwWdtSec, panic → khởi động lại)
+void wdtWhere(const char* step);   // như wdtFeedSelf + ghi tên bước (chuỗi hằng): in kèm khi watchdog cắn task này
 void wdtHwFeed();                              // báo sống cho slot của task đang chạy (hàm dùng chung nhiều task: HTTPS, DNS, đọc thử…)
 String bootReason();                             // lý do lần khởi động này: power_on | sw | panic | wdt:<task> | wdt:mem | brownout …
 // heapmon.cpp: đếm cấp phát heap của CHÍNH thread gọi trong một đoạn (đường điều khiển chu kỳ không được cấp phát — docs/CODING-STANDARD-MCU.md)

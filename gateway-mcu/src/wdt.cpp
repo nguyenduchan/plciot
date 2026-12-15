@@ -26,11 +26,12 @@ struct Slot {
   volatile uint32_t maxGap;      // khoảng im lặng dài nhất (ms) từ lúc khởi động — chẩn đoán "suýt treo"
   volatile uint32_t winGap;      // như maxGap nhưng chỉ trong một cửa sổ đo của health.cpp (wdtHealth đọc xong thì xoá)
   void* task;                    // task gắn với slot (wdtArm) → wdtFeedSelf
+  const char* volatile where;    // bước đang chạy do task tự khai (wdtWhere) — in kèm khi watchdog cắn: biết task im ở đâu
   volatile uint32_t winBlk;      // thao tác chặn dài nhất của task này trong cửa sổ đo (ms) — BlockScope / lockTake
   const char* volatile winBlkName;
 };
-Slot s_slots[WD_COUNT] = {{"loop", 0, 0, 0, 0, nullptr, 0, nullptr}, {"lan", 0, 0, 0, 0, nullptr, 0, nullptr}, {"cloud", 0, 0, 0, 0, nullptr, 0, nullptr}, {"dns", 0, 0, 0, 0, nullptr, 0, nullptr},
-                          {"poll", 0, 0, 0, 0, nullptr, 0, nullptr}, {"pollt", 0, 0, 0, 0, nullptr, 0, nullptr}, {"pollt2", 0, 0, 0, 0, nullptr, 0, nullptr}, {"pollt3", 0, 0, 0, 0, nullptr, 0, nullptr}, {"pollt4", 0, 0, 0, 0, nullptr, 0, nullptr}, {"di", 0, 0, 0, 0, nullptr, 0, nullptr}, {"modem", 0, 0, 0, 0, nullptr, 0, nullptr}, {"script", 0, 0, 0, 0, nullptr, 0, nullptr}, {"sync", 0, 0, 0, 0, nullptr, 0, nullptr}};
+Slot s_slots[WD_COUNT] = {{"loop", 0, 0, 0, 0, nullptr, nullptr, 0, nullptr}, {"lan", 0, 0, 0, 0, nullptr, nullptr, 0, nullptr}, {"cloud", 0, 0, 0, 0, nullptr, nullptr, 0, nullptr}, {"dns", 0, 0, 0, 0, nullptr, nullptr, 0, nullptr},
+                          {"poll", 0, 0, 0, 0, nullptr, nullptr, 0, nullptr}, {"pollt", 0, 0, 0, 0, nullptr, nullptr, 0, nullptr}, {"pollt2", 0, 0, 0, 0, nullptr, nullptr, 0, nullptr}, {"pollt3", 0, 0, 0, 0, nullptr, nullptr, 0, nullptr}, {"pollt4", 0, 0, 0, 0, nullptr, nullptr, 0, nullptr}, {"di", 0, 0, 0, 0, nullptr, nullptr, 0, nullptr}, {"modem", 0, 0, 0, 0, nullptr, nullptr, 0, nullptr}, {"script", 0, 0, 0, 0, nullptr, nullptr, 0, nullptr}, {"sync", 0, 0, 0, 0, nullptr, nullptr, 0, nullptr}};
 String s_boot = "unknown";
 
 // RAM
@@ -138,7 +139,7 @@ void supervisor(void*) {
       if (el > s.winGap && el < 0x80000000UL) { s.winGap = el; }
       if (el <= to) { continue; }
       // flawfinder: ignore — bộ đệm cố định, chỉ ghi qua snprintf(…, sizeof) hoặc read(…, sizeof − 1)
-      char m[96] = {}; if (snprintf(m, sizeof m, "task \"%s\" không phản hồi %u ms (hạn %u)", s.name, static_cast<unsigned>(el), static_cast<unsigned>(to)) < 0) { m[0] = 0; }
+      char m[160] = {}; if (snprintf(m, sizeof m, "task \"%s\" không phản hồi %u ms (hạn %u) · bước cuối: %s", s.name, static_cast<unsigned>(el), static_cast<unsigned>(to), s.where != nullptr ? s.where : "?") < 0) { m[0] = 0; }
       die(s.name, m);
     }
 #ifndef GW_SIM
@@ -192,6 +193,11 @@ void wdtDisarm(int id) { if (id >= 0 && id < WD_COUNT) { s_slots[id].timeout = 0
 
 void wdtFeed(int id) {
   if (id >= 0 && id < WD_COUNT) { s_slots[id].last = millis(); }
+}
+
+void wdtWhere(const char* step) {
+  const void* t = curTask();
+  for (auto& s : s_slots) { if (s.task == t) { s.where = step; s.last = millis(); return; } }
 }
 
 void wdtFeedSelf() {

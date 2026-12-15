@@ -180,7 +180,7 @@ void setup() {
   logf("Thiết bị %s/%s · mã phần cứng %s · %u field", g_cfg.site.c_str(), g_cfg.device.c_str(), idHw().c_str(), static_cast<unsigned>(g_cfg.pack.size()));
   xTaskCreatePinnedToCore(lanTask, "lan", kStackLan, nullptr, 1, nullptr, 0);
   TaskHandle_t ct = nullptr;
-  xTaskCreatePinnedToCore(cloudTask, "cloud", kStackCloud, nullptr, 1, &ct, 1);
+  xTaskCreatePinnedToCore(cloudTask, "cloud", kStackCloud, nullptr, kPrioCloud, &ct, 1);
   cloudSetTask(ct);
   wdtArm(WD_LOOP, kWdLoopMs);   // main không chặn: mỗi tác vụ ngắn, lượt bình thường vài ms
   wdtHwAttachSelf();            // main vào Task WDT CỨNG: main treo (kể cả khi watchdog mềm hỏng) → chip tự khởi động lại

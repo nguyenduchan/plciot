@@ -1202,6 +1202,7 @@ bool connectMqtt() {
   if (s_devBusy > 0) { s_devBusy = s_devBusy - 1; s_busyAnswer = true; s_retryAfter = s_devRetryAfter; s_connErr = "giả lập: server bận (503)"; return false; }
   const String id = "scada-" + site + "-" + device + "-" + String(static_cast<uint32_t>(ESP.getEfuseMac()), HEX);
   const String will = b + "/status";
+  wdtWhere("configMessage");
   // phiên MQTT trên đường vừa mở (WSS hoặc thẳng): đăng nhập, LWT = offline
   const auto signIn = [&](const String& toHost, uint16_t toPort) {
     s_mqttHost = toHost;   // PubSubClient chỉ giữ CON TRỎ tới tên host → biến sống suốt chương trình (thread cloud)
@@ -1470,13 +1471,17 @@ void cloudLoop() {
     if (s_state == St::Connected) { noteDrop("restart", "board tự nối lại (đổi cấu hình / đường mạng)"); }
     if (s_mqtt.connected()) { publish("status", "offline", true); s_mqtt.disconnect(); }
     s_ws.stop(); s_nextTry = 0; s_backoff = kMqttBackoffMinMs; s_connFails = 0; s_mqttBusy.clear(); s_link = false;
+  wdtWhere("pendingGet");
   sockSample();
+  wdtWhere("claim");
     s_state = St::Disconnected;   // tự ngắt có chủ đích (đổi cấu hình / đổi đường mạng): nối lại NGAY, không chờ ngẫu nhiên như khi rớt
   }
   if (s_republish) { s_republish = false; if (s_link) { publish("config", configMessage(), true); s_telePending = true; } }
   if (!want) {
+  wdtWhere("diag/health");
     if (s_state == St::Connected) {   // đang nối thì phải thôi: ghi vì sao
       const String mf = modemTakeFault();
+  wdtWhere("chọn đường");
       if (leaseActive()) { noteDrop("lease", "gateway PC giữ board (lease)"); }
       else if (!cloudOn) { noteDrop("off", "kết nối cloud bị tắt"); }
       else if (!cfgWant) { noteDrop("cfg", "thiếu mqttId / địa chỉ server"); }
@@ -1540,7 +1545,9 @@ void cloudLoop() {
   drainInbox();
   txService();
   if (s_latId.length()) {   // đường 4G: phản hồi lệnh đã lên modem → báo nó đã chờ trong board bao lâu
+    wdtWhere("connectMqtt");
     const uint32_t tx = modemSockATxAt();
+    wdtWhere("sau connectMqtt");
     if (s_via4g && s_link && tx != 0U && static_cast<int32_t>(tx - s_latAt) >= 0) {
       JsonDocument d; d["q"] = "lat"; d["id"] = s_latId; d["tx"] = tx - s_latAt;
       String j; serializeJson(d, j); s_latId = ""; publish("fwq", j, false);
@@ -1563,7 +1570,9 @@ void cloudLoop() {
 
   // status đổi (online ↔ plc_fault ↔ updating): đang tải/cài firmware → "updating" (webapp hiện "Đang cập nhật firmware")
   const String st = engineStatus() == "plc_fault" ? "plc_fault" : "online";   // tải firmware nền không đổi trạng thái: điều khiển bình thường
+  wdtWhere("mqtt.loop");
   if (st != s_lastStatus) { s_lastStatus = st; publish("status", st, true); }
+  wdtWhere("sau mqtt.loop");
 
   // mỗi 15 phút: byte đã qua Ethernet / Wi-Fi / 4G theo ngày (chưa có giờ thì thử lại ở vòng sau)
   if (s_link && timeSynced() && (!s_netAt || millis() - s_netAt >= kNetReportMs)) {
@@ -1577,7 +1586,9 @@ void cloudLoop() {
     const String j = modemSimReport();
     s_simAt = millis() != 0 ? millis() : 1;
     if (j.length() > 0) { publish("fwq", j, false); }
+  wdtWhere("txService");
   }
+  wdtWhere("sau txService");
   // kết quả lệnh AT chỉ đọc gửi từ xa (Quản lý 4G trên webapp) — chờ tới khi MQTT nối lại (đọc modem làm đứt đường 4G vài chục giây)
   if (s_link && modemEnabled()) {
     String j;
