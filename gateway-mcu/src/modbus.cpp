@@ -22,7 +22,20 @@ std::array<TcpSlot, kTcpSlots> s_tcp;   // chỉ dùng khi đang giữ g_tcpBus
 struct LaneEnt { std::array<char, kHostMax> host{}; uint16_t port = 0; uint8_t lane = 0; };
 std::array<LaneEnt, 16> s_laneTab; size_t s_laneN = 0;   // bảng phân máy → luồng (ghi dưới Lock, bởi thread poll; đọc dưới Lock)
 thread_local int t_laneHeld = -1;
+/// Đóng kết nối của khe không dùng quá kTcpIdleCloseMs (đổi cấu hình bỏ một thiết bị: khe cũ vẫn giữ socket lwIP mãi — đo 2026-12-15:
+/// bậc 7 → bậc 3 còn 15/16 socket, các thiết bị còn lại hết chỗ nối lại). Khe đang có giao dịch (busy) thì bỏ qua.
+void tcpReapIdle() {
+  const uint32_t now = millis();
+  for (TcpSlot& s : s_tcp) {
+    if (s.port == 0U || now - s.used < kTcpIdleCloseMs) { continue; }
+    bool exp = false;
+    if (!s.busy.compare_exchange_strong(exp, true)) { continue; }
+    s.c.stop(); s.port = 0; s.host = {};
+    s.busy.store(false);
+  }
+}
 TcpSlot* tcpSlot(const Field& f, uint8_t lane) {
+  tcpReapIdle();
   std::array<char, kHostMax> host = f.host; uint16_t port = f.port;
   if (!host[0]) {
     const Lock l;   // main có thể đang thay g_cfg
@@ -119,6 +132,7 @@ MbErr tcpTransact(const Field& f, Span<const uint8_t> pdu, Span<uint8_t> resp, s
   bool fresh = false;   // socket vừa nối trong lần gọi này
   if (!s_sock.connected()) {
     s_sock.stop();
+    if (!sockCanOpen()) { return MbErr::ConnectFailed; }
     if (!s_sock.connect(slot->host.data(), slot->port, cm != 0U ? cm : kModbusTcpMs)) { return MbErr::ConnectFailed; }
     s_sock.setNoDelay(true); fresh = true;
   }
@@ -131,7 +145,7 @@ MbErr tcpTransact(const Field& f, Span<const uint8_t> pdu, Span<uint8_t> resp, s
   size_t wr = s_sock.write(adu.data(), pdu.size() + 7);
   if (wr != pdu.size() + 7 && !fresh) {   // socket cũ đã bị phía thiết bị đóng (timeout rảnh của module RS485-Ethernet…): nối lại, gửi lại đúng một lần
     s_sock.stop();
-    if (!s_sock.connect(slot->host.data(), slot->port, cm != 0U ? cm : kModbusTcpMs)) { return MbErr::ConnectFailed; }
+    if (!sockCanOpen() || !s_sock.connect(slot->host.data(), slot->port, cm != 0U ? cm : kModbusTcpMs)) { return MbErr::ConnectFailed; }
     s_sock.setNoDelay(true);
     wr = s_sock.write(adu.data(), pdu.size() + 7);
   }

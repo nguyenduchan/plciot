@@ -165,13 +165,13 @@ const uint32_t kHwWdtSec = 10;               // Task WDT CỨNG (ESP-IDF, panic 
                                              // (> hạn mềm của main kWdLoopMs: watchdog mềm bắn trước, ghi được tên task; cứng là lưới cuối)
 // stack (byte) — xem Diag.Tasks.*.StackFree trong GET /api/state trước khi giảm (đo 2026-11-29: lan/cloud còn ~7,7 KB)
 // đo 2026-12-13 (mcu-0.7.7/0.7.9, có TLS): lan dùng ~4,4 KB · cloud ~5,6 KB · sync ~4,1 KB → cấp lại còn 9 / 10 / 8 KB (trả ~9 KB RAM trong); health.cpp báo khi stack dư < 1 KB
-const uint32_t kStackLan = 9 * 1024, kStackCloud = 10 * 1024, kStackSync = 8 * 1024, kStackPoll = 8192, kStackIo = 8192, kStackDi = 3072, kStackWdt = 4096, kStackDns = 4096;
+const uint32_t kStackLan = 9 * 1024, kStackCloud = 10 * 1024, kStackSync = 8 * 1024, kStackPoll = 8192, kStackIo = 8192, kStackDi = 3072, kStackWdt = 4096, kStackDns = 5120;
 
 // ---------------------------------------------------------------- 5. THỜI GIAN CHỜ (mọi thao tác chặn < kMaxBlockMs)
 // MQTT
 const uint32_t kMqttConnectMs = 5000;        // nối TCP tới broker = SO_SNDTIMEO/RCVTIMEO của socket
 const uint32_t kMqttHandshakeSec = 8;        // bắt tay TLS
-const uint32_t kMqttHandshake4gSec = 12;     // bắt tay TLS qua 4G (dưới hạn watchdog mềm 15 s của task cloud)
+const uint32_t kMqttHandshake4gSec = 10;     // bắt tay TLS qua 4G; + nối TCP + đăng nhập phải dưới hạn watchdog mềm 15 s của task cloud (đo 4G: khoảng im lớn nhất 13,5–14 s ở mức 12 s)
 const uint16_t kMqttSocketSec = 12;          // PubSubClient: chờ phần còn lại của một gói (đường 4G có lúc ngưng vài giây)
 const uint32_t kMqttStallMs = 11000;         // đứng giữa gói ngần này → đóng kết nối TRƯỚC khi PubSubClient bỏ dở
 // Keep-alive TÁCH ĐÔI (docs/KEEPALIVE.md): board BÁO broker 75 s (broker ngắt sau 1,5× = 112 s im lặng, ≤ HAProxy "timeout tunnel" 120 s)
@@ -241,6 +241,10 @@ const uint32_t kWifiRebootDelayMs = 1000;
 // Modbus
 const uint32_t kTcpProbeConnectMs = 300;   // nối thử lại máy đã mất: chờ ngắn (mạng LAN nối được trong vài ms) — không để máy chết kéo chu kỳ của luồng
 const size_t kTcpLanes = 4;                 // số luồng đọc Modbus TCP song song (mỗi luồng giữ kTcpSlots / kTcpLanes khe kết nối riêng)
+const uint32_t kSockSampleMs = 1000, kSockLogGapMs = 60000;   // sockmon.cpp: lấy mẫu số socket mở / ghi log liệt kê khi gần cạn
+const uint32_t kSockLimit = 16, kSockWarn = 13, kSockReserve = 2;                // CONFIG_LWIP_MAX_SOCKETS của Arduino-ESP32 3.3
+const int kSockFdScan = 64;                                    // fd lwIP nằm trong 0..63 (FD_SETSIZE)
+const uint32_t kTcpIdleCloseMs = 60000;                        // khe Modbus TCP không dùng quá ngần này thì đóng socket (modbus.cpp tcpReapIdle)
 const uint32_t kStackReach = 4096;          // task thử Ethernet có ra Internet không (wifi.cpp), chạy ngắn rồi tự xoá
 const uint32_t kStackPollT = 6144;          // luồng đọc Modbus TCP (chạy song song với luồng đọc RS485)
 const uint32_t kModemAtRepeatMs = 500;   // đọc lại AT trước khi kết luận modem bị khôi phục gốc / đổi chế độ

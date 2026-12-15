@@ -1466,6 +1466,7 @@ void cloudLoop() {
     if (s_state == St::Connected) { noteDrop("restart", "board tự nối lại (đổi cấu hình / đường mạng)"); }
     if (s_mqtt.connected()) { publish("status", "offline", true); s_mqtt.disconnect(); }
     s_ws.stop(); s_nextTry = 0; s_backoff = kMqttBackoffMinMs; s_connFails = 0; s_mqttBusy.clear(); s_link = false;
+  sockSample();
     s_state = St::Disconnected;   // tự ngắt có chủ đích (đổi cấu hình / đổi đường mạng): nối lại NGAY, không chờ ngẫu nhiên như khi rớt
   }
   if (s_republish) { s_republish = false; if (s_link) { publish("config", configMessage(), true); s_telePending = true; } }

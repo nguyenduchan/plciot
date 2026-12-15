@@ -503,6 +503,11 @@ void cloudExpedite();                            // logic tại biên vừa đ�
 String cloudStateName();                         // Disabled | Disconnected | Connecting | Connected (CloudState của C#)
 bool cloudPublishFwq(const String& json);        // gw/<id>/fwq: hỏi server thông tin / một đoạn firmware qua MQTT (khi HTTPS hỏng)
 // Việc cloud do admin yêu cầu (POST /api/cloud): register (value = LoginResult JSON) | enroll (value = QR). Trả (ok, câu báo).
+uint32_t sockOpenNow();                              // đếm socket lwIP đang mở ngay lúc gọi
+bool sockCanOpen();                                 // còn chỗ mở thêm socket (chừa kSockReserve cho cloud / cầu modem)
+void sockSample();                                  // sockmon.cpp: đếm socket lwIP đang mở, log khi gần cạn
+void sockDiag(JsonObject o);
+void cloudPinIdleTele(bool on);                     // bản dev (thang tải): bỏ qua nhịp lưu server đẩy xuống — gói giám sát luôn đi theo CloudTelemetryMinMs
 void cloudPinIdleTele(bool on);                     // bản dev (thang tải): bỏ qua nhịp lưu server đẩy xuống — gói giám sát luôn đi theo CloudTelemetryMinMs
 bool cloudAction(const String& action, const String& api, const String& value, String& msg);
 /// Ghép PC bằng webapp (OTP) thay cho nút BOOT: hỏi server (VPS hoặc server cài trên PC trong LAN) tài khoản của phiên webapp
