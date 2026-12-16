@@ -86,7 +86,7 @@ body.ui-simple .gw-tabs button b{font-weight:600}
 body.ui-simple .gw-tabs button::before{content:"";width:8px;height:8px;border-radius:50%;background:#c7c7cc;flex:none}
 body.ui-simple .gw-tabs button.gw-on::before{background:#34c759}
 /* một dòng trạng thái thay khối cảnh báo lớn (cảnh báo thật vẫn hiện ở thanh trên) */
-body.ui-simple .alarm-bar.comm{display:none}
+body.ui-simple .alarm-bar.comm:not(.lost){display:none}   /* .lost = mất máy chủ: hiện lý do + nút Kết nối lại */
 body.ui-simple .dev-head h2.gw-line{display:flex;align-items:center;gap:7px;text-transform:none;letter-spacing:0;font-size:15px;font-weight:500;color:var(--mut)}
 body.ui-simple .dev-head h2.gw-line::before{content:"";width:8px;height:8px;border-radius:50%;background:#c7c7cc}
 body.ui-simple .dev-head h2.gw-line.on::before{background:#34c759}

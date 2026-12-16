@@ -39,13 +39,24 @@
     });
   }
 
+  S.addErrors({ server_unreachable: 'Điện thoại không liên lạc được máy chủ. Chưa chắc lệnh đã tới: xem trạng thái thiết bị rồi mới bấm lại.' });
+  const SEND_TIMEOUT_MS = 12000;
+  /** Gửi lệnh, không chờ vô hạn: quá SEND_TIMEOUT_MS coi như không liên lạc được máy chủ. */
+  function post(command, headers) {
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve({ status: 0, ok: false, body: { error: 'offline' } }), SEND_TIMEOUT_MS); });
+    return Promise.race([api('POST', '/api/control/cmd', command, headers), late]).finally(() => clearTimeout(timer));
+  }
+
   /** @returns {Promise<{ok:true}|{error:string}>} */
   async function send(cmd) {
     if (window.AppLock?.isLocked()) return { error: 'app_locked' };
     let command = { ...cmd, id: cmd.id || Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) => byte.toString(16).padStart(2, '0')).join('') };
     let challenge = null;
     for (let attempt = 0; attempt < 3; attempt++) {
-      const r = await api('POST', '/api/control/cmd', command, challenge ? { 'X-Command-Challenge': challenge } : undefined);
+      const r = await post(command, challenge ? { 'X-Command-Challenge': challenge } : undefined);
+      // không tới được máy chủ (mất mạng, hết giờ, service worker trả "offline"): báo riêng và bảo app.js nối lại
+      if (r.body.error === 'offline') { window.dispatchEvent(new Event('plc-unreachable')); return { error: 'server_unreachable' }; }
       if (r.status === 401 && r.body.error === 'step_up_required') {
         if (r.body.commandChallenge) {
           const { target, command: requested } = r.body;

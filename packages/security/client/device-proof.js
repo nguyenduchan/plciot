@@ -1,19 +1,25 @@
 'use strict';
 (function () {
+  const OPEN_TIMEOUT_MS = 4000;
   let pendingKey;
   const encode = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   function deviceKey() {
     if (pendingKey) return pendingKey;
     pendingKey = new Promise((resolve, reject) => {
+      // Safari (app trên Màn hình chính) đôi khi treo IndexedDB khi mở lại: không báo thành công cũng không báo lỗi. Không giới hạn thời gian
+      // thì MỌI lệnh gọi API chờ khoá thiết bị sẽ treo theo — lệnh điều khiển không bao giờ rời điện thoại. Hết hạn: báo lỗi, lần sau thử lại.
+      const hang = setTimeout(() => reject(new Error('device_storage_unavailable')), OPEN_TIMEOUT_MS);
+      const opened = () => clearTimeout(hang);
       if (!window.isSecureContext || !crypto.subtle || !window.indexedDB) { reject(new Error('secure_context_required')); return; }
       const request = indexedDB.open('security-device', 1);
       request.onupgradeneeded = () => request.result.createObjectStore('keys');
-      request.onerror = () => reject(new Error('device_storage_unavailable'));
+      request.onerror = () => { opened(); reject(new Error('device_storage_unavailable')); };
       request.onsuccess = () => {
         const db = request.result;
         const read = db.transaction('keys').objectStore('keys').get('current');
-        read.onerror = () => { db.close(); reject(new Error('device_storage_unavailable')); };
+        read.onerror = () => { opened(); db.close(); reject(new Error('device_storage_unavailable')); };
         read.onsuccess = async () => {
+          opened();   // đã đọc được: phần tạo khoá mới (nếu có) không bị giới hạn này cắt ngang
           if (read.result) { db.close(); try { localStorage.setItem('devId', JSON.stringify(read.result.id)); } catch {} resolve(read.result); return; }
           try {
             let id;

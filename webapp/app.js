@@ -356,16 +356,27 @@ function renderAlarmBar() {
   } else if (isStale()) {
     cls = 'comm'; icon = '■'; text = `Dữ liệu không cập nhật ${ageText(dataAge() ?? 0)}: số liệu không còn đáng tin.` + last;
   }
+  // mất MÁY CHỦ (không phải gateway): nói rõ tắc ở đâu và cho bấm nối lại
+  const lostServer = st === 'offline' && !serverUp();
+  if (lostServer) {
+    const why = !navigator.onLine ? 'Điện thoại đang không có mạng.' : meOk ? 'Tới được máy chủ nhưng chưa mở được kênh dữ liệu trực tiếp.' : 'Không tới được máy chủ.';
+    text = `Mất kết nối máy chủ: ${why}${last}`;
+  }
   const crit = act.some((a) => a[2] === 'crit');
   if (act.length) { cls = crit ? 'alarm' : 'alarm warnonly'; icon = '▲'; text = `${act.length} cảnh báo${crit ? ' KHẨN CẤP' : ''}: ${active.join(' · ')}`; }
-  const sig = `${cls}|${act.length && unacked ? 1 : 0}|${icon}|${text}|${active.length && unacked ? mask : ''}`;
+  const sig = `${cls}|${act.length && unacked ? 1 : 0}|${icon}|${text}|${active.length && unacked ? mask : ''}|${lostServer ? 1 : 0}`;
   if (bar.__sig === sig) return;   // gọi mỗi giây: không đổi gì thì không đụng DOM
   bar.__sig = sig;
-  bar.className = `alarm-bar ${cls}${act.length && unacked ? ' blink' : ''}`;
+  bar.className = `alarm-bar ${cls}${act.length && unacked ? ' blink' : ''}${lostServer ? ' lost' : ''}`;
   bar.replaceChildren();
   const i = document.createElement('span'); i.className = 'ab-i'; i.setAttribute('aria-hidden', 'true'); i.textContent = icon;
   const t = document.createElement('span'); t.className = 'ab-t'; t.textContent = text;
   bar.append(i, t);
+  if (lostServer) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Kết nối lại';
+    b.onclick = reconnectNow;
+    bar.append(b);
+  }
   if (active.length && unacked) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Đã nhận';
     b.onclick = () => { ackMask = mask; renderAlarmBar(); };
@@ -628,23 +639,30 @@ window.applySiteFromDevices = (site, gateway) => {
   });
 };
 
+const ME_TIMEOUT_MS = 8000;      // iPhone vừa thức: fetch có thể treo cả phút → bỏ, hỏi lại sau
+let meOk = false, meAt = 0;       // lần hỏi /api/me gần nhất có tới được máy chủ không
 async function alignSiteDevFromSession() {
   const session = LS.get('session', null);
   if (!session?.token) {
     return;
   }
+  meAt = Date.now();
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), ME_TIMEOUT_MS);
   try {
     const r = await fetch(`${session.apiBase || location.origin}/api/me`, {
-      headers: { Authorization: `Bearer ${session.token}` },
+      headers: { Authorization: `Bearer ${session.token}` }, cache: 'no-store', signal: stop.signal,
     });
-    if (!r.ok) return;
+    if (!r.ok) { meOk = false; return; }
     const me = await r.json();
+    meOk = true;
     S.dashboardAdmin = Boolean(me.dashboardAdmin);
     if (me.adminUrl) document.querySelectorAll('#admin-link a').forEach((a) => { a.href = me.adminUrl + 'admin-login.html'; a.target = '_blank'; a.rel = 'noopener'; });   // admin ở tên miền riêng
     applyRole(me.role);
     applySubscription(me.subscription);
     window.PlanUi?.update(me.subscription, null, me.username);
-    LS.set('session', { ...session, role: me.role, dashboardAdmin: S.dashboardAdmin });
+    const cur = LS.get('session', null);   // đọc lại: token có thể vừa được gia hạn, hoặc người dùng vừa đăng xuất
+    if (cur) LS.set('session', { ...cur, role: me.role, dashboardAdmin: S.dashboardAdmin });
     let changed = false;
     if (me.mqtt) {
       const cv = me.mqtt.controlVia || 'mqtt'; if (cfg.controlVia !== cv) { cfg.controlVia = cv; changed = true; }
@@ -662,7 +680,7 @@ async function alignSiteDevFromSession() {
       if (cfg.dev !== me.notifyDevice) { cfg.dev = me.notifyDevice; changed = true; }
     }
     if (changed) LS.set('cfg', cfg);
-  } catch {}
+  } catch { meOk = false; } finally { clearTimeout(timer); }
 }
 function connect() {
   if (window.AppLock?.isLocked()) return;
@@ -742,6 +760,63 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+/* ---- Tự nối lại: KHÔNG tin hoàn toàn vào visibilitychange — app trên Màn hình chính iPhone có lúc không báo hoặc báo sai thứ tự,
+   khi đó kết nối đã bị dừng (ở nền > 5 phút) không ai dựng lại và app đứng mãi ở "Mất kết nối". */
+const WATCH_MS = 3000, DOWN_REBUILD_MS = 20000, ME_RETRY_MS = 10000, SLEPT_MS = 15000;
+let linkStarted = false, downSince = 0, watchTick = Date.now(), meBusy = null;
+const linkSig = () => JSON.stringify([cfg.url, cfg.user, cfg.pass, cfg.topicBase, cfg.topicBases, cfg.site, cfg.dev]);
+/** Hỏi lại tài khoản MQTT + danh sách gateway; khác trước thì dựng kết nối mới. Đang hỏi thì dùng chung lần đó. */
+function refreshAccount() {
+  if (meBusy) return meBusy;
+  const before = linkSig();
+  meBusy = alignSiteDevFromSession().then(() => {
+    if (linkStarted && before !== linkSig() && !window.AppLock?.isLocked()) connect();
+  }).finally(() => { meBusy = null; });
+  return meBusy;
+}
+/** @param {boolean} [seen] người dùng vừa chạm vào app: chắc chắn đang hiện, dù document.hidden nói khác. */
+function healLink(seen) {
+  if (!linkStarted || (document.hidden && !seen) || window.AppLock?.isLocked()) return;
+  const now = Date.now();
+  if (!link || link.stopped) { downSince = now; connect(); refreshAccount(); return; }
+  if (link.c.ready) {
+    downSince = 0;
+    if (!meOk && now - meAt >= ME_RETRY_MS) refreshAccount();
+    return;
+  }
+  // MqttLite tự thử lại (giãn dần); quá lâu vẫn chưa được thì lấy lại tài khoản rồi dựng kết nối mới hoàn toàn
+  downSince ||= now;
+  if (now - downSince < DOWN_REBUILD_MS) return;
+  downSince = now;
+  const before = linkSig();
+  refreshAccount().then(() => { if (before === linkSig() && !link?.c?.ready && !window.AppLock?.isLocked()) connect(); });
+}
+/** Đồng hồ bị đứng (máy ngủ / trang bị đóng băng) hoặc trang hiện lại: thử ngay, không chờ hết thời gian giãn. */
+function wakeLink() {
+  if (!linkStarted || document.hidden || window.AppLock?.isLocked()) return;
+  downSince = 0;
+  healLink();
+  link?.kick();
+  if (Date.now() - meAt >= ME_RETRY_MS) refreshAccount();
+}
+function reconnectNow() {
+  if (!linkStarted || window.AppLock?.isLocked() || Date.now() - (reconnectNow.at || 0) < 3000) return;
+  reconnectNow.at = downSince = Date.now();
+  toast('Đang kết nối lại…');
+  connect();
+  refreshAccount();
+}
+setInterval(() => {
+  const now = Date.now(), slept = now - watchTick > SLEPT_MS;
+  watchTick = now;
+  if (slept) wakeLink(); else healLink();
+}, WATCH_MS);
+window.addEventListener('pageshow', wakeLink);
+window.addEventListener('plc-unreachable', () => { meOk = false; wakeLink(); });   // gửi lệnh không tới máy chủ (control.js)
+window.addEventListener('focus', wakeLink);
+document.addEventListener('resume', wakeLink);
+document.addEventListener('pointerdown', () => { if (link?.stopped) healLink(true); }, { capture: true, passive: true });
+
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => r.update()).catch(() => {});
 applyDbLimits();
 applyRole(LS.get('session', null)?.role);
@@ -774,6 +849,7 @@ alignSiteDevFromSession()
   .catch((e) => console.warn('align', e))
   .then(() => {
     connect();
+    linkStarted = true;
     const fallback = setTimeout(showDash, 4000);   // IndexedDB treo: vẫn hiện trang chính sau 4 giây
     return openDb().catch((e) => console.warn('openDb', e)).then(() => { clearTimeout(fallback); showDash(); try { DB.compact(); } catch { /* */ } });
   });

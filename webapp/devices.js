@@ -141,7 +141,7 @@
     const t0 = st === 'sending' || !prev?.t0 ? now : prev.t0;
     const ms = st === 'sending' ? { sending: 0 } : { ...(prev?.ms || {}) };
     ms[st] = now - t0;
-    const cur = { dev, w, ...(prev || {}), ...extra, st, t: now, t0, ms }; if (st === 'sending') delete cur.legs;
+    const cur = { dev, w, ...(prev || {}), ...extra, st, t: now, t0, ms }; if (st === 'sending') { delete cur.legs; delete cur.unsent; }
     cmdSt.set(k, cur);
     if (st === 'acked' && w.fb) setTimeout(() => { const c = cmdSt.get(k); if (c && c.st === 'acked' && c.t === cur.t) cmdSet(dev, w, 'mismatch'); }, FB_WAIT_MS);
     if (CMD_FINAL.has(st)) {   // trạng thái chỉ hiện trong lúc điều khiển rồi tự mờ đi và ẩn: thành công 3 giây, lỗi 10 giây
@@ -190,18 +190,19 @@
     const steps = ['Bạn', 'Cloud', 'Gateway', 'Thiết bị'].concat(w.fb ? [fbName(dev, w)] : []);
     const bad = T[0] === 'bad';
     const at = { sending: 1, failed: 1, sent: 2, noreply: 2, rejected: 3, acked: 4, mismatch: 4, done: steps.length, confirmed: steps.length }[c.st] ?? 1;
+    const node = c.unsent ? 0 : at;   // không liên lạc được máy chủ: gói tin kẹt ngay ở điện thoại, không phải ở Cloud
     // thời gian (ms) tính từ lúc bấm: node đã qua = lúc nhận được xác nhận ở bước đó; node kẹt = lúc phát hiện lỗi; node đang chờ chưa có số
     const m = c.ms || {};
     const gwMs = m.acked ?? m.done ?? m.rejected;   // gateway trả ack (kể cả từ chối) = đã phản hồi
     const nodeMs = [null, m.sent, gwMs, m.acked ?? m.done, m.confirmed];
     const msText = (i) => {
-      const v = i === at ? (bad ? m[c.st] : undefined) : (i < at ? nodeMs[i] : undefined);
+      const v = i === node ? (bad ? m[c.st] : undefined) : (i < node ? nodeMs[i] : undefined);
       return v == null ? '' : `<em class="dw-ms">${v} ms</em>`;
     };
     const final = CMD_FINAL.has(c.st);
     const total = final && m[c.st] != null ? ` <b class="dw-total">· Tổng ${m[c.st]} ms</b>` : '';
-    const items = steps.map((n, i) => `<li class="${c.st === 'done' && i === at - 1 ? 'open' : i < at ? 'done' : i === at ? (bad ? 'err' : 'active') : ''}"${i === at && !bad ? ' aria-current="step"' : ''}><i></i><span>${esc(n)}</span>${msText(i)}</li>`).join('');
-    const where = bad && steps[at] ? `<div class="dw-where">Gói tin dừng tại <b>${esc(steps[at])}</b></div>` : '';
+    const items = steps.map((n, i) => `<li class="${c.st === 'done' && i === node - 1 ? 'open' : i < node ? 'done' : i === node ? (bad ? 'err' : 'active') : ''}"${i === node && !bad ? ' aria-current="step"' : ''}><i></i><span>${esc(n)}</span>${msText(i)}</li>`).join('');
+    const where = c.unsent ? '<div class="dw-where">Gói tin <b>chưa tới được máy chủ</b></div>' : bad && steps[node] ? `<div class="dw-where">Gói tin dừng tại <b>${esc(steps[node])}</b></div>` : '';
     return `<div class="dw-cmd ${T[0]}${c.fading ? ' out' : ''}" role="${bad ? 'alert' : 'status'}"><ol class="dw-steps">${items}</ol>${where}<div class="dw-cmdtxt">${T[1]}${total}</div>${legsHtml(c.legs)}</div>`;
   }
   /** Dòng cảm biến tĩnh (khi không có lệnh nào đang hiện): trạng thái thật so với trạng thái lệnh gần nhất. */
@@ -948,7 +949,7 @@
         window.Ctl.send({ child: dev.childId, key: w.cmd.key, v: next, gw: gwKey(dev) }).then((r) => {
           if (r?.ok) return trackAck(r.id, dev, w, prev);
           clearHold(dev, w);
-          if (r?.error === 'cancelled') cmdClear(dev, w); else cmdSet(dev, w, 'failed', { err: window.ErrText(r?.error || 'network', r?.status) });
+          if (r?.error === 'cancelled') cmdClear(dev, w); else cmdSet(dev, w, 'failed', { err: window.ErrText(r?.error || 'network', r?.status), unsent: r?.error === 'server_unreachable' });
           live[lk(dev)] = { ...live[lk(dev)], [w.bind]: prev };
           render();
           if (r?.error === 'cancelled') return toast('Đã huỷ lệnh, thiết bị không thay đổi.');
@@ -981,7 +982,7 @@
             if (r?.ok) { setCool(dev, w, Number(w.toggleMs) || 0); return trackAck(r.id, dev, w, prev); }   // đã đổi trạng thái: đếm ngược như server
             if (r?.error === 'toggle_too_fast') setCool(dev, w, Number(r.waitMs) || Number(w.toggleMs) || 0);
             clearHold(dev, w);
-            if (r?.error === 'cancelled') cmdClear(dev, w); else cmdSet(dev, w, 'failed', { err: window.ErrText(r?.error || 'network', r?.status) });
+            if (r?.error === 'cancelled') cmdClear(dev, w); else cmdSet(dev, w, 'failed', { err: window.ErrText(r?.error || 'network', r?.status), unsent: r?.error === 'server_unreachable' });
             live[lk(dev)] = { ...live[lk(dev)], [w.bind]: prev };
             render();
             if (r?.error === 'cancelled') return toast('Đã huỷ lệnh, thiết bị không thay đổi.');
