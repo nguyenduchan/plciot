@@ -44,6 +44,7 @@ $excludes = @(
   '--exclude=cloud/config/passwd',
   '--exclude=cloud/config/acl',
   '--exclude=cloud/config/acl-monitor',
+  '--exclude=cloud/lan-certs',
   '--exclude=cloud/app/data',
   '--exclude=cloud/app/node_modules',
   '--exclude=packages/security/node_modules',
@@ -62,8 +63,9 @@ Write-Host "==> Sync $repo -> ${Target}:$RemotePath"
 Write-Host "==> Remote: $composeLine"
 if ($WhatIf) { exit 0 }
 
-$tgz = Join-Path $env:TEMP 'plciot-sync.tgz'
-$sh = Join-Path $env:TEMP 'plciot-sync.sh'
+$tag = [guid]::NewGuid().ToString("N").Substring(0, 8)   # unique temp names per run: parallel deploys do not clobber each other
+$tgz = Join-Path $env:TEMP "plciot-sync-$tag.tgz"
+$sh = Join-Path $env:TEMP "plciot-sync-$tag.sh"
 try {
   Write-Host '==> Dong goi...'
   & tar @(@('-C', $repo, '-czf', $tgz) + $excludes + $paths)
@@ -72,10 +74,12 @@ try {
   $remoteSh = @"
 #!/bin/bash
 set -euo pipefail
+exec 9>/tmp/plciot-deploy.lock   # chỉ một phiên deploy chạy một lúc (các phiên khác chờ)
+flock -w 900 9 || { echo "Phien khac dang deploy qua 15 phut"; exit 1; }
 export COMPOSE_BAKE=false   # VPS chưa có buildx: Bake làm build lỗi và để container app ở trạng thái Created
 mkdir -p '$RemotePath'
 cd '$RemotePath'
-tar xzf /tmp/plciot-sync.tgz
+tar xzf /tmp/plciot-sync-$tag.tgz
 # Bo CRLF (file sync tu Windows)
 find cloud -type f \( -name '*.sh' -o -name '*.cfg' \) -exec perl -pi -e 's/\r\n/\n/g; s/\r/\n/g' {} + 2>/dev/null || true
 chmod +x cloud/config/haproxy-entrypoint.sh 2>/dev/null || true
@@ -83,21 +87,23 @@ cd cloud
 echo '==> $composeLine'
 $composeLine
 docker compose ps
-rm -f /tmp/plciot-sync.tgz /tmp/plciot-sync.sh
+# compose up bật lại Caddy: đưa về đúng chế độ đang chọn (cf = Caddy dừng)
+docker exec plciot-app node scripts/web-path.js apply 2>/dev/null || true
+rm -f /tmp/plciot-sync-$tag.tgz /tmp/plciot-sync-$tag.sh
 "@
   $remoteSh = $remoteSh -replace "`r`n", "`n" -replace "`r", "`n"
   [IO.File]::WriteAllText($sh, $remoteSh)
 
   Write-Host '==> scp...'
-  & scp -o BatchMode=yes $tgz "${Target}:/tmp/plciot-sync.tgz"
+  & scp -o BatchMode=yes $tgz "${Target}:/tmp/plciot-sync-$tag.tgz"
   if ($LASTEXITCODE -ne 0) { throw "scp tgz that bai ($LASTEXITCODE)" }
-  & scp -o BatchMode=yes $sh "${Target}:/tmp/plciot-sync.sh"
+  & scp -o BatchMode=yes $sh "${Target}:/tmp/plciot-sync-$tag.sh"
   if ($LASTEXITCODE -ne 0) { throw "scp sh that bai ($LASTEXITCODE)" }
 
   Write-Host '==> ssh update...'
   # Docker ghi cảnh báo ra stderr; với 'Stop' PowerShell 5.1 coi đó là lỗi và ngắt ssh giữa lúc build → chỉ xét mã thoát.
   $ErrorActionPreference = 'Continue'
-  & ssh -o BatchMode=yes $Target 'bash /tmp/plciot-sync.sh' 2>&1 | ForEach-Object { "$_" }
+  & ssh -o BatchMode=yes $Target "bash /tmp/plciot-sync-$tag.sh" 2>&1 | ForEach-Object { "$_" }
   $ErrorActionPreference = 'Stop'
   if ($LASTEXITCODE -ne 0) { throw "ssh update that bai ($LASTEXITCODE)" }
   # Kiểm sau deploy: server phải phát đúng bản gateway vừa đẩy lên (cùng/ cao hơn apiLevel). Sai → bản gateway mới cần server mới: chạy lại với -Build.

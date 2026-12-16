@@ -745,7 +745,10 @@ int httpsJson(const String& url, const String& body, const String& bearer, Strin
   esp_http_client_config_t c = {};
   if (via) { c.common_name = host.c_str(); }
   c.url = target.c_str(); c.method = get ? HTTP_METHOD_GET : HTTP_METHOD_POST; c.timeout_ms = kHttpTimeoutMs;
-  c.crt_bundle_attach = esp_crt_bundle_attach; c.event_handler = httpEvent; c.user_data = &b;
+  // Máy chủ LAN (docs/LAN-ONLY.md): có CA nội bộ (CloudApiCa, chỉ đặt tại chỗ) → CHỈ tin CA đó, không tin bộ CA công cộng; không có → như cũ.
+  String apiCa; { const Lock lk; apiCa = g_cfg.apiCa; }
+  if (apiCa.length()) { c.cert_pem = apiCa.c_str(); } else { c.crt_bundle_attach = esp_crt_bundle_attach; }
+  c.event_handler = httpEvent; c.user_data = &b;
   esp_http_client_handle_t h = esp_http_client_init(&c);
   if (!h) { s_httpsErr = "init_failed"; return -1; }
   if (via) {
@@ -1187,11 +1190,19 @@ bool connectMqtt() {
   String host, path, user, site, device, b, dHost, dPins; int port = 0, dPort = 0; bool dAllow = true;
   { const Lock lk; dHost = g_cfg.cloudHost; dPort = g_cfg.cloudPort; dPins = g_cfg.cloudPin; dAllow = g_cfg.cloudDirect; host = g_cfg.cloudWsHost; port = g_cfg.cloudWsPort; path = g_cfg.cloudWsPath; user = g_cfg.cloudUser; site = g_cfg.site; device = g_cfg.device; b = "gw/" + g_cfg.mqttId; }
   const String pass = cloudPassword();
+  // Luôn có HAI đường tới server: thẳng (MQTTS tới IP VPS, không cần DNS) và Cloudflare (WSS, cần DNS). Mất một đường không được làm mất đường kia.
+  const bool directEligible = dAllow && dHost.length() && dPort > 0 && dPins.length() && (s_via4g ? modemHasDirect() : kDirectOnLan);
+  bool wssDnsOk = true; String wssDnsErr;
+  wdtWhere("dns");
   if (!s_via4g) {   // đường 4G: modem tự phân giải tên
     IPAddress ip; String de;
-    if (!netResolve(host, ip, kMqttResolveMs, &de)) { logf("Cloud: %s (%s)", de.c_str(), host.c_str()); s_connErr = "DNS: " + de; return false; }
+    if (!netResolve(host, ip, kMqttResolveMs, &de)) {
+      logf("Cloud: %s (%s)", de.c_str(), host.c_str()); wssDnsOk = false; wssDnsErr = "DNS: " + de;
+      if (!directEligible) { s_connErr = wssDnsErr; return false; }   // còn đường thẳng (IP) thì vẫn thử: DNS hỏng không được cắt cả hai đường
+    }
   }
   wdtFeedSelf();
+  wdtWhere("configMessage");
   const String cfgMsg = configMessage();   // lấy g_lock TRƯỚC khoá MQTT: khoá MQTT luôn là khoá trong cùng (không vòng khoá)
   const String st0 = engineStatus() == "plc_fault" ? "plc_fault" : "online";
   const String key = connKey();
@@ -1202,7 +1213,6 @@ bool connectMqtt() {
   if (s_devBusy > 0) { s_devBusy = s_devBusy - 1; s_busyAnswer = true; s_retryAfter = s_devRetryAfter; s_connErr = "giả lập: server bận (503)"; return false; }
   const String id = "scada-" + site + "-" + device + "-" + String(static_cast<uint32_t>(ESP.getEfuseMac()), HEX);
   const String will = b + "/status";
-  wdtWhere("configMessage");
   // phiên MQTT trên đường vừa mở (WSS hoặc thẳng): đăng nhập, LWT = offline
   const auto signIn = [&](const String& toHost, uint16_t toPort) {
     s_mqttHost = toHost;   // PubSubClient chỉ giữ CON TRỎ tới tên host → biến sống suốt chương trình (thread cloud)
@@ -1214,9 +1224,6 @@ bool connectMqtt() {
     s_ws.stop(); return false;
   };
   bool up = false;
-  if (s_directOffUntil != 0U && static_cast<int32_t>(millis() - s_directOffUntil) >= 0) { s_directOffUntil = 0; }
-  // ĐƯỜNG THẲNG: chỉ qua 4G (đi qua Cloudflare từ nhà mạng di động bị mất gói / treo). Không được thì nối Cloudflare ngay trong lượt này.
-  if (s_via4g && dAllow && s_directOffUntil == 0U && dHost.length() && dPort > 0 && dPins.length() && modemHasDirect()) {
   {   // Modem vừa khởi động lại / nối lại 4G = đường mới, IP mới: các lần "đường thẳng hỏng" trước đó (thường do chính lần khởi động lại, hoặc do tải nặng
       // khiến cầu modem mất byte) không nói gì về đường mới. Không làm mới thì board kẹt 30 phút ở Cloudflare — qua 4G đường này chậm, hay hỏng TLS
       // (đo 2026-12-14: khởi động lại modem → mất cloud 160 s, đường thẳng thì nối lại trong vài giây).
@@ -1227,31 +1234,43 @@ bool connectMqtt() {
       if (s_via4g && (s_directFails != 0 || s_directOffUntil != 0U)) { s_directFails = 0; s_directOffUntil = 0; logf("Cloud: modem vừa nối lại 4G — thử lại đường thẳng tới VPS"); }
     }
   }
-    String derr;
-    s_tlsDirect.setHandshakeTimeout(kMqttHandshake4gSec);
-    // Modem giữ sẵn kết nối TCP của socket C. Nếu nó còn mang phiên TLS cũ (board vừa khởi động / nối lại), lượt bắt tay đầu hỏng,
-    // broker đóng socket và modem mở socket mới ngay → thử lại đúng một lần.
-    for (int attempt = 0; attempt < (s_connFails == 0 ? 2 : 1) && !up; attempt++) {   // đang hỏng liên tục (server bận / mạng): không nhân đôi lượt bắt tay
-      if (attempt != 0) { delay(kDirectReopenMs); wdtFeedSelf(); }
-      up = s_ws.openDirect(s_tlsDirect, dHost, dPins, static_cast<int32_t>(kMqttConnectMs), derr, modemDirectPort());
-      wdtFeedSelf();
-    }
-    if (up) { up = signIn(dHost, static_cast<uint16_t>(dPort)); if (!up && s_busyAnswer) { return false; } }   // broker báo bận: sang Cloudflare cũng cùng broker, chỉ thêm tải else { logf("Cloud: đường thẳng %s:%d — %s", dHost.c_str(), dPort, derr.c_str()); }
-    wdtFeedSelf();
-    if (up) { s_directUpAt = millis(); if (s_directUpAt == 0U) { s_directUpAt = 1; } } else { noteDirectFail(); }
-  }
-  // ĐƯỜNG THẲNG qua Wi-Fi / dây: MQTTS tới IP VPS (ghim chứng chỉ), không Cloudflare — nhanh hơn và không bị hạn đóng đường im của Cloudflare.
-  // Hỏng kDirectFails lần liền → WSS (Cloudflare) kDirectRetryMs rồi thử lại, giống 4G.
-  if (!s_via4g && kDirectOnLan && dAllow && s_directOffUntil == 0U && dHost.length() && dPort > 0 && dPins.length()) {
-    IPAddress dip; String derr;
-    if (!netResolve(dHost, dip, kMqttResolveMs, &derr)) { logf("Cloud: đường thẳng — %s (%s)", derr.c_str(), dHost.c_str()); noteDirectFail();
-    } else {
+  if (s_directOffUntil != 0U && static_cast<int32_t>(millis() - s_directOffUntil) >= 0) { s_directOffUntil = 0; }
+  // ĐƯỜNG THẲNG: chỉ qua 4G (đi qua Cloudflare từ nhà mạng di động bị mất gói / treo). Không được thì nối Cloudflare ngay trong lượt này.
+  // MỘT hàm cho đường thẳng, dùng ở hai chỗ (đường chính và đường cuối cùng khi Cloudflare hỏng). Trả: 0 = không nối được, 1 = đã nối + đăng nhập,
+  // 2 = broker báo bận (dừng: sang Cloudflare cũng cùng broker, chỉ thêm tải). count=false (đường cuối cùng) không tính vào số lần hỏng → không kéo dài thời gian hoãn.
+  const auto tryDirect = [&](bool count) -> int {
+    String derr; bool ok = false;
+    wdtFeedSelf();   // mỗi bước chặn bên dưới (DNS tới 7 s, nối TCP 5 s + bắt tay TLS) tính hạn 15 s từ đây — hai lượt liền không được cộng dồn (wdt:cloud lặp mỗi ~30 s khi DNS hỏng, đo 2026-12-16)
+    if (s_via4g) {
+      s_tlsDirect.setHandshakeTimeout(kMqttHandshake4gSec);
+      // Modem giữ sẵn kết nối TCP của socket C. Nếu nó còn mang phiên TLS cũ (board vừa khởi động / nối lại), lượt bắt tay đầu hỏng,
+      // broker đóng socket và modem mở socket mới ngay → thử lại đúng một lần.
+      for (int attempt = 0; attempt < (s_connFails == 0 ? 2 : 1) && !ok; attempt++) {   // đang hỏng liên tục (server bận / mạng): không nhân đôi lượt bắt tay
+        if (attempt != 0) { delay(kDirectReopenMs); wdtFeedSelf(); }
+        ok = s_ws.openDirect(s_tlsDirect, dHost, dPins, static_cast<int32_t>(kMqttConnectMs), derr, modemDirectPort());
+        wdtFeedSelf();
+      }
+    } else {   // Wi-Fi / dây: MQTTS tới IP VPS (ghim chứng chỉ), không Cloudflare — nhanh hơn và không bị hạn đóng đường im của Cloudflare
+      IPAddress dip;
+      if (!netResolve(dHost, dip, kMqttResolveMs, &derr)) { wdtFeedSelf(); logf("Cloud: đường thẳng — %s (%s)", derr.c_str(), dHost.c_str()); if (count) { noteDirectFail(); } return 0; }
       s_tlsDirect.setHandshakeTimeout(kMqttHandshakeSec);
-      up = s_ws.openDirect(s_tlsDirect, dHost, dPins, static_cast<int32_t>(kMqttConnectMs), derr, 0, dip, static_cast<uint16_t>(dPort));
+      ok = s_ws.openDirect(s_tlsDirect, dHost, dPins, static_cast<int32_t>(kMqttConnectMs), derr, 0, dip, static_cast<uint16_t>(dPort));
       wdtFeedSelf();
-      if (up) { up = signIn(dHost, static_cast<uint16_t>(dPort)); if (!up && s_busyAnswer) { return false; } } else { logf("Cloud: đường thẳng %s:%d — %s", dHost.c_str(), dPort, derr.c_str()); }
-      if (up) { s_directUpAt = millis(); if (s_directUpAt == 0U) { s_directUpAt = 1; } } else { noteDirectFail(); }
     }
+    if (ok) { ok = signIn(dHost, static_cast<uint16_t>(dPort)); if (!ok && s_busyAnswer) { return 2; } } else { logf("Cloud: đường thẳng %s:%d — %s", dHost.c_str(), dPort, derr.c_str()); }
+    wdtFeedSelf();
+    if (ok) { s_directUpAt = millis(); if (s_directUpAt == 0U) { s_directUpAt = 1; } return 1; }
+    if (count) { noteDirectFail(); }
+    return 0;
+  };
+  // ĐƯỜNG THẲNG (ưu tiên): hỏng kDirectFails lần liền → Cloudflare kDirectRetryMs rồi thử lại. 4G: Cloudflare từ nhà mạng di động hay mất gói / treo.
+  // Không được thì nối Cloudflare ngay trong lượt này.
+  bool directTried = false;
+  if (directEligible && s_directOffUntil == 0U) {
+    directTried = true;
+    const int r = tryDirect(true);
+    if (r == 2) { return false; }
+    up = (r == 1);
   }
   if (!up && s_via4g && !dAllow) { modemForceCloudflare(true); }   // admin tắt đường thẳng: bật lại socket Cloudflare của modem
   if (!up && s_via4g && !modemCloudflareOn()) {   // socket A đang tắt: chờ đường thẳng thử lại, hoặc modem bật A sau vài lần hỏng
@@ -1259,17 +1278,35 @@ bool connectMqtt() {
     return false;
   }
   if (!up) {
-    s_tls.setHandshakeTimeout(s_via4g ? kMqttHandshake4gSec : kMqttHandshakeSec);   // 4G: chuỗi chứng chỉ đi qua RS485 + modem — 8 s thường chưa đủ (log: hỏng -1 đúng ~8 s)
-    // Thời gian chờ nối TCP: mặc định của thư viện 30 s → mất internet thì MỖI lần thử nối chặn task 30 s. Hạn này cũng là
-    // SO_SNDTIMEO/RCVTIMEO của socket (mỗi lần gửi/nhận sau đó ≤ 5 s).
-    String werr;
-    if (!s_ws.open(host, static_cast<uint16_t>(port), path, static_cast<int32_t>(kMqttConnectMs), werr, s_via4g ? modemLinkPort() : uint16_t{0})) {
-      logf("Cloud: wss://%s%s — %s", host.c_str(), path.c_str(), werr.c_str()); s_connErr = std::move(werr);
-      if (busyStatus(s_ws.rejectStatus())) { s_busyAnswer = true; s_retryAfter = s_ws.retryAfterSec(); }
+    bool wsUp = false;
+    if (!wssDnsOk) {
+      s_connErr = wssDnsErr;   // không phân giải được tên Cloudflare: lượt này không có đường Cloudflare (đã ghi log ở trên)
+    } else {
+      s_tls.setHandshakeTimeout(s_via4g ? kMqttHandshake4gSec : kMqttHandshakeSec);   // 4G: chuỗi chứng chỉ đi qua RS485 + modem — 8 s thường chưa đủ (log: hỏng -1 đúng ~8 s)
+      // Thời gian chờ nối TCP: mặc định của thư viện 30 s → mất internet thì MỖI lần thử nối chặn task 30 s. Hạn này cũng là
+      // SO_SNDTIMEO/RCVTIMEO của socket (mỗi lần gửi/nhận sau đó ≤ 5 s).
+      String werr;
+      wdtWhere("ws.open");
+      wsUp = s_ws.open(host, static_cast<uint16_t>(port), path, static_cast<int32_t>(kMqttConnectMs), werr, s_via4g ? modemLinkPort() : uint16_t{0});
+      if (!wsUp) {
+        logf("Cloud: wss://%s%s — %s", host.c_str(), path.c_str(), werr.c_str()); s_connErr = std::move(werr);
+        if (busyStatus(s_ws.rejectStatus())) { s_busyAnswer = true; s_retryAfter = s_ws.retryAfterSec(); }
+      }
+    }
+    if (wsUp) {
+      wdtFeedSelf();
+      if (!signIn(host, static_cast<uint16_t>(port))) { return false; }
+    } else if (!s_busyAnswer && directEligible && !directTried && s_directOffUntil != 0U) {
+      // Cloudflare cũng không nối được (DNS / Cloudflare / mạng) mà đường thẳng đang bị hoãn: vẫn thử đường thẳng MỘT lần — luôn còn hai đường.
+      // Không tính vào số lần hỏng (không kéo dài thời gian hoãn); nối được thì bỏ hoãn.
+      logf("Cloud: Cloudflare không nối được — thử đường thẳng tới VPS dù đang hoãn");
+      s_ws.stop();
+      const int r = tryDirect(false);
+      if (r != 1) { return false; }
+      s_directOffUntil = 0; s_directFails = 0;
+    } else {
       return false;
     }
-    wdtFeedSelf();
-    if (!signIn(host, static_cast<uint16_t>(port))) { return false; }
   }
   s_mqtt.setKeepAlive(kMqttPingSec);        // nhịp board tự ping (ngắn hơn: giữ Cloudflare / NAT nhà mạng không đóng đường im)
   wdtFeedSelf();
@@ -1385,10 +1422,10 @@ bool cloudVia4g() { return s_via4g; }
 void cloudNoteUpdating() { s_lastStatus = "updating"; publish("status", s_lastStatus, true); }
 bool cloudControlBusy() { return s_lastCmdAt != 0U && millis() - s_lastCmdAt < kOtaYieldAfterCmdMs; }
 bool cloudLinkOk() { return s_link; }   // MQTT đang nối = đường mạng hiện tại ra được Internet (cờ — đọc được từ mọi task)
+void cloudPinIdleTele(bool on) { s_pinIdleTele = on; }
 bool cloudPublishFwq(const String& json) { return publish("fwq", json, false); }
 void cloudRestart() {
   const String k = connKey();
-void cloudPinIdleTele(bool on) { s_pinIdleTele = on; }
   if (k != s_connKey) { s_restart = true; } else { s_republish = true; }
 }
 
@@ -1434,12 +1471,17 @@ void cloudLoop() {
   return;   // CHỈ bản thử quay về firmware cũ (build dev): giả lập firmware mới làm mất kết nối cloud
 #endif
   s_cloudThread = selfThread();
+  wdtWhere("pendingGet");
   cloudRunPendingGet();
+  wdtWhere("claim");
   claimTick();
   noteLoopGap();
+  sockSample();
   netMeterLoop();
+  wdtWhere("diag/health");
   diagService(s_link, cloudPublishFwq);
   healthService(s_link, cloudPublishFwq);
+  wdtWhere("chọn đường");
   const bool via = want4g();
   if (via != s_via4g) {
     s_via4g = via; s_restart = true;
@@ -1462,7 +1504,9 @@ void cloudLoop() {
   // Mở đường 4G đúng lúc sắp nối: modem nối socket tới server ngay khi đường mở, mà board còn chờ ngẫu nhiên (chống bão nối lại) tới 30 s —
   // socket rảnh quá ~10 s bị phía server / nhà mạng đóng → gói đầu (ClientHello) báo "mã 10", bắt tay TLS hỏng, rớt thêm một vòng nữa.
   const bool joinSoon = modemLinkReady() || s_state == St::Connected || static_cast<int32_t>(s_nextTry - millis()) <= static_cast<int32_t>(kModemLinkLeadMs);
-  modemLinkWant(s_via4g && cloudOn && !leaseActive() && joinSoon);   // kể cả board chưa đăng ký: đăng ký / gắn tài khoản qua HTTPS cũng đi 4G
+  wdtWhere("modemLinkWant");
+  modemLinkWant(s_via4g && cloudOn && !leaseActive() && joinSoon);
+  wdtWhere("restart/ngắt");   // kể cả board chưa đăng ký: đăng ký / gắn tài khoản qua HTTPS cũng đi 4G
   // hotspot cài đặt (192.168.4.1) không phải đường ra Internet: nối thử chỉ sinh lỗi DNS
   want = want && (s_via4g ? modemLinkReady() : chUp(s_ch));   // đường đã chọn (dây / Wi-Fi) phải đang có mạng; "chỉ Wi-Fi" mà Wi-Fi mất thì không đi đường dây
   if (s_restart) {
@@ -1471,17 +1515,12 @@ void cloudLoop() {
     if (s_state == St::Connected) { noteDrop("restart", "board tự nối lại (đổi cấu hình / đường mạng)"); }
     if (s_mqtt.connected()) { publish("status", "offline", true); s_mqtt.disconnect(); }
     s_ws.stop(); s_nextTry = 0; s_backoff = kMqttBackoffMinMs; s_connFails = 0; s_mqttBusy.clear(); s_link = false;
-  wdtWhere("pendingGet");
-  sockSample();
-  wdtWhere("claim");
     s_state = St::Disconnected;   // tự ngắt có chủ đích (đổi cấu hình / đổi đường mạng): nối lại NGAY, không chờ ngẫu nhiên như khi rớt
   }
   if (s_republish) { s_republish = false; if (s_link) { publish("config", configMessage(), true); s_telePending = true; } }
   if (!want) {
-  wdtWhere("diag/health");
     if (s_state == St::Connected) {   // đang nối thì phải thôi: ghi vì sao
       const String mf = modemTakeFault();
-  wdtWhere("chọn đường");
       if (leaseActive()) { noteDrop("lease", "gateway PC giữ board (lease)"); }
       else if (!cloudOn) { noteDrop("off", "kết nối cloud bị tắt"); }
       else if (!cfgWant) { noteDrop("cfg", "thiếu mqttId / địa chỉ server"); }
@@ -1506,7 +1545,9 @@ void cloudLoop() {
     s_state = St::Disconnected;
     if (static_cast<int32_t>(millis() - s_nextTry) < 0) { return; }
     s_state = St::Connecting;
+    wdtWhere("connectMqtt");
     const bool joined = connectMqtt();
+    wdtWhere("sau connectMqtt");
     if (!s_busyAnswer) { noteConnect(joined); }   // server bận không phải lỗi đường mạng: không đổi đường / không khởi động lại modem
     if (joined) { s_state = St::Connected; s_connFails = 0; s_refreshQuiet = 0; s_nextRefresh = millis() + kFirstRefreshMs; s_nextBackfill = millis() + jitterMs(kBackfillJoinJitterMs); wdtFeedSelf(); cmdMacWarmup(g_cfg.mqttId, g_cfg.cmdKey);   // khoá HMAC lệnh tính sẵn: lệnh đầu cũng nhanh
       publish("fwq", String("{\"q\":\"ver\",\"v\":\"") + FW_VERSION + "\"}", false);   // báo phiên bản ngay: webapp biết bản mới đã chạy
@@ -1529,7 +1570,9 @@ void cloudLoop() {
     }
     return;
   }
+  wdtWhere("mqtt.loop");
   { const MqLock l; s_mqtt.loop(); s_link = s_mqtt.connected(); }
+  wdtWhere("sau mqtt.loop");
   if (s_link && s_connAt != 0U && millis() - s_connAt >= kMqttStableMs && (s_backoff != kMqttBackoffMinMs || s_mqttBusy.level != 0)) { s_backoff = kMqttBackoffMinMs; s_mqttBusy.clear(); }   // phiên đã ổn
   // đang đi đường dự phòng (Cloudflare) qua 4G đủ lâu → ngắt một nhịp để thử lại đường thẳng
   if (s_link && !s_ws.direct() && (s_via4g ? (modemHasDirect() && lanDirectAllowed()) : lanDirectWanted()) && s_connAt != 0U
@@ -1543,11 +1586,11 @@ void cloudLoop() {
     if (s_via4g && s_ws.direct() && s_directOffUntil == 0U) { modemForceCloudflare(false); }   // tắt socket A: Cloudflare đóng kết nối rảnh mỗi 15 s → tốn data nền
   }
   drainInbox();
+  wdtWhere("txService");
   txService();
+  wdtWhere("sau txService");
   if (s_latId.length()) {   // đường 4G: phản hồi lệnh đã lên modem → báo nó đã chờ trong board bao lâu
-    wdtWhere("connectMqtt");
     const uint32_t tx = modemSockATxAt();
-    wdtWhere("sau connectMqtt");
     if (s_via4g && s_link && tx != 0U && static_cast<int32_t>(tx - s_latAt) >= 0) {
       JsonDocument d; d["q"] = "lat"; d["id"] = s_latId; d["tx"] = tx - s_latAt;
       String j; serializeJson(d, j); s_latId = ""; publish("fwq", j, false);
@@ -1570,9 +1613,7 @@ void cloudLoop() {
 
   // status đổi (online ↔ plc_fault ↔ updating): đang tải/cài firmware → "updating" (webapp hiện "Đang cập nhật firmware")
   const String st = engineStatus() == "plc_fault" ? "plc_fault" : "online";   // tải firmware nền không đổi trạng thái: điều khiển bình thường
-  wdtWhere("mqtt.loop");
   if (st != s_lastStatus) { s_lastStatus = st; publish("status", st, true); }
-  wdtWhere("sau mqtt.loop");
 
   // mỗi 15 phút: byte đã qua Ethernet / Wi-Fi / 4G theo ngày (chưa có giờ thì thử lại ở vòng sau)
   if (s_link && timeSynced() && (!s_netAt || millis() - s_netAt >= kNetReportMs)) {
@@ -1586,9 +1627,7 @@ void cloudLoop() {
     const String j = modemSimReport();
     s_simAt = millis() != 0 ? millis() : 1;
     if (j.length() > 0) { publish("fwq", j, false); }
-  wdtWhere("txService");
   }
-  wdtWhere("sau txService");
   // kết quả lệnh AT chỉ đọc gửi từ xa (Quản lý 4G trên webapp) — chờ tới khi MQTT nối lại (đọc modem làm đứt đường 4G vài chục giây)
   if (s_link && modemEnabled()) {
     String j;

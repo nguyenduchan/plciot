@@ -2,3 +2,7 @@
 #   203.0.113.10        # NAT của nhà máy có nhiều gateway
 #   198.51.100.0/24
 # Để trống nếu không cần.
+
+# Mạng Docker plciot_net: app tự đo đường MQTTS thẳng mỗi phút (src/pathHealth.js) qua IP công khai — không để bộ lọc IP Việt Nam chặn chính nó.
+# Subnet này do Docker cấp (docker network inspect plciot_net); đổi subnet thì sửa dòng dưới.
+172.18.0.0/16

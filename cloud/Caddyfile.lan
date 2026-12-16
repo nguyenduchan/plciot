@@ -1,0 +1,42 @@
+# Webapp trong LAN (DEPLOY_MODE=lan, docs/LAN-ONLY.md): LAN → Caddy :443 → app:3080, chứng chỉ do CA nội bộ ký (scripts/lan-pki.sh).
+# Không Cloudflare, không Let's Encrypt, không xin chứng chỉ ra Internet. Nguồn ngoài LAN_CIDRS bị đóng kết nối.
+{
+	auto_https off
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 60s
+			idle 120s
+		}
+	}
+}
+
+{$WEB_DOMAIN}:443, :443 {
+	tls /certs/lan.crt /certs/lan.key
+	@outside not remote_ip {$LAN_CIDRS_CADDY}
+	abort @outside
+	# Đi qua Cloudflare / proxy công khai (đường hầm vào LAN): đóng kết nối TRƯỚC khi header bị xoá ở reverse_proxy bên dưới
+	@cf1 header Cf-Connecting-Ip *
+	@cf2 header Cf-Ray *
+	@cf3 header Cf-Visitor *
+	@cf4 header True-Client-Ip *
+	abort @cf1
+	abort @cf2
+	abort @cf3
+	abort @cf4
+	encode zstd gzip
+	request_body {
+		max_size 16MB
+	}
+	reverse_proxy app:3080 {
+		# Xoá mọi header có thể giả IP / dấu vết proxy; app chỉ tin X-Forwarded-For do Caddy đặt từ kết nối thật
+		header_up -CF-Connecting-IP
+		header_up -CF-Visitor
+		header_up -CF-Ray
+		header_up -True-Client-IP
+		header_up -Forwarded
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto https
+		flush_interval -1
+	}
+}

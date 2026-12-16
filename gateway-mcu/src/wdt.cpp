@@ -105,7 +105,7 @@ uint32_t memBlock() { return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNA
 #endif
 
 void die(const char* name, const char* why) {
-  logf("WATCHDOG: %s — khởi động lại", why);
+  logErr("WATCHDOG: %s — khởi động lại", why);   // nhật ký lỗi lưu qua khởi động: biết bước kẹt kể cả khi không cắm USB
   Preferences p; p.begin("gw", false); p.putString("wdt", name); p.end();
   delay(200);
   ESP.restart();
@@ -181,9 +181,9 @@ void wdtBegin() {
 
 void wdtArm(int id, uint32_t timeoutMs) {
   if (id < 0 || id >= WD_COUNT) { return; }
-  // hạn tối đa kMaxBlockMs. Ngoại lệ: poll (= chu kỳ đọc + kMaxBlockMs — ngủ chờ chu kỳ không phải treo) và dns (task gom phần chặn
+  // hạn tối đa kMaxBlockMs. Ngoại lệ: cloud (kCloudWdMs — một lời gọi connect() TLS đã dài tới ~15 s), poll (= chu kỳ đọc + kMaxBlockMs — ngủ chờ chu kỳ không phải treo) và dns (task gom phần chặn
   // của lwIP, tối đa ~21 s với 3 máy chủ DNS; không task nào chờ nó quá vài giây — xem netdns.cpp)
-  if (timeoutMs > kMaxBlockMs && id != WD_POLL && (id < WD_POLLT || id > WD_POLLT4) && id != WD_DNS) { timeoutMs = kMaxBlockMs; }
+  if (timeoutMs > kMaxBlockMs && id != WD_POLL && (id < WD_POLLT || id > WD_POLLT4) && id != WD_DNS && id != WD_CLOUD) { timeoutMs = kMaxBlockMs; }
   s_slots[id].task = curTask();
   s_slots[id].last = millis();
   s_slots[id].timeout = timeoutMs;

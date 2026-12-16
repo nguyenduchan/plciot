@@ -277,6 +277,20 @@ void hPutConfig() {
   ok();
 }
 
+/// CA nội bộ của mạng LAN only (docs/LAN-ONLY.md §5): {"Ca":"-----BEGIN CERTIFICATE-----…"}; rỗng = xoá (về bộ CA công cộng).
+/// KHÔNG nằm trong danh sách rpc từ xa (kRemote) và khoá "Cloud*" bị ghim khi sửa từ xa: chỉ đặt tại chỗ (USB / PC admin trong LAN).
+void hPutCloudCa() {
+  JsonDocument d; if (!body(d)) { return; }
+  const String ca = d["Ca"] | "";
+  const String e = apiCaCheck(ca);
+  if (e.length()) { err(e); return; }
+  { const Lock l; if (ca.length()) { g_raw["Config"]["CloudApiCa"] = ca; } else { g_raw["Config"].remove("CloudApiCa"); } }
+  storeSave(); storeApply(); g_rev++;
+  if (ca.length()) { logf("Đã nạp CA nội bộ cho HTTPS tới server (%u byte)", static_cast<unsigned>(ca.length())); }
+  else { logf("Đã xoá CA nội bộ — HTTPS dùng bộ CA công cộng"); }
+  ok();
+}
+
 void hWrite() {
   JsonDocument d; if (!body(d)) { return; }
   const String child = d["Child"] | ""; const String field = d["Field"] | "";
@@ -500,7 +514,7 @@ struct Route { const char* method; const char* path; void (*fn)(); bool auth; };
 const Route kRoutes[] = {
   {"GET", "/", hRoot, false},
   {"GET", "/api/challenge", hChallenge, false}, {"POST", "/api/login", hLogin, false},
-  {"GET", "/api/state", hState, true}, {"GET", "/api/config", hGetConfig, true}, {"GET", "/api/config-message", hConfigMessage, true}, {"PUT", "/api/config", hPutConfig, true},
+  {"GET", "/api/state", hState, true}, {"GET", "/api/config", hGetConfig, true}, {"GET", "/api/config-message", hConfigMessage, true}, {"PUT", "/api/config", hPutConfig, true}, {"PUT", "/api/cloud-ca", hPutCloudCa, true},
   {"POST", "/api/write", hWrite, true}, {"POST", "/api/lease", hLease, true}, {"POST", "/api/run", hRun, true}, {"POST", "/api/device", hDevice, true},
   {"POST", "/api/cloud", hCloud, true}, {"GET", "/api/admins", hAdmins, true}, {"POST", "/api/admins", hAdminAction, true}, {"GET", "/api/network", hGetNetwork, true}, {"PUT", "/api/network", hPutNetwork, true}, {"POST", "/api/ota", hOta, true},
   {"GET", "/api/events", hEvents, true}, {"GET", "/api/errors", hErrors, true}, {"GET", "/api/ota", hOtaState, true}, {"GET", "/api/ota/nonce", hOtaNonce, true}, {"POST", "/api/ota/allow", hOtaAllow, true},

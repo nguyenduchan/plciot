@@ -31,6 +31,7 @@ const tests = [
   'scripts/smoke-db-export.js',
   'scripts/smoke-partner-api.js',
   'scripts/smoke-entitlements.js',
+  'scripts/smoke-deploy-mode.js',
   'scripts/smoke-device-binding.js',
   'scripts/smoke-policy.js',
   'scripts/smoke-deploy.js',

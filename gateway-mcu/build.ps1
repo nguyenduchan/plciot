@@ -15,7 +15,11 @@ param(
   [switch] $Sim,        # bản giả lập trên PC (mặc định: image thật cho board)
   [switch] $Upload,     # image thật: nạp xuống board sau khi build
   [string] $Pio = '',   # đường dẫn pio.exe (mặc định: pio trong PATH)
-  [string] $Gxx = ''    # đường dẫn g++ cho bản giả lập (mặc định: g++ trong PATH hoặc C:\MinGW\bin)
+  [string] $Gxx = '',   # đường dẫn g++ cho bản giả lập (mặc định: g++ trong PATH hoặc C:\MinGW\bin)
+  [string] $Version = '',   # phiên bản firmware (vd mcu-0.7.27-dev) → -DFW_VERSION; mọi Task build/nạp dùng CHUNG cờ này, không viết script riêng
+  [string] $PioEnv = '',    # môi trường PlatformIO (vd waveshare-dev); trống = mặc định của platformio.ini
+  [switch] $Sign,           # sau khi build: ký + đưa lên VPS (cloud\scripts\sign-fw-vps.ps1), cần -Version và -Added
+  [string[]] $Added = @(), [string[]] $Fixed = @()   # update log bắt buộc khi -Sign
 )
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -27,18 +31,39 @@ function Find-Lib([string] $name) {
 
 if (-not $Sim) {
   # ------------------------------------------------------------ image thật cho board
+  # PlatformIO chung của máy này: C:\pio (+ PLATFORMIO_OFFLINE=1, UTF-8 để esptool không treo khi nạp) — mọi Task giống nhau
+  if (-not $Pio -and (Test-Path 'C:\pio\penv\Scripts\pio.exe')) { $Pio = 'C:\pio\penv\Scripts\pio.exe'; if (-not $env:PLATFORMIO_CORE_DIR) { $env:PLATFORMIO_CORE_DIR = 'C:\pio' }; $env:PLATFORMIO_OFFLINE = '1' }
+  $env:PYTHONIOENCODING = 'utf-8'; $env:PYTHONUTF8 = '1'
+  if ($Version) { $env:PLATFORMIO_BUILD_FLAGS = '-DFW_VERSION=\"' + $Version + '\"' }
+  $envArgs = @(); if ($PioEnv) { $envArgs = @('-e', $PioEnv) }
   if (-not $Pio) { $c = Get-Command pio -ErrorAction SilentlyContinue; if ($c) { $Pio = $c.Source } else { throw 'Không thấy pio (PlatformIO). Cài: python -m pip install platformio, hoặc truyền -Pio <đường dẫn pio.exe>.' } }
   # gói Arduino-ESP32 có đường dẫn rất sâu: thư mục PlatformIO dài sẽ vượt giới hạn 260 ký tự của Windows
   if (-not $env:PLATFORMIO_CORE_DIR -and (Test-Path 'D:\pio')) { $env:PLATFORMIO_CORE_DIR = 'D:\pio' }
   if (-not $env:PLATFORMIO_CORE_DIR) { Write-Warning 'Nếu lỗi "No such file or directory" lúc giải nén: đặt $env:PLATFORMIO_CORE_DIR = "D:\pio" (đường dẫn ngắn) hoặc bật Long Paths.' }
   Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue   # bộ cài pioarduino từ chối môi trường MSYS/Git Bash
   Write-Host '==> image thật cho board (pio run)'
+  # Nạp firmware: lấy khóa board dùng chung (tools\board-lock.ps1) — các phiên/Task khác nạp, thử tải hoặc mở COM thì phải chờ (docs/BOARD-LOCK.md)
+  $lockOwner = $null; $lockScript = Join-Path $root '..\tools\board-lock.ps1'
+  if ($Upload) {
+    $lockOwner = "flash:build.ps1:$PID"
+    & $lockScript -Acquire -Owner $lockOwner -Purpose flash -Fw "$env:PLATFORMIO_BUILD_FLAGS" -TtlMin 20 -WaitMin 30
+    if ($LASTEXITCODE -ne 0) { throw 'Board đang bị phiên khác giữ (xem: tools\board-lock.ps1 -Status) — không nạp.' }
+  }
+  # Build cũng dùng chung thư mục .pio\build: hai Task build cùng lúc thì pio dọn / ghi đè nhau (lỗi 'opening dependency file', WinError 32/145) → khóa BUILD riêng
+  $buildOwner = "build:build.ps1:$PID"
+  try { & $lockScript -Acquire -Com BUILD -Owner $buildOwner -Purpose build -Fw "$Version" -TtlMin 30 -WaitMin 45; if ($LASTEXITCODE -ne 0) { throw 'Một Task khác đang build (xem: tools\board-lock.ps1 -Status -Com BUILD) — không build chồng.' } }
+  catch { if ($lockOwner) { & $lockScript -Release -Owner $lockOwner | Out-Null }; throw }
   Push-Location $root
   try {
     $ErrorActionPreference = 'Continue'   # cảnh báo của trình biên dịch ra stderr: không coi là lỗi (PowerShell 5.1)
-    if ($Upload) { & $Pio run -t upload } else { & $Pio run }
+    if ($Upload) { & $Pio run @envArgs -t upload } else { & $Pio run @envArgs }
     if ($LASTEXITCODE -ne 0) { throw "pio lỗi ($LASTEXITCODE)" }
-  } finally { Pop-Location }
+  } finally { Pop-Location; & $lockScript -Release -Com BUILD -Owner $buildOwner | Out-Null; if ($lockOwner) { & $lockScript -Release -Owner $lockOwner | Out-Null } }
+  if ($Sign) {
+    if (-not $Version) { throw '-Sign cần -Version' }
+    $bin = Join-Path $root ('.pio\build\' + $(if ($PioEnv) { $PioEnv } else { 'waveshare-dev' }) + '\firmware.bin')
+    & (Join-Path $root '..\cloud\scripts\sign-fw-vps.ps1') -Bin $bin -Version $Version -Added $Added -Fixed $Fixed
+  }
   return
 }
 

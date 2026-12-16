@@ -1,5 +1,6 @@
 import { setMacPeerResolver } from './cmdSign.js';
 import { serverProfileInfo } from './serverProfile.js';   // PHẢI đứng đầu: đặt mặc định biến môi trường theo cỡ VPS trước khi module khác đọc
+import { assertDeployMode, lanOnlyGate, deployModeInfo } from './deployMode.js';   // DEPLOY_MODE=vps|lan (docs/LAN-ONLY.md)
 import express from 'express';
 import { initDirectMqtt, directMqttState, setDirectMqtt } from './directMqtt.js';
 import cors from 'cors';
@@ -48,6 +49,8 @@ import { publicSite } from './publicSite.js';
 import { mountAlertCalls } from './alertCalls.js';
 import { mountPartnerRoutes } from './partnerRoutes.js';
 import { mountAdminOps } from './adminOps.js';
+import { webMeter, startWebWatch } from './webWatch.js';
+import { startPathHealth } from './pathHealth.js';
 import { mountRemoteAdmin, callGateway } from './remoteAdmin.js';
 import { mountCfgPush } from './cfgPush.js';
 import { mountGatewayLogic } from './gatewayLogic.js';
@@ -102,9 +105,14 @@ const app = express();
 app.locals.db = db;
 
 app.disable('x-powered-by');
+startWebWatch(db);
+startPathHealth(db);   // mỗi phút đo hai đường (trực tiếp / Cloudflare) cho MQTT và webapp, báo admin khi hỏng (pathHealth.js)
 app.set('trust proxy', 1); // Cloudflare Tunnel / CF-Connecting-IP
+assertDeployMode();         // lan mà LAN_CIDRS có IP công cộng → không chạy
+app.use(lanOnlyGate);       // lan: nguồn ngoài LAN_CIDRS bị đóng kết nối, trước mọi route
 app.use(publicSite());      // tên miền gốc (SITE_HOSTS): trang giới thiệu tĩnh site/
 app.use(httpsOnly);         // qua Cloudflare: http → https (301) + HSTS; LAN truy cập thẳng không đổi
+app.use(webMeter);          // đếm tải đường trực tiếp (webWatch.js)
 app.use(securityHeaders);
 app.use(adminSiteGate);   // ADMIN_HOST: tên miền admin riêng, tên miền app không phục vụ admin
 app.use(adminLocalOnly);
@@ -382,6 +390,7 @@ mountLicenseRoutes(app, {
 mountCapacity(app, { db, requireAuth, requireAdmin, dataDir: DATA_DIR });
 mountDbBrowser(app, { db, requireAuth, requireAdmin });   // tab DB của admin: xem bảng chỉ đọc, whitelist cột, tìm theo trường, phân trang
 app.get('/api/admin/server-profile', requireAuth, requireAdmin, (_req, res) => res.json(serverProfileInfo()));
+app.get('/api/admin/deploy-mode', requireAuth, requireAdmin, (_req, res) => res.json(deployModeInfo()));
 
 /* ---------- Chat hỗ trợ người dùng ↔ admin (chỉ văn bản; xem docs/CHAT-COMPLIANCE.md) ---------- */
 mountSupport(app, { db, requireAuth, requireAdmin });

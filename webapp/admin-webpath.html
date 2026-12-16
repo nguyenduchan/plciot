@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="robots" content="noindex,nofollow">
+<title>Đường vào web — Quản trị PLC</title>
+<link rel="icon" href="icon.svg?v=3">
+<link rel="stylesheet" href="style.css?v=20261117b">
+<style>
+body{padding:16px;max-width:720px;margin:auto}
+h1{font-size:20px;margin:0 0 4px}
+.sub{font-size:13px;color:var(--mut);margin:0 0 14px}
+.card{margin:0 0 12px;padding:14px;border-radius:12px;box-shadow:0 0 0 1px var(--line)}
+.big{font-size:22px;font-weight:800;margin:0 0 4px}
+.big.direct{color:var(--ok)}.big.cf{color:#d99a00}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.row button{width:auto;margin:0;flex:1;min-width:200px}
+.kv{font-size:13px;color:var(--mut);line-height:1.7}
+.opt{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:10px;cursor:pointer}
+.opt input{width:auto;margin:3px 0 0}
+.msg{font-size:13px;margin-top:8px;min-height:1.3em}
+.msg.err{color:var(--bad)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px;background:#999}
+.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}.dot.off{background:#d99a00}
+.pr{display:flex;align-items:baseline;padding:3px 0}.pr small{color:var(--mut);margin-left:6px}
+</style>
+<script src="no-zoom.js?v=1"></script>
+</head>
+<body>
+<h1>Đường vào webapp</h1>
+<p class="sub">Trực tiếp VPS (nhanh, không phụ thuộc đường quốc tế) hay qua Cloudflare (dự phòng khi bị tấn công mạng).</p>
+<div class="card">
+  <div class="big" style="font-size:16px">Hai đường tới server (đo mỗi phút)</div>
+  <div class="kv" id="paths">…</div>
+</div>
+<div class="card">
+  <div class="big" id="mode">…</div>
+  <div class="kv" id="info"></div>
+  <div class="row">
+    <button type="button" id="b-cf">🛡 Chuyển sang Cloudflare (đang bị tấn công)</button>
+    <button type="button" id="b-direct">⚡ Chuyển về trực tiếp VPS</button>
+  </div>
+  <label class="opt"><input type="checkbox" id="o-mqtt"> Đổi luôn MQTT thẳng của board (Cloudflare: board đi WSS qua Cloudflare; trực tiếp: board đi MQTTS thẳng VPS)</label>
+  <label class="opt"><input type="checkbox" id="o-auto"> Tự chuyển sang Cloudflare khi đường trực tiếp quá tải hoặc hỏng mà đường Cloudflare còn tốt (không tự quay về)</label>
+  <div class="kv" id="metrics"></div>
+  <div class="msg" id="msg"></div>
+</div>
+<p class="sub">Đổi DNS mất 1–5 phút để máy người dùng nhận. Sang Cloudflare: Caddy trên VPS dừng sau 60 giây, VPS không mở cổng web nào. Trang này luôn vào được qua tên miền admin (đi Cloudflare). Dòng lệnh trên VPS: <code>bash cloud/scripts/web-path.sh cf --now</code>.</p>
+<script src="admin-webpath.js?v=20261215b"></script>
+</body>
+</html>

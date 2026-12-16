@@ -39,7 +39,17 @@ build_self_signed() {
   openssl x509 -in /tmp/mqtt.crt -outform DER 2>/dev/null | sha256sum | awk '{print "CloudPinSha256="$1}'
 }
 
+# DEPLOY_MODE=lan (docs/LAN-ONLY.md): chứng chỉ do CA nội bộ ký (scripts/lan-pki.sh), không Let's Encrypt / self-signed tự sinh.
+# Thiếu thì DỪNG (không âm thầm phát chứng chỉ khác — board ghim vân tay của chứng chỉ LAN).
+build_from_lan() {
+  [ -f /lan-certs/lan.crt ] && [ -f /lan-certs/lan.key ] || { echo "HAProxy: DEPLOY_MODE=lan nhưng thiếu cloud/lan-certs/lan.crt|lan.key — chạy cloud/scripts/lan-pki.sh" >&2; exit 1; }
+  umask 077
+  cat /lan-certs/lan.crt /lan-certs/lan.key > "$PEM"
+  echo "HAProxy MQTTS: dùng chứng chỉ LAN (vân tay SHA-256: $(openssl x509 -in /lan-certs/lan.crt -outform DER 2>/dev/null | sha256sum | awk '{print $1}'))"
+}
+
 ensure_pem() {
+  if [ "${DEPLOY_MODE:-vps}" = "lan" ]; then command -v openssl >/dev/null 2>&1 || apk add --no-cache openssl >/dev/null 2>&1 || true; build_from_lan; return 0; fi
   set +e
   build_from_caddy
   rc=$?
@@ -88,7 +98,19 @@ ensure_next || true
 SHARDS_CFG=/tmp/haproxy.shards.cfg
 : > "$SHARDS_CFG"
 # IP được vào cổng thẳng: danh sách Việt Nam nếu đã nạp (scripts/update-vn-ips.sh), chưa có thì nhận mọi nguồn (không khoá nhầm).
-if [ -s /persist/vn.lst ]; then cp /persist/vn.lst /tmp/vn.lst; echo "HAProxy: cổng mqtts chỉ nhận IP Việt Nam ($(wc -l < /tmp/vn.lst) dải)"
+if [ "${DEPLOY_MODE:-vps}" = "lan" ]; then
+  # Chế độ lan: danh sách cho phép = LAN_CIDRS (mặc định các dải IP riêng). Từ chối chạy nếu có dải công cộng / 0.0.0.0/0.
+  LANL="${LAN_CIDRS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,169.254.0.0/16}"
+  : > /tmp/vn.lst
+  for c in $(printf '%s' "$LANL" | tr ',' ' '); do
+    case "$c" in
+      10.*|192.168.*|127.*|169.254.*|fc*|fd*|fe8*|fe9*|fea*|feb*|::1*) echo "$c" >> /tmp/vn.lst ;;
+      172.1[6-9].*|172.2[0-9].*|172.3[01].*) echo "$c" >> /tmp/vn.lst ;;
+      *) echo "HAProxy: DEPLOY_MODE=lan — LAN_CIDRS có dải không phải IP riêng: $c" >&2; exit 1 ;;
+    esac
+  done
+  echo "HAProxy: chế độ LAN — cổng mqtts chỉ nhận $(wc -l < /tmp/vn.lst) dải LAN_CIDRS"
+elif [ -s /persist/vn.lst ]; then cp /persist/vn.lst /tmp/vn.lst; echo "HAProxy: cổng mqtts chỉ nhận IP Việt Nam ($(wc -l < /tmp/vn.lst) dải)"
 else printf '0.0.0.0/0\n::/0\n' > /tmp/vn.lst; echo "HAProxy: chưa có danh sách IP Việt Nam — cổng mqtts nhận mọi nguồn"; fi
 N="${MQTT_SHARDS:-1}"
 if [ "$N" = "auto" ]; then N=$(( $(nproc 2>/dev/null || echo 1) - ${MQTT_RESERVE_CORES:-1} )); fi

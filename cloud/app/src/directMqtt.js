@@ -12,11 +12,25 @@ export function initDirectMqtt(dataDir) {
   try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); if (typeof j.enabled === 'boolean') state = { enabled: j.enabled, by: String(j.by || ''), at: Number(j.at) || 0 }; } catch { /* chưa có: mặc định bật */ }
 }
 
-export const directMqttEnabled = () => state.enabled;
-export const directMqttState = () => ({ ...state });
+// CLI (scripts/web-path.js) ghi tệp từ tiến trình khác: đọc lại khi tệp đổi (kiểm tối đa mỗi 2 giây).
+let checkedAt = 0; let mtime = 0;
+function refresh() {
+  const now = Date.now();
+  if (!file || now - checkedAt < 2000) return;
+  checkedAt = now;
+  try {
+    const m = fs.statSync(file).mtimeMs;
+    if (m === mtime) return;
+    mtime = m;
+    const j = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (typeof j.enabled === "boolean") state = { enabled: j.enabled, by: String(j.by || ""), at: Number(j.at) || 0 };
+  } catch { /* chưa có tệp */ }
+}
+export const directMqttEnabled = () => { refresh(); return state.enabled; };
+export const directMqttState = () => { refresh(); return { ...state }; };
 
 export function setDirectMqtt(enabled, by = '') {
   state = { enabled: !!enabled, by: String(by).slice(0, 80), at: Date.now() };
-  if (file) { try { fs.writeFileSync(file, JSON.stringify(state)); } catch (e) { console.error('[directMqtt] không lưu được', e.message); } }
+  if (file) { try { fs.writeFileSync(file, JSON.stringify(state)); mtime = fs.statSync(file).mtimeMs; } catch (e) { console.error('[directMqtt] không lưu được', e.message); } }
   return directMqttState();
 }

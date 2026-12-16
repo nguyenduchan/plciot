@@ -65,9 +65,13 @@ void netDnsBegin() {
   xTaskCreatePinnedToCore(task, "dns", kStackDns, nullptr, 1, &s_task, 0);
 }
 
+static volatile bool s_devDnsFail = false;   // bản dev: giả lập DNS hỏng (chỉ đặt bằng lệnh USB dev.dns, mất khi khởi động lại)
+void netDevDnsFail(bool on) { s_devDnsFail = on; }
+
 bool netResolve(const String& host, IPAddress& ip, uint32_t maxMs, String* err) {
   if (!host.length()) { if (err) { *err = "dns_empty"; } return false; }
   if (isIp(host, ip)) { return true; }
+  if (s_devDnsFail) { if (err) { *err = "dns_failed"; } return false; }
   if (!s_mx) { netDnsBegin(); }
   const uint32_t t0 = millis();
   bool asked = false;

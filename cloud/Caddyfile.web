@@ -1,0 +1,33 @@
+# Đường vào TRỰC TIẾP của webapp (không qua Cloudflare): Internet → Caddy :443 → app:3080.
+# Bật/tắt bằng cách chuyển DNS + dừng/chạy container này (cloud/app/src/webPath.js, trang admin Hệ thống). Xem docs/WEB-DIRECT.md.
+{
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 60s
+			idle 120s
+		}
+	}
+}
+
+{$WEB_DOMAIN} {
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	encode zstd gzip
+	request_body {
+		max_size 16MB
+	}
+	reverse_proxy app:3080 {
+		# QUAN TRỌNG: app tin CF-Connecting-IP / CF-Visitor từ proxy trong dải Docker (packages/security clientIp).
+		# Từ Internet các header này là GIẢ → xoá hết, đặt lại IP thật; nếu không kẻ tấn công tự chọn IP (qua rate-limit, allow-list admin).
+		header_up -CF-Connecting-IP
+		header_up -CF-Visitor
+		header_up -CF-Ray
+		header_up -True-Client-IP
+		header_up -Forwarded
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto https
+		flush_interval -1
+	}
+}

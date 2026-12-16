@@ -15,6 +15,7 @@ import { tagPlansConfigRaw } from './entitlements.js';
 import { deviceToUiNode } from './uiContract.js';
 import { deviceOf } from './gatewayConfig.js';
 import { historyTiers } from './historyTiers.js';
+import { isLan } from './deployMode.js';
 
 const DAY = 86_400_000;
 /** expires_at của gói mua vĩnh viễn (31/12/9999). */
@@ -130,6 +131,14 @@ function specOf(cfg, row) {
  */
 export function gatewayPlan(db, site, device, now = Date.now()) {
   const cfg = tagPlanConfig();
+  // DEPLOY_MODE=lan: mở hết tính năng (docs/LAN-ONLY.md) — không giới hạn điểm / thành viên, lưu lịch sử đủ, vĩnh viễn
+  if (isLan()) {
+    return {
+      id: 'lan', label: 'LAN (mở hết)', tags: null, members: null, history: true, controlOnly: false,
+      liveMs: 1000, storeMs: cfg.store.includedSec * 1000, tierSecs: tierSecsOf(rowOf(db, site, device)), active: true, lifetime: true,
+      keepingHistory: false, expiresAt: null, launch: false,
+    };
+  }
   const row = rowOf(db, site, device);
   const spec = row ? specOf(cfg, row) : null;
   const active = Boolean(spec && row.plan !== 'trial' && row.expires_at > now);
@@ -170,7 +179,7 @@ const cache = new Map();   // "site/device" -> { v, at }
 export function clearTagCache() { cache.clear(); }
 /** Tag được dùng. null = không giới hạn (gói tắt, hoặc số tag chưa vượt hạn mức). */
 export function allowedTags(db, site, device, now = Date.now()) {
-  if (!tagPlanConfig().enabled) return null;
+  if (!tagPlanConfig().enabled || isLan()) return null;
   const k = `${site}/${device}`;
   const hit = cache.get(k);
   if (hit && Math.abs(now - hit.at) < 5000) return hit.v;
@@ -213,6 +222,7 @@ export function filterTags(db, site, device, d, now = Date.now()) {
 
 /** Số người dùng mời thêm được ngoài chủ (null = không giới hạn / gói tắt → theo hạn mức tài khoản cũ). */
 export function inviteLimit(db, site, device, fallback) {
+  if (isLan()) return null;
   if (!tagPlanConfig().enabled) return fallback;
   const m = gatewayPlan(db, site, device).members;
   return m == null ? null : Math.max(0, m - 1);

@@ -44,7 +44,7 @@ Phân tích chạy trên bản giả lập (`-DGW_SIM`, MinGW). Phần `#ifndef 
 - **Main thread (`loop()`) là nơi DUY NHẤT chạy logic / đổi trạng thái**, theo hàng đợi tác vụ (`actions.cpp`). Thread khác chỉ chờ I/O rồi đẩy phần xử lý vào hàng đợi (`actRun` / `actPost`).
 - Dữ liệu dùng chung giữa thread: bảo vệ bằng mutex (khoá có hạn giờ khi có thể) hoặc chỉ đổi trên main. `String` của `g_cfg` / `g_status` chỉ đọc dưới `Lock` (`engineStatus()`), không bao giờ đọc trần từ thread khác.
 - Thứ tự khoá: `BusLock` → `Lock` → `IoLock`; khoá MQTT luôn là khoá trong cùng. Main không bao giờ lấy `BusLock` hay khoá API.
-- Không thao tác chặn nào quá **15 s** (watchdog mềm từng thread). Main còn được Task WDT cứng canh (10 s).
+- Không thao tác chặn nào quá **15 s** (watchdog mềm từng thread; ngoại lệ `cloud` 30 s vì một lời gọi `connect()` TLS đã dài tới ~15 s, và `dns` 25 s). Main còn được Task WDT cứng canh (10 s).
 
 ## 4. Tiết kiệm CPU / điện
 

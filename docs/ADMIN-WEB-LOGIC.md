@@ -1,6 +1,6 @@
 # Chuyển cài đặt từ app C# sang webapp (từ 2026-12-06)
 
-**Quyết định:** không dùng GatewayApp / GatewayAdmin (C#) để cài đặt board Waveshare và làm giao diện quản trị nữa; mọi việc làm trên **webapp** (vẫn tải gói webapp về PC để nhẹ gánh server). Các app C# **chưa xoá**, tạm thời không dùng và không phát triển thêm.
+**Quyết định:** không dùng GatewayApp / GatewayAdmin (C#) để cài đặt board Waveshare và làm giao diện quản trị nữa; mọi việc làm trên **webapp** (vẫn tải gói webapp về PC để nhẹ gánh server). Các app C# **không dùng nữa** (chốt 2026-12-15); mã chưa xoá khỏi repo nhưng không build, không phát triển, không sửa.
 
 ## Đã chuyển
 | Việc | Trước | Nay |
@@ -29,7 +29,7 @@ Gọi API LAN của board qua `POST /api/v1/radmin/rpc` (cùng `/api/m/*` với 
 
 ## Đã chuyển thêm (2026-12-06): OTA firmware + giờ board — `/admin-ota.html`
 - `GET /api/v1/radmin/ota` (`mountOtaAdmin`, mcuOta.js; phiên admin web hoặc khoá máy): bản phát hành từng kênh (chính thức / dev), mỗi board đang chạy bản nào, có bản mới không, chủ trạm đã duyệt (cửa sổ 15 phút) chưa. **Chỉ đọc**: admin không duyệt thay chủ, không đẩy firmware — vẫn cần chữ ký nhà phát triển + chủ trạm bấm duyệt (`docs/OTA-APPROVAL.md`). Ký bản dev vẫn `cloud/scripts/sign-fw-vps.ps1`.
-- **Giờ board không cần admin chỉnh**: board có MQTT/WSS tự hỏi server (`fwq {q:"time"}`) nhận gói giờ ký cmd1 + nonce → không cần `BoardTimeSync` của gateway PC. Trang hiện cột *Nguồn giờ* (`TimeSource` từ `/api/state` qua relay). Board là slave của gateway PC (không lên internet) vẫn cần GatewayApp đẩy giờ/firmware qua LAN — phần C# tạm dừng, chưa có đường thay.
+- **Giờ board không cần admin chỉnh**: board có MQTT/WSS tự hỏi server (`fwq {q:"time"}`) nhận gói giờ ký cmd1 + nonce → không cần `BoardTimeSync` của gateway PC. Trang hiện cột *Nguồn giờ* (`TimeSource` từ `/api/state` qua relay). Board là slave của gateway PC (không lên internet) vẫn cần GatewayApp đẩy giờ/firmware qua LAN — C# không dùng nữa nên phần này chưa có đường thay.
 - Test: `node scripts/smoke-ota-admin.js`; mô phỏng NGƯỜI THẬT trên firmware thật (gw-sim): `py tools/offline_logic_human_test.py` (trạm bơm: chủ trạm duyệt/Rev cũ/chương trình sai, need+hold, liên động hai chiều, mất điện có lại giữ chương trình). Cần `.\gateway-mcu\build.ps1 -Sim`.
 
 ## Chưa chuyển (còn trong C#)

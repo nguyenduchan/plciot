@@ -146,6 +146,9 @@ namespace {
 /// Xoá dữ liệu của chủ hiện tại: cấu hình (site, QR, id/khoá MQTT, thiết bị), mật khẩu cloud, chương trình logic (offline.cpp), nhật ký
 /// sự kiện (ota.cpp), dữ liệu chờ gửi bù (backfill.cpp), PC quản trị. GIỮ khoá danh tính (server nhận ra board → chuyển chủ theo người cầm máy).
 void wipeOwnerData() {
+  // CA nội bộ của mạng (LAN only) là cấu hình HẠ TẦNG của nơi lắp, không phải dữ liệu chủ: giữ qua đổi chủ / reset (nếu không board
+  // không còn HTTPS tới máy chủ LAN để ghép chủ mới)
+  const String keepCa = String(g_raw["Config"]["CloudApiCa"] | "");
   LittleFS.remove(kTmp);
   LittleFS.remove(kPath);
   for (const char* f : {"/offline.json", "/offline.tmp", "/events.log", "/events.old", "/bf0.q", "/bf1.q", "/bf.pos"}) { LittleFS.remove(f); }
@@ -154,6 +157,7 @@ void wipeOwnerData() {
   claimForget();   // link / mã kích hoạt cũ chết theo dữ liệu chủ cũ
   apiForgetAdmins();   // mọi PC admin phải ghép lại (nhấn BOOT)
   defaults();
+  if (keepCa.length()) { g_raw["Config"]["CloudApiCa"] = keepCa; }
   storeSave();
 }
 }  // namespace
@@ -199,7 +203,7 @@ void storeApply() {
   n.cloudDirect = c["CloudDirect"] | true;
   n.cloudWsHost = c["CloudWsHost"] | ""; n.cloudWsPort = c["CloudWsPort"] | 443; n.cloudWsPath = c["CloudWsPath"] | "";
   n.cloudUser = c["CloudUser"] | CLOUD_DEFAULT_USER; n.cmdKey = c["CloudCmdKey"] | "";
-  n.apiUrl = c["CloudApiUrl"] | ""; n.qr = c["GatewayQr"] | "";
+  n.apiUrl = c["CloudApiUrl"] | ""; n.qr = c["GatewayQr"] | ""; n.apiCa = c["CloudApiCa"] | "";
   n.sendData = c["CloudSendData"] | true;
   n.teleMinMs = max(200, static_cast<int>(c["CloudTelemetryMinMs"] | 1000)); n.idleMs = c["CloudIdleTelemetryMs"] | 0;
   n.cmdMaxAgeSec = c["CmdMaxAgeSec"] | 10; n.remoteCmdPerSec = c["RemoteCmdPerSec"] | 5;
@@ -275,7 +279,24 @@ bool wireOk(const String& s) {
 }
 }  // namespace
 
+String apiCaCheck(const String& pem) {
+  if (pem.isEmpty()) { return ""; }
+  static const char kBegin[] = "-----BEGIN CERTIFICATE-----";
+  static const char kEnd[] = "-----END CERTIFICATE-----";
+  if (pem.length() > kApiCaMaxBytes) { return "CA quá lớn (tối đa " + String(static_cast<unsigned>(kApiCaMaxBytes)) + " byte)."; }
+  const int b = pem.indexOf(kBegin);
+  const int e = pem.indexOf(kEnd);
+  if (b != 0 || e <= b || pem.indexOf(kBegin, static_cast<unsigned int>(b) + 1U) >= 0) { return "CA phải là MỘT chứng chỉ PEM (-----BEGIN CERTIFICATE-----)."; }
+  for (size_t i = 0; i < pem.length(); i++) {
+    const char ch = pem[i];
+    const bool okCh = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '+' || ch == '/' || ch == '=' || ch == '-' || ch == ' ' || ch == '\n' || ch == '\r';
+    if (!okCh) { return "CA có ký tự không hợp lệ."; }
+  }
+  return "";
+}
+
 String storeValidate(JsonObjectConst c) {
+  { const String ce = apiCaCheck(c["CloudApiCa"] | ""); if (ce.length()) { return ce; } }
   if (!safeName(c["Site"] | "", 48) || !safeName(c["Device"] | "", 48)) { return "Site/Device chỉ gồm chữ, số, '_' và '-'."; }
   if (static_cast<int>(c["PollMs"] | 1000) < 100) { return "Chu kỳ đọc tối thiểu 100 ms."; }
   bool useRtu = false, useTcp = false;

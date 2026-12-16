@@ -40,3 +40,9 @@ releases/
 
 # dữ liệu mô phỏng firmware (có khoá thiết bị giả lập)
 simdata/
+
+# Chế độ LAN (docs/LAN-ONLY.md): CA nội bộ + khoá riêng, KHÔNG đưa vào repo / VPS
+cloud/lan-certs/
+
+# log thử cài đặt trên board (có mã kích hoạt)
+tools/setup-probe-logs/

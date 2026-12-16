@@ -14,6 +14,18 @@ Tóm tắt các lớp chống kẻ giữa đường (MITM) giữa gateway/board/
 
 Không cần "cài ca-certificates" thêm: board và Windows đã có kho CA. **Không thu hẹp bộ CA của board** — Cloudflare đổi CA thì board mất đường HTTPS.
 
+
+## Hạn chứng chỉ: quy định ở đâu, hết hạn thì sao (tổng hợp 2026-12-15)
+
+| Chứng chỉ | Hạn định ở | Hạn hiện tại | Ai kiểm | Hết hạn thì |
+|---|---|---|---|---|
+| **MQTTS thẳng** (HAProxy :48263, tự ký RSA 2048) | `cloud/config/haproxy-entrypoint.sh`: `-days 825` (đang dùng, `/persist/mqtt.pem`), `-days 3650` (dự phòng `/persist/mqtt-next.pem`); pin ở `MQTT_PUBLIC_PIN_SHA256` (`cloud/.env`) | 14/11/2026 → **16/02/2029** | Board chỉ so DẤU VÂN TAY (`ws.cpp openDirect`: `setInsecure()` + `verify()`), **không kiểm ngày** | Board vẫn nối được; vẫn nên đổi sang bản dự phòng (mục dưới). `pathHealth` nhắc admin khi còn ≤ 90 ngày |
+| **WSS qua Cloudflare** (`plc-mqtt…`, `adminplc…`) | Cloudflare Universal SSL (Let's Encrypt / Google, ~90 ngày) — không cấu hình ở repo | Cloudflare tự gia hạn | Board kiểm chuỗi theo bộ CA gốc ESP-IDF **và ngày** (`cloud.cpp useBuiltinCACertBundle`) → cần đồng hồ đúng (NTP) | Cloudflare tự gia hạn; mất đồng hồ thì board không nối được WSS (đường thẳng không bị) |
+| **Web trực tiếp** (Caddy `plc.dieukhientudong.net`) | Let's Encrypt cấp (~90 ngày); Caddy gia hạn theo ACME Renewal Info (~30 ngày trước hạn) bằng DNS-01 qua `CF_API_TOKEN`; lưu ở volume `web-caddy-data` | 14/12/2026 → **14/03/2027** | `pathHealth` đo mỗi phút (`webDirect`) | Gia hạn lỗi (token / DNS) → còn ≤ 20 ngày nhắc admin, ≤ 5 ngày tính là hỏng (báo + `auto` tự sang Cloudflare); `web-path.sh cf` đổi tay |
+| **LAN** (`DEPLOY_MODE=lan`) | `cloud/scripts/lan-pki.sh`: CA 3650 ngày, chứng chỉ lá `YEARS` năm (mặc định 2) | theo lần chạy | board ghim vân tay như MQTTS thẳng | chạy lại `lan-pki.sh` + phát pin mới (`docs/LAN-ONLY.md`) |
+
+Khoá ký (firmware, gateway) là khoá ECDSA không có ngày hết hạn; đổi khoá theo các mục tương ứng.
+
 ## Ký gói cập nhật GatewayApp
 
 - Khoá riêng nằm **trên VPS**: `/root/.plciot/gw-sign.pem` (600, root) — ngoài repo, ngoài `/root/plciot` (sync không ghi đè), ngoài container app; khác khoá firmware. Giữ thêm bản sao lưu ngoài VPS (USB).

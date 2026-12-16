@@ -110,6 +110,7 @@ struct Cfg {
   String site = "factory1", device = "plc01", mqttId, solution;
   int pollMs = 500;
   String mobile = "Off";             // Off | MonitorOnly | Control (ScadaConfig.Mobile)
+  String apiCa;                      // CA nội bộ (PEM) tin cho HTTPS tới server; rỗng = bộ CA công cộng (VPS). Chỉ đặt tại chỗ (docs/LAN-ONLY.md §5)
   String cloudHost, cloudTransport = "mqtts", cloudUser = CLOUD_DEFAULT_USER, cmdKey, apiUrl, qr;   // cloudHost/Port: MQTTS — chỉ để biết đã đăng ký + giữ cho bản cũ khi quay về
   String cloudWsHost, cloudWsPath;   // broker WSS qua Cloudflare — server cấp qua kit / hỏi cấu hình
   String cloudPin;                   // dấu vân tay SHA-256 chứng chỉ broker ("a,b"); cùng cloudHost/Port = đường THẲNG tới VPS (MQTTS ghim chứng chỉ)
@@ -197,7 +198,8 @@ extern bool g_locked;
 extern String g_lockReason;
 void setLocked(bool on, const String& reason);
 void storeBegin();
-String storeValidate(JsonObjectConst cfg);       // "" = hợp lệ, ngược lại câu báo lỗi (tiếng Việt, hiện trên GatewayApp)
+String apiCaCheck(const String& pem);              // "" = hợp lệ (rỗng = xoá CA): một chứng chỉ PEM, ≤ kApiCaMaxBytes
+String storeValidate(JsonObjectConst cfg);      // "" = hợp lệ, ngược lại câu báo lỗi (tiếng Việt, hiện trên GatewayApp)
 void storeApply();                               // g_raw → g_cfg
 bool storeSave();                                // g_raw → /config.json (mật khẩu cloud tách ra NVS)
 void storeReset();                               // xoá cấu hình + dữ liệu chủ (giữ khoá danh tính), mạng về mặc định
@@ -340,9 +342,9 @@ const char* mbErrCode(MbErr e);                  // "" | timeout | short_frame |
 /// Đọc count thanh ghi vào out (out.size() ≥ count, không thì BadRange) · ghi words (1..123 thanh ghi).
 MbErr mbRead(const Field& f, int addr, int count, Span<uint16_t> out);
 void tcpConnectMs(uint8_t lane, uint32_t ms);          // modbus.cpp: thời gian chờ nối của luồng (0 = mặc định kModbusTcpMs)
+void tcpStatsDiag(JsonObject out);                    // modbus.cpp: Diag.Poll.Tcp — thời gian trung bình / lớn nhất mỗi giao dịch Modbus TCP, tách phần chờ trả lời
 uint8_t tcpLaneOf(const Field& f);                      // modbus.cpp: luồng TCP phụ trách máy (host:port) của field — chọn khoá bus + khe kết nối
 void tcpLaneSet(const std::vector<std::pair<Field, uint8_t>>& hosts);   // engine.cpp (lúc dựng kế hoạch): phân máy cho các luồng
-void tcpStatsDiag(JsonObject out);                    // modbus.cpp: Diag.Poll.Tcp — thời gian trung bình / lớn nhất mỗi giao dịch Modbus TCP, tách phần chờ trả lời
 MbErr mbWrite(const Field& f, int addr, Span<const uint16_t> words);
 // debug từ xa: gửi byte thô trên RS485 (khung truyền tạm), nhận tới khi dây im; crc16 Modbus
 MbErr rs485Raw(int baud, const String& parity, Span<const uint8_t> tx, Span<uint8_t> rx, size_t& got, uint32_t waitMs);
@@ -377,9 +379,9 @@ bool netWifiUp();                                // Wi-Fi (STA) đã có IP
 void netPreferChannel(char ch);                  // đặt đường mặc định của hệ điều hành cho kết nối trực tiếp: 'd' dây · 'w' Wi-Fi
 void modemLinkWant(bool on);                     // thread cloud: có cần đường dữ liệu lúc này không
 bool modemLinkReady();
+uint32_t modemLinkEpoch();                       // đếm số lần đường dữ liệu 4G vừa sẵn sàng (đổi = modem khởi động lại / nối lại)
 uint16_t modemLinkPort();                        // socket A (MQTT)
 uint16_t modemApiPort();
-uint32_t modemLinkEpoch();                       // đếm số lần đường dữ liệu 4G vừa sẵn sàng (đổi = modem khởi động lại / nối lại)
 uint16_t modemDirectPort();                      // socket C (MQTTS thẳng tới VPS)
 bool modemHasDirect();                           // modem đã nhận cấu hình socket C
 void modemForceCloudflare(bool on);              // đường thẳng hỏng → bật socket A (modem khởi động lại); ổn lại → tắt (tiết kiệm data nền)
@@ -502,14 +504,13 @@ bool cloudLinkOk();                              // MQTT đang nối (đường 
 void cloudOnNewData();                           // main (engine chốt vòng đọc): cảnh báo, gửi bù, đánh dấu cần gửi telemetry
 void cloudExpedite();                            // logic tại biên vừa đổi đầu ra: gửi telemetry ngay
 String cloudStateName();                         // Disabled | Disconnected | Connecting | Connected (CloudState của C#)
-bool cloudPublishFwq(const String& json);        // gw/<id>/fwq: hỏi server thông tin / một đoạn firmware qua MQTT (khi HTTPS hỏng)
-// Việc cloud do admin yêu cầu (POST /api/cloud): register (value = LoginResult JSON) | enroll (value = QR). Trả (ok, câu báo).
 uint32_t sockOpenNow();                              // đếm socket lwIP đang mở ngay lúc gọi
 bool sockCanOpen();                                 // còn chỗ mở thêm socket (chừa kSockReserve cho cloud / cầu modem)
 void sockSample();                                  // sockmon.cpp: đếm socket lwIP đang mở, log khi gần cạn
 void sockDiag(JsonObject o);
 void cloudPinIdleTele(bool on);                     // bản dev (thang tải): bỏ qua nhịp lưu server đẩy xuống — gói giám sát luôn đi theo CloudTelemetryMinMs
-void cloudPinIdleTele(bool on);                     // bản dev (thang tải): bỏ qua nhịp lưu server đẩy xuống — gói giám sát luôn đi theo CloudTelemetryMinMs
+bool cloudPublishFwq(const String& json);        // gw/<id>/fwq: hỏi server thông tin / một đoạn firmware qua MQTT (khi HTTPS hỏng)
+// Việc cloud do admin yêu cầu (POST /api/cloud): register (value = LoginResult JSON) | enroll (value = QR). Trả (ok, câu báo).
 bool cloudAction(const String& action, const String& api, const String& value, String& msg);
 /// Ghép PC bằng webapp (OTP) thay cho nút BOOT: hỏi server (VPS hoặc server cài trên PC trong LAN) tài khoản của phiên webapp
 /// có sở hữu board này không. false + why khi không (chưa đăng ký cloud, không có server, không phải chủ…).
@@ -634,10 +635,10 @@ void wdtBegin();                                 // gọi ĐẦU TIÊN trong set
 void wdtArm(int id, uint32_t timeoutMs);         // bắt đầu canh (hoặc đổi hạn) — gọi trong CHÍNH task đó (gắn task ↔ slot)
 void wdtDisarm(int id);                          // thôi canh (task rảnh chờ việc vô hạn, vd. "dns")
 void wdtFeed(int id);
-void wdtFeedSelf();
 void serialCfgUnstick();   // serialcfg.cpp: đọc cạn FIFO nhận USB (xem lỗi kẹt cổng ở đó)
-void wdtHwAttachSelf();                          // đưa thread đang chạy vào Task WDT CỨNG (kHwWdtSec, panic → khởi động lại)
+void wdtFeedSelf();
 void wdtWhere(const char* step);   // như wdtFeedSelf + ghi tên bước (chuỗi hằng): in kèm khi watchdog cắn task này
+void wdtHwAttachSelf();                          // đưa thread đang chạy vào Task WDT CỨNG (kHwWdtSec, panic → khởi động lại)
 void wdtHwFeed();                              // báo sống cho slot của task đang chạy (hàm dùng chung nhiều task: HTTPS, DNS, đọc thử…)
 String bootReason();                             // lý do lần khởi động này: power_on | sw | panic | wdt:<task> | wdt:mem | brownout …
 // heapmon.cpp: đếm cấp phát heap của CHÍNH thread gọi trong một đoạn (đường điều khiển chu kỳ không được cấp phát — docs/CODING-STANDARD-MCU.md)
@@ -693,6 +694,7 @@ void actDiag(JsonObject out);                    // Queued, MaxQueued, Done, Dro
 /// host là IP → trả ngay. Có trong bộ nhớ đệm (≤ 10 phút) → trả ngay. Không thì nhờ task "dns" hỏi và chờ tối đa maxMs (báo sống trong lúc chờ).
 /// Kết quả cũng nằm trong bộ đệm DNS của lwIP → getaddrinfo ngay sau đó (esp_http_client, NetworkClientSecure) trả tức thì.
 bool netResolve(const String& host, IPAddress& ip, uint32_t maxMs, String* err = nullptr);
+void netDevDnsFail(bool on);                      // bản dev (USB dev.dns): mọi TÊN (không phải IP) coi như không phân giải được — thử "DNS hỏng mà đường thẳng bằng IP vẫn nối"
 void netDnsBegin();
 
 // ---------------------------------------------------------------- rtc.cpp: đồng hồ PCF85063 trên board (I2C chung với TCA9554)

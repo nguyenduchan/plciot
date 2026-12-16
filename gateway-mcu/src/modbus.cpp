@@ -148,7 +148,7 @@ MbErr tcpTransact(const Field& f, Span<const uint8_t> pdu, Span<uint8_t> resp, s
   if (!s_sock.connected()) {
     s_sock.stop();
     if (!sockCanOpen()) { return MbErr::ConnectFailed; }
-    if (!s_sock.connect(slot->host.data(), slot->port, cm != 0U ? cm : kModbusTcpMs)) { return MbErr::ConnectFailed; }
+    wdtWhere("tcp: nối"); if (!s_sock.connect(slot->host.data(), slot->port, cm != 0U ? cm : kModbusTcpMs)) { return MbErr::ConnectFailed; }
     s_sock.setNoDelay(true); fresh = true; s_stConn.fetch_add(1U);
   }
   const uint16_t tid = ++s_tid;
@@ -158,10 +158,10 @@ MbErr tcpTransact(const Field& f, Span<const uint8_t> pdu, Span<uint8_t> resp, s
   std::copy(pdu.begin(), pdu.end(), adu.begin() + 7);
   for (size_t k = 0; k < kMbFrameMax && s_sock.available(); k++) { s_sock.read(); }   // bỏ byte cũ — có giới hạn (thiết bị gửi dồn dập)
   const uint32_t usPre = micros(); s_stPreUs.fetch_add(usPre - us0);
-  size_t wr = s_sock.write(adu.data(), pdu.size() + 7);
+  wdtWhere("tcp: gửi"); size_t wr = s_sock.write(adu.data(), pdu.size() + 7);
   if (wr != pdu.size() + 7 && !fresh) {   // socket cũ đã bị phía thiết bị đóng (timeout rảnh của module RS485-Ethernet…): nối lại, gửi lại đúng một lần
     s_sock.stop();
-    if (!sockCanOpen() || !s_sock.connect(slot->host.data(), slot->port, cm != 0U ? cm : kModbusTcpMs)) { return MbErr::ConnectFailed; }
+    wdtWhere("tcp: nối"); if (!sockCanOpen() || !s_sock.connect(slot->host.data(), slot->port, cm != 0U ? cm : kModbusTcpMs)) { return MbErr::ConnectFailed; }
     s_sock.setNoDelay(true);
     wr = s_sock.write(adu.data(), pdu.size() + 7);
   }

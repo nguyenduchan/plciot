@@ -104,6 +104,7 @@ const size_t kSerialCfgMaxBytes = 512;      // cổng USB cấu hình: tối đa
 const uint32_t kMaxBlockMs = 15000;          // KHÔNG task nào được im lặng quá ngần này (hạn watchdog tối đa) — xem gw.h, mục wdt.cpp
 const uint32_t kWdLoopMs = 8000;             // loop(): máy trạng thái không chặn
 const uint32_t kWdDiMs = 2000;
+const uint32_t kCloudWdMs = 30000;           // task cloud: MỘT lời gọi connect() = nối TCP 5 s + bắt tay TLS 8–10 s, không chen báo sống được, tải cao còn chậm hơn → 15 s là quá sát (wdt:cloud khi DNS hỏng)
 const uint32_t kDnsWdMs = 25000;             // task dns: lwIP chặn ≤ 7 s × tối đa 3 máy chủ DNS = 21 s (ngoại lệ duy nhất > kMaxBlockMs)
 const uint32_t kWdCheckMs = 250;             // chu kỳ task giám sát
 const uint32_t kMemLowBytes = 12 * 1024;     // RAM trong trống dưới ngần này…
@@ -464,7 +465,8 @@ const uint32_t kModemLinkLeadMs = 6000;      // mở đường 4G chỉ khi còn
 const uint16_t kModemApiPort = 18884;        // cầu nội bộ cho HTTPS (socket B)
 const uint8_t kModemSockA = 0x61, kModemSockB = 0x62, kModemSockC = 0x63;   // mã socket của giao thức phân phối
 const uint16_t kModemDirectPort = 18885;     // cầu nội bộ cho MQTTS thẳng tới VPS (socket C)
-const bool kDirectOnLan = true;              // Wi-Fi / dây cũng ưu tiên MQTTS thẳng tới IP VPS (ghim chứng chỉ); WSS Cloudflare là dự phòng
+const size_t kApiCaMaxBytes = 2048;          // CA nội bộ (PEM) của máy chủ LAN dùng cho HTTPS (CloudApiCa, docs/LAN-ONLY.md §5)
+const bool kDirectOnLan = true;             // Wi-Fi / dây cũng ưu tiên MQTTS thẳng tới IP VPS (ghim chứng chỉ); WSS Cloudflare là dự phòng
 const int kDirectFails = 3;                  // đường thẳng hỏng liên tiếp ngần này → chuyển sang Cloudflare
 const uint32_t kDirectRetryMs = 1800000;     // sau kDirectFails lần hỏng: không thử đường thẳng trong ngần này (kể cả khi phải nối lại)
 const uint32_t kModemDirectReplyMs = 250;       // socket C: sau một khung phát, chờ phản hồi tối đa ngần này rồi mới phát khung kế

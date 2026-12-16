@@ -103,6 +103,8 @@ void handle(const String& line) {
   } else if (cmd == "dev.direct") {        // bản dev: {"cmd":"dev.direct","On":false} tắt đường thẳng tới VPS (như admin tắt) → board đi WSS qua Cloudflare
     { const Lock l; g_cfg.cloudDirect = q["On"] | true; }
     cloudRestart(); r["Ok"] = true;
+  } else if (cmd == "dev.dns") {           // bản dev: {"cmd":"dev.dns","Fail":true} mọi tên coi như không phân giải được (IP vẫn nối) — thử "DNS hỏng"; {"Fail":false} gỡ
+    netDevDnsFail(q["Fail"] | false); cloudRestart(); r["Ok"] = true;
   } else if (cmd == "dev.pintele") {        // bản dev: {"cmd":"dev.pintele","On":true} — server đổi nhịp lưu cũng không hạ nhịp gói giám sát (tới khi khởi động lại)
     cloudPinIdleTele(q["On"] | true); r["Ok"] = true;
   } else if (cmd == "dev.otadry") {
@@ -116,8 +118,6 @@ void handle(const String& line) {
 }
 }  // namespace
 
-void serialCfgLoop() {
-  for (size_t k = 0; k < kSerialCfgMaxBytes && Serial.available(); k++) {   // có giới hạn mỗi lượt: máy gửi dồn dập không giữ main
 #if ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT
 // HWCDC (Arduino-ESP32 3.3): begin() xoá cờ ngắt nhận mà không đọc FIFO — gói máy tính gửi lúc board đang khởi động nằm lại đó,
 // không còn ngắt nào nữa, cổng từ chối (NAK) mọi gói sau: máy tính ghi bị timeout, board vẫn in log bình thường (tái hiện 2026-12-16).
@@ -140,8 +140,10 @@ void serialCfgUnstick() {}
 namespace { void usbStuckCheck() {} }  // namespace
 #endif
 
-    char c = static_cast<char>(Serial.read());
+void serialCfgLoop() {
   usbStuckCheck();
+  for (size_t k = 0; k < kSerialCfgMaxBytes && Serial.available(); k++) {   // có giới hạn mỗi lượt: máy gửi dồn dập không giữ main
+    char c = static_cast<char>(Serial.read());
     if (c == '\r') continue;
     if (c == '\n') { String l = std::move(s_line); lineClear(); l.trim(); if (l.length() && l[0] == '{') handle(l); continue; }
     // dòng thường tối đa 512 byte; riêng lệnh "api" (cấu hình lớn) tới kSerialApiLineMax. Quá dài: bỏ
@@ -150,5 +152,5 @@ namespace { void usbStuckCheck() {} }  // namespace
 }
 #else
 void serialCfgLoop() {}
-#endif
 void serialCfgUnstick() {}
+#endif

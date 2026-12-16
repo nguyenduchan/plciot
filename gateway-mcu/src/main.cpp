@@ -133,7 +133,7 @@ void lanTask(void*) {
 
 /// Task "cloud": MQTTS + HTTPS + OTA. Mỗi bước mạng ≤ 8 s, báo sống giữa các bước (cloud.cpp, ota.cpp).
 void cloudTask(void*) {
-  wdtArm(WD_CLOUD, kMaxBlockMs);
+  wdtArm(WD_CLOUD, kCloudWdMs);
   for (;;) {
     wdtFeed(WD_CLOUD);
     simHangPoint("cloud");

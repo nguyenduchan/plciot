@@ -44,6 +44,8 @@ services:
       MQTT_SHARDS: ${MQTT_SHARDS:-1}                      # số tiến trình Mosquitto (1..16 hoặc auto = số core - MQTT_RESERVE_CORES)
       MQTT_RESERVE_CORES: ${MQTT_RESERVE_CORES:-1}         # chỉ dùng khi MQTT_SHARDS=auto: core dành cho app/haproxy/hệ điều hành
       MQTT_PUBLIC_IP: ${MQTT_PUBLIC_IP:-}
+      DEPLOY_MODE: ${DEPLOY_MODE:-vps}   # lan: cổng mqtts chỉ nhận LAN_CIDRS (thay vn.lst), chứng chỉ lấy từ ./lan-certs
+      LAN_CIDRS: ${LAN_CIDRS:-}
       MQTT_LEGACY_SHARDS: ${MQTT_LEGACY_SHARDS:-0}          # số nhóm trước khi giảm MQTT_SHARDS: giữ cổng mqtts cũ, trỏ về nhóm 0
       MAX_CONN_PER_IP: ${MAX_CONN_PER_IP:-30}
       MAX_CONN_RATE: ${MAX_CONN_RATE:-60}
@@ -58,6 +60,7 @@ services:
       - ./config/haproxy-entrypoint.sh:/usr/local/etc/haproxy/haproxy-entrypoint.sh:ro
       - caddy-data:/caddy:ro
       - mqtt-cert:/persist   # chứng chỉ self-signed của MQTTS: giữ qua các lần tạo lại container
+      - ./lan-certs:/lan-certs:ro   # chế độ lan: lan.crt / lan.key do scripts/lan-pki.sh
     depends_on: [mqtt]
     networks: [plciot]
 
@@ -74,6 +77,8 @@ services:
       - "127.0.0.1:3080:3080"
     environment:
       PORT: "3080"
+      DEPLOY_MODE: ${DEPLOY_MODE:-vps}   # vps | lan (docs/LAN-ONLY.md): lan = chỉ IP trong LAN_CIDRS, mở hết tính năng
+      LAN_CIDRS: ${LAN_CIDRS:-}
       DATA_DIR: /app/data
       SHELL_DIR: /app/shell
       WEBAPP_SRC: /app/shell
@@ -158,6 +163,15 @@ services:
       CONTROL_REG_LIMITS: ${CONTROL_REG_LIMITS:-}
       CSP_CONNECT_EXTRA: ${CSP_CONNECT_EXTRA:-}
       TRUST_PROXY_CIDRS: ${TRUST_PROXY_CIDRS:-}
+      # Đường vào webapp trực tiếp / Cloudflare (docs/WEB-DIRECT.md). Token chỉ cần quyền sửa DNS của zone
+      CF_API_TOKEN: ${CF_API_TOKEN:-}
+      WEB_DOMAIN: ${WEB_DOMAIN:-plc.dieukhientudong.net}
+      WEB_DIRECT_IP: ${WEB_DIRECT_IP:-}
+      WEB_AUTO_RPM: ${WEB_AUTO_RPM:-}          # ngưỡng tự chuyển sang Cloudflare (webWatch.js); trống = mặc định
+      WEB_AUTO_429: ${WEB_AUTO_429:-}
+      WEB_AUTO_LAG_MS: ${WEB_AUTO_LAG_MS:-}
+      WEB_AUTO_SAMPLES: ${WEB_AUTO_SAMPLES:-}
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}   # chỉ để lấy mã tunnel làm đích CNAME
       # Hồ sơ cỡ máy chủ (app/src/serverProfile.js): small = VPS 2 CPU/2 GB, large = bật đủ. Các biến để TRỐNG bên dưới nhận mặc định theo hồ sơ;
       # đặt giá trị trong .env để ghi đè riêng từng biến.
       SERVER_PROFILE: ${SERVER_PROFILE:-large}
@@ -237,6 +251,34 @@ services:
     depends_on: [mqtt]
     networks: [plciot]
 
+  # Đường vào webapp TRỰC TIẾP (không qua Cloudflare): Caddy :443 → app. Bật/tắt bằng DNS + dừng container này
+  # (cloud/app/src/webPath.js, trang admin Hệ thống, cloud/scripts/web-path.sh). Xem docs/WEB-DIRECT.md.
+  caddy:
+    build: ./caddy
+    image: plciot-caddy-cf:latest
+    container_name: plciot-caddy
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"            # HTTP/3
+    entrypoint: ["/bin/sh", "/etc/caddy/caddy-entrypoint.sh"]   # đổi LAN_CIDRS cho Caddyfile.lan rồi chạy caddy (vps: như cũ)
+    environment:
+      WEB_DOMAIN: ${WEB_DOMAIN:-plc.dieukhientudong.net}
+      CF_API_TOKEN: ${CF_API_TOKEN:-}
+      LAN_CIDRS: ${LAN_CIDRS:-}
+    volumes:
+      - ./${CADDYFILE:-Caddyfile.web}:/etc/caddy/Caddyfile:ro   # DEPLOY_MODE=lan: CADDYFILE=Caddyfile.lan (scripts/up-lan.sh)
+      - ./caddy/caddy-entrypoint.sh:/etc/caddy/caddy-entrypoint.sh:ro
+      - ./lan-certs:/certs:ro                                     # lan.crt / lan.key do scripts/lan-pki.sh (chỉ chế độ lan)
+      - web-caddy-data:/data
+      - web-caddy-config:/config
+    depends_on: [app]
+    networks: [plciot]
+
   tunnel:                        # Cloudflare Tunnel: wss broker + HTTPS app, no open ports
     image: cloudflare/cloudflared:latest
     container_name: plciot-tunnel
@@ -260,3 +302,7 @@ volumes:
     name: plciot_mqtt_data
   caddy-data:
     name: plciot_caddy_data
+  web-caddy-data:
+    name: plciot_web_caddy_data
+  web-caddy-config:
+    name: plciot_web_caddy_config

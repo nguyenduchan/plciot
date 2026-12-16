@@ -41,6 +41,9 @@ import {
   listPolicyEvents, policyConfigPublic, peekRejectStats,
 } from './policy.js';
 import { requireAdminNetwork } from './adminGate.js';
+import { mountWebPath } from './webPath.js';
+import { webSnapshot } from './webWatch.js';
+import { healthSnapshot } from './pathHealth.js';
 import { homePcStatus, trustHomePc, revokeHomePc, deviceIdFromReq } from './homePc.js';
 import { listOpsFlags, setOpsFlag, clearOpsFlag, isOpsOpen } from './opsFlags.js';
 import { runDeploy, deployStatusFull } from './deploySync.js';
@@ -77,6 +80,7 @@ export function mountAdminOps(app, {
   const gate = [requireAuth, requireAdmin];
   /** Ghi nhạy cảm (kích hoạt gói…): Passkey + giới hạn mạng admin */
   const writeGate = [...gate, requireAdminNetwork, adminWrite, reauth];
+  mountWebPath(app, { gate, writeGate, db, audit, clientIp, metrics: webSnapshot, health: healthSnapshot });   // đổi đường vào webapp: trực tiếp VPS / Cloudflare
   const deployPaths = {
     dataDir: dataDir || process.env.DATA_DIR || './data',
     shellDir: shellDir || process.env.SHELL_DIR || './shell',

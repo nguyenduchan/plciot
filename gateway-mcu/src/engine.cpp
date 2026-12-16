@@ -286,10 +286,11 @@ void readGroups(bool tcp, uint8_t lane, bool lease, int& active, int& okReads) {
       if (g.tcp && (e == MbErr::ConnectFailed || e == MbErr::TxFailed)) { downHost = &f0; downErr = e; }
       continue;
     }
-    if (!g.local) { yieldToWrites(); }
+    if (!g.local) { wdtWhere("chờ lệnh ghi"); yieldToWrites(); }
     const uint32_t rd0 = millis();
     if (g.tcp) { tcpConnectMs(g.lane, g.errN >= kPollBackoffAfter ? kTcpProbeConnectMs : 0U); }   // máy đang lỗi: nối thử ngắn
-    { const BusLockFor bus(g.local, g.tcp, g.lane); e = mbRead(f0, g.start, g.count, buf); }
+    { wdtWhere("chờ khoá bus"); const BusLockFor bus(g.local, g.tcp, g.lane); wdtWhere("giao dịch Modbus"); e = mbRead(f0, g.start, g.count, buf); }
+    wdtWhere("ghi kết quả nhóm");
     if (!g.local) { wdtNoteBlock("modbus", millis() - rd0); }
     noteGroup(g, e, millis() - rd0);
     if (e != MbErr::Ok) {
