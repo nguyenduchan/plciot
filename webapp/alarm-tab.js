@@ -2,7 +2,8 @@
 /*
  * Mục "Thông báo" (thanh dưới) của gateway đang chọn — có ở MỌI gateway, chia tab theo loại nội dung:
  *   Cảnh báo (đang vượt giới hạn + lịch sử máy chủ đã gửi) · Sự kiện (cài đặt từ xa, duyệt logic…) · Cập nhật firmware (việc chờ duyệt).
- * Số đỏ = tin chưa đọc CHỈ của gateway đang mở (khớp tổng hai tab); chỉ chạm vào tin (mở cửa sổ chi tiết) hoặc "Đã đọc hết" mới giảm.
+ * Số đỏ = tin chưa đọc CHỈ của gateway đang mở (khớp tổng hai tab); chỉ chạm vào tin (mở cửa sổ chi tiết), "Đã đọc hết" hoặc
+ * chọn ô ở đầu tin rồi bấm "Đã đọc" (kiểu Gmail) mới giảm.
  * Số liệu: notif.js (window.AlertHistory); giới hạn của giao diện giải pháp: industry-engine.js (window.IndAlarms);
  * hàng chờ duyệt firmware / logic / script do pending-updates.js vẽ vào #alm-upd.
  */
@@ -24,7 +25,15 @@
     #tab-alm .al-it[data-msg]{cursor:pointer}#tab-alm .al-it.unread{border-color:#007aff}#tab-alm .al-it.unread b{font-weight:700}
     #tab-alm .al-it:not(.unread) b{font-weight:400}#tab-alm .al-it.unread b::before{content:'';display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:50%;background:#dc2626}
     #tab-alm .al-top{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}#tab-alm .al-top:empty{display:none}
-    #tab-alm .al-top button{width:auto;flex:none}#tab-alm .seg .ind-badge{margin-left:5px}
+    #tab-alm .al-top button{width:auto;flex:none;margin:0}#tab-alm .seg .ind-badge{margin-left:5px}
+    #tab-alm .al-top{align-items:center}#tab-alm .al-all{display:flex;align-items:center;gap:10px;margin:0;padding:6px 13px;cursor:pointer}
+    #tab-alm .al-it[data-msg]{display:grid;grid-template-columns:auto 1fr;column-gap:12px;align-items:center}
+    #tab-alm .al-it[data-msg] > b,#tab-alm .al-it[data-msg] > small{grid-column:2}
+    #tab-alm .al-ck{grid-row:1/span 2;margin:0;padding:6px 0;display:flex;cursor:pointer}
+    /* ô chọn VUÔNG như Gmail (ios-ui.css vẽ checkbox thành công tắc gạt) */
+    #tab-alm .al-ck input,#tab-alm .al-all input{-webkit-appearance:auto!important;appearance:auto!important;width:20px!important;height:20px!important;min-width:20px!important;min-height:20px!important;border-radius:4px!important;background:none!important;accent-color:#007aff;flex:none;margin:0}
+    #tab-alm .al-ck input::before,#tab-alm .al-ck input::after,#tab-alm .al-all input::before,#tab-alm .al-all input::after{content:none!important}
+    #tab-alm .al-it.picked{background:color-mix(in srgb,#007aff 14%,transparent)}
     #msg-body{flex:1;overflow-y:auto;padding:16px 14px calc(16px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:12px}
     #msg-body p{margin:0;font-size:17px;white-space:pre-wrap;overflow-wrap:anywhere}#msg-body dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0}
     #msg-body dt{color:var(--mut)}#msg-body dd{margin:0;overflow-wrap:anywhere}
@@ -41,11 +50,13 @@
   };
   const cap = (s) => String(s).charAt(0).toUpperCase() + String(s).slice(1);
   const num = (n) => (n > 99 ? '99+' : String(n));
-  const row = (i, urgent) => `<article class="al-it${i.state === 'open' ? ' open' : ''}${i.unread ? ' unread' : ''}" data-msg="${esc(i.mk)}" role="button" tabindex="0">
+  const picked = new Set();   // tin đang được chọn (ô ở đầu dòng) trong tab con đang mở
+  let pickedFor = '';
+  const row = (i, urgent) => `<article class="al-it${i.state === 'open' ? ' open' : ''}${i.unread ? ' unread' : ''}${picked.has(i.mk) ? ' picked' : ''}" data-msg="${esc(i.mk)}" role="button" tabindex="0">
+    <label class="al-ck"><input type="checkbox" data-pick="${esc(i.mk)}" aria-label="Chọn tin này"${picked.has(i.mk) ? ' checked' : ''}></label>
     <b>${urgent} ${esc(i.text || cap(i.type))}</b>
     <small>${esc(new Date(i.at).toLocaleString('vi-VN'))}${i.kind === 'event' ? '' : ` · ${esc(i.status)}`}</small></article>`;
-  // key dùng để loại gateway đang xem khỏi nút "gateway khác" và để openPoint chuyển sang đúng gateway
-  const gateways = () => (window.DevicesUi?.getDashboard?.()?.gateways || []).map((g) => ({ ...g, key: `${g.site}/${g.device}` }));
+  const gateways = () => window.DevicesUi?.getDashboard?.()?.gateways || [];
   const unread = (g) => window.AlertHistory?.unread(g.site, g.device) || 0;
 
   /** Số trên nút ở thanh dưới: tin chưa đọc của riêng gateway đang mở. */
@@ -108,10 +119,17 @@
     const waiting = '<p class="muted">Đang tải…</p>';
     const alerts = items?.filter((i) => i.kind !== 'event');
     const events = items?.filter((i) => i.kind === 'event');
-    // gateway khác còn tin chưa đọc: chạm để chuyển sang, kẻo số đỏ còn mà không thấy tin
-    const others = gateways().filter((x) => (!g || x.key !== g.key) && unread(x));
-    put($('alm-top'), (g && unread(g) ? '<button type="button" data-readall>✓ Đã đọc hết</button>' : '')
-      + others.map((x) => `<button type="button" data-other="${esc(x.key)}">${esc(x.name || x.device)} · ${num(unread(x))} chưa đọc</button>`).join(''));
+    // chỉ giữ lựa chọn của đúng gateway + tab con đang xem, và của tin còn trong danh sách
+    const view = `${g ? `${g.site}/${g.device}` : ''}#${sub}`;
+    if (view !== pickedFor) { picked.clear(); pickedFor = view; }
+    const list = (sub === 'alerts' ? alerts : sub === 'events' ? events : null) || [];
+    for (const k of picked) if (!list.some((i) => i.mk === k)) picked.delete(k);
+    const all = list.length > 0 && picked.size === list.length;
+    put($('alm-top'), (list.length ? `<label class="al-all"><input type="checkbox" data-pickall${all ? ' checked' : ''}><span>${picked.size ? `Đã chọn ${picked.size}` : 'Chọn tất cả'}</span></label>` : '')
+      + (picked.size ? '<button type="button" data-mark="1">Đã đọc</button><button type="button" data-mark="0">Chưa đọc</button>'
+        : g && unread(g) ? '<button type="button" data-readall>✓ Đã đọc hết</button>' : ''));
+    const half = $('alm-top').querySelector('[data-pickall]');
+    if (half) { half.checked = all; half.indeterminate = picked.size > 0 && !all; }
     const count = (list) => { const n = (list || []).filter((i) => i.unread).length; return n ? `<i class="ind-badge">${num(n)}</i>` : ''; };
     put(tab.querySelector('[data-alm="alerts"]'), `Cảnh báo${count(alerts)}`);
     put(tab.querySelector('[data-alm="events"]'), `Sự kiện${count(events)}`);
@@ -134,15 +152,27 @@
   }
 
   tab.addEventListener('click', (e) => {
+    if (e.target.closest('.al-ck,.al-all')) return;   // ô chọn: xử lý ở sự kiện change, không mở cửa sổ chi tiết
     const msg = e.target.closest('[data-msg]');
     if (msg) { detail(msg.dataset.msg); draw(); return; }
     if (e.target.closest('[data-readall]')) { const g = gateway(); if (g) window.AlertHistory?.readAll(g.site, g.device); draw(); return; }
-    const other = e.target.closest('[data-other]');
-    if (other) { window.DevicesUi?.openPoint(other.dataset.other); draw(); return; }
+    const mk = e.target.closest('[data-mark]');
+    if (mk) { window.AlertHistory?.mark([...picked], mk.dataset.mark === '1'); picked.clear(); draw(); return; }
     const b = e.target.closest('[data-alm]');
     if (b) { sub = b.dataset.alm; draw(); }
   });
+  tab.addEventListener('change', (e) => {
+    const one = e.target.closest('[data-pick]');
+    if (one) { if (one.checked) picked.add(one.dataset.pick); else picked.delete(one.dataset.pick); draw(); return; }
+    if (e.target.closest('[data-pickall]')) {
+      const on = e.target.checked;
+      picked.clear();
+      if (on) tab.querySelectorAll('[data-pane]:not([hidden]) [data-pick]').forEach((c) => picked.add(c.dataset.pick));
+      draw();
+    }
+  });
   tab.addEventListener('keydown', (e) => {
+    if (e.target.closest('.al-ck')) return;
     const msg = (e.key === 'Enter' || e.key === ' ') && e.target.closest('[data-msg]');
     if (msg) { e.preventDefault(); detail(msg.dataset.msg); draw(); }
   });

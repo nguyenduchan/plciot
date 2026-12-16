@@ -16,15 +16,21 @@
   const keyOfAlert = (i) => `a${i.id}`;
   const keyOfEvent = (e) => `e${e.site}/${e.device}/${e.at}/${e.label}`;
   // read.gw["site/device"] = mốc "Đã đọc hết" của riêng gateway đó (read.until là mốc chung của bản cũ, giữ để tin cũ không đỏ lại)
-  const isUnread = (mk, at, gw) => at > Math.max(read.until, read.gw?.[gw] || 0) && !read.ids.includes(mk);
+  // read.un = tin người dùng tự đánh dấu CHƯA đọc (thắng mọi mốc đã đọc)
+  const isUnread = (mk, at, gw) => Boolean(read.un?.includes(mk)) || (at > Math.max(read.until, read.gw?.[gw] || 0) && !read.ids.includes(mk));
   const changed = () => document.dispatchEvent(new Event('plc-unread'));
   function saveRead() {
     try { localStorage.setItem(READ_KEY, JSON.stringify(read)); } catch { /* */ }
     changed();
   }
-  function markRead(mk) {
-    if (read.ids.includes(mk)) return;
-    read.ids = [...read.ids, mk].slice(-500);
+  function markRead(mk) { mark([mk], true); }
+  /** Đánh dấu nhiều tin một lượt: đã đọc (true) hoặc chưa đọc (false). */
+  function mark(keys, isRead) {
+    const drop = new Set(keys);
+    const ids = read.ids.filter((k) => !drop.has(k));
+    const un = (read.un || []).filter((k) => !drop.has(k));
+    (isRead ? ids : un).push(...keys);
+    read.ids = ids.slice(-2000); read.un = un.slice(-2000);
     saveRead();
   }
   /** "Đã đọc hết": mọi tin đang có của MỘT gateway (gateway đang mở); gateway khác giữ nguyên. */
@@ -32,6 +38,8 @@
     const list = of(site, device);
     if (!list?.length) return;
     read.gw = { ...read.gw, [`${site}/${device}`]: Math.max(...list.map((i) => i.at)) };
+    const mine = new Set(list.map((i) => i.mk));
+    read.un = (read.un || []).filter((k) => !mine.has(k));
     saveRead();
   }
 
@@ -94,7 +102,7 @@
     if (el.classList.contains('dw') || el.classList.contains('dev-card')) { el.classList.add('pt-flash'); setTimeout(() => el.classList.remove('pt-flash'), 4000); }
   }, 250);
   window.AlertHistory = {
-    ack, of, markRead, readAll, find, flash,
+    ack, of, markRead, mark, readAll, find, flash,
     go: (id) => go(id),
     hasSensor: (i) => Boolean(pointOf(i)),
     load: () => { load(); loadEvents(); },
