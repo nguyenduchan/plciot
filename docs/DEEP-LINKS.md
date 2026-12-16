@@ -11,6 +11,7 @@ Thanh địa chỉ luôn là link của màn đang xem. Mở link khi chưa đă
 | `#/dash/<site>/<device>` | Tổng quan của gateway |
 | `#/dash/<site>/<device>/<thiết bị con>/<field>` | Cuộn tới cảm biến |
 | `#/alm/<site>/<device>/alerts\|events\|upd` | Thông báo: cảnh báo / sự kiện / cập nhật chờ duyệt |
+| `#/chart/<site>/<device>/<thiết bị con>/<field>` | Biểu đồ lớn của cảm biến |
 | `#/msg/<mã cảnh báo>` | Chi tiết một tin |
 | `#/alert/<mã cảnh báo>` | Cảm biến của cảnh báo đó (`?goto=` của app Android) |
 | `#/gwset/<site>/<device>/<mục>` | Cài đặt gateway: `info plan members logic firmware remote packets data lost remove` |

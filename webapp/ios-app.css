@@ -109,8 +109,8 @@ body.ui-simple .dev-card .dev-widgets .dw{background:transparent;border-radius:0
 body.ui-simple .dev-card .wic{display:none}
 body.ui-simple .dev-card .dev-widgets .dw .k{font-size:17px;color:var(--fg);font-weight:400;margin:0}
 /* số đo: nhãn trái, giá trị phải */
-body.ui-simple .dev-card .dev-widgets .dw:not(.ctlw):not(.gauge):not(.tankw):not(.ringw):not(.locked){display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-body.ui-simple .dev-card .dev-widgets .dw:not(.ctlw):not(.gauge):not(.tankw) .v{font-size:17px;font-weight:400;color:var(--mut);letter-spacing:0}
+body.ui-simple .dev-card .dev-widgets .dw:not(.ctlw):not(.gauge):not(.tankw):not(.ringw):not(.locked):not(.vt){display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+body.ui-simple .dev-card .dev-widgets .dw:not(.ctlw):not(.gauge):not(.tankw):not(.vt) .v{font-size:17px;font-weight:400;color:var(--mut);letter-spacing:0}
 body.ui-simple .dev-card .dev-widgets .dw:not(.ctlw) .d{display:none}
 body.ui-simple .dev-card .dev-widgets .chip{border:0;background:transparent;padding:0;font-size:17px;font-weight:400;color:var(--mut)}
 /* bật / tắt = công tắc iOS: nhãn trái, công tắc phải, dòng phản hồi nhỏ bên dưới */
@@ -281,3 +281,32 @@ body.has-a2hs main{padding-bottom:96px}   /* cuộn được nút cuối trang r
 @keyframes pt-flash{50%{box-shadow:0 0 0 4px #ff9500}}
 /* trong app Android (inapp.js): không bán, không dẫn tới mua */
 html.in-android-app [data-ch="upgrade"],html.in-android-app #ch-upgrade,html.in-android-app #upgrade-card,html.in-android-app #support-plan,html.in-android-app #plan-copy,html.in-android-app #ps-copy,html.in-android-app #plan-days-box,html.in-android-app .web-only{display:none!important}
+
+/* ---------- Ô số đo (.dw.vt): hai ô một hàng, biểu tượng / đồng hồ hiện giá trị, biểu đồ nhỏ nằm đáy ô ---------- */
+.dev-widgets .dw.vt{--q:var(--acc,#3b82f6)}
+.dw.vt:is([data-q=temp],[data-q=thermo],[data-q=flame]){--q:#ff7a45}
+.dw.vt:is([data-q=humidity],[data-q=drop],[data-q=rain],[data-q=snow]){--q:#32ade6}
+.dw.vt:is([data-q=level],[data-q=flow],[data-q=pipe],[data-q=wave],[data-q=pump],[data-q=valve]){--q:#0a84ff}
+.dw.vt:is([data-q=pressure],[data-q=ph],[data-q=chem],[data-q=vib]){--q:#af52de}
+.dw.vt:is([data-q=voltage],[data-q=current],[data-q=power],[data-q=energy],[data-q=bolt],[data-q=light],[data-q=bulb]){--q:#ff9f0a}
+.dw.vt:is([data-q=freq],[data-q=speed],[data-q=eff],[data-q=leaf],[data-q=oxygen],[data-q=battery]){--q:#30c26b}
+.dw.vt:is([data-q=alarm],[data-q=warn],[data-q=fuel]){--q:#ff453a}
+.vt-ic{display:grid;place-items:center;width:46px;height:46px;margin:0 auto;border-radius:50%;color:var(--q);background:color-mix(in srgb,var(--q) 16%,transparent)}
+.vt-ic svg{width:26px;height:26px}
+.vt-ic.off{color:var(--mut);background:color-mix(in srgb,var(--mut) 14%,transparent)}
+.rg-val .vt-ic{width:auto;height:auto;background:none;margin:0}.rg-val .vt-ic svg{width:18px;height:18px}
+body.ui-simple .dev-card.dev-card .dev-widgets{display:flex;flex-wrap:wrap;align-items:stretch;gap:8px;padding:8px}
+body.ui-simple .dev-card.dev-card .dev-widgets .dw:not(.vt){flex:1 1 100%;min-width:0;margin:0;padding:8px}
+body .dev-card.dev-card .dev-widgets .dw.vt{flex:1 1 calc(50% - 8px);min-width:136px;display:flex;flex-direction:column;align-items:center;gap:4px;margin:0;padding:10px 8px 8px;border:0;border-radius:14px;background:color-mix(in srgb,var(--fg) 5%,transparent);text-align:center}
+body .dev-card.dev-card .dev-widgets .dw.vt .k{align-self:center;font-size:13px;font-weight:500;color:var(--mut);margin:0;line-height:1.3}
+body .dev-card.dev-card .dev-widgets .dw.vt .v{font-size:24px;font-weight:700;color:var(--fg);line-height:1.15;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+body .dev-card.dev-card .dev-widgets .dw.vt .v small{font-size:13px;font-weight:500;color:var(--mut)}
+body .dev-card.dev-card .dev-widgets .dw.vt .rg-wrap{width:min(100%,150px);color:var(--fg)}
+body .dev-card.dev-card .dev-widgets .dw.vt .rg-val b{font-size:22px}
+body .dev-card.dev-card .dev-widgets .dw.vt .rg-val b.long{font-size:17px}
+body .dev-card.dev-card .dev-widgets .dw.vt .rg-range{margin-top:-16px}
+.dev-widgets .dw.vt .gauge-bar,.dev-widgets .dw.vt .bg-bar{width:100%}
+body .dev-card.dev-card .dev-widgets .dw.vt .hc-spark{width:100%;margin-top:auto;border:0;border-radius:0;padding:4px 0 0;background:none;box-shadow:none}
+.dev-widgets .dw.vt .hc-spark svg{height:44px}
+.dev-widgets .dw.vt .hc-spark span{font-size:10px;justify-content:center}
+body.ui-simple .dev-card.dev-card .dw.ctlw>.hc-spark{grid-column:1/-1;width:100%;border:0;background:none;box-shadow:none;padding:4px 0 0}

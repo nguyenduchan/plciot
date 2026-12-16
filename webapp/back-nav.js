@@ -6,7 +6,7 @@
  *  - Trang con riêng (vd. admin-settings.html): <body data-parent="admin.html"> → nút "‹ Quay lại" trên đầu trang.
  * Không đổi logic của từng cửa sổ: "quay lại" = bấm đúng nút Huỷ/Đóng sẵn có của cửa sổ đó (để Promise/huỷ camera… chạy như cũ). */
 (function () {
-  const WINDOWS = '.ctl-modal, .gl-modal, .cf-back, .qr-res, .qs, .mq, .chat-view, #sup-zoom';
+  const WINDOWS = '.ctl-modal, .gl-modal, .cf-back, .qr-res, .qs, .mq, .chat-view, #sup-zoom, .hc-modal';
   // Nút đóng sẵn có của từng loại cửa sổ (thứ tự ưu tiên); không có thì tìm nút chữ Huỷ/Đóng/✕
   const CLOSERS = '[data-back-close], #qs-back, #mq-back, #chat-close, #dev-modal-close, #qr-res-close, .sup-zoom-x, .al-x, .close';
   const CLOSE_TEXT = /^(huỷ|hủy|đóng|✕|×|quay lại|để sau|bỏ qua)$/i;

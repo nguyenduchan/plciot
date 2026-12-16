@@ -219,7 +219,9 @@
 
   /** Widget kèm dòng cảnh báo (notif.js) ở phía dưới, nếu cảm biến này đang báo lỗi. */
   function widgetHtml(dev, w) {
-    const html = widgetBody(dev, w).trim();
+    let html = widgetBody(dev, w).trim();
+    const chart = window.HistChart?.spark(dev, w) || '';   // đường 24 giờ từ số đã lưu (history-chart.js)
+    if (chart && html.endsWith('</div>')) html = `${html.slice(0, -'</div>'.length).replace('<div class="d muted">biểu đồ live</div>', '')}${chart}</div>`;
     const warn = w.locked ? '' : window.AlertPoints?.html(dev, w) || '';
     return warn && html.endsWith('</div>') ? `${html.replace('class="dw', 'class="dw has-warn').slice(0, -'</div>'.length)}${warn}</div>` : html;
   }
@@ -232,12 +234,26 @@
     return String(Number(v.toPrecision(f32 ? 7 : 12)));
   };
 
+  /** Đại lượng đo của ô (mã metric-icons.js) → màu và biểu tượng của ô số đo. */
+  const qid = (w) => window.PlcQIcons?.forField(w.bind || w.id, w.unit, w.label, w.kind) || 'chart';
+  /* Không đoán được đại lượng từ trường thì lấy theo tên / loại thiết bị: ô nào cũng có biểu tượng đúng loại. */
+  const badge = (w, lit, dev) => {
+    if (!window.PlcQIcons) return '';
+    let id = qid(w);
+    if (id === 'chart' && dev) id = window.PlcQIcons.forMetric({ id: dev.childId, label: `${dev.title || ''} ${dev.icon || ''}` });
+    return `<span class="vt-ic${lit === false ? ' off' : ''}" aria-hidden="true">${window.PlcQIcons.svg(id)}</span>`;
+  };
+  /** Trường chỉ nhận 0/1 (đầu vào số, phản hồi): hiện đèn trạng thái, không hiện số. */
+  const asStatus = (w) => (w.kind === 'kpi' && w.min != null && w.max != null && Number(w.min) === 0 && Number(w.max) === 1
+    ? { ...w, kind: 'status', onText: w.onText || 'Có tín hiệu', offText: w.offText || 'Không' } : w);
+
   function widgetBody(dev, w) {
     // Vượt giới hạn widget của gói: làm mờ, KHÔNG hiện/cập nhật số liệu, không điều khiển; bấm vào để biết lý do + nâng gói
     if (w.locked) {
       return `<div class="dw locked" data-locked="1" data-wid="${esc(w.id)}" role="button" tabindex="0" aria-label="Widget bị khoá — bấm để xem lý do"><div class="k">${esc(w.label)}</div><div class="v">🔒 <small>Đã khoá</small></div></div>`;
     }
     const v = val(dev, w.bind);
+    w = asStatus(w);
     // hiện đủ chữ số như thiết bị trả về, không làm tròn (fullNum)
     const show = v == null || v === '' ? '—' : (typeof v === 'number' ? window.fullNum(v) : v);
     const unit = w.unit ? ` <small>${esc(w.unit)}</small>` : '';
@@ -248,11 +264,11 @@
       const lvl = Number.isFinite(n) && w.low != null && n <= w.low ? 'low' : Number.isFinite(n) && w.high != null && n >= w.high ? 'high' : '';
       if (!FLAT_GAUGE.has(icStyle())) {        // đồng hồ tròn kiểu Grafana / ThingsBoard (kiểu SCADA giữ thanh phẳng)
         const zp = (x) => (x == null ? null : Math.max(0, Math.min(100, ((Number(x) - min) / (max - min || 1)) * 100)));
-        return `<div class="dw gauge rg ${lvl}" data-wid="${esc(w.id)}"><div class="k">${wic(w)}${esc(w.label)}${lvl ? ` <b class="lvl">${lvl === 'low' ? 'Mức thấp' : 'Mức cao'}</b>` : ''}</div>
-        <div class="rg-wrap">${radialSvg(pct, lvl, zp(w.low), zp(w.high), Number.isFinite(n))}<div class="rg-val"><b>${esc(show)}</b>${w.unit ? `<small>${esc(w.unit)}</small>` : ''}</div></div>
+        return `<div class="dw vt gauge rg ${lvl}" data-q="${qid(w)}" data-wid="${esc(w.id)}"><div class="k">${wic(w)}${esc(w.label)}${lvl ? ` <b class="lvl">${lvl === 'low' ? 'Mức thấp' : 'Mức cao'}</b>` : ''}</div>
+        <div class="rg-wrap">${radialSvg(pct, lvl, zp(w.low), zp(w.high), Number.isFinite(n))}<div class="rg-val">${badge(w)}<b class="${String(show).length > 6 ? 'long' : ''}">${esc(show)}</b>${w.unit ? `<small>${esc(w.unit)}</small>` : ''}</div></div>
         <div class="rg-range"><span>${esc(min)}</span><span>${esc(max)}</span></div></div>`;
       }
-      return `<div class="dw gauge ${lvl}" data-wid="${esc(w.id)}"><div class="k">${wic(w)}${esc(w.label)}${lvl ? ` <b class="lvl">${lvl === 'low' ? 'Mức thấp' : 'Mức cao'}</b>` : ''}</div>
+      return `<div class="dw vt gauge ${lvl}" data-q="${qid(w)}" data-wid="${esc(w.id)}"><div class="k">${wic(w)}${esc(w.label)}${lvl ? ` <b class="lvl">${lvl === 'low' ? 'Mức thấp' : 'Mức cao'}</b>` : ''}</div>
         <div class="gauge-bar"><i style="width:${pct}%"></i></div>
         <div class="v">${esc(show)}${unit}</div></div>`;
     }
@@ -262,19 +278,19 @@
       const pct = Number.isFinite(n) ? Math.max(0, Math.min(100, ((n - min) / (max - min || 1)) * 100)) : 0;
       const lvl = Number.isFinite(n) && w.low != null && n <= w.low ? 'low' : Number.isFinite(n) && w.high != null && n >= w.high ? 'high' : '';
       if (icStyle() === 'grafana' || icStyle() === 'carbon') {   // thanh bar gauge ngang kiểu Grafana / Carbon
-        return `<div class="dw tankw bargauge ${lvl}" data-wid="${esc(w.id)}"><div class="k">${wic(w)}${esc(w.label)}${lvl ? ` <b class="lvl">${lvl === 'low' ? 'Mức thấp' : 'Mức cao'}</b>` : ''}</div>
+        return `<div class="dw vt tankw bargauge ${lvl}" data-q="${qid(w)}" data-wid="${esc(w.id)}"><div class="k">${wic(w)}${esc(w.label)}${lvl ? ` <b class="lvl">${lvl === 'low' ? 'Mức thấp' : 'Mức cao'}</b>` : ''}</div>
         <div class="bg-bar"><i style="width:${pct}%"></i></div><div class="v">${esc(show)}${unit}</div></div>`;
       }
       if (icStyle() !== 'scada') {        // bồn trụ 3D có mặt nước + thước chia (kiểu SCADA giữ cột phẳng)
-        return `<div class="dw tankw tank3d ${lvl}" data-wid="${esc(w.id)}">${tank3dSvg(pct, lvl, Number.isFinite(n))}
+        return `<div class="dw vt tankw tank3d ${lvl}" data-q="${qid(w)}" data-wid="${esc(w.id)}">${tank3dSvg(pct, lvl, Number.isFinite(n))}
         <div><div class="k">${wic(w)}${esc(w.label)}${lvl ? ` <b class="lvl">${lvl === 'low' ? 'Mức thấp' : 'Mức cao'}</b>` : ''}</div><div class="v">${esc(show)}${unit}</div></div></div>`;
       }
-      return `<div class="dw tankw ${lvl}" data-wid="${esc(w.id)}"><div class="tank"><i style="height:${pct}%"></i></div>
+      return `<div class="dw vt tankw ${lvl}" data-q="${qid(w)}" data-wid="${esc(w.id)}"><div class="tank"><i style="height:${pct}%"></i></div>
         <div><div class="k">${wic(w)}${esc(w.label)}${lvl ? ` <b class="lvl">${lvl === 'low' ? 'Mức thấp' : 'Mức cao'}</b>` : ''}</div><div class="v">${esc(show)}${unit}</div></div></div>`;
     }
     if (w.kind === 'ring') {
       const pct = Math.max(0, Math.min(100, Number(v) || 0));
-      return `<div class="dw ringw" data-wid="${esc(w.id)}"><div class="ring" style="--p:${pct}"><span>${esc(show)}${v != null ? '%' : ''}</span></div>
+      return `<div class="dw vt ringw" data-q="${qid(w)}" data-wid="${esc(w.id)}"><div class="ring" style="--p:${pct}"><span>${esc(show)}${v != null ? '%' : ''}</span></div>
         <div class="k">${wic(w)}${esc(w.label)}</div></div>`;
     }
     if (w.kind === 'toggle') {
@@ -323,15 +339,15 @@
     }
     if (w.kind === 'status' || w.kind === 'chip') {
       const on = Number(v) === 1 || v === true || (typeof v === 'number' && v > 0);
-      return `<div class="dw" data-wid="${esc(w.id)}"><div class="k">${wic(w)}${esc(w.label)}</div>
+      return `<div class="dw vt statw" data-q="${qid(w)}" data-wid="${esc(w.id)}">${badge(w, on, dev)}<div class="k">${wic(w)}${esc(w.label)}</div>
         <div class="chip ${on ? 'on' : ''}"><i class="lamp"></i>${esc(w.onText || w.offText ? (on ? (w.onText || 'Bật') : (w.offText || 'Tắt')) : String(show))}</div></div>`;
     }
     if (w.kind === 'sparkline' || w.kind === 'line' || w.kind === 'bar') {
-      return `<div class="dw" data-wid="${esc(w.id)}"><div class="k">${wic(w)}${esc(w.label)}</div>
+      return `<div class="dw vt num" data-q="${qid(w)}" data-wid="${esc(w.id)}">${badge(w, true, dev)}<div class="k">${wic(w)}${esc(w.label)}</div>
         <div class="v">${esc(show)}${unit}</div><div class="d muted">biểu đồ live</div></div>`;
     }
     // kpi / text / default
-    return `<div class="dw" data-wid="${esc(w.id)}"><div class="k">${wic(w)}${esc(w.label)}</div>
+    return `<div class="dw vt num" data-q="${qid(w)}" data-wid="${esc(w.id)}">${badge(w, true, dev)}<div class="k">${wic(w)}${esc(w.label)}</div>
       <div class="v">${esc(show)}${unit}</div></div>`;
   }
 
@@ -1046,6 +1062,8 @@
             if (Date.now() > h.until || Number(fresh[f]) === h.v) hold.delete(`${k}|${f}`); else delete fresh[f];
           }
           live[k] = { ...live[k], ...fresh };
+          const at = Number(payload.ts) < 1e11 ? Number(payload.ts) * 1000 : Number(payload.ts);   // gói giữ lại (retain) phát lại khi mở trang không phải số mới
+          if (!(at > 1.5e12 && Date.now() - at > 5 * 60_000)) window.HistChart?.sample(base || dashboard?.telemetry?.topicBase || '', childId, obj);
         }
       }
       confirmCheck();

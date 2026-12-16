@@ -42,6 +42,7 @@
   /** Đóng cửa sổ nổi đang che trước khi sang màn khác. */
   function closeOverlays() {
     window.AlarmTab?.close();
+    window.HistChart?.close();
     if (!$('#chat-view').hidden) $('#chat-close').click();
     window.BoardAdd?.close();
     window.QrScan?.close?.();
@@ -86,7 +87,9 @@
       } else if (name === 'support') {
         if (a === 'upgrade') window.SupportChat?.open(); else window.SupportChat?.support();
       } else if (name === 'transfer') location.href = `gateway-login.html?transfer=${encodeURIComponent(a || '')}`;
-      else if (name === 'qr') window.QrScan?.open();
+      else if (name === 'chart') {   // biểu đồ lớn của một cảm biến: #/chart/<site>/<device>/<thiết bị con>/<field>
+        if (await useGateway(my, a, b) && await until(my, () => window.HistChart?.has(`${a}/${b}/${c}/${d}`), 20_000)) window.HistChart.open(`${a}/${b}/${c}/${d}`);
+      } else if (name === 'qr') window.QrScan?.open();
       else if (name === 'add') { if (await useGateway(my, a, b)) window.BoardAdd?.open(a && b ? `${a}/${b}` : '', c); }
       else if (name === 'set') {
         window.showTab?.('set');
@@ -114,6 +117,8 @@
 
   /* ---------- màn đang xem → địa chỉ ---------- */
   function current() {
+    const chart = window.HistChart?.current?.();
+    if (chart) return link('chart', ...chart.split('/'));
     if (!$('#chat-view').hidden) return link('support', $('.chat-tabs [data-ch="upgrade"]')?.classList.contains('on') ? 'upgrade' : '');
     const msg = window.AlarmTab?.shown?.();
     if (msg) return link('msg', msg);

@@ -14,6 +14,7 @@ import { startBundleSync, syncBundles, ensureUserBundleFresh } from './bundleSyn
 import { registryItems, detectFolders, ignoredFolders, addItem, updateItem, removeItem, solutionVersion, userBundlePlan, listSolutions as listSolutionDirs } from './solutions.js';
 import { startMqttIngest, startHistoryPurge } from './mqttIngest.js';
 import { queryTelemetry, queryTelemetryRows, queryEvents, historyStats } from './historyStore.js';
+import { mountHistorySeries } from './historySeries.js';
 import {
   configure, mountAuthentication, securityHeaders, httpsOnly, buildCorsOptions, rateLimit, clientIp, audit,
   purgeExpiredAudit, createAppSession, signToken,
@@ -396,6 +397,8 @@ app.get('/api/admin/deploy-mode', requireAuth, requireAdmin, (_req, res) => res.
 
 /* ---------- Chat hỗ trợ người dùng ↔ admin (chỉ văn bản; xem docs/CHAT-COMPLIANCE.md) ---------- */
 mountSupport(app, { db, requireAuth, requireAdmin });
+
+mountHistorySeries(app, { db, requireAuth, scopesOf: userScopes });   // biểu đồ cảm biến: số liệu đã gộp sẵn theo ô thời gian
 
 app.get('/api/history/telemetry', requireAuth, (req, res) => {
   // Always bind to the authenticated user's site/device (client query cannot pivot to another tenant)
