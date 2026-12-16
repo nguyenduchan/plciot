@@ -18,8 +18,10 @@ const RENEW_MS = 150_000;        // gia hạn trước khi board hết giữ
 const RETRY_MS = 60_000;         // board không trả lời: thử lại sau
 const SAMPLE_FRESH_MS = 75_000;
 const ONLINE_MS = 3 * 60_000;
-const BASIC = ['hf', 'pf', 'fu', 'fk', 'tk', 'nv', 'c0', 'c1', 'tc', 'up', 'sg', 'lk', 'dr'];
+const BASIC = ['hf', 'pf', 'fu', 'fk', 'tk', 'nv', 'c0', 'c1', 'tc', 'up', 'sg', 'lk', 'dr', 'ht', 'pt', 'nu', 'nt'];
 
+const HW_FRESH_MS = 150_000;    // không ai xem: board gửi giám sát ~1 phút/lần
+const hwLast = new Map();        // `${site}/${device}` → {at, s}: số đo gửi kèm gói giám sát
 const meters = new Map();        // `${site}/${device}` → {from, sec: Map(giây → [upN, upB, downN, downB]), lastUp, sends: [ms]}
 const asks = new Map();          // `${site}/${device}` → {at, ok, err, pending}
 
@@ -52,6 +54,20 @@ export function meterPacket(site, device, kind, bytes, dir = 'up', now = Date.no
   }
 }
 
+/** mqttIngest: board mới gửi "hw":{…} ở đầu gói giám sát. Chỉ đọc phần đầu gói (gói có thể dài), chỉ nhận số (và tên đường mạng). */
+export function noteTelemetryHw(site, device, buf, now = Date.now()) {
+  const m = /^\{"schema":2,"hw":(\{[^{}]{1,400}\}),/.exec(buf.toString('utf8', 0, 440));
+  if (!m) return;
+  let hw; try { hw = JSON.parse(m[1]); } catch { return; }
+  const s = {};
+  for (const k of BASIC) {
+    const v = hw[k];
+    if (k === 'lk' ? typeof v === 'string' && v.length <= 8 : Number.isFinite(v)) s[k] = v;
+  }
+  if (hwLast.size >= 20000) hwLast.clear();
+  hwLast.set(`${site}/${device}`, { at: now, s });
+}
+
 export function trafficOf(site, device, now = Date.now()) {
   const m = meters.get(`${site}/${device}`);
   const out = { windowSec: WINDOW_SEC, upMsgs: 0, upBytes: 0, downMsgs: 0, downBytes: 0, telemetryEveryMs: null, lastUpAt: null };
@@ -67,6 +83,8 @@ export function trafficOf(site, device, now = Date.now()) {
 const basic = (s) => Object.fromEntries(BASIC.filter((k) => s?.[k] != null).map((k) => [k, s[k]]));
 
 function latestHealth(db, site, device, now) {
+  const hw = hwLast.get(`${site}/${device}`);
+  if (hw && now - hw.at < HW_FRESH_MS) return { at: hw.at, live: true, inline: true, s: hw.s };
   const arr = healthLive(site, device).samples;
   const last = arr[arr.length - 1];
   if (last && now - last.at < SAMPLE_FRESH_MS) return { at: last.at, live: true, s: basic(last.s) };
@@ -105,7 +123,7 @@ export function liveOf(db, site, device, { callGateway, label = 'owner', now = D
   const online = Boolean(seenAt && now - seenAt < ONLINE_MS);
   const health = mcu ? latestHealth(db, site, device, now) : null;
   let ask = null;
-  if (mcu && online && callGateway) {
+  if (mcu && online && callGateway && !health?.inline) {   // firmware cũ chưa gửi kèm: xin mẫu riêng
     const dev = db.prepare('SELECT site, device, mqtt_id FROM devices WHERE site = ? AND device = ?').get(site, device);
     if (dev?.mqtt_id) ask = askLive(dev, { callGateway, label, lte: health?.s?.lk === '4g', now });
   }
@@ -129,4 +147,4 @@ export function mountGatewayLive(app, { db, requireAuth, callGateway }) {
   });
 }
 
-export function resetGatewayLive() { meters.clear(); asks.clear(); }
+export function resetGatewayLive() { meters.clear(); asks.clear(); hwLast.clear(); }

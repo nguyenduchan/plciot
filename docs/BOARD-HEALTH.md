@@ -49,6 +49,7 @@ Ngưỡng ở `consts.h` (`kHealth*`). Có trễ 10 % khi hạ mức để khôn
 
 - Tốc độ gói / dữ liệu / nhịp số liệu: server đếm trong 60 s gần nhất (RAM), không gồm tiêu đề MQTT / TLS.
 - CPU / RAM…: khi khung đang mở, server gửi debug op `health.live` (`By:"owner"`, giữ 180 s, 10 s một mẫu; 4G 30 s). Thu gọn hoặc rời tab thì hết hạn và board về nhịp thường. Board ghi một dòng sự kiện "Cài phần cứng từ webapp" mỗi phiên xem (nhãn của firmware hiện có).
+- **Kèm gói giám sát, tối đa 10 s một lần (4G: 30 s)** (firmware từ `mcu-0.7.34-dev`): `{"schema":2,"hw":{hf,ht,up,pf,pt,fu,fk,tk,nv,nu,nt,c0,c1,dr,tc,sg,lk},"d":{…}}` (`healthAttach`, chỉ phần đầu khi gói bị tách; gói gửi bù không có). `hw` phải đứng trước `d`. Server không lưu `hw` vào lịch sử. Có `hw` thì server không xin `health.live` nữa; board cũ vẫn theo dòng trên. Thêm khoảng 130 B mỗi lần kèm (10 s ≈ 1,1 MB/ngày, 30 s ≈ 0,4 MB/ngày, giám sát 1 gói/phút ≈ 190 KB/ngày); số đo gốc chỉ cập nhật mỗi 30 s nên gửi dày hơn không thêm thông tin.
 - Test: `node cloud/app/scripts/smoke-gateway-live.js`.
 
 ## Thêm một số đo

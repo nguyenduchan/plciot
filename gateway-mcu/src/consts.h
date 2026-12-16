@@ -110,6 +110,8 @@ const uint32_t kWdCheckMs = 250;             // chu kỳ task giám sát
 const uint32_t kMemLowBytes = 12 * 1024;     // RAM trong trống dưới ngần này…
 const uint32_t kMemBlockBytes = 6 * 1024;    // …hoặc khối liền lớn nhất dưới ngần này (bắt tay TLS cần ~17 KB liền)
 // SỨC KHOẺ (health.cpp): đo mỗi kHealthSampleMs; chỉ gửi lên server khi ĐỔI MỨC (warn / crit / hết) — có trễ (hysteresis) để không nhấp nháy
+// Số đo hệ thống kèm gói giám sát ("hw"): thưa hơn nhịp giám sát vì đo mỗi 30 s; giám sát thưa hơn mức này thì gói nào cũng kèm
+const uint32_t kHealthAttachMs = 10000, kHealthAttach4gMs = 30000;
 const uint32_t kHealthSampleMs = 30000, kHealthDayMs = 24UL * 3600 * 1000, kHealthRepeatMs = 3600UL * 1000, kHealthStableMs = 10UL * 60 * 1000;
 // Khi admin đang debug từ xa: gửi mẫu sức khoẻ dày hơn ({k:"live"}) — mặc định mỗi kHealthLiveMs, tới kHealthLiveHoldMs sau lần debug cuối (hoặc op health.live)
 const uint32_t kHealthLiveMs = 15000, kHealthLiveMinSec = 5, kHealthLiveMaxSec = 120, kHealthLiveHoldMs = 10UL * 60 * 1000, kHealthLiveHoldMaxSec = 3600;

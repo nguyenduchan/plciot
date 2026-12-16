@@ -28,6 +28,7 @@
 
   const esc = (t) => S.escHtml(String(t ?? ''));
   const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(n >= 10485760 ? 0 : 1)} MB` : n >= 1024 ? `${(n / 1024).toFixed(n >= 10240 ? 0 : 1)} KB` : `${Math.round(n)} B`);
+  const of = (part, total) => `${size(part).replace(/ [KM]?B$/, (u) => (u === size(total).slice(-u.length) ? '' : u))} / ${size(total)}`;   // cùng đơn vị thì ghi một lần
   const rate = (bytes, sec) => `${size(bytes / sec)}/s`;
   const perMin = (n, sec) => { const v = (n * 60) / sec; return v > 0 && v < 10 ? v.toFixed(1) : String(Math.round(v)); };
   const dur = (s) => (s < 3600 ? `${Math.max(1, Math.floor(s / 60))} phút` : s < 86400 ? `${Math.floor(s / 3600)} giờ ${Math.floor((s % 3600) / 60)} phút` : `${Math.floor(s / 86400)} ngày ${Math.floor((s % 86400) / 3600)} giờ`);
@@ -40,9 +41,12 @@
   function healthTiles(s) {
     const out = [];
     if (s.c0 != null) out.push(tile('CPU', `${s.c0}/${s.c1 ?? 0}%`, 'nhân 0 / nhân 1', level(Math.max(s.c0, s.c1 || 0), 70, 90)));
-    if (s.hf != null) out.push(tile('RAM trống', size(s.hf), s.pf != null ? `PSRAM trống ${s.pf}%` : '', low(s.hf, 24 * 1024, 16 * 1024)));
-    if (s.fu != null) out.push(tile('Bộ nhớ flash', `${s.fu}%`, s.tk ? `còn ${size(s.fk * 1024)} / ${size(s.tk * 1024)}` : 'đã dùng', level(s.fu, 81, 93)));
-    if (s.nv != null) out.push(tile('Bộ nhớ cấu hình', `${s.nv}%`, 'đã dùng', level(s.nv, 81, 96)));
+    // Bộ nhớ: "còn trống / tổng". Firmware cũ chưa gửi tổng thì chỉ hiện phần có.
+    const pct = (part, total) => `còn ${Math.round((100 * part) / total)}%`;
+    if (s.hf != null) out.push(tile('RAM trống', s.ht ? of(s.hf, s.ht) : size(s.hf), s.ht ? pct(s.hf, s.ht) : '', low(s.hf, 24 * 1024, 16 * 1024)));
+    if (s.pf != null) out.push(tile('PSRAM trống', s.pt ? of((s.pt * 1024 * s.pf) / 100, s.pt * 1024) : `${s.pf}%`, s.pt ? `còn ${s.pf}%` : '', low(s.pf, 25, 10)));
+    if (s.fu != null) out.push(tile('Flash trống', s.tk ? of(s.fk * 1024, s.tk * 1024) : `${100 - s.fu}%`, s.tk ? pct(s.fk, s.tk) : '', level(s.fu, 81, 93)));
+    if (s.nv != null) out.push(tile('Cấu hình trống', s.nt ? `${s.nt - s.nu} / ${s.nt}` : `${100 - s.nv}%`, s.nt ? `mục · còn ${100 - s.nv}%` : '', level(s.nv, 81, 96)));
     if (s.tc != null) out.push(tile('Nhiệt độ chip', `${s.tc} °C`, '', level(s.tc, 76, 86)));
     if (s.sg != null) out.push(tile('Sóng', `${s.sg} dBm`, LINK[s.lk] || s.lk || '', low(s.sg, s.lk === '4g' ? -95 : -75, s.lk === '4g' ? -105 : -85)));
     else if (s.lk) out.push(tile('Đường mạng', LINK[s.lk] || s.lk, ''));

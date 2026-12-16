@@ -1691,7 +1691,8 @@ void cloudLoop() {
   // gói trước ≥ gapMs (không nhanh hơn teleMinMs ≥ 1 s; đọc hoặc gửi lâu hơn thì nhịp = cái lâu hơn). Cờ s_telePending chốt "có số liệu mới" — dữ liệu lấy lúc xếp, luôn mới nhất.
   if (s_telePending && g_cfg.sendData && !g_locked && millis() - s_lastTele >= gapMs() && !teleQueued()) {
     // MỘT gói chung cho cả gateway; vượt giới hạn bản tin (4096) thì tách theo thiết bị con (part/parts) — xếp liền nhau, cùng một nhịp
-    const auto parts = engineTelemetryParts();
+    auto parts = engineTelemetryParts();
+    if (!parts.empty()) { healthAttach(parts.front()); }   // số đo hệ thống đi kèm mỗi lần gửi (phần đầu)
     s_teleNewBatch = true;
     for (const auto& p : parts) { publish("telemetry", p, true); }
     s_telePending = false;

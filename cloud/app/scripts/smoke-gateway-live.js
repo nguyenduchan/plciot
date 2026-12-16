@@ -1,7 +1,7 @@
 // Số liệu live tổng quan của gateway (gatewayLive.js): đếm gói 60 s, xin board gửi mẫu dày, chỉ trả số cơ bản. node scripts/smoke-gateway-live.js
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
-import { meterPacket, trafficOf, liveOf, resetGatewayLive } from '../src/gatewayLive.js';
+import { meterPacket, noteTelemetryHw, trafficOf, liveOf, resetGatewayLive } from '../src/gatewayLive.js';
 import { initGatewayHealthTables, healthIngest } from '../src/gatewayHealth.js';
 import { initNetUsageTables } from '../src/netUsage.js';
 
@@ -48,4 +48,11 @@ sent.length = 0;
 r = liveOf(db, 'u1', 'g1', { callGateway });
 assert.equal(r.health, null);
 assert.equal(sent.length, 0, 'gateway không phải board: không gửi lệnh');
+resetGatewayLive();
+db.prepare('UPDATE gateway_clients SET version = ?').run('mcu-0.7.34-dev');
+noteTelemetryHw('u1', 'g1', Buffer.from('{"schema":2,"hw":{"hf":1000,"c0":5,"lk":"wifi","sn":"x","tc":"hỏng"},"d":{"a":{"v":1}}}'));
+sent.length = 0;
+r = liveOf(db, 'u1', 'g1', { callGateway });
+assert.deepEqual(r.health.s, { hf: 1000, c0: 5, lk: 'wifi' }, 'đọc số đo kèm gói giám sát, bỏ khoá lạ / sai kiểu');
+assert.equal(sent.length, 0, 'đã có số đo kèm gói: không xin mẫu riêng');
 console.log('smoke-gateway-live: OK');

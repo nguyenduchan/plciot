@@ -666,6 +666,7 @@ struct WdtHealth {
 };
 void wdtHealth(WdtHealth& h);                      // health.cpp: task im lâu nhất (% hạn watchdog, trong cửa sổ đo) + stack còn dư ít nhất
 void healthService(bool linked, bool (*send)(const String&));   // health.cpp (thread cloud, mỗi lượt): đo + gửi khi vượt ngưỡng / đổi mức
+void healthAttach(String& telemetry);             // health.cpp (thread cloud): chèn "hw":{số đo hệ thống} vào gói giám sát sắp gửi
 void debugMemSnapshot(JsonObject out);            // debug.cpp: như op mem.detail (cho health.cpp gửi kèm khi vượt ngưỡng)
 void healthLive(uint32_t sec, uint32_t holdSec);   // health.cpp: bật gửi mẫu sức khoẻ dày hơn (admin đang debug) — sec 0 = tắt; holdSec 0 = mặc định
 void wdtDiag(JsonObject out);                    // chẩn đoán: RAM (trống/thấp nhất/khối liền), stack còn lại, lượt dài nhất của từng task

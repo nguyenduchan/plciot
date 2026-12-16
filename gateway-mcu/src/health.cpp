@@ -50,6 +50,7 @@ struct Snap {
   int temp = 0; bool hasTemp = false;
   const char* stackTask = ""; const char* gapTask = "";
   uint32_t crashN = 0;
+  uint32_t heapTotal = 0, psramTotalKb = 0, nvsUsed = 0, nvsTotal = 0;   // tổng dung lượng (gửi kèm gói giám sát để hiện "trống / tổng")
   uint32_t cpu[2] = {0, 0}; uint32_t fsFreeKb = 0, fsTotalKb = 0, nvsPct = 0, drops = 0, errPct = 0, latMs = 0, loadPct = 0, queuePct = 0, timeMin = 0;
   int dbm = 0; bool hasDbm = false; std::array<char, 8> link{};
   std::array<char, 40> gapOp{}; std::array<char, 56> gapTop{}; std::array<char, 112> blkTop{};   // nguyên nhân task im: thao tác chặn dài nhất · 3 task sát hạn · 3 thao tác chặn dài nhất
@@ -331,6 +332,7 @@ void sample() {
   s_snap.heapBlock = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   s_snap.heapMin = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   const size_t pt = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
+  s_snap.heapTotal = heap_caps_get_total_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); s_snap.psramTotalKb = static_cast<uint32_t>(pt / 1024U);
   s_snap.psramPct = pt != 0U ? static_cast<uint32_t>((static_cast<uint64_t>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)) * 100U) / pt) : 100U;
   const size_t ft = LittleFS.totalBytes();
   s_snap.fsPct = ft != 0U ? static_cast<uint32_t>((static_cast<uint64_t>(LittleFS.usedBytes()) * 100U) / ft) : 0U;
@@ -345,6 +347,7 @@ void sample() {
   if (ft != 0U) { std::array<char, 40> fd{}; snprintf(fd.data(), fd.size(), "còn %u / %u KB", static_cast<unsigned>(s_snap.fsFreeKb), static_cast<unsigned>(s_snap.fsTotalKb)); judge(M_FS, s_snap.fsPct, kHealthFsWarnPct, kHealthFsCritPct, false, fd.data()); }
   nvs_stats_t ns{};
   if (nvs_get_stats(nullptr, &ns) == ESP_OK && ns.total_entries != 0U) {
+    s_snap.nvsUsed = static_cast<uint32_t>(ns.used_entries); s_snap.nvsTotal = static_cast<uint32_t>(ns.total_entries);
     s_snap.nvsPct = static_cast<uint32_t>((static_cast<uint64_t>(ns.used_entries) * 100U) / ns.total_entries);
     std::array<char, 40> nd{}; snprintf(nd.data(), nd.size(), "%u / %u mục", static_cast<unsigned>(ns.used_entries), static_cast<unsigned>(ns.total_entries));
     judge(M_NVS, s_snap.nvsPct, kHealthNvsWarn, kHealthNvsCrit, false, nd.data());
@@ -429,6 +432,31 @@ void healthLive(uint32_t sec, uint32_t holdSec) {
   s_liveEveryMs = sec * 1000U;
   const uint32_t until = millis() + hold;
   s_liveUntil = until != 0U ? until : 1U;
+}
+
+/// Số đo hệ thống gửi kèm gói giám sát, không dày hơn kHealthAttachMs (4G: kHealthAttach4gMs) (server: cloud/app/src/gatewayLive.js). "hw" đứng TRƯỚC "d": backfill.cpp và server đọc phần
+/// "d" tới cuối gói. CPU / flash / NVS / nhiệt độ lấy từ lần đo gần nhất (kHealthSampleMs); RAM trống và thời gian chạy đọc ngay lúc gửi.
+void healthAttach(String& telemetry) {
+  static const char* const kHead = "{\"schema\":2,";
+  if (s_snap.heapFree == 0U || !telemetry.startsWith(kHead)) { return; }   // chưa đo lần nào (bản giả lập không đo)
+  static uint32_t last = 0;
+  const uint32_t now = millis();
+  if (last != 0U && now - last < (strcmp(s_snap.link.data(), "4g") == 0 ? kHealthAttach4gMs : kHealthAttachMs)) { return; }
+  last = now != 0U ? now : 1U;
+  JsonDocument d;
+  const JsonObject s = d.to<JsonObject>();
+#ifndef GW_SIM
+  s["hf"] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#else
+  s["hf"] = s_snap.heapFree;
+#endif
+  s["up"] = millis() / 1000U; s["pf"] = s_snap.psramPct; s["fu"] = s_snap.fsPct; s["fk"] = s_snap.fsFreeKb; s["tk"] = s_snap.fsTotalKb;
+  s["nv"] = s_snap.nvsPct; s["c0"] = s_snap.cpu[0]; s["c1"] = s_snap.cpu[1]; s["dr"] = s_snap.drops;
+  s["ht"] = s_snap.heapTotal; s["pt"] = s_snap.psramTotalKb; s["nu"] = s_snap.nvsUsed; s["nt"] = s_snap.nvsTotal;
+  if (s_snap.hasTemp) { s["tc"] = s_snap.temp; }
+  if (s_snap.hasDbm) { s["sg"] = s_snap.dbm; s["lk"] = s_snap.link.data(); }
+  String hw; serializeJson(d, hw);
+  telemetry = String(kHead) + "\"hw\":" + hw + "," + telemetry.substring(strlen(kHead));
 }
 
 void healthService(bool linked, bool (*send)(const String&)) {
