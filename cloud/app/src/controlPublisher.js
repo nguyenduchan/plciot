@@ -15,6 +15,9 @@ const CONNECT_WAIT_MS = 2500;
 
 /** Dùng trong test: thay đường publish thật. */
 export function setPublisher(fn) { override = fn; }
+let sentMeter = null;
+/** (mqttId, số byte) mỗi gói server → gateway: ingest không được đọc cmd / rpc / fw nên đếm tại chỗ phát (gatewayLive.js). */
+export function setSentMeter(fn) { sentMeter = fn || null; }
 
 let cmdInterceptor = null;
 /** (mqttId, payload) → kết quả nếu đã tự xử lý lệnh (gateway no-code), null nếu không phải việc của nó. */
@@ -61,6 +64,7 @@ export async function publishSigned(mqttId, kind, raw) {
   await whenConnected(c);
   const topic = topicOf({ mqttId }, kind);
   return sendQueued(mqttId, prio, () => new Promise((resolve, reject) => {
+    sentMeter?.(mqttId, Buffer.byteLength(raw));
     c.publish(topic, raw, { qos: 1 }, (err) => (err ? reject(err) : resolve({ topic })));
   }));
 }
@@ -128,7 +132,7 @@ export async function publishCmd(site, device, cmd, opts = {}) {
     await whenConnected(c);
     const topic = topicOf({ mqttId: opts.mqttId }, 'cmd');
     const raw = signCmd(opts.mqttId, payload);
-    send = () => new Promise((resolve, reject) => { c.publish(topic, raw, { qos: 1 }, (err) => (err ? reject(err) : resolve({ topic }))); });
+    send = () => new Promise((resolve, reject) => { sentMeter?.(opts.mqttId, Buffer.byteLength(raw)); c.publish(topic, raw, { qos: 1 }, (err) => (err ? reject(err) : resolve({ topic }))); });
   }
   // 'reboot' không phát lại: board vừa khởi động xong không còn nhớ id → có thể khởi động lại lần nữa
   if (payload.id && payload.sys !== 'reboot' && opts.mqttId && retryFilter?.(opts.mqttId)) retryUntilAck(opts.mqttId, payload.id, send);

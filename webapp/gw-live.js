@@ -39,7 +39,7 @@
 
   function healthTiles(s) {
     const out = [];
-    if (s.c0 != null) out.push(tile('CPU', `${s.c0}% · ${s.c1 ?? 0}%`, 'nhân 0 · nhân 1', level(Math.max(s.c0, s.c1 || 0), 70, 90)));
+    if (s.c0 != null) out.push(tile('CPU', `${s.c0}/${s.c1 ?? 0}%`, 'nhân 0 / nhân 1', level(Math.max(s.c0, s.c1 || 0), 70, 90)));
     if (s.hf != null) out.push(tile('RAM trống', size(s.hf), s.pf != null ? `PSRAM trống ${s.pf}%` : '', low(s.hf, 24 * 1024, 16 * 1024)));
     if (s.fu != null) out.push(tile('Bộ nhớ flash', `${s.fu}%`, s.tk ? `còn ${size(s.fk * 1024)} / ${size(s.tk * 1024)}` : 'đã dùng', level(s.fu, 81, 93)));
     if (s.nv != null) out.push(tile('Bộ nhớ cấu hình', `${s.nv}%`, 'đã dùng', level(s.nv, 81, 96)));

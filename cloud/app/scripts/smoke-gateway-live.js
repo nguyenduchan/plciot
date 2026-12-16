@@ -9,7 +9,7 @@ const db = new Database(':memory:');
 initGatewayHealthTables(db);
 initNetUsageTables(db);
 db.exec('CREATE TABLE gateway_clients (site TEXT, device TEXT, version TEXT, last_seen INTEGER); CREATE TABLE devices (site TEXT, device TEXT, mqtt_id TEXT)');
-const t0 = Date.now() - 120_000;
+const t0 = Math.floor(Date.now() / 1000) * 1000 - 120_000;   // tròn giây: cửa sổ đếm theo giây
 db.prepare('INSERT INTO gateway_clients VALUES (?, ?, ?, ?)').run('u1', 'g1', 'mcu-0.7.0', t0);
 db.prepare('INSERT INTO devices VALUES (?, ?, ?)').run('u1', 'g1', '0123456789abcdef');
 const dev = { site: 'u1', device: 'g1' };

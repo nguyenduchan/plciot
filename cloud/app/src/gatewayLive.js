@@ -9,6 +9,7 @@ import { clientIp, rateLimit } from '@plciot/security';
 import { gatewaysOfUser } from './mqttIds.js';
 import { healthLive } from './gatewayHealth.js';
 import { netUsageOf } from './netUsage.js';
+import { setSentMeter } from './controlPublisher.js';
 
 const WINDOW_SEC = 60;
 const BURST_MS = 800;            // telemetry chia nhiều phần gửi sát nhau = một lần gửi
@@ -118,6 +119,8 @@ export function liveOf(db, site, device, { callGateway, label = 'owner', now = D
 }
 
 export function mountGatewayLive(app, { db, requireAuth, callGateway }) {
+  const byMqttId = db.prepare('SELECT site, device FROM devices WHERE mqtt_id = ?');
+  setSentMeter((mqttId, bytes) => { const d = byMqttId.get(mqttId); if (d) meterPacket(d.site, d.device, 'sent', bytes, 'down'); });   // chiều xuống
   const limit = rateLimit({ windowMs: 60_000, max: 60, keyFn: (req) => `${clientIp(req)}:gwlive:${req.user?.id || 'na'}` });
   app.post('/api/v1/gateway/live', requireAuth, limit, (req, res) => {
     const g = gatewaysOfUser(db, req.user).find((x) => `${x.site}/${x.device}` === String(req.body?.gw));
