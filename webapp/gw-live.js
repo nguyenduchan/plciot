@@ -11,7 +11,7 @@
   const POLL_MS = 5000;
   const KEY = 'gwLiveOpen';
   let open = true; try { open = localStorage.getItem(KEY) !== '0'; } catch { /* */ }
-  let gw = ''; let data = null; let timer = 0; let busy = false; let last = '';
+  let gw = ''; let data = null; let timer = 0; let busy = false; let last = ''; let failed = '';
 
   const css = document.createElement('style');
   css.textContent = `
@@ -75,8 +75,13 @@
   }
 
   function paint() {
-    if (!gw || !data) { box.hidden = true; last = ''; return; }
+    if (!gw || (!data && !failed)) { box.hidden = true; last = ''; return; }
     box.hidden = false;
+    if (!data) {   // chưa lấy được lần nào: nói rõ thay vì để khung trống
+      const err = `<b>Tình trạng gateway</b><p class="gl-note">Chưa lấy được số liệu (${esc(failed)}). Đang thử lại…</p>`;
+      if (err !== last) { last = err; box.innerHTML = err; }
+      return;
+    }
     const d = data;
     const sub = !d.online ? 'mất kết nối' : d.health?.live ? `live · ${ago(d.now - d.health.at)}` : 'trực tuyến';
     let html = `<button type="button" class="gl-head" aria-expanded="${open}"><b>Tình trạng gateway</b><small>${esc(sub)} ${open ? '▲' : '▼'}</small></button>`;
@@ -106,14 +111,18 @@
     clearTimeout(timer);
     place();
     const key = window.DevicesUi?.activeOwnKey?.() || '';
-    if (key !== gw) { gw = key; data = null; paint(); }
+    if (key !== gw) { gw = key; data = null; failed = ''; paint(); }
     // Thu gọn: chỉ hỏi một lần để có dòng tiêu đề, không giữ board gửi dày.
     if (gw && !busy && visible() && (open || !data)) {
       busy = true;
       const asked = gw;
-      try { const d = await S.api('POST', '/api/v1/gateway/live', { gw: asked }); if (asked === gw) { data = d; paint(); } }
-      catch { /* mất mạng / không có quyền: giữ số cũ */ }
-      busy = false;
+      try {
+        const r = await S.api('POST', '/api/v1/gateway/live', { gw: asked });   // {ok, status, body}
+        if (asked === gw) {
+          if (r.ok) { data = r.body; failed = ''; } else { failed = r.body?.error || `lỗi ${r.status}`; }   // lỗi: giữ số cũ
+          paint();
+        }
+      } finally { busy = false; }
     }
     clearTimeout(timer);
     timer = setTimeout(tick, gw ? POLL_MS : 2000);
