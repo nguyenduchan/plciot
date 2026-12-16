@@ -311,8 +311,8 @@ export function startMqttIngest(db) {
         const alert = parseGatewayAlert(text);
         if (!alert) return;
         if (alert.key === 'sec.ota_rollback') otaNoteRollback(site, device, now);
-        forwardGatewayAlert(db, { site, device, alert, grade: alertGrade(site, device, alert.key) });
-        alertOnGatewayAlert(site, device, alert, text, now);   // gửi cảnh báo theo cài đặt của chủ gateway
+        const eventId = alertOnGatewayAlert(site, device, alert, text, now);   // gửi cảnh báo theo cài đặt của chủ gateway
+        forwardGatewayAlert(db, { site, device, alert, grade: alertGrade(site, device, alert.key), eventId });
       }
 
       if (kind === 'status') otaNoteStatus(site, device, text, now);   // tiến độ cập nhật firmware trên webapp

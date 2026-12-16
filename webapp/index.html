@@ -20,6 +20,7 @@
 <link rel="stylesheet" href="ios-app.css?v=20261216recon">
 <link rel="stylesheet" href="ios-ui.css?v=20261216gate">
 <link rel="stylesheet" href="pc.css?v=20261211top">
+<script src="deep-link.js?v=20261216dl"></script>
 <script src="inapp.js?v=20261209cog5"></script>
 <script src="join.js?v=20261212"></script>
 <script src="theme.js?v=20261203t"></script>
@@ -319,20 +320,20 @@
             <p class="muted" id="site-msg"></p>
           </details>
 
-          <details class="sec">
+          <details class="sec" id="rc-sec">
             <summary>Mã khôi phục</summary>
             <p class="muted">10 mã dùng một lần. Tạo lại sẽ vô hiệu mã cũ.</p>
             <div class="row"><button id="rc-gen" class="primary">Tạo bộ mã mới</button></div>
             <pre id="rc-out" class="codes" hidden></pre>
             <div class="row" id="rc-actions" hidden><button id="rc-copy" class="fit">Sao chép</button><button id="rc-dl" class="fit">Tải .txt</button></div>
           </details>
-          <details class="sec pro-only">
+          <details class="sec pro-only" id="hist-sec">
             <summary>Dữ liệu lịch sử</summary>
             <p class="muted" id="ret-info"></p>
             <p class="muted">Xoá toàn bộ lịch sử trên máy chủ. Không thể hoàn tác.</p>
             <div class="row"><button id="wp-go" class="danger">Xoá lịch sử trên máy chủ</button></div>
           </details>
-          <details class="sec">
+          <details class="sec" id="pv-sec">
             <summary>Quyền dữ liệu cá nhân</summary>
             
             <p class="muted" id="privacy-info"></p>
@@ -411,9 +412,9 @@
 <script src="chat-image.js?v=2"></script>
 <script src="support.js?v=20261211msg"></script>
 <script src="alert-limits.js?v=20261212ui"></script>
-<script src="alert-settings.js?v=20261212lim2"></script>
-<script src="notif.js?v=20261211badge2"></script>
-<script src="alarm-tab.js?v=20261212ui2"></script>
+<script src="alert-settings.js?v=20261216dl"></script>
+<script src="notif.js?v=20261216dl"></script>
+<script src="alarm-tab.js?v=20261216dl"></script>
 <script src="offline-watch.js?v=20261208a"></script>
 <script src="account-login.js?v=20261212ask"></script>
 <script src="account-contact.js?v=20261208a"></script>
@@ -427,7 +428,7 @@
 <script src="pc-approve.js?v=20261212hide"></script>
 <script src="qr-scan.js?v=20261212ui"></script>
 <script src="pc.js?v=20261207b"></script>
-<script src="devices.js?v=20261216recon"></script>
+<script src="devices.js?v=20261216dl"></script>
 <script src="board-add.js?v=20261216every"></script>
 <script src="gw-scope.js?v=1"></script>
 <script src="lost.js?v=20261209cog"></script>
@@ -439,9 +440,10 @@
 <script src="sim-4g.js?v=20261212cal"></script>
 <script src="gateway-logic.js?v=20261212fw"></script>
 <script src="pending-updates.js?v=20261216a"></script>
-<script src="app.js?v=20261216gate2"></script>
+<script src="app.js?v=20261216dl"></script>
 <script src="security/account.js"></script>
 <script src="back-nav.js?v=5"></script>
+<script src="router.js?v=20261216dl"></script>
 </body>
 </html>
 

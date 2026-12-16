@@ -25,7 +25,7 @@ import { simIngest } from './simRelay.js';
 import { netIngest } from './netUsage.js';
 import { dropIngest } from './gatewayDrops.js';
 import { healthIngest } from './gatewayHealth.js';
-import { pushToGatewayUsers } from './webPush.js';
+import { pushToGatewayUsers, appLink } from './webPush.js';
 import { gatewayName } from './gatewayNames.js';
 import crypto from 'node:crypto';
 import { isFwHidden, listFwHidden, setFwHidden, isFwLts, setFwLts } from './fwHidden.js';
@@ -318,7 +318,7 @@ export async function sweepFirmwareOffers(db, releasesDir) {
     const tag = `${g.site}/${g.device} ${rel.version}`;
     if (db.prepare("SELECT 1 FROM audit_log WHERE event = 'fw_offer' AND detail = ? LIMIT 1").get(tag)) continue;
     const name = gatewayName(db, g.site, g.device) || g.device;
-    const n = await pushToGatewayUsers(db, g.site, g.device, { t: '⬆ Firmware mới cho gateway', b: `${name}: có bản ${rel.version} (đang chạy ${g.version}). Mở Thông báo → Cập nhật firmware để cho phép.`, tag: `${g.site}/${g.device}/fwoffer`, url: '/' }).catch(() => 0);
+    const n = await pushToGatewayUsers(db, g.site, g.device, { t: '⬆ Firmware mới cho gateway', b: `${name}: có bản ${rel.version} (đang chạy ${g.version}). Mở Thông báo → Cập nhật firmware để cho phép.`, tag: `${g.site}/${g.device}/fwoffer`, url: appLink('alm', g.site, g.device, 'upd') }).catch(() => 0);
     if (n > 0) { audit(db, 'fw_offer', { detail: tag }); told += 1; }
   }
   return told;

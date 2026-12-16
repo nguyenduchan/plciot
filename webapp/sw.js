@@ -1,6 +1,6 @@
 /* Per-user cache-first shell. Active bundle name lives in cache "plc-meta". */
 const META = 'plc-meta';
-const AUTH_SHELL = new Set(['/login.html', '/auth-app.js', '/security/login.js', '/security/login.css', '/security/account.js', '/security/boot.js', '/security/device-proof.js', '/security/security-client.js', '/security/session.js', '/security/debug-trace.js', '/style.css', '/ios-app.css', '/ios-app.js', '/login-update.js', '/ios-ui.js', '/ios-ui.css', '/theme.js', '/easy-login.js', '/account-login.js', '/easy-login.css', '/pc-login.js', '/pc-login.css', '/vendor/qrcode-generator.js', '/vendor/qr-canvas.js', '/errors.js', '/no-zoom.js', '/join.js']);
+const AUTH_SHELL = new Set(['/login.html', '/auth-app.js', '/security/login.js', '/security/login.css', '/security/account.js', '/security/boot.js', '/security/device-proof.js', '/security/security-client.js', '/security/session.js', '/security/debug-trace.js', '/style.css', '/ios-app.css', '/ios-app.js', '/login-update.js', '/ios-ui.js', '/ios-ui.css', '/theme.js', '/easy-login.js', '/account-login.js', '/easy-login.css', '/pc-login.js', '/pc-login.css', '/vendor/qrcode-generator.js', '/vendor/qr-canvas.js', '/errors.js', '/no-zoom.js', '/join.js', '/deep-link.js']);
 
 async function activeCacheName() {
   try {
@@ -98,11 +98,23 @@ self.addEventListener('push', (e) => {
   }));
 });
 
+/* Bấm thông báo: mở ĐÚNG màn trong payload (đường link — docs/DEEP-LINKS.md). App đang mở thì nhắn cho nó đi tới, không tải lại. */
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const url = new URL((e.notification.data && e.notification.data.url) || '/', self.location.origin).href;
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => {
-    for (const c of cs) if ('focus' in c) return c.focus();
-    return self.clients.openWindow(url);
-  }));
+  const url = new URL((e.notification.data && e.notification.data.url) || '/', self.location.origin);
+  const app = url.pathname === '/' || url.pathname === '/index.html';
+  const path = (c) => new URL(c.url).pathname;
+  e.waitUntil((async () => {
+    // để đích lại trong cache: app đóng / chưa đăng nhập / iPhone mở app mà bỏ địa chỉ thì router.js đọc từ đây
+    if (app && url.hash) {
+      try { await (await caches.open(META)).put('/pending-link', new Response(JSON.stringify({ url: url.href, t: Date.now() }))); } catch {}
+    }
+    const cs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const open = app
+      ? cs.find((c) => path(c) === '/' || path(c) === '/index.html') || cs.find((c) => path(c) === '/login.html')
+      : cs.find((c) => path(c) === url.pathname);
+    if (!open) return self.clients.openWindow(url.href);
+    open.postMessage({ type: 'deep-link', url: url.href });
+    return open.focus();
+  })());
 });

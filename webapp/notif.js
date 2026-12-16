@@ -1,7 +1,7 @@
 'use strict';
 /**
  * Cảnh báo cũ (GET /api/alerts/history): số liệu cho mục Thông báo (alarm-tab.js), dòng cảnh báo dưới cảm biến,
- * và nhảy tới cảm biến khi app Android mở webapp với ?goto=<mã cảnh báo>.
+ * và nhảy tới cảm biến của một cảnh báo (đường link: router.js).
  */
 (function () {
   const STATE = { open: 'Đang xử lý', acked: 'Đã có người nhận', done: 'Đã xong', cancelled: 'Đã huỷ', suppressed: 'Chỉ ghi lại' };
@@ -81,8 +81,20 @@
       ...systemEvents().filter(mine).map((e) => ({ at: e.at, name: e.name, type: e.label, text: e.text ? `${e.label} — ${e.text}` : e.label, detail: e.text, status: 'Sự kiện', state: '', kind: 'event', alert: e.alert, mk: keyOfEvent(e), unread: isUnread(keyOfEvent(e), e.at, `${site}/${device}`) })),
     ].sort((a, b) => b.at - a.at);
   }
+  /** Tin theo mã (a<mã cảnh báo> hoặc e<sự kiện>) ở bất kỳ gateway nào — cho đường link. */
+  function find(mk) {
+    if (!loaded) return null;
+    const a = items.find((i) => keyOfAlert(i) === mk);
+    if (a) return { site: a.site, device: a.device };
+    const e = systemEvents().find((x) => keyOfEvent(x) === mk);
+    return e ? { site: e.site, device: e.device } : null;
+  }
+  const flash = (el) => setTimeout(() => {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (el.classList.contains('dw') || el.classList.contains('dev-card')) { el.classList.add('pt-flash'); setTimeout(() => el.classList.remove('pt-flash'), 4000); }
+  }, 250);
   window.AlertHistory = {
-    ack, of, markRead, readAll,
+    ack, of, markRead, readAll, find, flash,
     go: (id) => go(id),
     hasSensor: (i) => Boolean(pointOf(i)),
     load: () => { load(); loadEvents(); },
@@ -105,20 +117,10 @@
     const p = pointOf(i);
     const el = window.DevicesUi?.openPoint?.(`${i.site}/${i.device}`, p?.child, p?.field);
     if (!el) return false;
-    setTimeout(() => {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      if (el.id !== 'dev-grid') { el.classList.add('pt-flash'); setTimeout(() => el.classList.remove('pt-flash'), 4000); }
-    }, 250);
+    window.Router?.point(`${i.site}/${i.device}`, p?.child, p?.field);
+    flash(el);
     return true;
   }
-  // app Android mở webapp với ?goto=<mã cảnh báo>: chờ đăng nhập, danh sách cảnh báo và thiết bị rồi nhảy tới, một lần
-  let wanted = Number(new URLSearchParams(location.search).get('goto')) || 0;
-  function follow(left = 40) {
-    if (!wanted) return;
-    if (items.some((x) => x.id === wanted) && window.DevicesUi?.getDashboard?.()?.devices?.length && go(wanted)) { wanted = 0; return; }
-    if (left > 0) setTimeout(() => follow(left - 1), 500);
-  }
-  setTimeout(follow, 1500);
   document.addEventListener('click', (e) => {
     const b = e.target.closest?.('[data-pt-clear]');
     if (b) clear(Number(b.dataset.ptClear), b);

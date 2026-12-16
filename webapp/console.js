@@ -79,6 +79,7 @@
     if (!TABS.includes(name)) name = 'monitor';
     document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
     TABS.forEach((t) => $(`#tab-${t}`)?.classList.toggle('hidden', t !== name));
+    window.DeepLink?.params({ tab: name });
     if (name === 'monitor') loadMonitor();
     if (name === 'tenants') loadTenants();
     if (name === 'policy') loadPolicy();

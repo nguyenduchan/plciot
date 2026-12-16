@@ -15,7 +15,7 @@ import { callGateway } from './remoteAdmin.js';
 import { currentLogic } from './gatewayLogic.js';
 import { gatewaysOfUser } from './mqttIds.js';
 import { CAP2_CALL, fwAtLeast, scriptMinFw } from './fwReq.js';
-import { pushToGatewayUsers } from './webPush.js';
+import { pushToGatewayUsers, appLink } from './webPush.js';
 
 export const SCRIPT_CAP = 'script1';
 export const SCRIPT_CAP2 = 'script2';   // hàm đợt 1 (docs/SCRIPT-FIRMWARE-FUNCTIONS.md)
@@ -295,7 +295,7 @@ export function mountLogicScripts(app, { db, admin, requireAuth, security }) {
     audit(db, 'script_propose', { ip: clientIp(req), detail: `${req.radmin.label} ${dev.site}/${dev.device} #${id} ${v ? `script#${v.script_id} v${v.ver}` : 'gỡ script'}${note ? ` — ${note}` : ''}`.slice(0, 500) });
     pushToGatewayUsers(db, dev.site, dev.device, {
       t: remove ? 'Đề xuất gỡ script gateway' : 'Đề xuất script mới cho gateway', b: `${dev.site}/${dev.device}: ${note || 'gỡ script đang chạy'} — mở để xem và duyệt.`,
-      tag: `${dev.site}/${dev.device}/script`, url: '/#set',
+      tag: `${dev.site}/${dev.device}/script`, url: appLink('alm', dev.site, dev.device, 'upd'),
     }).catch(() => {});
     return res.json({ ok: true, id, report });
   });

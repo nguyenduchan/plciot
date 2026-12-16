@@ -650,12 +650,12 @@
     const nw = devs.reduce((n, d) => n + d.widgets.length, 0);
     const m = document.createElement('div'); m.className = 'gw-m-page';
     // Các mục xếp từ trên xuống, mỗi mục mở rộng / thu hẹp (details); dữ liệu của mục chỉ tải khi mở (module nghe sự kiện toggle)
-    const mk = (title, open) => {
-      const d = document.createElement('details'); d.className = 'sec gw-sec'; d.open = Boolean(open);
+    const mk = (id, title, open) => {
+      const d = document.createElement('details'); d.className = 'sec gw-sec'; d.open = Boolean(open); d.dataset.sec = id;
       d.innerHTML = `<summary>${title}</summary><div class="gw-sec-body"></div>`;
       m.appendChild(d); return d.querySelector('.gw-sec-body');
     };
-    mk('Thông tin', true).innerHTML = '<div class="gw-m-info"></div>';
+    mk('info', 'Thông tin', true).innerHTML = '<div class="gw-m-info"></div>';
     const info = m.querySelector('.gw-m-info');
     const lan = g.lan && (g.lan.wifi || g.lan.eth) ? g.lan : null;
     const view = () => {
@@ -719,9 +719,9 @@
     if (g.shared) moved('gwal-sec');   // thành viên: gói, logic, firmware, hỗ trợ từ xa, data mạng, báo mất là việc của chủ
     else { moved('plan-sec'); moved('gwal-sec'); moved('gl-sec'); moved('sh-sec'); moved('rs-sec'); moved('pk-sec'); }
     const simSec = g.shared ? null : document.getElementById('sim-sec');
-    if (simSec) { simSec.classList.remove('panel'); simSec.style.marginTop = '0'; simSec.querySelector('h2')?.remove(); mk('Data mạng', false).appendChild(simSec); }
+    if (simSec) { simSec.classList.remove('panel'); simSec.style.marginTop = '0'; simSec.querySelector('h2')?.remove(); mk('data', 'Data mạng', false).appendChild(simSec); }
     if (!g.shared) moved('lost-sec');
-    mk('Gỡ gateway', false).innerHTML = `<p class="muted">${g.shared ? 'Gateway được chia sẻ: gỡ khỏi tài khoản của bạn, bạn cũng thôi nhận cảnh báo của nó.' : 'Gỡ cả gateway khỏi tài khoản (kể cả gateway chưa có thiết bị). Thêm lại ở nút “Thêm bộ điều khiển”.'}</p>
+    mk('remove', 'Gỡ gateway', false).innerHTML = `<p class="muted">${g.shared ? 'Gateway được chia sẻ: gỡ khỏi tài khoản của bạn, bạn cũng thôi nhận cảnh báo của nó.' : 'Gỡ cả gateway khỏi tài khoản (kể cả gateway chưa có thiết bị). Thêm lại ở nút “Thêm bộ điều khiển”.'}</p>
           <div class="row"><button type="button" class="fit danger gw-rm">Gỡ gateway</button></div>`;
     m.querySelector('.gw-rm').onclick = async () => {
       const name = `${g.name || g.device} (${g.device})`;
@@ -1106,12 +1106,13 @@
     const host = $('#dev-grid');
     const cards = dev ? [window.__indCtl, host].map((h) => h?.querySelector(`.dev-card[data-id="${dev.id}"]`)).filter(Boolean) : [];
     const hit = w && cards.map((c) => c.querySelector(`.dw[data-wid="${w.id}"]`)).find(Boolean);
-    return hit || cards[0] || host;
+    // giao diện giải pháp: số liệu nằm trong sơ đồ, widget / lưới có thể không hiện → cuộn tới phần đang hiện
+    return [hit, ...cards, host].find((el) => el?.getClientRects().length) || host;
   }
 
   window.DevicesUi = { fbName, load, onConfig, onTelemetry, onAck, openModal, openPoint, getDashboard: () => dashboard, catchUp, render: () => render(),
     activeBase: () => currentGw()?.base || '', activeName: () => currentGw()?.name || currentGw()?.device || '',
-    activeShared: () => Boolean(currentGw()?.shared), activeOwnKey: () => { const g = currentGw(); return g?.site && !g.shared ? `${g.site}/${g.device}` : ''; }, activeLink: () => linkName(currentGw()?.base), onLink };   // topic gốc gw/<mqttId> của tab gateway đang chọn
+    activeKey: () => currentGw()?.key || '', activeShared: () => Boolean(currentGw()?.shared), activeOwnKey: () => { const g = currentGw(); return g?.site && !g.shared ? `${g.site}/${g.device}` : ''; }, activeLink: () => linkName(currentGw()?.base), onLink };   // topic gốc gw/<mqttId> của tab gateway đang chọn
 
   document.addEventListener('DOMContentLoaded', () => {
     $('#dev-add')?.addEventListener('click', openModal);

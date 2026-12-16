@@ -43,7 +43,7 @@
   }
   function done(j) {
     try { localStorage.removeItem('ctl'); localStorage.setItem('session', JSON.stringify({ token: j.token, apiBase: location.origin, admin: true, username: j.username })); } catch {}
-    location.replace('admin.html');
+    location.replace(window.DeepLink?.takeAdmin() || 'admin.html');
   }
   const text = (j, status) => ERR[j.error] || (status === 404 ? 'Không có quyền truy cập từ vị trí này.' : `Lỗi ${status}`);
 

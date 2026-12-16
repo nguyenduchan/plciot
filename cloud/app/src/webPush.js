@@ -114,6 +114,9 @@ export async function pushToUser(db, userId, payload) {
   return { sent, failed };
 }
 
+/** Đường link tới một màn của webapp (docs/DEEP-LINKS.md), dùng làm `url` của thông báo: appLink('alm', site, device). */
+export const appLink = (...parts) => `/index.html#/${parts.filter(Boolean).map((p) => encodeURIComponent(p)).join('/')}`;
+
 /** Chủ / người dùng của một gateway (cùng cách xác định với syncUserDevices). */
 export function usersOfGateway(db, site, device) {
   return db.prepare(`SELECT DISTINCT u.id FROM users u WHERE u.disabled = 0 AND (

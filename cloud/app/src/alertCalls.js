@@ -17,7 +17,7 @@
 import crypto from 'node:crypto';
 import { audit, clientIp, rateLimit } from '@plciot/security';
 import { gatewayAuth } from './gatewayLogic.js';
-import { pushToGatewayUsers, pushToUser } from './webPush.js';
+import { pushToGatewayUsers, pushToUser, appLink } from './webPush.js';
 import { GW_WIDGET_TO_KIND, deviceOf } from './gatewayConfig.js';
 import { mountAlertWeb } from './alertWeb.js';
 import { createAlertPeople, initAlertPeopleTables, MAX_RECIPIENTS, ALERT_CONSENT_VERSION } from './alertPeople.js';
@@ -213,9 +213,9 @@ export function createAlertService(db, { env = process.env, telegram = loadTeleg
   }
 
   /** Báo đẩy cho mọi người của gateway. */
-  const tell = notify || ((site, device, title, body) => pushToGatewayUsers(db, site, device, { t: title, b: body, tag: `${site}/${device}/alert-call`, url: '/#set' }).catch((e) => log.error('[alert] push', e.message)));
+  const tell = notify || ((site, device, title, body) => pushToGatewayUsers(db, site, device, { t: title, b: body, tag: `${site}/${device}/alert-call`, url: appLink('alm', site, device) }).catch((e) => log.error('[alert] push', e.message)));
 
-  const tellUser = notifyUser || ((userId, title, body) => pushToUser(db, userId, { t: title, b: body, tag: 'alert-phone', url: '/#set' }).catch((e) => log.error('[alert] push', e.message)));
+  const tellUser = notifyUser || ((userId, title, body) => pushToUser(db, userId, { t: title, b: body, tag: 'alert-phone', url: appLink('set', 'acct', 'alerts') }).catch((e) => log.error('[alert] push', e.message)));
   /** Lượt nhắc "trạm vẫn mất kết nối": một tin mỗi lượt, không nhắc dồn, không đòi xác nhận. */
   const isReminder = (ev) => String(ev.event_id).startsWith(REMIND);
 
@@ -448,12 +448,12 @@ export function createAlertService(db, { env = process.env, telegram = loadTeleg
     const token = job.channel === 'android' ? crypto.randomBytes(16).toString('base64url') : null;
     if (token) db.prepare('UPDATE alert_jobs SET token_hash = ? WHERE id = ?').run(sha256(token), job.id);
     const r = job.channel === 'android'
-      ? await android.send(to, { type: 'alert', title, body: lines.filter(Boolean).join('\n'), urgent: ev.urgent ? '1' : '0', canAck: canAck ? '1' : '0', ref: token, url: `${cfg.publicUrl}/#set`,
+      ? await android.send(to, { type: 'alert', title, body: lines.filter(Boolean).join('\n'), urgent: ev.urgent ? '1' : '0', canAck: canAck ? '1' : '0', ref: token, url: `${cfg.publicUrl}${appLink('msg', ev.id)}`,
         // từng mục để app trình bày rõ trên màn chuông và danh sách tin
         event: String(ev.id), code: `CB${ev.id}`, attempt: String(job.attempt), station: m.station, gateway: gatewayLabel(ev.site, ev.device), fault: m.type, detail: appDetail(ev), time: m.fields.gio }, now)
       : isBark
-      ? await bark.send(to, { title, body: [...lines, canAck ? 'Chạm để mở app và bấm "Đã nhận".' : ''].filter(Boolean).join('\n'), critical: Boolean(ev.urgent), group: `${ev.site}/${ev.device}`, url: `${cfg.publicUrl}/#set` })
-      : await telegram.send(to, [title, ...lines, cfg.publicUrl].filter(Boolean).join('\n'), canAck ? { reply_markup: { inline_keyboard: [[{ text: '✅ Đã nhận', callback_data: `ack:${ev.id}` }]] } } : {});
+      ? await bark.send(to, { title, body: [...lines, canAck ? 'Chạm để mở app và bấm "Đã nhận".' : ''].filter(Boolean).join('\n'), critical: Boolean(ev.urgent), group: `${ev.site}/${ev.device}`, url: `${cfg.publicUrl}${appLink('msg', ev.id)}` })
+      : await telegram.send(to, [title, ...lines, `${cfg.publicUrl}${appLink('msg', ev.id)}`].filter(Boolean).join('\n'), canAck ? { reply_markup: { inline_keyboard: [[{ text: '✅ Đã nhận', callback_data: `ack:${ev.id}` }]] } } : {});
     if (r.gone) droid.unlink(who.u);   // app đã gỡ
     if (r.state !== 'accepted') log.error(`[alert] ${job.channel} job ${job.id}: ${r.state} ${r.error || ''}`);
     // bị chặn bot… thì thôi; quá nhịp (429) hay lỗi mạng thì tin sau vẫn đi. Có người bấm "Đã nhận" trong lúc gửi → không xếp thêm.
@@ -615,7 +615,7 @@ export function createAlertService(db, { env = process.env, telegram = loadTeleg
         const chat = telegram && tg.chatOf(userId);
         if (chat) await telegram.send(chat, `${title}\n${body}`);
         const key = bark && barks.keyOf(userId);
-        if (key) await bark.send(key, { title, body, critical: false, group: 'phone', url: `${cfg.publicUrl}/#set` });
+        if (key) await bark.send(key, { title, body, critical: false, group: 'phone', url: `${cfg.publicUrl}${appLink('set', 'acct', 'alerts')}` });
       };
       const owners = new Set();
       for (const g of db.prepare('SELECT site, device, claimed_by AS owner FROM hardware_devices WHERE claimed_by IS NOT NULL').all()) {
@@ -788,8 +788,8 @@ export function alertObserve(site, device, d, now) {
 export function alertOnGatewayAlert(site, device, alert, raw, now) {
   try {
     let ts; try { ts = JSON.parse(raw).ts; } catch { /* không có giờ gốc */ }
-    active?.gatewayAlert(site, device, alert, ts, now);
-  } catch (e) { console.error('[alert] gateway', e.message); }
+    return active?.gatewayAlert(site, device, alert, ts, now)?.id || 0;   // mã tin trong lịch sử, cho đường link của web push
+  } catch (e) { console.error('[alert] gateway', e.message); return 0; }
 }
 
 /**

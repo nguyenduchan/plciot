@@ -64,6 +64,7 @@
     const g = gateway();
     const i = g && window.AlertHistory?.of(g.site, g.device)?.find((x) => x.mk === mk);
     if (!i) return;
+    sub = i.kind === 'event' ? 'events' : 'alerts';
     shown = mk;
     const facts = [['Gateway', g.name || g.device], ['Trạm', i.station], ['Lúc', new Date(i.at).toLocaleString('vi-VN')], ['Trạng thái', i.status]]
       .filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');
@@ -151,5 +152,12 @@
   document.addEventListener('gw-active-changed', draw);
   setInterval(() => { if (!document.hidden) draw(); }, 1500);
 
-  window.AlarmTab = { draw, visible, updates };
+  window.AlarmTab = {
+    draw, visible, updates, close: closeDetail,
+    /** Đường link (router.js): mở cửa sổ chi tiết một tin / một tab con; đang xem gì. */
+    open(mk) { detail(mk); draw(); },
+    go(name) { if (['alerts', 'events', 'upd'].includes(name)) { sub = name; draw(); } },
+    shown: () => shown,
+    sub: () => sub,
+  };
 })();

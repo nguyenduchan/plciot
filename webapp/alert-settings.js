@@ -49,7 +49,6 @@
     const pendingToken = window.JoinLink?.get();
     if (pendingToken) join(pendingToken);
     notice();
-    if (wanted && me) { wanted = false; openPanel(); }
   }
 
   function openPanel() {
@@ -74,8 +73,6 @@
     } finally { joining = false; }
   }
   window.AlertSettings = { open: () => { load(); openPanel(); }, join };
-  // app Android mở webapp với ?panel=alerts (nút "Mở cài đặt cảnh báo trên web"): vào thẳng khung này, một lần
-  let wanted = new URLSearchParams(location.search).get('panel') === 'alerts';
 
   /** Thanh báo trên đầu app khi có lời mời đang chờ (ngoài thông báo đẩy). */
   function notice() {

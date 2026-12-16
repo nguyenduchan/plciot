@@ -13,6 +13,7 @@
   const params = new URLSearchParams(location.search);
   const isGwView = params.get('view') === 'gateways';
   let wanted = params.get('gw');   // mở thẳng một gateway (bấm từ thẻ khách hàng, chat hỗ trợ)
+  let wantedTab = params.get('tab');   // tab của thẻ gateway trong đường link
   let wantedUser = params.get('uid');   // mở thẳng một khách hàng (bấm từ chat hỗ trợ, kèm q = tên đăng nhập để tìm)
   const opts = (list, sel, valueOf = (x) => x.id ?? x, textOf = (x) => x.title ?? x.label ?? x, blank) => (blank != null ? `<option value="">${E(blank)}</option>` : '')
     + list.map((x) => `<option value="${E(valueOf(x))}"${String(valueOf(x)) === String(sel) ? ' selected' : ''}>${E(textOf(x))}</option>`).join('');
@@ -171,6 +172,10 @@
     const host = card.querySelector('.fd-who'); const body = card.querySelector('.fd-body');
     body.classList.add('wait'); body.classList.remove('alt'); card.who = null;
     body.querySelectorAll(':scope > .fd-tabs, :scope > .fd-pane').forEach((n) => n.remove());
+    const d0 = card.dataset;   // thẻ đang mở nằm trong địa chỉ: chép link / tải lại là về đúng đối tượng
+    if (!open) { if (!document.querySelector('.fd-card.open')) window.DeepLink?.params({ gw: null, uid: null, q: null, tab: null }); }
+    else if (d0.kind === 'gw') window.DeepLink?.params({ gw: `${d0.site}/${d0.device}`, uid: null, q: null, tab: null });
+    else window.DeepLink?.params({ uid: d0.id, q: $('#fd-q')?.value.trim(), gw: null, tab: null });
     if (!open) return window.AdminWho.clear(host);
     const d = card.dataset;
     const who = d.kind === 'user' ? await window.AdminWho.user(host, { id: d.id }) : await window.AdminWho.gateway(host, { site: d.site, device: d.device });
@@ -230,10 +235,13 @@
       body.classList.toggle('alt', t !== 'info');
       if (t !== 'info' && !made[t]) { made[t] = el('div'); panes.appendChild(made[t]); build[t](made[t]); }
       for (const [k, n] of Object.entries(made)) n.hidden = k !== t;
+      window.DeepLink?.params({ tab: t === 'info' ? null : t });
     };
     for (const [t, label] of tabs) { const b = el('button', label); b.type = 'button'; b.dataset.t = t; b.setAttribute('role', 'tab'); b.addEventListener('click', () => { show(t); bar.scrollIntoView({ block: 'nearest' }); }); bar.appendChild(b); }
     host.after(bar, panes);
-    show('info');
+    const first = tabs.some(([t]) => t === wantedTab) ? wantedTab : 'info';
+    wantedTab = null;
+    show(first);
     solPanel(card);
   }
 

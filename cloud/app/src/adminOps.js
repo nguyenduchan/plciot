@@ -3,7 +3,7 @@
  * Chỉ admin; ghi cần reauth (caller gắn middleware).
  */
 import { cleanSolution, setGatewaySolution, gatewaySolution, allGatewaySolutions, solutionUi, gatewayBinds, solutionSlots, setGatewayBinds, gatewayFields, solutionPositions, solutionChoices } from './gatewaySolution.js';
-import { pushToUser } from './webPush.js';
+import { pushToUser, appLink } from './webPush.js';
 import { isKnownSolution, solutionMeta } from './solutions.js';
 
 /** Thường hoá + bỏ dấu tiếng Việt (đ→d) để tìm kiếm không phân biệt dấu. */
@@ -751,7 +751,7 @@ export function mountAdminOps(app, {
     if (r.error) return res.status(r.status).json({ error: r.error });
     if (r.changed) {
       audit(db, 'gateway_binds_set', { userId: req.user?.id, ip: clientIp(req), detail: `${site}/${device} → ${JSON.stringify(r.binds)}`.slice(0, 500) });
-      if (hw0.claimedBy) pushToUser(db, hw0.claimedBy, { t: 'Giao diện gateway đã đổi', b: `${site}/${device}: nhà cung cấp đã gắn lại thiết bị trên sơ đồ. Chỉ đổi cách hiển thị — việc điều khiển thiết bị vẫn chỉ do bạn thực hiện.`, tag: 'gw-ui', url: '/' }).catch(() => {});
+      if (hw0.claimedBy) pushToUser(db, hw0.claimedBy, { t: 'Giao diện gateway đã đổi', b: `${site}/${device}: nhà cung cấp đã gắn lại thiết bị trên sơ đồ. Chỉ đổi cách hiển thị — việc điều khiển thiết bị vẫn chỉ do bạn thực hiện.`, tag: 'gw-ui', url: appLink('dash', site, device) }).catch(() => {});
     }
     res.json(r);
   });
@@ -777,7 +777,7 @@ export function mountAdminOps(app, {
       if (r0.changed) {
         audit(db, 'gateway_solution_set', { userId: req.user?.id, ip: clientIp(req), detail: `${site}/${device} → ${want || 'basic'}` });
         // chủ gateway được báo rõ: đây chỉ là cách hiển thị, không phải quyền điều khiển
-        if (hw0.claimedBy) pushToUser(db, hw0.claimedBy, { t: 'Kiểu giao diện gateway đã đổi', b: `${site}/${device}: nay hiển thị theo "${want || 'cơ bản'}" do nhà cung cấp đặt. Chỉ đổi cách hiển thị — việc điều khiển thiết bị vẫn chỉ do bạn thực hiện.`, tag: 'gw-ui', url: '/' }).catch(() => {});
+        if (hw0.claimedBy) pushToUser(db, hw0.claimedBy, { t: 'Kiểu giao diện gateway đã đổi', b: `${site}/${device}: nay hiển thị theo "${want || 'cơ bản'}" do nhà cung cấp đặt. Chỉ đổi cách hiển thị — việc điều khiển thiết bị vẫn chỉ do bạn thực hiện.`, tag: 'gw-ui', url: appLink('dash', site, device) }).catch(() => {});
       }
       const ui = want ? solutionUi(want) : null;
       solutionResult = { solution: want, changed: r0.changed, required: requiredFields(ui?.spec), why: ui?.spec?.why || '' };

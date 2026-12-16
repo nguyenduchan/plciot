@@ -3,7 +3,7 @@
  * `gw/<mqttId>/alert`; server chỉ lưu sự kiện vào DB (mqttIngest) và chuyển tiếp đúng các tài khoản của gateway đó.
  * Riêng trạng thái gateway (offline / plc_fault / fault) vẫn do server báo vì gateway mất kết nối thì không tự gửi được.
  */
-import { pushToGatewayUsers } from './webPush.js';
+import { pushToGatewayUsers, appLink } from './webPush.js';
 import { pushTitle } from './alertFormat.js';
 
 const COOLDOWN_MS = Number(process.env.PUSH_COOLDOWN_SEC || 300) * 1000;
@@ -27,10 +27,10 @@ export function parseGatewayAlert(text) {
 }
 
 /** Chuyển tiếp cảnh báo của gateway tới các tài khoản đang xem gateway đó (không tính toán gì thêm). */
-export function forwardGatewayAlert(db, { site, device, alert, grade = 'normal' }) {
+export function forwardGatewayAlert(db, { site, device, alert, grade = 'normal', eventId = 0 }) {
   // k = "sec.*": cảnh báo BẢO MẬT của gateway (ghép PC lạ, nạp firmware chưa duyệt/sai chữ ký, tự quay về bản cũ, chế độ an toàn…)
   const sec = String(alert.key || '').startsWith('sec.');
-  pushToGatewayUsers(db, site, device, { t: pushTitle(grade, sec ? 'Bảo mật gateway' : 'Thiết bị'), b: sec ? `${site}/${device}: ${alert.text}` : alert.text, tag: `${site}/${device}/${alert.key || 'alert'}`, url: sec ? '/#set' : '/' })
+  pushToGatewayUsers(db, site, device, { t: pushTitle(grade, sec ? 'Bảo mật gateway' : 'Thiết bị'), b: sec ? `${site}/${device}: ${alert.text}` : alert.text, tag: `${site}/${device}/${alert.key || 'alert'}`, url: eventId ? appLink('msg', eventId) : appLink('alm', site, device) })
     .catch((e) => console.error('push alert', e.message));
 }
 
@@ -49,8 +49,15 @@ const OFFLINE_DELAY_MS = Number(process.env.PUSH_OFFLINE_DELAY_SEC ?? 90) * 1000
 const offlineWait = new Map();   // site/device → timer đang chờ báo offline
 const offlineTold = new Map();   // site/device → lúc bắt đầu mất, chỉ của gateway ĐÃ báo mất kết nối (có lại thì báo)
 
+/** Tin mất / có kết nối trong lịch sử cảnh báo (nếu chủ có bật) → mở đúng tin đó; không thì mục Thông báo của gateway. */
+function statusLink(db, site, device) {
+  let row;
+  try { row = db.prepare("SELECT id FROM alert_events WHERE site = ? AND device = ? AND source = 'status' AND state != 'cancelled' AND created_at > ? ORDER BY id DESC LIMIT 1").get(site, device, Date.now() - 3_600_000); } catch { /* chưa có bảng cảnh báo */ }
+  return row ? appLink('msg', row.id) : appLink('alm', site, device);
+}
+
 function pushStatus(db, site, device, title, body) {
-  pushToGatewayUsers(db, site, device, { t: title, b: body, tag: `${site}/${device}/status`, url: '/' })
+  pushToGatewayUsers(db, site, device, { t: title, b: body, tag: `${site}/${device}/status`, url: statusLink(db, site, device) })
     .catch((e) => console.error('push status', e.message));
 }
 
@@ -99,7 +106,7 @@ export function watchTransientStatus(db, { site, device, text, now = Date.now(),
     if (transient.get(k) !== mark) return;   // đã có trạng thái mới (online…) → thôi
     transient.delete(k);
     offlineTold.set(k, now);
-    pushToGatewayUsers(db, site, device, { t: pushTitle('normal', 'Hệ thống'), b: `${site}/${device}: Gateway ${spec[1]}`, tag: `${site}/${device}/status`, url: '/' })
+    pushToGatewayUsers(db, site, device, { t: pushTitle('normal', 'Hệ thống'), b: `${site}/${device}: Gateway ${spec[1]}`, tag: `${site}/${device}/status`, url: statusLink(db, site, device) })
       .catch((e) => console.error('push status', e.message));
   }, delayMs ?? spec[0]);
   timer.unref?.();

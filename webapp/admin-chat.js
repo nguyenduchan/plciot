@@ -146,6 +146,7 @@
   $('#th-q')?.addEventListener('input', () => { clearTimeout(thTimer); thTimer = setTimeout(() => { thLoaded = TH_PAGE; loadThreads().catch((e) => msg(e.message, true)); }, 300); });
 
   async function open(userId, username) {
+    window.DeepLink?.params({ uid: userId, q: username });
     current = { userId, username }; resetLogs(); setTab('support'); $('#gws').textContent = '';
     document.body.classList.add('no-conv');   // chưa tải được thông tin người dùng thì không có ô soạn / nút xử lý
     document.body.classList.add('in-conv'); $('#info').classList.add('hidden'); $('#info-btn').classList.remove('on');
@@ -438,5 +439,7 @@
   });
 
   loadThreads().catch((e) => msg(e.message, true));
+  const linked = new URLSearchParams(location.search);   // đường link tới đúng cuộc trò chuyện
+  if (Number(linked.get('uid')) > 0) open(Number(linked.get('uid')), linked.get('q') || '').catch((e) => msg(e.message, true));
   setInterval(() => { if (!document.hidden) loadThreads().catch(() => {}); }, 30000);
 })();

@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import { audit, clientIp, rateLimit } from '@plciot/security';
 import { gatewaysOfUser } from './mqttIds.js';
 import { callGateway } from './remoteAdmin.js';
-import { pushToGatewayUsers } from './webPush.js';
+import { pushToGatewayUsers, appLink } from './webPush.js';
 import { parseLogic, formatLogic, describeLogic, LogicError, idOf, sortOuts } from './logicDsl.js';
 import { verifyProof, requestMessage, ensureKeyColumns, parsePubkey } from './gatewayKey.js';
 import { isHwBlocked } from './hwBlock.js';
@@ -328,7 +328,7 @@ export function mountGatewayLogic(app, { db, requireAuth, security, admin }) {
     })();
     audit(db, 'logic_propose', { ip: clientIp(req), detail: `${req.radmin.label} ${dev.site}/${dev.device} #${id}${note ? ` — ${note}` : ''}`.slice(0, 500) });
     pushToGatewayUsers(db, dev.site, dev.device, {
-      t: 'Đề xuất đổi logic gateway', b: `${dev.site}/${dev.device}: ${note || 'có thay đổi logic điều khiển'} — mở để xem và duyệt.`, tag: `${dev.site}/${dev.device}/logic`, url: '/#set',
+      t: 'Đề xuất đổi logic gateway', b: `${dev.site}/${dev.device}: ${note || 'có thay đổi logic điều khiển'} — mở để xem và duyệt.`, tag: `${dev.site}/${dev.device}/logic`, url: appLink('alm', dev.site, dev.device, 'upd'),
     }).catch(() => {});
     res.json({ ok: true, id: Number(id) });
   });

@@ -96,7 +96,24 @@
     const st = document.createElement('style');
     st.textContent = 'body.adm-fv>:not(.admin-bar):not(.admin-title):not(.adm-frames):not(script):not(style){display:none!important}.adm-frames iframe{width:100%;height:calc(100vh - 80px);border:0;background:transparent;display:block}.adm-frames iframe[hidden]{display:none}';
     document.head.appendChild(st);
+    // địa chỉ của trang cha = link của màn đang xem: #<mục> kèm tham số mà trang trong khung đang dùng (vd. #admin?view=gateways&gw=site/device&tab=net)
+    const keyOf = (h) => h.replace('.html', '');
+    let cur = here;
+    const mirror = () => {
+      let tail = '';
+      if (cur !== here) {
+        const key = keyOf(cur);
+        try {
+          const l = frames[cur].contentWindow.location;
+          const full = keyOf(l.pathname.split('/').pop() + l.search + l.hash);
+          if (full.startsWith(key)) tail = full.slice(key.length);
+        } catch { /* khung chưa nạp */ }
+        if (!tail && frames[cur].contentWindow?.location.href === 'about:blank') return;   // chưa nạp xong: giữ địa chỉ đang có
+        try { history.replaceState(null, '', `${location.pathname}${location.search}#${key}${tail}`); } catch {}
+      } else if (location.hash) { try { history.replaceState(null, '', location.pathname + location.search); } catch {} }
+    };
     const show = (h) => {
+      cur = h;
       const other = h !== here;
       document.body.classList.toggle('adm-fv', other); holder.hidden = !other;
       for (const [k, f] of Object.entries(frames)) f.hidden = k !== h;
@@ -108,7 +125,7 @@
         if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
       }
       const fb = document.getElementById('admin-fold'); if (fb) fb.textContent = '⊟ Thu gọn';
-      try { history.replaceState(null, '', other ? `#${h.replace('.html', '')}` : location.pathname + location.search); } catch {}
+      mirror();
     };
     bar.addEventListener('click', (e) => {
       const a = e.target.closest('a[href]'); if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
@@ -117,11 +134,22 @@
     // chuyển sang một mục và mở đúng địa chỉ trong đó (vd. từ thẻ khách hàng sang đúng gateway)
     window.__admGo = (item, url) => {
       if (item === here) { location.href = url; return; }
+      cur = item;
       if (!frames[item]) { const f = document.createElement('iframe'); f.title = item; holder.appendChild(f); frames[item] = f; }
       frames[item].src = url; show(item);
     };
-    const want = items.find(([h]) => h.replace('.html', '') === location.hash.slice(1));
-    if (want && want[0] !== here) show(want[0]);
+    const follow = () => {
+      const hash = location.hash.slice(1);
+      const want = items.filter(([h]) => hash === keyOf(h) || [...'?&#'].some((c) => hash.startsWith(keyOf(h) + c)))
+        .sort((a, b) => b[0].length - a[0].length)[0];
+      if (!want) return;
+      const rest = hash.slice(keyOf(want[0]).length);
+      if (!rest) show(want[0]);
+      else window.__admGo(want[0], want[0] + (rest[0] === '#' ? rest : (want[0].includes('?') ? '&' : '?') + rest.slice(1)));
+    };
+    follow();
+    window.addEventListener('hashchange', follow);
+    setInterval(mirror, 700);
   }
   if (framed) window.__admGo = (item, url) => window.parent.__admGo?.(item, url);
   window.__admTouch = () => { lastActive = Date.now(); };

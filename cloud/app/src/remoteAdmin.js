@@ -29,7 +29,7 @@ import { publishSigned } from './controlPublisher.js';
 import { signRpc } from './cmdSign.js';
 import { createBoardQueue } from './boardQueue.js';
 import { listTemplates } from './deviceLibrary.js';
-import { pushToUser } from './webPush.js';
+import { pushToUser, appLink } from './webPush.js';
 import { pushTitle } from './alertFormat.js';
 import { gatewaySolution, gatewayBinds, gatewayFields, setOwnerBinds, gatewayHidden, setOwnerHidden, solutionPositions, solutionUi, solutionChoices, setGatewaySolution } from './gatewaySolution.js';
 import { defaultSolution } from './solutions.js';
@@ -234,7 +234,7 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
       if (at === undefined) { debugRemindAt.set(key, now + DEBUG_REMIND_MS); continue; }
       if (now < at) continue;
       debugRemindAt.set(key, now + DEBUG_REMIND_MS);
-      pushToUser(db, r.by, { t: pushTitle('normal', 'Debug phần cứng đang bật'), b: `${gatewayName(db, r.site, r.device) || key}: quản trị vẫn có thể đọc / gửi lệnh tới phần cứng. Xong việc thì tắt: Cài đặt → Hỗ trợ từ xa → Debug phần cứng.`, tag: `${key}/debug`, url: '/' })
+      pushToUser(db, r.by, { t: pushTitle('normal', 'Debug phần cứng đang bật'), b: `${gatewayName(db, r.site, r.device) || key}: quản trị vẫn có thể đọc / gửi lệnh tới phần cứng. Xong việc thì tắt: Cài đặt → Hỗ trợ từ xa → Debug phần cứng.`, tag: `${key}/debug`, url: appLink('gwset', r.site, r.device, 'remote') })
         .catch((e) => console.error('push debug remind', e.message));
     }
   }, 60_000).unref?.();
@@ -380,7 +380,7 @@ export function mountRemoteAdmin(app, { db, requireAuth, requireAdmin = null, re
     templates: () => listTemplates(db).map(({ rev: _r, deleted: _d, updatedAt: _u, updatedBy: _b, ...t }) => t),
     notify: (userId, site, device, { done, failed }) => {
       const parts = [done ? `đã áp dụng ${done} thay đổi cài đặt` : '', failed ? `${failed} thay đổi KHÔNG áp dụng được — mở Cài đặt thiết bị để xem` : ''].filter(Boolean);
-      pushToUser(db, userId, { t: pushTitle('normal', 'Cài đặt thiết bị'), b: `${gatewayName(db, site, device) || `${site}/${device}`}: ${parts.join(', ')}`, tag: `${site}/${device}/cfgq`, url: '/' })
+      pushToUser(db, userId, { t: pushTitle('normal', 'Cài đặt thiết bị'), b: `${gatewayName(db, site, device) || `${site}/${device}`}: ${parts.join(', ')}`, tag: `${site}/${device}/cfgq`, url: appLink('alm', site, device, 'events') })
         .catch((e) => console.error('push cfg queue', e.message));
     },
     audit: (userId, detail) => audit(db, 'owner_board_cfg', { userId, detail: detail.slice(0, 500) }),

@@ -849,6 +849,7 @@ const showDash = () => {
     const y = back.y | 0; [0, 300, 900].forEach((ms) => setTimeout(() => window.scrollTo(0, y), ms));   // nội dung vẽ dần: cuộn lại sau khi dựng xong
   }
   window.IosUI?.ready?.('app');
+  window.AppShown = true;   // router.js: từ đây mới đi tới đích của đường link
 };
 alignSiteDevFromSession()
   .catch((e) => console.warn('align', e))

@@ -8,7 +8,7 @@ import { audit, clientIp, rateLimit } from '@plciot/security';
 import { gatewaysOfUser } from './mqttIds.js';
 import { gatewayTags } from './tagPlans.js';
 import { deviceOf } from './gatewayConfig.js';
-import { pushToUser } from './webPush.js';
+import { pushToUser, appLink } from './webPush.js';
 import { ALERT_CONSENT_VERSION } from './alertPeople.js';
 import { messages } from './alertCalls.js';
 
@@ -126,7 +126,7 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
     const r = people.claimLink(req.user.id, tokenOf(req));
     if (r.error) return out(res, r);
     audit(db, 'alert_link_claim', { userId: req.user.id, ip: clientIp(req), detail: `${r.site}/${r.device}` });
-    pushToUser(db, r.ownerId, { t: 'Có người xin vào gateway', b: `${req.user.username} xin vào ${nameOf(r.site, r.device) || r.device}. Mở app để đồng ý hoặc từ chối.`, tag: 'alert-invite', url: '/#set' }).catch(() => {});
+    pushToUser(db, r.ownerId, { t: 'Có người xin vào gateway', b: `${req.user.username} xin vào ${nameOf(r.site, r.device) || r.device}. Mở app để đồng ý hoặc từ chối.`, tag: 'alert-invite', url: appLink('gwset', r.site, r.device, 'members') }).catch(() => {});
     return out(res, { ok: true });
   });
 
@@ -137,7 +137,7 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
     if (r.error) return out(res, r);
     service.refreshShares();   // gateway biến mất khỏi tài khoản
     audit(db, 'alert_invite_answer', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device} ${action}` });
-    pushToUser(db, r.ownerId, { t: 'Thành viên gateway', b: `${req.user.username} đã rời gateway ${nameOf(site, device) || device}.`, tag: 'alert-invite', url: '/#set' }).catch(() => {});
+    pushToUser(db, r.ownerId, { t: 'Thành viên gateway', b: `${req.user.username} đã rời gateway ${nameOf(site, device) || device}.`, tag: 'alert-invite', url: appLink('gwset', site, device, 'members') }).catch(() => {});
     return out(res, { ok: true });
   });
 
@@ -150,7 +150,7 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
     const r = service.saveWeb(site, device, req.body || {});
     if (!r.error) {
       audit(db, 'alert_settings', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device}` });
-      pushToUser(db, req.user.id, { t: 'Đã đổi cài đặt cảnh báo', b: `${nameOf(site, device) || device}. Không phải bạn? Vào Cài đặt → Đăng xuất mọi máy.`, tag: 'alert-settings', url: '/#set' }).catch(() => {});
+      pushToUser(db, req.user.id, { t: 'Đã đổi cài đặt cảnh báo', b: `${nameOf(site, device) || device}. Không phải bạn? Vào Cài đặt → Đăng xuất mọi máy.`, tag: 'alert-settings', url: appLink('set', 'acct', 'security') }).catch(() => {});
     }
     return r;
   });
@@ -174,7 +174,7 @@ export function mountAlertWeb(app, { db, requireAuth, service }) {
     audit(db, 'alert_link_answer', { userId: req.user.id, ip: clientIp(req), detail: `${site}/${device} user=${r.userId} ${r.accepted ? 'accept' : 'decline'}` });
     if (r.accepted) {
       service.refreshShares();
-      pushToUser(db, r.userId, { t: 'Đã vào gateway', b: `${req.user.username} đồng ý cho bạn vào ${nameOf(site, device) || device}.`, tag: 'alert-invite', url: '/#set' }).catch(() => {});
+      pushToUser(db, r.userId, { t: 'Đã vào gateway', b: `${req.user.username} đồng ý cho bạn vào ${nameOf(site, device) || device}.`, tag: 'alert-invite', url: appLink('dash', site, device) }).catch(() => {});
     }
     return { ok: true };
   });

@@ -18,7 +18,7 @@ import { audit, clientIp, getHardwareDeviceQr, rateLimit } from '@plciot/securit
 import { reassignPairing, userGatewayCount, userGatewayLimit } from './gatewayPairing.js';
 import { addDeviceFromQr, removeGateway } from './userDevices.js';
 import { notifyGateway } from './gatewayNotify.js';
-import { pushToUser } from './webPush.js';
+import { pushToUser, appLink } from './webPush.js';
 
 const WAIT_MS = Math.max(0, Number(process.env.TRANSFER_WAIT_HOURS ?? 0)) * 3600_000;
 const SWEEP_MS = 5 * 60_000;
@@ -73,7 +73,7 @@ export async function requestTransfer(db, toUser, pairing, { ip } = {}) {
   const hours = Math.round(WAIT_MS / 3600_000);
   push(db, from.id, '⚠ Có người xin nhận gateway của bạn',
     `${pairing.site}/${pairing.device}: tài khoản "${toUser.username}" xin chuyển gateway về họ. Mở để DUYỆT hoặc TỪ CHỐI — không làm gì thì tự chuyển sau ${hours} giờ.`,
-    `/gateway-login.html?transfer=${id}`);
+    appLink('transfer', id));
   return { ok: true, status: 'transfer_pending', transferId: id, dueAt: now + WAIT_MS };
 }
 

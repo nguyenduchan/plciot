@@ -15,6 +15,7 @@
     if (!frames[cur]) { const f = document.createElement('iframe'); f.src = btn.dataset.src; f.title = btn.textContent.trim(); host.appendChild(f); frames[cur] = f; }
     for (const [k, f] of Object.entries(frames)) f.hidden = k !== cur;
     try { localStorage.setItem('sysTab', cur); } catch { /* không lưu được */ }
+    window.DeepLink?.params({ t: cur });
   }
   bar.addEventListener('click', (e) => { const b = e.target.closest('button[data-t]'); if (b) show(b.dataset.t); });
   window.__admFold = () => frames[cur]?.contentWindow?.__admFold?.() || '⊟ Thu gọn';   // nút Thu gọn tác động lên tab đang xem
@@ -31,5 +32,5 @@
 
   let saved = 'monitor';
   try { saved = localStorage.getItem('sysTab') || saved; } catch { /* mặc định */ }
-  show(saved);
+  show(new URLSearchParams(location.search).get('t') || saved);
 }());
