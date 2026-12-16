@@ -101,8 +101,8 @@
   function draw() {
     const pane = document.getElementById('alm-upd');
     if (pane && bar.parentNode !== pane) pane.appendChild(bar);
-    // mọi gateway của tài khoản: gateway đang chọn lên trước, sau đó theo loại việc
-    const list = [...items].sort((a, b) => (Number(b.gw === shownGw) - Number(a.gw === shownGw)));
+    // chỉ việc của gateway ĐANG MỞ (chưa chọn gateway nào thì hiện hết) — thông báo không lẫn sang gateway khác
+    const list = (shownGw ? items.filter((i) => i.gw === shownGw) : [...items]);
     const html = list.map(row).join('');
     bar.hidden = !list.length;
     if (bar.__h !== html) { bar.__h = html; bar.innerHTML = html; }

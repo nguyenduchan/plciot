@@ -188,12 +188,10 @@ TxQueue& queueFor(const TxMsg& m) GW_REQUIRES(s_outCap) {
   return s_qMonitor;
 }
 
-/// Đường truyền chậm thì telemetry dồn lại trong hàng đợi: bỏ gói cũ chưa gửi trước khi xếp đợt mới (chỉ số mới nhất có nghĩa).
-void txDropTelemetry() {
+/// Hàng đợi giám sát còn gói telemetry chưa gửi đi? (gói mới chỉ được lấy dữ liệu + xếp vào khi gói trước đã gửi xong)
+bool teleQueued() {
   const OutLock ol;
-  for (auto it = s_qMonitor.q.begin(); it != s_qMonitor.q.end();) {
-    if (it->kind == "telemetry") { s_qMonitor.bytes -= it->payload.length(); it = s_qMonitor.q.erase(it); } else { ++it; }
-  }
+  return std::any_of(s_qMonitor.q.begin(), s_qMonitor.q.end(), [](const TxMsg& m) { return m.kind == "telemetry"; });
 }
 
 /// Mọi task.
@@ -242,6 +240,13 @@ bool txWrite(const String& topic, const TxMsg& m) {
   return s_ws.write(p.data(), p.size()) == p.size();
 }
 
+/// THREAD CLOUD, khi một gói telemetry vừa được ghi thành công: đo nhịp + đặt mốc nhịp tối thiểu.
+void teleSentOk() {
+  const uint32_t now = millis();
+  if (s_lastTele != 0U) { s_teleGapLast = now - s_lastTele; if (s_teleGapLast > s_teleGapMax) { s_teleGapMax = s_teleGapLast; } if (s_teleGapLast > kTeleLateMs) { s_teleLate++; } }
+  s_teleSent++; s_lastTele = now != 0U ? now : 1U;
+}
+
 /// Một hàng đợi (đang giữ cả hai khoá). false = không gửi được (đứt) → dừng, không để hàng dưới chen lên.
 bool txSend(const String& b, TxQueue& t, uint32_t passStart) {
   size_t flying = 0, sent = 0;
@@ -258,7 +263,10 @@ bool txSend(const String& b, TxQueue& t, uint32_t passStart) {
     if (!txWrite(b + "/" + it->kind, *it)) { return false; }
     sent++;
     if (it->reliable) { it->sent = true; it->at = millis(); if (it->first == 0U) { it->first = it->at != 0U ? it->at : 1U; } flying++; ++it; }
-    else { t.bytes -= it->payload.length(); it = t.q.erase(it); }
+    else {
+      if (it->kind == "telemetry") { teleSentOk(); }   // gói giám sát đã đi khỏi board: mốc cho nhịp tối thiểu + cho phép lấy dữ liệu gói kế
+      t.bytes -= it->payload.length(); it = t.q.erase(it);
+    }
   }
   return true;
 }
@@ -345,8 +353,8 @@ void reject(const String& id, const String& err) { logf("Từ chối lệnh từ
 /// TelemetryGate.GapMs: vừa có lệnh → 0; có người xem → minMs; không ai xem → max(idleMs, minMs); idleMs ≤ 0 → minMs.
 uint32_t gapMs() {
   if (static_cast<int32_t>(s_expediteUntil - millis()) > 0) { return 0; }
-  // trừ kTeleSlackMs: vòng đọc cũng dài cỡ teleMinMs, so đúng bằng thì lệch vài ms là bỏ mất một vòng (gửi 2 s thay vì 1 s)
-  if (g_cfg.idleMs <= 0 || live()) { return static_cast<uint32_t>(max(0, g_cfg.teleMinMs - kTeleSlackMs)); }
+  // nhịp TỐI THIỂU giữa hai gói (không gửi nhanh hơn); tải nặng / đường chậm thì gói đến chậm hơn — cho phép
+  if (g_cfg.idleMs <= 0 || live()) { return static_cast<uint32_t>(max(0, g_cfg.teleMinMs)); }
   return static_cast<uint32_t>(max(0, max(g_cfg.idleMs, g_cfg.teleMinMs)));
 }
 
@@ -1646,21 +1654,12 @@ void cloudLoop() {
     }
   }
 
-  // Nhịp gói giám sát độc lập với chu kỳ đọc: đang yêu cầu nhịp teleMinMs (không ở chế độ nhàn rỗi) mà quá teleMinMs + kTeleFillMs chưa có dữ liệu mới
-  // (chu kỳ đọc dài / thiết bị chậm) thì gửi giá trị mới nhất — gói không bị thưa theo chu kỳ đọc.
-  if (!s_telePending && s_link && g_cfg.sendData && g_cfg.teleMinMs > 0 && (g_cfg.idleMs <= 0 || live()) && s_lastTele != 0U &&
-      millis() - s_lastTele >= static_cast<uint32_t>(g_cfg.teleMinMs) + kTeleFillMs && engineHasValues()) { s_telePending = true; }
-  // telemetry theo TelemetryGate; chưa có user → chỉ setting, không data
-  if (s_telePending && g_cfg.sendData && !g_locked && millis() - s_lastTele >= gapMs()) {
-    // MỘT gói chung cho cả gateway; vượt giới hạn bản tin (4096) thì tách theo thiết bị con (part/parts) — gửi liền nhau, cùng một nhịp
+  // Gói giám sát kéo theo hàng đợi (số gói cố định): chỉ lấy dữ liệu + xếp vào khi gói trước ĐÃ GỬI XONG (teleSentOk) và cách lần gửi xong
+  // trước ≥ gapMs (không nhanh hơn teleMinMs; chậm hơn thì chấp nhận). Cờ s_telePending chốt "có số liệu mới" — dữ liệu lấy lúc xếp, luôn mới nhất.
+  if (s_telePending && g_cfg.sendData && !g_locked && millis() - s_lastTele >= gapMs() && !teleQueued()) {
+    // MỘT gói chung cho cả gateway; vượt giới hạn bản tin (4096) thì tách theo thiết bị con (part/parts) — xếp liền nhau, cùng một nhịp
     const auto parts = engineTelemetryParts();
-    if (!parts.empty()) { txDropTelemetry(); }
     for (const auto& p : parts) { publish("telemetry", p, true); }
-    if (!parts.empty()) {
-      const uint32_t now = millis();
-      if (s_lastTele != 0U) { s_teleGapLast = now - s_lastTele; if (s_teleGapLast > s_teleGapMax) { s_teleGapMax = s_teleGapLast; } if (s_teleGapLast > kTeleLateMs) { s_teleLate++; } }
-      s_teleSent++; s_lastTele = now;
-    }
     s_telePending = false;
   }
 

@@ -314,9 +314,7 @@ const uint32_t kRefreshClaimedMs = 300000, kRefreshUnclaimedMs = 60000; // chu k
 const unsigned kRefreshQuietMax = 2;         // không có gì đổi: giãn 5 → 10 → 20 phút (mỗi lần hỏi = một phiên TLS tạm ngốn ~58 KB RAM trong)
 const uint32_t kFirstRefreshMs = 5000;       // sau khi nối MQTT
 const int kLiveTtlMinSec = 5, kLiveTtlMaxSec = 600, kLiveTtlDefSec = 60;   // "có người xem webapp"
-const uint32_t kTeleFillMs = 150;            // quá teleMinMs + ngần này mà chưa có chu kỳ đọc mới thì vẫn gửi giá trị mới nhất (giữ nhịp gói giám sát)
 const uint32_t kTeleLateMs = 1500;           // gói giám sát cách nhau quá ngần này (khi nhịp 1 s) = trễ: đếm ở Diag.Tele.Late
-const int kTeleSlackMs = 100;
 // debug từ xa (debug.cpp)
 const size_t kModemProfileCmds = 8;                  // số lệnh tối đa trong một chuỗi lệnh của hồ sơ modem
 const size_t kModemProfileMax = 32;                  // số mục tối đa trong hồ sơ modem

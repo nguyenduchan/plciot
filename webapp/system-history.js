@@ -69,7 +69,8 @@
           <span class="muted"> — gỡ kẹt từ xa (vd. không tải được bản mới); các đầu ra được TẮT trong ~20 giây.</span></div>`
       : '';
     return `<div style="border-top:1px solid var(--line,#333);padding:10px 0">
-      <div><b>${esc(names.get(`${h.site}/${h.device}`) || h.device)}</b> <span class="muted">· ID ${esc(h.device)} · ${kind} · phiên bản ${esc(h.version || '—')} · liên lạc lần cuối ${esc(when(h.lastSeen))}</span></div>
+      <div><b>${esc(names.get(`${h.site}/${h.device}`) || h.device)}</b> <span class="muted">· ID ${esc(h.device)} · ${kind} · liên lạc lần cuối ${esc(when(h.lastSeen))}</span></div>
+      <div style="margin:4px 0">Phiên bản hiện tại: <b>${esc(h.version || '—')}</b>${h.kind === 'mcu' && !h.choices?.length && !h.pending && !h.progress ? ' <span class="muted">· không có bản mới hơn hoặc bản LTS để cập nhật</span>' : ''}</div>
       ${upd}
       ${reboot}
     </div>`;

@@ -135,6 +135,7 @@ void supervisor(void*) {
       const uint32_t to = s.timeout;
       if (!to) { continue; }
       const uint32_t el = now - s.last;
+      if (el >= 0x80000000UL) { continue; }   // task báo sống SAU khi đọc `now` (luồng khác / lõi kia): hiệu âm, không phải im lặng 4294967295 ms — trước đây bị coi là quá hạn và khởi động lại oan
       if (el > s.maxGap && el < 0x80000000UL) { s.maxGap = el; }
       if (el > s.winGap && el < 0x80000000UL) { s.winGap = el; }
       if (el <= to) { continue; }

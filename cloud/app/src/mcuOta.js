@@ -114,6 +114,7 @@ export function gatewayRequirement(db, site, device) {
 function choicesFor(db, releasesDir, site, device, current) {
   const list = selectableReleases(db, releasesDir, channelOf(current));
   const need = gatewayRequirement(db, site, device);
+  // Chỉ đưa ra bản MỚI HƠN bản đang chạy hoặc bản LTS (bản đang chạy hiện riêng ở webapp; bản cũ không phải LTS không đề nghị)
   return list.map((r, i) => {
     let blocked = '';
     if (r.version !== current) {
@@ -124,7 +125,7 @@ function choicesFor(db, releasesDir, site, device, current) {
       version: r.version, builtAt: r.builtAt, added: r.added, fixed: r.fixed, notes: r.notes,
       latest: i === 0, lts: isFwLts(db, r.version), current: r.version === current, older: fwCompare(r.version, current) < 0, blocked,
     };
-  });
+  }).filter((c) => !c.current && (!c.older || c.lts));
 }
 
 // ------------------------------------------------------------------ TIẾN ĐỘ cập nhật (thanh % trên webapp)
@@ -361,7 +362,7 @@ export function mountMcuOta(app, { db, requireAuth, security, releasesDir }) {
     const cl = db.prepare('SELECT version FROM gateway_clients WHERE site = ? AND device = ?').get(g.site, g.device);
     if (kindOf(cl?.version) !== 'mcu') return out(res, 400, { error: 'not_mcu' });
     const choices = choicesFor(db, releasesDir, g.site, g.device, cl?.version);   // board build dev ("…-dev") dùng kênh dev
-    if (!choices.length) return out(res, 404, { error: 'no_release' });
+    if (!choices.length) return out(res, 409, { error: 'already_latest', version: cl?.version });   // không có bản mới hơn / LTS để cài
     const wanted = typeof req.body?.version === 'string' ? req.body.version.trim() : '';
     const rel = wanted ? choices.find((c) => c.version === wanted) : choices[0];
     if (!rel) return out(res, 409, { error: 'version_not_offered' });
