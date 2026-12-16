@@ -2,6 +2,7 @@ import { shardCount, shardUrls } from './shards.js';
 import { recordReportedLogic } from './gatewayLogic.js';
 import { onRpcReply, noteGatewayStatus } from './remoteAdmin.js';
 import { onFwRequest, otaNoteStatus, otaNoteRollback } from './mcuOta.js';
+import { meterPacket } from './gatewayLive.js';
 import { simNoteAck } from './simRelay.js';
 import mqtt from 'mqtt';
 import { insertEvent } from './historyStore.js';
@@ -152,6 +153,7 @@ export function startMqttIngest(db) {
       if (!parsed) return;
       const { site, device, kind } = parsed;
       if (parsed.mqttId) notePacket(db, { site, device, kind, buf, dir: PACKET_DIR[kind] || 'up', now: ts });   // nhật ký gói tin cho chủ trạm (gatewayPackets.js)
+      if (parsed.mqttId) meterPacket(site, device, kind, buf.length, PACKET_DIR[kind] || 'up', ts);   // tốc độ gói / dữ liệu live cho chủ gateway (gatewayLive.js)
       if (parsed.mqttId && (kind === 'telemetry' || kind === 'status' || kind === 'ack')) touchGatewaySeen(db, site, device);   // board nối bằng MQTT, không còn gọi HTTPS: last_seen lấy từ đây
       if (kind === 'ack') { traceAck(parsed.mqttId, buf); onGatewayAck(parsed.mqttId, buf); simNoteAck(db, parsed, buf); }   // board đã trả lời: ngừng phát lại lệnh; modem_* bị từ chối thì ghi lỗi cho webapp
       if (kind === 'rpcr') { onRpcReply(parsed.mqttId, buf); return; }   // trả lời cài đặt từ xa: không lưu, chỉ chuyển cho yêu cầu đang chờ

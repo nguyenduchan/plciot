@@ -43,6 +43,14 @@ Ngưỡng ở `consts.h` (`kHealth*`). Có trễ 10 % khi hạ mức để khôn
 - Chỉ để chẩn đoán / lập kế hoạch sửa. **Chỉ admin thấy (tab Kết nối của thẻ gateway); vô hình với người dùng** — không web push / Telegram / mục trên webapp người dùng (chốt 2026-12-13). Admin sửa từ xa qua debug / OTA.
 - Test: `node cloud/app/scripts/smoke-health.js`.
 
+## Tổng quan live cho chủ gateway (2026-12-17)
+
+Đầu tab **Thiết bị** của webapp có khung *Tình trạng gateway* (`webapp/gw-live.js`, `cloud/app/src/gatewayLive.js`, `POST /api/v1/gateway/live`, chỉ chủ gateway). Đây là ngoại lệ của dòng "chỉ admin thấy" ở trên: chủ xem các **số đo cơ bản** (CPU, RAM, flash, NVS, nhiệt độ, sóng, thời gian chạy, số lần rớt); sự cố, nhận định, log, tên task vẫn chỉ admin.
+
+- Tốc độ gói / dữ liệu / nhịp số liệu: server đếm trong 60 s gần nhất (RAM), không gồm tiêu đề MQTT / TLS.
+- CPU / RAM…: khi khung đang mở, server gửi debug op `health.live` (`By:"owner"`, giữ 180 s, 10 s một mẫu; 4G 30 s). Thu gọn hoặc rời tab thì hết hạn và board về nhịp thường. Board ghi một dòng sự kiện "Cài phần cứng từ webapp" mỗi phiên xem (nhãn của firmware hiện có).
+- Test: `node cloud/app/scripts/smoke-gateway-live.js`.
+
 ## Thêm một số đo
 
 1. Đo trong `sample()` (health.cpp), khai ngưỡng ở `consts.h`, thêm `M_…` vào bảng `s_m`.

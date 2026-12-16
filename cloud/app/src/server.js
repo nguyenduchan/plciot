@@ -41,6 +41,7 @@ import { mountHwReports } from './hwReports.js';
 import { mountMcuOta, mountOtaAdmin } from './mcuOta.js';
 import { mountSimRelay } from './simRelay.js';
 import { mountNetUsage } from './netUsage.js';
+import { mountGatewayLive } from './gatewayLive.js';
 import { plcControlConfig } from './plcCommands.js';
 import { startControlPublisher, setCmdRetryFilter } from './controlPublisher.js';
 import { mountSite } from './siteRoutes.js';
@@ -326,6 +327,7 @@ mountHwReports(app, { db, requireAuth, security: controlApi });
 // cập nhật firmware board có duyệt của chủ trạm + lịch sử hệ thống
 mountMcuOta(app, { db, requireAuth, security: controlApi, releasesDir: path.resolve(process.env.RELEASES_DIR || path.join(DATA_DIR, '..', '..', '..', 'releases')) });
 mountNetUsage(app, { db, requireAuth });
+mountGatewayLive(app, { db, requireAuth, callGateway });   // số liệu live tổng quan của gateway ở đầu tab Thiết bị
 mountSimRelay(app, { db, requireAuth });   // Quản lý 4G: chỉ chuyển tiếp lệnh AT / SMS tới board + lưu kết quả thô (webapp xử lý)
 /* ---------- Nhà máy tự phục vụ: nhận thiết bị, mời thành viên, ghép PC ---------- */
 mountSite(app, { db, requireAuth, reauth });
