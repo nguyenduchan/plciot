@@ -164,7 +164,7 @@
 
   async function devSheet(child) {
     const d = child ? S.Devices.find((x) => x.Child === child) : null;
-    F = { child: child || '', tpl: d ? d.Model : '', unit: d ? d.Unit : nextFree(), title: d ? d.Title : '', show: d ? d.Fields.map((f) => f.Field) : null, q: '' };
+    F = { child: child || '', tpl: d ? d.Model : '', unit: d ? d.Unit : nextFree(), title: d ? d.Title : '', show: d ? d.Fields.map((f) => f.Field) : null, q: '', every: d?.Every || 0 };
     openSheet('<p class="help">Đang tải danh sách mẫu…</p>'); await loadCat(); sheetDev();
   }
   function sheetDev() {
@@ -176,6 +176,7 @@
       : `<input id="sh-q" placeholder="Tìm: biến tần, đồng hồ điện…" value="${esc(F.q)}">${list.map((x) => `<div class="bd-tpl ${x.id === F.tpl ? 'sel' : ''}" data-a="tpl" data-id="${esc(x.id)}"><b>${esc(x.name)}</b><br><small>${esc(x.brand)} ${esc(x.model)}${x.note ? ` · ${esc(x.note)}` : ''}</small></div>`).join('') || '<p class="help">Chưa có mẫu phù hợp — thêm ở tab Thiết bị mẫu.</p>'}`;
     h += `<label class="help">2. Địa chỉ trạm (Slave ID)</label><input id="sh-unit" type="number" min="1" max="247" value="${F.unit}">${used ? `<p class="help" style="color:var(--bad)">ID ${F.unit} đã dùng cho "${esc(used.Title)}".</p>` : ''}
       <label class="help">3. Tên hiển thị trên app</label><input id="sh-title" placeholder="${esc(t ? t.name : 'Ví dụ: Quạt hút xưởng 1')}" value="${esc(F.title)}">`;
+    if (S.DevEvery) h += `<label class="help">Chu kỳ đọc thiết bị này</label><select id="sh-every">${[0, 1000, 2000, 5000, 10000, 30000, 60000].map((v) => `<option value="${v}" ${v === F.every ? 'selected' : ''}>${v ? `${v / 1000} giây` : 'Theo chu kỳ chung'}</option>`).join('')}</select>`;
     if (t) { const show = F.show || t.fields.filter((f) => f.show !== false).map((f) => f.key); F.show = show; h += `<label class="help">Thông số hiện trên app</label>${t.fields.map((f) => `<label class="bd-chk"><input type="checkbox" data-k="${esc(f.key)}" ${show.includes(f.key) ? 'checked' : ''}> ${esc(f.label)}${f.unit ? ` (${esc(f.unit)})` : ''}${f.access === 'w' ? ' · lệnh' : f.access === 'rw' ? ' · đọc/ghi' : ''}</label>`).join('')}<div id="sh-probe" class="bd-probe"></div>`; }
     h += `<div class="bd-acts" style="margin-top:14px"><button type="button" id="sh-x">Huỷ</button>${t ? '<button type="button" data-a="probetpl">Đọc thử</button>' : ''}<button type="button" class="primary" data-a="save" ${!t || used ? 'disabled' : ''}>Lưu</button></div>`;
     $('#bd-sheet-in').innerHTML = h;
@@ -183,6 +184,7 @@
     $('#sh-q')?.addEventListener('input', (e) => { F.q = e.target.value; sheetDev(); const i = $('#sh-q'); i.focus(); i.setSelectionRange(99, 99); });
     $('#sh-unit').onchange = (e) => { F.unit = Math.min(247, Math.max(1, +e.target.value || 1)); sheetDev(); };
     $('#sh-title').oninput = (e) => { F.title = e.target.value; };
+    const ev = $('#sh-every'); if (ev) ev.onchange = () => { F.every = +ev.value; };
     $('#bd-sheet-in').querySelectorAll('input[data-k]').forEach((c) => { c.onchange = () => { F.show = F.show.filter((x) => x !== c.dataset.k); if (c.checked) F.show.push(c.dataset.k); }; });
   }
   function dioSheet(kind, ch) {
@@ -209,7 +211,7 @@
     else if (a === 'tpl') { F.tpl = b.dataset.id; F.pick = 0; F.show = null; sheetDev(); }
     else if (a === 'repick') { F.pick = 1; sheetDev(); }
     else if (a === 'probetpl') { $('#sh-probe').textContent = 'Đang đọc thử…'; const j = await rpc('POST', '/api/m/probe', { Template: F.tpl, Unit: F.unit }); $('#sh-probe').innerHTML = `<span class="dot ${j.Ok ? 'on' : 'bad'}"></span>${j.Ok ? (j.Items || []).map((x) => (x.Value !== undefined ? `${esc(x.Label)}: <b>${esc(fmt(x.Value))}</b> ${esc(x.Unit)}` : `${esc(x.Label)}: ${esc(x.Err)}`)).join('<br>') : esc(j.Msg || j.Err || 'Không đọc được')}`; }
-    else if (a === 'save') { const j = await mut('POST', '/api/m/device', { Template: F.tpl, Unit: F.unit, Title: F.title.trim(), Show: F.show, Child: F.child || undefined }); if (!j.Ok) { if (j.Suggest) F.unit = j.Suggest; toast(j.Msg || ERR[j.Err] || j.Err, 'bad'); return; } closeSheet(); toast(j.Msg || 'Đã lưu — bấm "Đọc thử" để kiểm tra đấu dây', 'ok'); render(); }
+    else if (a === 'save') { const j = await mut('POST', '/api/m/device', { Template: F.tpl, Unit: F.unit, Title: F.title.trim(), Show: F.show, Child: F.child || undefined, Every: S.DevEvery ? F.every : undefined }); if (!j.Ok) { if (j.Suggest) F.unit = j.Suggest; toast(j.Msg || ERR[j.Err] || j.Err, 'bad'); return; } closeSheet(); toast(j.Msg || 'Đã lưu — bấm "Đọc thử" để kiểm tra đấu dây', 'ok'); render(); }
     else if (a === 'dio') dioSheet(b.dataset.k, +b.dataset.ch);
     else if (a === 'savedio') { const j = await mut('POST', '/api/m/dio', { Kind: F.kind, Ch: F.ch, Title: $('#dn').value.trim(), Icon: F.icon, Fb: F.kind === 'do' ? +$('#fb').value : 0, Child: F.child || undefined }); if (!j.Ok) { toast(j.Msg || ERR[j.Err] || j.Err, 'bad'); return; } closeSheet(); toast('Đã lưu', 'ok'); render(); }
   });

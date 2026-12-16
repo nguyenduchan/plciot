@@ -40,7 +40,7 @@ const NONCE_TTL_MS = 10 * 60_000;
 const RPC_TIMEOUT_MS = Number(process.env.RADMIN_RPC_TIMEOUT_MS || 25_000);
 const RPC_RESEND_MS = Number(process.env.RADMIN_RPC_RESEND_MS || 6_000);
 const MAX_REQ_B64 = 12_000;   // thân yêu cầu sau gzip+base64 (broker cho tối đa 16 KB một gói)
-const MAX_PARTS = 64;         // trả lời tối đa ~190 KB base64
+const MAX_PARTS = 256;        // trả lời tối đa ~360 KB base64 (cấu hình 1024 field ≈ 300 KB)
 
 /** Route gateway (LAN API) được phép gọi từ xa: [method, path]. Đổi mạng / Wi-Fi / chạy-dừng / OTA… để sau (cần tự quay lại khi mất kết nối). */
 export const ALLOWED = [

@@ -54,6 +54,7 @@ void diStep(uint32_t now) {
       } else { s_diFall[i] = s_diFall[i] + 1; }
       s_diAt[i] = now;
       s_diState = ns;
+      engineDiChanged();
     }
     if ((s_diState & b) != (cand & b)) { pending = true; }
     if (now - s_diAt[i] > kStateAgeCapMs) { s_diAt[i] = now - kStateAgeCapMs; }

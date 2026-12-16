@@ -15,7 +15,7 @@ import { evaluateIngest, recordDeny, takeRejectStats } from './policy.js';
 import { isOpsOpen } from './opsFlags.js';
 import { audit } from '@plciot/security';
 import { noteStatusChange, dupConfig } from './dupDetect.js';
-import { applyGatewayConfig } from './gatewayConfig.js';
+import { applyGatewayConfig, isConfigPart, takeConfigPart } from './gatewayConfig.js';
 import { recordGatewayLan } from './gatewayUpdate.js';
 import { onGatewayAck } from './controlPublisher.js';
 import { traceAck } from './cmdTrace.js';
@@ -174,6 +174,7 @@ export function startMqttIngest(db) {
       }
       if (!['telemetry', 'status', 'history', 'ack', 'cmd', 'config', 'alert'].includes(kind)) return;
 
+      if (kind === 'config' && !buf.length) return;   // board xoá bản retain cũ trước khi gửi cấu hình theo phần
       const verdict = evaluateIngest(db, { topic: t, parsed, payloadBuf: buf });
       if (!verdict.allow) {
         // cmd trên đường ingest: im lặng (không spam log)
@@ -199,6 +200,12 @@ export function startMqttIngest(db) {
         // Gateway khai báo cấu trúc thiết bị: upsert + đồng bộ dashboard, không lưu vào lịch sử telemetry.
         let payload;
         try { payload = JSON.parse(text); } catch { recordDeny(db, { reason: 'invalid_json', detail: 'config', site, device, tenantId, kind }); return; }
+        if (isConfigPart(payload)) {
+          const part = takeConfigPart(`${tenantId}/${site}/${device}`, payload, now);
+          if (part.wait) return;
+          if (part.error) { recordDeny(db, { reason: 'policy_config_shape', detail: part.error, site, device, tenantId, kind }); return; }
+          payload = part.payload;
+        }
         const r = applyGatewayConfig(db, { tenantId, site, device, payload });
         if (payload && typeof payload.lan === 'object') recordGatewayLan(db, site, device, payload.lan);   // địa chỉ LAN → "Mở cài đặt tại chỗ"
         if (payload && typeof payload.logic === 'object') { try { recordReportedLogic(db, { site, device, logic: payload.logic }); } catch (e) { console.error('[logic]', e.message); } }
@@ -272,7 +279,8 @@ export function startMqttIngest(db) {
         }
         const gap = Math.max(minInterval, ownerPlanMinMs(db, site, device));
         // gói tách theo thiết bị (part/parts): mỗi nhóm thiết bị có nhịp riêng, không để phần 2 bị coi là "quá dày" sau phần 1
-        const gk = paidC.d ? `${key}|${Object.keys(paidC.d).sort().join(',')}` : key;
+        // (một thiết bị quá nhiều field cũng bị chia qua nhiều phần → khoá gồm cả số phần)
+        const gk = paidC.d ? `${key}|${/"part":(\d+),"parts":/.exec(text)?.[1] || ''}|${Object.keys(paidC.d).sort().join(',')}` : key;
         if (gap > 0) {
           const prev = lastTeleStore.get(gk) || 0;
           if (now - prev < gap) return;

@@ -25,11 +25,13 @@ struct Slot {
   uint32_t lastOk = 0;              // millis lần đọc được gần nhất (giữ cả khi PLC đang lỗi → tính được tuổi)
   bool bad = false;                 // NE43: giá trị ra NGOÀI dải hợp lệ — engineValue coi như mất số liệu
   uint32_t badSince = 0;
+  bool hold = false;                // vòng này chưa tới hạn đọc (chu kỳ riêng): giữ giá trị đã chốt (poll ghi, main đọc trong tác vụ chốt)
   int8_t ev = 0;                    // sự kiện NE43 chờ ghi nhật ký (main, sau khi nhả Lock): 1 hỏng · -1 hết hỏng
 };
 /// Một giao dịch đọc: các ô [first..last] cùng PLC (giao thức + unit + FC), gom liền nhau.
 struct Group { size_t first = 0, last = 0; int start = 0, count = 0; bool local = false, tcp = false; uint8_t lane = 0; MbErr err = MbErr::Ok; uint32_t errAt = 0, errN = 0, skipUntil = 0;
-  uint32_t errPm = 0, latMs = 0; bool latSeen = false; };   // errPm: ‰ lần đọc lỗi (EMA ~16 lần) · latMs: thời gian đọc thành công (EMA) — cảnh báo sớm trước khi thiết bị "không phản hồi"
+  uint32_t errPm = 0, latMs = 0; bool latSeen = false;
+  uint32_t readAt = 0; bool readOnce = false; };   // lần đọc gần nhất (cho chu kỳ riêng)   // errPm: ‰ lần đọc lỗi (EMA ~16 lần) · latMs: thời gian đọc thành công (EMA) — cảnh báo sớm trước khi thiết bị "không phản hồi"
 std::vector<Slot> s_slots;          // đổi CẢ vector (dựng lại) chỉ ở thread poll, dưới Lock; thread khác chỉ đọc dưới Lock
 std::vector<Group> s_groups;        // chỉ thread poll
 // "child.field" → ô: mảng (băm FNV-1a, số ô) xếp theo băm, tìm nhị phân + so khoá thật khi trùng băm. Thay std::map: mỗi nút map = một cấp phát
@@ -46,6 +48,10 @@ uint32_t s_applyHeapLast = 0, s_applyHeapMax = 0;                      // chẩn
 TaskHandle_t s_task = nullptr;
 volatile bool s_reconf = false;   // cấu hình bus đổi (main) → thread poll cấu hình lại UART/TCP dưới BusLock, giữa hai giao dịch
 std::atomic<uint32_t> s_seq{0};   // tăng ở luồng đọc, đọc ở loop() (cloud)
+std::atomic<bool> s_readAll{false};   // vừa ghi lệnh: vòng kế đọc mọi thiết bị, kể cả thiết bị chu kỳ dài
+std::atomic<bool> s_diDirty{false};   // task di báo DI đổi mức
+bool s_forceNow = false;              // chốt của s_readAll cho vòng đang đọc (các luồng TCP chỉ đọc)
+std::shared_ptr<ActJob> s_localJob;   // tác vụ chốt riêng I/O board trên main
 std::atomic<uint32_t> s_loops{0}; // vòng đọc đã chạy xong, KỂ CẢ khi không có gì để đọc — kiểm tra sức khoẻ bản mới (ota.cpp)
 
 uint16_t bs(uint16_t x) { return static_cast<uint16_t>((x << 8) | (x >> 8)); }
@@ -94,7 +100,7 @@ double valueOf(const Field& f, const uint16_t* w) {
 }
 
 /// Cùng PLC = cùng giao thức + unit + FC (FC03 và FC04 là hai vùng nhớ khác nhau: không gom chung). So trường, không dựng chuỗi.
-bool samePlc(const Field& a, const Field& b) { return a.proto == b.proto && a.unit == b.unit && a.fc == b.fc && a.protocol == b.protocol && a.host == b.host && a.port == b.port; }
+bool samePlc(const Field& a, const Field& b) { return a.proto == b.proto && a.unit == b.unit && a.fc == b.fc && a.protocol == b.protocol && a.host == b.host && a.port == b.port && a.everyMs == b.everyMs; }
 
 /// Dựng kế hoạch đọc từ cấu hình hiện tại (thread poll, khi g_packGen đổi): gom field cùng PLC, cách nhau ≤ 8 word, tối đa 100 word/lần.
 /// Cấp phát ở ĐÂY (lúc cấu hình đổi), không ở chu kỳ đọc. Trạng thái đã chốt bắt đầu lại (như engineRestart khi cấu hình đổi).
@@ -116,6 +122,7 @@ void buildPlan() {
     if (a.f.port != b.f.port) { return a.f.port < b.f.port; }
     if (a.f.unit != b.f.unit) { return a.f.unit < b.f.unit; }
     if (a.f.fc != b.f.fc) { return a.f.fc < b.f.fc; }
+    if (a.f.everyMs != b.f.everyMs) { return a.f.everyMs < b.f.everyMs; }
     return a.f.rdAddr() < b.f.rdAddr();
   });
   std::vector<Group> groups;
@@ -193,6 +200,7 @@ void applyCycle() {
     } else {
       // NE43: chỉ xét field có trong vòng đọc này (field đọc lỗi giữ trạng thái cũ — tuổi số liệu đã lo phần mất kết nối)
       for (auto& sl : s_slots) {
+        if (sl.hold) { continue; }
         if (!sl.nextOk) { sl.has = false; continue; }   // PLC lỗi: field vắng khỏi gói (không gửi giá trị cũ)
         sl.v = sl.next; sl.has = true; sl.everOk = true; sl.lastOk = now;
         if (sl.nextBad && !sl.bad) { sl.bad = true; sl.badSince = now; sl.ev = 1; events = true; }
@@ -263,6 +271,42 @@ void summarizeDevFaults() {
   strncpy(s_hlLatName, latNm, sizeof(s_hlLatName) - 1U); s_hlLatName[sizeof(s_hlLatName) - 1U] = '\0';
 }
 
+/// MAIN (thread poll đang chờ): chốt riêng I/O trên board, ngoài nhịp vòng đọc.
+void applyLocal() {
+  bool changed = false;
+  {
+    const Lock l;
+    const uint32_t now = millis();
+    for (auto& sl : s_slots) {
+      if (!sl.f.localIo() || !sl.nextOk) { continue; }
+      changed = changed || !sl.has || sl.v != sl.next;
+      sl.v = sl.next; sl.has = true; sl.everOk = true; sl.lastOk = now;
+    }
+    if (changed) { s_seq++; }
+  }
+  if (!changed) { return; }
+  static uint32_t s_diSentAt = 0;
+  if (s_diSentAt == 0U || millis() - s_diSentAt >= kDiExpediteMs) { s_diSentAt = millis() | 1U; cloudExpedite(); }
+  cloudOnNewData();
+}
+
+/// Thread poll, giữa hai giao dịch hoặc lúc đang chờ: DI đổi → đọc lại I/O board và chốt ngay (không chờ hết vòng RS485 / TCP).
+void serviceDi() {
+  static uint32_t s_at = 0;
+  if (!s_diDirty.load() || millis() - s_at < kDiPushMinMs) { return; }
+  s_diDirty = false; s_at = millis();
+  std::array<uint16_t, 100> buf{};
+  for (auto& g : s_groups) {
+    if (!g.local) { continue; }
+    buf.fill(0);
+    MbErr e = MbErr::Ok;
+    { const BusLockFor bus(true, false, 0); e = mbRead(s_slots[g.first].f, g.start, g.count, buf); }
+    if (e != MbErr::Ok) { continue; }
+    for (size_t k = g.first; k <= g.last; k++) { Slot& sl = s_slots[k]; sl.next = valueOf(sl.f, buf.data() + (sl.f.rdAddr() - g.start)); sl.nextOk = true; }
+  }
+  if (!actRunJob(s_localJob)) { s_diDirty = true; }   // main bận: thử lại ở lần sau
+}
+
 /// Đọc các nhóm của MỘT luồng: tcp = true → luồng đọc Modbus TCP; false → luồng chính (I/O board + RS485). Hai luồng chạy SONG SONG
 /// (khoá bus riêng: g_bus / g_tcpBus), mỗi luồng chỉ ghi các ô của nhóm mình → chu kỳ = max(RS485, TCP) chứ không phải tổng.
 /// Thiết bị chết không kéo cả chu kỳ: nhóm lỗi liền ≥ kPollBackoffAfter lần được thưa dần; máy TCP không nối được / không gửi được
@@ -274,6 +318,14 @@ void readGroups(bool tcp, uint8_t lane, bool lease, int& active, int& okReads) {
     if (g.tcp != tcp || (tcp && g.lane != lane)) { continue; }
     if (lease && !g.local) { continue; }
     active++;
+    if (!tcp) { serviceDi(); }
+    const uint32_t every = g.local ? 0U : s_slots[g.first].f.everyMs;
+    if (every != 0U && g.readOnce && !s_forceNow && millis() - g.readAt + static_cast<uint32_t>(max(0, g_cfg.pollMs)) / 2U < every) {   // chưa tới hạn: giữ giá trị cũ
+      if (g.err == MbErr::Ok) { okReads++; }
+      for (size_t k = g.first; k <= g.last; k++) { s_slots[k].hold = true; }
+      continue;
+    }
+    g.readAt = millis(); g.readOnce = true;
     buf.fill(0);
     wdtFeedSelf();
     MbErr e = MbErr::Ok;
@@ -339,7 +391,8 @@ void pollOnce() {
   heapWatchStart(HeapSlot::Poll);   // từ đây tới khi main nhận kết quả: thread poll không được cấp phát (Diag.Poll.Heap)
   const bool lease = leaseActive();   // chế độ gateway: PC lo thiết bị ngoài, board chỉ đọc I/O của chính nó
   int active = 0, okReads = 0;
-  for (auto& sl : s_slots) { sl.nextOk = false; }
+  for (auto& sl : s_slots) { sl.nextOk = false; sl.hold = false; }
+  s_forceNow = s_readAll.exchange(false);
   std::array<bool, kTcpLanes> run{};
   if (!lease) { for (const auto& g : s_groups) { if (g.tcp && s_laneTask.at(g.lane) != nullptr) { run.at(g.lane) = true; } } }
   s_laneLease = lease;
@@ -347,7 +400,7 @@ void pollOnce() {
   readGroups(false, 0, lease, active, okReads);
   for (size_t k = 0; k < kTcpLanes; k++) {
     if (!run.at(k)) { continue; }
-    while (xSemaphoreTake(s_laneDone.at(k), pdMS_TO_TICKS(500)) != pdTRUE) { wdtFeed(WD_POLL); }   // mỗi luồng TCP tự có watchdog
+    while (xSemaphoreTake(s_laneDone.at(k), pdMS_TO_TICKS(50)) != pdTRUE) { wdtFeed(WD_POLL); serviceDi(); }   // mỗi luồng TCP tự có watchdog
     active += s_laneActive.at(k); okReads += s_laneOk.at(k);
   }
   summarizeDevFaults();
@@ -382,7 +435,12 @@ void task(void*) {
     if (g_running && !g_locked) { offlineDrainWrites(); scriptDrainWrites(); pollOnce(); }   // lệnh của chương trình logic tới thiết bị ngoài, rồi đọc; bị khoá (báo mất): không làm gì
     { const uint32_t cyc = millis() - t0; s_cycLast = cyc; if (cyc > s_cycPeak) { s_cycPeak = cyc; } const Lock l; if (cyc > s_hlCycMax) { s_hlCycMax = cyc; } s_hlPollMs = static_cast<uint32_t>(max(0, g_cfg.pollMs)); }   // đo chu kỳ đọc (health: có kịp chu kỳ đặt không)
     const int wait = max(20, g_cfg.pollMs - static_cast<int>(millis() - t0));
-    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait));   // lệnh ghi xong → đánh thức đọc ngay
+    for (const uint32_t w0 = millis();;) {   // lệnh ghi xong → đọc ngay; DI đổi → chỉ cập nhật I/O board rồi chờ tiếp
+      const uint32_t gone = millis() - w0;
+      if (gone >= static_cast<uint32_t>(wait) || ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(static_cast<uint32_t>(wait) - gone)) == 0U) { break; }
+      if (!s_diDirty.load() || s_readAll.load() || s_reconf) { break; }
+      if (g_running && !g_locked) { serviceDi(); }
+    }
   }
 }
 }  // namespace
@@ -402,6 +460,7 @@ String engineStatus() { const Lock l; return g_status; }
 
 void engineBegin() {
   g_status.reserve(16);   // gán "online" / "plc_fault" / "no_devices" về sau không cấp phát lại
+  s_localJob = actJob("cập nhật DI", applyLocal);
   s_applyJob = actJob("kết quả đọc PLC", applyCycle);   // dựng MỘT lần: mỗi chu kỳ chốt kết quả không cấp phát
   xTaskCreatePinnedToCore(task, "poll", kStackPoll, nullptr, 1, &s_task, 1);
   for (size_t k = 0; k < kTcpLanes; k++) {
@@ -417,6 +476,11 @@ void engineDiag(JsonObject out) {
   tcpStatsDiag(out["Tcp"].to<JsonObject>());
   const Lock l;
   out["Fields"] = static_cast<uint32_t>(s_slots.size());
+}
+
+void engineDiChanged() {
+  s_diDirty = true;
+  if (s_task) { xTaskNotifyGive(s_task); }
 }
 
 void engineRestart() {
@@ -505,6 +569,7 @@ String engineWrite(const String& child, const String& key, double v, bool byWire
   const bool noted = actRun("lệnh ghi: xong", [&] {
     logf("Điều khiển: %s = %g → D%d", fk.c_str(), v, copy.addr);
     offlineFieldWritten(fk, v, byLogic);
+    s_readAll = true;
     if (s_task) { xTaskNotifyGive(s_task); }
   });
   if (!noted) { logf("Ghi %s: thiết bị đã nhận nhưng main bận — chương trình logic chưa biết lệnh này", fk.c_str()); }
@@ -571,7 +636,12 @@ void engineSensorFaults(JsonArray out) {
 int32_t engineAgeMs(const String& key) {
   const Lock l;
   const Slot* sl = slotOf(key);
-  return sl == nullptr || !sl->everOk ? -1 : static_cast<int32_t>(min<uint32_t>(millis() - sl->lastOk, INT32_MAX));
+  if (sl == nullptr || !sl->everOk) { return -1; }
+  // thiết bị chu kỳ riêng dài hơn chu kỳ chung: phần chờ theo lịch không tính là "số liệu cũ" (logic mất mạng / script)
+  const uint32_t poll = static_cast<uint32_t>(max(0, g_cfg.pollMs));
+  const uint32_t planned = sl->f.everyMs > poll ? sl->f.everyMs - poll : 0U;
+  const uint32_t age = millis() - sl->lastOk;
+  return static_cast<int32_t>(min<uint32_t>(age > planned ? age - planned : 0U, INT32_MAX));
 }
 
 String engineTelemetry() {
@@ -593,28 +663,35 @@ String engineTelemetry() {
 }
 
 /// Gói telemetry để GỬI: bình thường MỘT gói chung cho cả gateway; vượt `budget` byte (giới hạn bản tin 4096 của broker + server)
-/// thì tách theo THIẾT BỊ CON thành nhiều gói {"schema":2,"d":{…},"part":i,"parts":n} — không cắt giữa một thiết bị.
-/// Cùng quy tắc với GatewayApp (scada TelemetrySplit.cs). Thiết bị một mình vượt budget (quá nhiều field) bị bỏ + log.
+/// thì tách theo THIẾT BỊ CON thành nhiều gói {"schema":2,"d":{…},"part":i,"parts":n}. Thiết bị một mình vượt budget thì chia tiếp theo
+/// field qua nhiều gói (server + webapp gộp theo field) — không bỏ dữ liệu.
 std::vector<String> engineTelemetryParts(size_t budget) {
   std::vector<String> out;
   String full = engineTelemetry();
   if (!full.length()) { return out; }
   if (full.length() <= budget) { out.push_back(full); return out; }
-  JsonDocument doc;
+  JsonDocument doc(jsonPsram());
   if (deserializeJson(doc, full) || !doc["d"].is<JsonObject>()) { return out; }
   const size_t room = budget - 48;   // {"schema":2,"d":{ … },"part":NN,"parts":NN}
   std::vector<String> groups; String cur;
-  for (JsonPair kv : doc["d"].as<JsonObject>()) {
-    String e = "\"" + String(kv.key().c_str()) + "\":";
-    String v; serializeJson(kv.value(), v); e += v;
-    if (e.length() > room) {   // báo tối đa mỗi phút một lần (hàm này chạy mỗi lần gửi — 1 giây/lần khi có người xem)
-      static std::atomic<uint32_t> s_warnAt{0};   // cppcheck-suppress threadsafety-threadsafety ; atomic: main + thread cloud cùng gọi
-      if (!s_warnAt.load() || millis() - s_warnAt.load() > 60000) { s_warnAt.store(millis() | 1); logf("Thiết bị %s có quá nhiều field (%u byte) — không gửi được lên cloud", kv.key().c_str(), static_cast<unsigned>(e.length())); }
-      continue;
-    }
+  const auto add = [&](const String& e) {
     if (cur.length() && cur.length() + 1 + e.length() > room) { groups.push_back(cur); cur = ""; }
     if (cur.length()) { cur += ","; }
     cur += e;
+  };
+  for (JsonPair kv : doc["d"].as<JsonObject>()) {
+    const String head = "\"" + String(kv.key().c_str()) + "\":";
+    String v; serializeJson(kv.value(), v);
+    if (head.length() + v.length() <= room) { add(head + v); continue; }
+    String body;
+    for (JsonPair fv : kv.value().as<JsonObject>()) {
+      String one = "\"" + String(fv.key().c_str()) + "\":";
+      String val; serializeJson(fv.value(), val); one += val;
+      if (body.length() && head.length() + body.length() + one.length() + 3 > room) { add(head + "{" + body + "}"); body = ""; }
+      if (body.length()) { body += ","; }
+      body += one;
+    }
+    if (body.length()) { add(head + "{" + body + "}"); }
   }
   if (cur.length()) { groups.push_back(cur); }
   for (size_t i = 0; i < groups.size(); i++) {

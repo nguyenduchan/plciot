@@ -129,17 +129,35 @@ void storeBegin() {
   storeApply();
 }
 
+/// Lưu cấu hình: dựng JSON vào PSRAM dưới Lock (nhanh), GHI FLASH ngoài Lock — cấu hình 1024 field ghi ~3 s, thread khác gọi thì main
+/// không đứng chờ. Khoá riêng s_saveMx giữ thứ tự các lần lưu (bản chụp sau ghi sau). KHÔNG gọi khi đang giữ Lock (thứ tự: save → Lock).
 bool storeSave() {
   const BlockScope bs("store-save");
-  const Lock l;
-  g_raw["Config"]["CloudPassword"] = "";
-  g_raw["Config"].remove("GatewayKey");
-  File f = LittleFS.open(kTmp, "w");
-  if (!f) { return false; }
-  const size_t n = serializeJson(g_raw, f); f.close();
-  if (n == 0) { LittleFS.remove(kTmp); return false; }
-  // KHÔNG xoá config.json trước: mất điện giữa "xoá" và "đổi tên" sẽ mất hết cấu hình. rename của LittleFS ghi đè nguyên tử.
-  return LittleFS.rename(kTmp, kPath);
+  static SemaphoreHandle_t s_saveMx = xSemaphoreCreateRecursiveMutex();
+  lockTake(s_saveMx, "save");
+  String json;
+  {
+    const Lock l;
+    if (String(g_raw["Config"]["CloudPassword"] | "-").length()) { g_raw["Config"]["CloudPassword"] = ""; }
+    g_raw["Config"].remove("GatewayKey");
+    json.reserve(static_cast<unsigned int>(measureJson(g_raw)) + 16U);
+    serializeJson(g_raw, json);
+  }
+  bool ok = false;
+  if (File f = LittleFS.open(kTmp, "w")) {
+    size_t done = 0;
+    while (done < json.length()) {
+      const size_t n = min<size_t>(kFlashChunkBytes, json.length() - done);
+      if (f.write(reinterpret_cast<const uint8_t*>(json.c_str()) + done, n) != n) { break; }
+      done += n;
+      wdtFeedSelf(); wdtHwFeed();
+    }
+    f.close();
+    // KHÔNG xoá config.json trước: mất điện giữa "xoá" và "đổi tên" sẽ mất hết cấu hình. rename của LittleFS ghi đè nguyên tử.
+    if (done == json.length() && done > 0) { ok = LittleFS.rename(kTmp, kPath); } else { LittleFS.remove(kTmp); }
+  }
+  xSemaphoreGiveRecursive(s_saveMx);
+  return ok;
 }
 
 namespace {
@@ -205,7 +223,7 @@ void storeApply() {
   n.cloudUser = c["CloudUser"] | CLOUD_DEFAULT_USER; n.cmdKey = c["CloudCmdKey"] | "";
   n.apiUrl = c["CloudApiUrl"] | ""; n.qr = c["GatewayQr"] | ""; n.apiCa = c["CloudApiCa"] | "";
   n.sendData = c["CloudSendData"] | true;
-  n.teleMinMs = max(200, static_cast<int>(c["CloudTelemetryMinMs"] | 1000)); n.idleMs = c["CloudIdleTelemetryMs"] | 0;
+  n.teleMinMs = max(kTeleFloorMs, static_cast<int>(c["CloudTelemetryMinMs"] | kTeleFloorMs)); n.idleMs = c["CloudIdleTelemetryMs"] | 0;
   n.cmdMaxAgeSec = c["CmdMaxAgeSec"] | 10; n.remoteCmdPerSec = c["RemoteCmdPerSec"] | 5;
   n.retentionDays = c["CloudRetentionDays"] | 1; n.histIntervalSec = max(1, static_cast<int>(c["LocalHistoryIntervalSec"] | 10));
   for (const JsonObjectConst k : c["Connections"].as<JsonArrayConst>()) {
@@ -213,6 +231,7 @@ void storeApply() {
     const Proto p = protoOf(k["Protocol"] | "");
     if (p == Proto::ModbusRtu) { n.rtu = x; } else if (p == Proto::ModbusTcp) { n.tcp = x; }
   }
+  n.pack.reserve(min(c["Pack"].as<JsonArrayConst>().size(), kFieldsMax));
   for (const JsonObjectConst p : c["Pack"].as<JsonArrayConst>()) {
     if (n.pack.size() >= kFieldsMax) { logErr("Cấu hình có quá %u field: chỉ dùng %u field đầu, bỏ phần còn lại", static_cast<unsigned>(c["Pack"].as<JsonArrayConst>().size()), static_cast<unsigned>(kFieldsMax)); break; }
 #ifndef GW_SIM
@@ -221,6 +240,7 @@ void storeApply() {
       break;
     }
 #endif
+    if ((n.pack.size() & 63U) == 63U) { wdtFeedSelf(); wdtHwFeed(); }
     Field f;
     f.child = p["Child"] | ""; f.field = p["Field"] | ""; String mk = p["MqttKey"] | ""; mk.trim();
     f.wire = mk.length() ? mk : f.field;
@@ -238,6 +258,7 @@ void storeApply() {
     f.fc = String(p["Params"]["fc"] | "3") == "4" ? 4 : 3;
     f.wfc = String(p["Params"]["wfc"] | "") == "16" ? 16 : 0;
     f.bswap = String(p["Params"]["bswap"] | "") == "1";
+    f.everyMs = static_cast<uint32_t>(constrain(String(p["Params"]["every"] | "0").toInt(), 0L, static_cast<long>(kEveryMaxMs)));
     { const String a = p["Params"]["vmin"] | ""; const String b = p["Params"]["vmax"] | "";   // dải hợp lệ cảm biến (NE43)
       if (a.length()) { f.hasVmin = true; f.vmin = std::strtod(a.c_str(), nullptr); } if (b.length()) { f.hasVmax = true; f.vmax = std::strtod(b.c_str(), nullptr); } }
     { const String ra = p["Params"]["raddr"] | ""; f.raddr = ra.length() ? static_cast<int>(ra.toInt()) : -1; }
@@ -245,9 +266,9 @@ void storeApply() {
       if (a.length() || b.length()) { f.vmap = true; f.von = a.length() ? static_cast<uint16_t>(a.toInt()) : 1; f.voff = b.length() ? static_cast<uint16_t>(b.toInt()) : 0; f.ron = ro.length() ? static_cast<uint16_t>(ro.toInt()) : f.von; } }
     f.minToggleMs = static_cast<uint32_t>(constrain(static_cast<int32_t>(p["MinToggleMs"] | 0), INT32_C(0), INT32_C(3600000)));
     f.lossOffSec = static_cast<uint32_t>(constrain(static_cast<int32_t>(p["LossOffSec"] | 0), INT32_C(0), INT32_C(86400)));
-    n.pack.push_back(f);
+    n.pack.push_back(std::move(f));
   }
-  g_cfg = n;
+  g_cfg = std::move(n);
   g_packGen++;   // vòng đọc dựng lại kế hoạch đọc (engine.cpp) — chỉ lúc cấu hình đổi mới cấp phát
   // DO của board (Unit 0: D20..D27 từng kênh, D1 = cả 8) → thời gian tối thiểu giữa hai lần đổi trạng thái theo từng kênh
   uint32_t mins[8] = {0};
@@ -271,6 +292,14 @@ bool safeName(const String& s, int maxLen) {
   if (s.length() < 1 || static_cast<int>(s.length()) > maxLen) { return false; }
   for (const char ch : s) { if (!isalnum(static_cast<unsigned char>(ch)) && ch != '_' && ch != '-') { return false; } }
   return true;
+}
+String wireOf(JsonObjectConst p) { String mk = p["MqttKey"] | ""; mk.trim(); return mk.length() ? mk : String(p["Field"] | ""); }
+uint32_t wireHash(const String& child, const String& wire) {   // FNV-1a
+  uint32_t h = 2166136261U;
+  for (const char ch : child) { h = (h ^ static_cast<uint8_t>(ch)) * 16777619U; }
+  h = (h ^ 1U) * 16777619U;
+  for (const char ch : wire) { h = (h ^ static_cast<uint8_t>(ch)) * 16777619U; }
+  return h;
 }
 bool wireOk(const String& s) {
   if (s.length() < 1 || s.length() > 32) { return false; }
@@ -300,7 +329,11 @@ String storeValidate(JsonObjectConst c) {
   if (!safeName(c["Site"] | "", 48) || !safeName(c["Device"] | "", 48)) { return "Site/Device chỉ gồm chữ, số, '_' và '-'."; }
   if (static_cast<int>(c["PollMs"] | 1000) < 100) { return "Chu kỳ đọc tối thiểu 100 ms."; }
   bool useRtu = false, useTcp = false;
-  std::map<String, String> seenWire;
+  // khoá MQTT trùng: băm (thiết bị, khoá) của từng field rồi xếp — một mảng liền (PSRAM). std::map 1024 nút nằm trong RAM trong:
+  // làm cạn RAM, fopen không cấp được khoá → abort (đo 2026-12-16)
+  std::vector<std::pair<uint32_t, uint32_t>> seenWire;   // (băm, số thứ tự trong Pack)
+  seenWire.reserve(max(c["Pack"].as<JsonArrayConst>().size(), static_cast<size_t>(kExtMemMinBytes / sizeof(std::pair<uint32_t, uint32_t>))));
+  uint32_t index = 0;
   for (JsonObjectConst p : c["Pack"].as<JsonArrayConst>()) {
     const String child = p["Child"] | ""; const String field = p["Field"] | ""; const String proto = p["Protocol"] | "";
     const String what = child + "." + field;
@@ -340,12 +373,18 @@ String storeValidate(JsonObjectConst c) {
     if (proto == "ModbusRtu") { useRtu = true; } else if (!host.length()) { useTcp = true; }
     String mk = p["MqttKey"] | ""; mk.trim(); const String wire = mk.length() ? mk : field;
     if (!wireOk(wire)) { return "Pack: khoá MQTT \"" + wire + "\" của " + what + " chỉ gồm chữ, số, '_' (tối đa 32 ký tự)."; }
-    const String wk = child + "\x01" + wire;
-    if (seenWire.count(wk)) { return "Pack: khoá MQTT \"" + wire + "\" bị trùng trong thiết bị " + child + "."; }
-    seenWire[wk] = what;
+    seenWire.emplace_back(wireHash(child, wire), index++);
     if (!p["Min"].isNull() && !p["Max"].isNull() && static_cast<double>(p["Min"]) > static_cast<double>(p["Max"])) { return "Pack: Min không được lớn hơn Max."; }
     { const int32_t mt = p["MinToggleMs"] | static_cast<int32_t>(0); if (mt < 0 || mt > INT32_C(3600000)) { return what + ": thời gian tối thiểu giữa 2 lần bật/tắt phải từ 0 đến 3600 giây."; } }
     { const int32_t lo = p["LossOffSec"] | static_cast<int32_t>(0); if (lo < 0 || lo > INT32_C(86400)) { return what + ": thời gian tắt khi mất kết nối phải từ 0 đến 86400 giây."; } }
+  }
+  std::sort(seenWire.begin(), seenWire.end());
+  const JsonArrayConst pack = c["Pack"].as<JsonArrayConst>();
+  for (size_t i = 1; i < seenWire.size(); i++) {
+    if (seenWire[i].first != seenWire[i - 1].first) { continue; }
+    const JsonObjectConst a = pack[seenWire[i - 1].second]; const JsonObjectConst b = pack[seenWire[i].second];   // trùng băm (hiếm): so chuỗi thật
+    const String child = a["Child"] | ""; const String wire = wireOf(a);
+    if (child == (b["Child"] | "") && wire == wireOf(b)) { return "Pack: khoá MQTT \"" + wire + "\" bị trùng trong thiết bị " + child + "."; }
   }
   bool hasRtu = false, hasTcp = false;
   for (const JsonObjectConst k : c["Connections"].as<JsonArrayConst>()) {
@@ -395,10 +434,23 @@ Resolved resolve(const Field& p, JsonObjectConst m) {
 }
 }  // namespace
 
-FieldLook fieldLook(const Field& p) {
+ArduinoJson::Allocator* jsonPsram() { return &s_alloc; }
+
+FieldIndex::FieldIndex(JsonObjectConst fields) {
+  v_.reserve(fields.size());
+  for (const JsonPairConst kv : fields) { v_.emplace_back(kv.key().c_str(), kv.value().as<JsonObjectConst>()); }
+  std::sort(v_.begin(), v_.end(), [](const auto& a, const auto& b) { return strcmp(a.first, b.first) < 0; });
+}
+JsonObjectConst FieldIndex::find(const String& child, const String& field) const {
+  const String key = child + "." + field;
+  const auto it = std::lower_bound(v_.begin(), v_.end(), key.c_str(), [](const auto& a, const char* k) { return strcmp(a.first, k) < 0; });
+  return it != v_.end() && key == it->first ? it->second : JsonObjectConst();
+}
+
+FieldLook fieldLook(const Field& p, const FieldIndex* index) {
   const Lock l;
   FieldLook o;
-  const JsonObjectConst m = g_raw["Fields"][p.child + "." + p.field];
+  const JsonObjectConst m = index != nullptr ? index->find(p.child, p.field) : g_raw["Fields"][p.child + "." + p.field].as<JsonObjectConst>();
   const Resolved r = resolve(p, m);
   String t = g_raw["Devices"][p.child]["Title"] | ""; t.trim();
   o.devTitle = t.length() ? t : p.child; o.label = r.title; o.unit = r.unit;
@@ -423,10 +475,17 @@ String configMessage() {
     lan["active"] = mobileApWanted();   // đang cài đặt tại chỗ (đã nhấn BOOT / KTV đăng nhập) → webapp hiện + nút "Kết thúc cài đặt"
   }
   const JsonArray devs = d["devices"].to<JsonArray>();
-  const JsonObjectConst fm = g_raw["Fields"]; const JsonObjectConst dm = g_raw["Devices"];
-  std::vector<String> order;
-  for (const auto& p : g_cfg.pack) { bool seen = false; for (const auto& o : order) { if (o == p.child) { seen = true; } } if (!seen) { order.push_back(p.child); } }
-  for (const auto& child : order) {
+  const FieldIndex fm(g_raw["Fields"].as<JsonObjectConst>()); const JsonObjectConst dm = g_raw["Devices"];
+  std::vector<String> order; std::vector<std::vector<const Field*>> of;   // field gom theo thiết bị trong MỘT lượt duyệt
+  for (const auto& p : g_cfg.pack) {
+    size_t k = 0;
+    while (k < order.size() && order[k] != p.child) { k++; }
+    if (k == order.size()) { order.push_back(p.child); of.emplace_back(); }
+    of[k].push_back(&p);
+  }
+  for (size_t k = 0; k < order.size(); k++) {
+    const String& child = order[k];
+    wdtFeedSelf();
     const JsonObject dev = devs.add<JsonObject>();
     const JsonObjectConst meta = dm[child];
     String title = meta["Title"] | ""; title.trim();
@@ -434,9 +493,9 @@ String configMessage() {
     const String tpl = meta["Template"] | ""; if (tpl.length()) { dev["icon"] = tpl; }
     const String color = meta["Color"] | ""; if (color.length()) { dev["color"] = color; }
     const JsonArray fields = dev["fields"].to<JsonArray>();
-    for (const auto& p : g_cfg.pack) {
-      if (p.child != child) { continue; }
-      const JsonObjectConst m = fm[child + "." + p.field];
+    for (const Field* fp : of[k]) {
+      const Field& p = *fp;
+      const JsonObjectConst m = fm.find(child, p.field);
       const Resolved r = resolve(p, m);
       const bool writable = p.access != Access::Read;
       const bool ranged = r.kind == "tank" || r.kind == "gauge" || r.kind == "slider";
@@ -467,7 +526,7 @@ String configMessage() {
   const JsonObject keys = lg["keys"].to<JsonObject>();   // DO → "<thiết bị>.<khoá MQTT>" của nút điều khiển (webapp đặt nút hẹn giờ cạnh nút đó)
   for (const auto& p : g_cfg.pack) {
     if (!p.localIo()) { continue; }
-    const FieldLook fl = fieldLook(p);
+    const FieldLook fl = fieldLook(p, &fm);
     const String label = fl.devTitle.length() && fl.devTitle != fl.label ? fl.devTitle + " · " + fl.label : fl.label;
     if (p.addr >= 20 && p.addr <= 27 && p.access != Access::Read) { keys[String(p.addr - 19)] = p.child + "." + p.wire; }
     if (p.addr >= 20 && p.addr <= 27) { nDo[String(p.addr - 19)] = label;
@@ -476,7 +535,7 @@ String configMessage() {
   const auto nameField = [&](const String& key) {
     if (!key.length() || !nF[key].isNull()) { return; }
     for (const auto& p : g_cfg.pack) { if (p.child + "." + p.field == key) {
-      const FieldLook fl = fieldLook(p);
+      const FieldLook fl = fieldLook(p, &fm);
       String s = (fl.devTitle.length() ? fl.devTitle + " · " : String("")) + fl.label;
       if (fl.unit.length()) { s += " (" + fl.unit + ")"; }
       nF[key] = s; return;

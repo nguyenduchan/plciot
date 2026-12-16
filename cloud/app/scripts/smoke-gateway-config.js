@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { applyGatewayConfig, getGatewayConfig, sanitizeConfig } from '../src/gatewayConfig.js';
+import { applyGatewayConfig, getGatewayConfig, sanitizeConfig, isConfigPart, takeConfigPart } from '../src/gatewayConfig.js';
 import { migrateUserDevices, getDashboardFor } from '../src/userDevices.js';
 import { widgetsFromFields } from '../src/uiContract.js';
 import { normalizeTelemetryPayload } from '../src/telemetryNormalize.js';
@@ -81,6 +81,7 @@ ok(db.prepare("SELECT 1 FROM user_devices WHERE id='ud_x'").get(), 'thiết bị
 const bon = { id: 'bon1', name: 'Bồn nước', icon: 'tank', color: 'blue', fields: [
   { key: 'level', lbl: 'Mức nước', unit: '%', widget: 'tank', min: 0, max: 100, low: 15, high: 92 },
   { key: 'run', lbl: 'Bơm', widget: 'switch', writable: true, on: 'Đang chạy', off: 'Dừng' }] };
+ok(sanitizeConfig({ devices: [{ id: 'to', fields: Array.from({ length: 1024 }, (_, i) => ({ key: `f${i}` })) }] }).devices[0].fields.length === 1024, 'một thiết bị 1024 field: giữ đủ');
 const san = sanitizeConfig({ devices: [{ ...bon, icon: 'bad icon!', color: 'pink' }] }).devices[0];
 ok(san.icon === undefined && san.color === undefined, 'icon/màu lạ bị bỏ');
 applyGatewayConfig(db, { site: 'tram1', device: 'GW01', payload: cfg([bienap, bon]) });
@@ -171,6 +172,22 @@ ok(pumps.length === 2 && pumps[0].g === 'GW01' && pumps[0].title === 'Bơm A2' &
   ok(rm.ok === true, `gỡ được gateway rỗng (${rm.error || 'ok'})`);
   ok(!gatewaysOfUser(db, db.prepare('SELECT * FROM users WHERE id = 4').get()).some((g) => g.device === 'GWX'), 'gỡ xong không còn trong danh sách');
   ok(removeGateway(db, u4, 'khac', 'GWZ', { ip: 'test' }).status === 404, 'gateway không phải của mình → 404');
+}
+
+// cấu hình lớn hơn một bản tin MQTT: board gửi theo phần {cfg, i, n, z}
+{
+  const crypto = await import('node:crypto');
+  const full = JSON.stringify(cfg([bienap, quat]));
+  const id = crypto.createHash('sha256').update(full).digest('hex').slice(0, 16);
+  const raw = Buffer.from(full);
+  const parts = [0, 1, 2].map((i) => ({ cfg: id, i, n: 3, z: raw.subarray(i * Math.ceil(raw.length / 3), (i + 1) * Math.ceil(raw.length / 3)).toString('base64') }));
+  ok(isConfigPart(parts[0]) && !isConfigPart(cfg([])), 'nhận ra phần cấu hình');
+  ok(sanitizeConfig(parts[0]).error === 'config_devices_missing', 'phần lẻ không bao giờ được áp như cấu hình đầy đủ');
+  ok(takeConfigPart('a', parts[2]).wait && takeConfigPart('a', parts[0]).wait && takeConfigPart('a', parts[0]).wait, 'chờ đủ phần (đến lộn xộn, trùng)');
+  const done = takeConfigPart('a', parts[1]);
+  ok(done.ok && done.payload.devices.length === 2, 'ghép đủ phần');
+  ok(takeConfigPart('b', { ...parts[0], n: 1 }).error === 'config_part_hash', 'sai mã băm → bỏ');
+  ok(takeConfigPart('b', { ...parts[0], i: 9 }).error === 'config_part_shape', 'phần sai dạng → bỏ');
 }
 
 console.log(fails ? `FAILED ${fails}` : 'gateway-config smoke OK');

@@ -23,8 +23,10 @@ uint32_t s_gen = UINT32_MAX;
 void rebuild(uint32_t gen) {
   std::vector<Watch> next;
   const Lock l;   // duyệt thẳng g_cfg.pack dưới khoá: không chép cả danh sách field (tốn RAM trong khi nhiều thiết bị)
+  const FieldIndex index(g_raw["Fields"].as<JsonObjectConst>());
   for (const auto& f : g_cfg.pack) {
-    FieldLook lim = fieldLook(f);
+    wdtFeedSelf();
+    FieldLook lim = fieldLook(f, &index);
     if (!lim.hasLow && !lim.hasHigh) { continue; }
     Watch w; w.key = f.child + "." + f.field; w.path = f.child + "." + f.wire; w.lim = std::move(lim);
     for (const auto& o : s_watch) { if (o.path == w.path) { w.st = o.st; w.lowAt = o.lowAt; w.highAt = o.highAt; break; } }

@@ -81,6 +81,7 @@ uint32_t s_lastTele = 0, s_expediteUntil = 0, s_liveUntil = 0;
 bool s_pinIdleTele = false;   // dev.pintele: bỏ qua storeEveryMs của server (thang tải)
 uint32_t s_teleSent = 0, s_teleGapMax = 0, s_teleLate = 0, s_teleGapLast = 0;   // đo nhịp gói giám sát: số gói, khoảng cách giữa hai gói (lớn nhất / gần nhất), số lần cách > kTeleLateMs
 volatile bool s_telePending = false;
+bool s_teleNewBatch = false;   // gói giám sát vừa xếp chưa ghi phần đầu tiên (chỉ thread cloud)
 String s_lastStatus;
 uint32_t s_nextRefresh = 0, s_nextBackfill = 0;
 volatile uint8_t s_refreshQuiet = 0;           // số lần hỏi cấu hình liền nhau không có gì đổi: giãn chu kỳ (mỗi lần hỏi = một phiên TLS, tạm ngốn ~58 KB RAM trong)
@@ -120,7 +121,7 @@ volatile uint32_t s_devRetryAfter = 0;
 bool busyStatus(int st) { return st == 429 || st == 502 || st == 503 || st == 504 || (st >= 520 && st <= 524); }
 String base() { const Lock l; return "gw/" + g_cfg.mqttId; }   // dưới g_lock: g_cfg bị thay từ task khác (KHÔNG gọi khi đang giữ khoá MQTT)
 }  // namespace
-/// Logic tại biên vừa đổi đầu ra: gửi telemetry ngay (không chờ chu kỳ gửi chậm khi không ai xem webapp).
+/// Logic tại biên vừa đổi đầu ra: gửi telemetry sớm (không chờ chu kỳ gửi chậm khi không ai xem webapp; vẫn cách gói trước ≥ 1 s).
 void cloudExpedite() { s_expediteUntil = millis() + kExpediteMs; }
 namespace {
 // thông số kết nối cloud lúc nối gần nhất: cấu hình đổi mà các thông số này giữ nguyên thì KHÔNG nối lại (xem cloudRestart)
@@ -184,7 +185,7 @@ bool s_backfillWait GW_GUARDED_BY(s_outCap) = false;   // một gói gửi bù �
 
 TxQueue& queueFor(const TxMsg& m) GW_REQUIRES(s_outCap) {
   if (m.kind == "ack" || m.kind == "alert") { return s_qControl; }
-  if (m.backfill || m.kind == "rpcr" || (m.kind == "fwq" && m.payload.indexOf("\"time\"") < 0)) { return s_qBulk; }
+  if (m.backfill || m.kind == "rpcr" || (m.kind == "config" && m.reliable) || (m.kind == "fwq" && m.payload.indexOf("\"time\"") < 0)) { return s_qBulk; }
   return s_qMonitor;
 }
 
@@ -240,9 +241,11 @@ bool txWrite(const String& topic, const TxMsg& m) {
   return s_ws.write(p.data(), p.size()) == p.size();
 }
 
-/// THREAD CLOUD, khi một gói telemetry vừa được ghi thành công: đo nhịp + đặt mốc nhịp tối thiểu.
-void teleSentOk() {
-  const uint32_t now = millis();
+/// THREAD CLOUD, khi một gói telemetry vừa được ghi thành công: đo nhịp + đặt mốc nhịp tối thiểu. Mốc = lúc BẮT ĐẦU ghi phần đầu
+/// của gói, nên nhịp = max(thời gian đọc, thời gian gửi, teleMinMs) chứ không cộng thời gian gửi vào khoảng chờ.
+void teleSentOk(uint32_t now) {
+  if (!s_teleNewBatch) { return; }   // các phần sau của cùng một gói
+  s_teleNewBatch = false;
   if (s_lastTele != 0U) { s_teleGapLast = now - s_lastTele; if (s_teleGapLast > s_teleGapMax) { s_teleGapMax = s_teleGapLast; } if (s_teleGapLast > kTeleLateMs) { s_teleLate++; } }
   s_teleSent++; s_lastTele = now != 0U ? now : 1U;
 }
@@ -260,11 +263,12 @@ bool txSend(const String& b, TxQueue& t, uint32_t passStart) {
       logErr("Bỏ gói %s: %u byte vượt giới hạn %u byte của bản tin MQTT", it->kind.c_str(), static_cast<unsigned>(it->payload.length()), static_cast<unsigned>(kMqttBufferBytes));
       t.bytes -= it->payload.length(); it = t.q.erase(it); continue;
     }
+    const uint32_t wrStart = millis();
     if (!txWrite(b + "/" + it->kind, *it)) { return false; }
     sent++;
     if (it->reliable) { it->sent = true; it->at = millis(); if (it->first == 0U) { it->first = it->at != 0U ? it->at : 1U; } flying++; ++it; }
     else {
-      if (it->kind == "telemetry") { teleSentOk(); }   // gói giám sát đã đi khỏi board: mốc cho nhịp tối thiểu + cho phép lấy dữ liệu gói kế
+      if (it->kind == "telemetry") { teleSentOk(wrStart); }   // gói giám sát đã đi khỏi board: mốc cho nhịp tối thiểu
       t.bytes -= it->payload.length(); it = t.q.erase(it);
     }
   }
@@ -321,7 +325,7 @@ void txWake() {
 /// Xếp một bản tin vào hàng đợi theo loại. false = bản tin QoS 0 mà đang không có kết nối (người gọi tự gửi lại sau).
 bool publish(const char* kind, const String& payload, bool retain) {
   TxMsg m; m.kind = kind; m.payload = payload; m.retain = retain;
-  m.reliable = m.kind == "ack" || m.kind == "alert" || m.kind == "rpcr";
+  m.reliable = m.kind == "ack" || m.kind == "alert" || m.kind == "rpcr" || (m.kind == "config" && payload.startsWith("{\"cfg\":"));   // phần của cấu hình lớn (publishConfig)
   if (!m.reliable && !s_link) { return false; }
   txPush(std::move(m));
   txWake();
@@ -350,11 +354,12 @@ const String* doneAck(const String& id) {
 }
 void reject(const String& id, const String& err) { logf("Từ chối lệnh từ cloud: %s", err.c_str()); sendAck(ack(id, false, err)); }
 
-/// TelemetryGate.GapMs: vừa có lệnh → 0; có người xem → minMs; không ai xem → max(idleMs, minMs); idleMs ≤ 0 → minMs.
+/// TelemetryGate.GapMs: vừa có lệnh hoặc có người xem → minMs; không ai xem → max(idleMs, minMs); idleMs ≤ 0 → minMs.
+/// minMs ≥ kTeleFloorMs (store.cpp): không trường hợp nào gửi giám sát dày hơn 1 giây.
 uint32_t gapMs() {
-  if (static_cast<int32_t>(s_expediteUntil - millis()) > 0) { return 0; }
   // nhịp TỐI THIỂU giữa hai gói (không gửi nhanh hơn); tải nặng / đường chậm thì gói đến chậm hơn — cho phép
-  if (g_cfg.idleMs <= 0 || live()) { return static_cast<uint32_t>(max(0, g_cfg.teleMinMs)); }
+  const bool expedite = static_cast<int32_t>(s_expediteUntil - millis()) > 0;   // vừa đổi đầu ra: bỏ nhịp chậm khi không ai xem
+  if (expedite || g_cfg.idleMs <= 0 || live()) { return static_cast<uint32_t>(max(0, g_cfg.teleMinMs)); }
   return static_cast<uint32_t>(max(0, max(g_cfg.idleMs, g_cfg.teleMinMs)));
 }
 
@@ -404,6 +409,31 @@ bool b64dec(const String& s, String& out) {
 /// (định kỳ) lại nhận device_blocked và khoá lại.
 void lockByServer() {
   if (!actRun("khoá thiết bị", [] { setLocked(true, "server"); })) { logErr("Server báo thiết bị bị khoá nhưng main bận — khoá ở lần hỏi sau"); }
+}
+
+/// Bản tin <base>/config. Vừa một bản tin: gửi nguyên (retain) như cũ. Lớn hơn (≳ 150 field, broker nhận tối đa 16 KB): chia phần
+/// {"cfg":<mã>,"i","n","z":<base64 của một đoạn>} gửi QoS 1, server ghép lại (gatewayConfig.js). Server cũ không hiểu phần thì bỏ qua,
+/// cấu hình nó đang giữ còn nguyên (không có "devices"). Bản tin retain cũ phải xoá: để lại thì server đọc lại là áp cấu hình CŨ.
+void publishConfig(const String& cfg) {
+  if (!s_link) { return; }
+  {   // bộ phần của lần trước chưa gửi xong: bỏ, chỉ cấu hình mới nhất có nghĩa
+    const OutLock ol;
+    for (TxQueue* t : s_txQueues) {
+      for (auto it = t->q.begin(); it != t->q.end();) { if (it->kind == "config") { t->bytes -= it->payload.length(); it = t->q.erase(it); } else { ++it; } }
+    }
+  }
+  if (cfg.length() <= kConfigPlainMax) { publish("config", cfg, true); return; }
+  publish("config", "", true);
+  const String id = sha256Hex(reinterpret_cast<const uint8_t*>(cfg.c_str()), cfg.length()).substring(0, 16);
+  const unsigned n = (cfg.length() + kConfigPartBytes - 1U) / kConfigPartBytes;
+  for (unsigned i = 0; i < n; i++) {
+    const String z = b64enc(cfg.substring(i * kConfigPartBytes, min<unsigned>(cfg.length(), (i + 1U) * kConfigPartBytes)));
+    String s;
+    s.reserve(z.length() + 80U);
+    s += "{\"cfg\":\""; s += id; s += "\",\"i\":"; s += i; s += ",\"n\":"; s += n; s += ",\"z\":\""; s += z; s += "\"}";
+    publish("config", s, false);
+  }
+  logf("Cấu hình %u byte: gửi lên cloud thành %u phần", static_cast<unsigned>(cfg.length()), n);
 }
 
 void rpcReply(const String& rid, int st, const String& body) {
@@ -939,7 +969,10 @@ bool doRegister(const String& api, const String& loginJson, String& msg) {
   body["fp"] = fingerprint(); body["pubkey"] = idPublicKey(); body["ts"] = ts;
   body["sig"] = idSign("register|" + String(uid) + "|" + String(ts));
   body["solution"] = g_cfg.solution;
-  JsonDocument cfgMsg; deserializeJson(cfgMsg, configMessage()); body["config"] = cfgMsg;
+  // đăng ký qua HTTPS: server chỉ nhận bản khai nhỏ — cấu hình lớn khai rỗng, gửi đủ theo phần sau khi nối MQTT (publishConfig)
+  String cm = configMessage();
+  if (cm.length() > kConfigPlainMax) { cm = "{\"devices\":[]}"; }
+  JsonDocument cfgMsg; deserializeJson(cfgMsg, cm); body["config"] = cfgMsg;
   String req, resp; serializeJson(body, req);
   stage("đã dựng yêu cầu");
   logf("Đăng ký: yêu cầu %u B tới %s", static_cast<unsigned>(req.length()), apiBase(api).c_str());
@@ -1331,7 +1364,7 @@ bool connectMqtt() {
   publish("status", s_lastStatus, true);
   publishLinkKind(true);
   wdtFeedSelf();
-  publish("config", cfgMsg, true);
+  publishConfig(cfgMsg);
   s_telePending = true;
   return true;
 }
@@ -1525,7 +1558,7 @@ void cloudLoop() {
     s_ws.stop(); s_nextTry = 0; s_backoff = kMqttBackoffMinMs; s_connFails = 0; s_mqttBusy.clear(); s_link = false;
     s_state = St::Disconnected;   // tự ngắt có chủ đích (đổi cấu hình / đổi đường mạng): nối lại NGAY, không chờ ngẫu nhiên như khi rớt
   }
-  if (s_republish) { s_republish = false; if (s_link) { publish("config", configMessage(), true); s_telePending = true; } }
+  if (s_republish) { s_republish = false; if (s_link) { publishConfig(configMessage()); s_telePending = true; } }
   if (!want) {
     if (s_state == St::Connected) {   // đang nối thì phải thôi: ghi vì sao
       const String mf = modemTakeFault();
@@ -1654,11 +1687,12 @@ void cloudLoop() {
     }
   }
 
-  // Gói giám sát kéo theo hàng đợi (số gói cố định): chỉ lấy dữ liệu + xếp vào khi gói trước ĐÃ GỬI XONG (teleSentOk) và cách lần gửi xong
-  // trước ≥ gapMs (không nhanh hơn teleMinMs; chậm hơn thì chấp nhận). Cờ s_telePending chốt "có số liệu mới" — dữ liệu lấy lúc xếp, luôn mới nhất.
+  // Đọc (thread poll) và gửi (thread cloud) chạy song song. Chỉ lấy dữ liệu + xếp vào khi gói trước ĐÃ GỬI XONG và cách lúc BẮT ĐẦU gửi
+  // gói trước ≥ gapMs (không nhanh hơn teleMinMs ≥ 1 s; đọc hoặc gửi lâu hơn thì nhịp = cái lâu hơn). Cờ s_telePending chốt "có số liệu mới" — dữ liệu lấy lúc xếp, luôn mới nhất.
   if (s_telePending && g_cfg.sendData && !g_locked && millis() - s_lastTele >= gapMs() && !teleQueued()) {
     // MỘT gói chung cho cả gateway; vượt giới hạn bản tin (4096) thì tách theo thiết bị con (part/parts) — xếp liền nhau, cùng một nhịp
     const auto parts = engineTelemetryParts();
+    s_teleNewBatch = true;
     for (const auto& p : parts) { publish("telemetry", p, true); }
     s_telePending = false;
   }

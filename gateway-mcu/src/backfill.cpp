@@ -83,8 +83,19 @@ bool backfillNext(String& payload) {
       continue;
     }
     f.seek(s_pos);
-    const String line = f.readStringUntil('\n');
-    s_nextPos = f.position(); f.close();
+    String line;
+    size_t used = 0;
+    static std::array<uint8_t, 512> blk{};   // chỉ main; theo khối: đọc từng byte một dòng 15 KB mất ~0,5 s
+    for (;;) {
+      const int n = static_cast<int>(f.read(blk.data(), blk.size()));
+      if (n <= 0) { break; }
+      const auto* nl = static_cast<const uint8_t*>(memchr(blk.data(), '\n', static_cast<size_t>(n)));
+      const size_t take = nl != nullptr ? static_cast<size_t>(nl - blk.data()) : static_cast<size_t>(n);
+      line.concat(reinterpret_cast<const char*>(blk.data()), static_cast<unsigned int>(take));
+      used += take + (nl != nullptr ? 1U : 0U);
+      if (nl != nullptr) { break; }
+    }
+    s_nextPos = s_pos + used; f.close();
     const int tab = line.indexOf('\t');
     const int64_t ts = tab > 0 ? strtoll(line.substring(0, static_cast<unsigned>(tab)).c_str(), nullptr, 10) : 0;   // strtoll: không có hành vi không xác định khi tràn (CERT ERR34)
     if (tab <= 0 || (oldest > 0 && ts < oldest)) { s_pos = s_nextPos; continue; }   // hỏng / quá hạn lưu của gói: cloud không nhận → bỏ

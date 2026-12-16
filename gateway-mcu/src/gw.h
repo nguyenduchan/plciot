@@ -88,6 +88,7 @@ struct Field {
   [[nodiscard]] bool validValue(double v) const { return !(hasVmin && v < vmin) && !(hasVmax && v > vmax); }
   Proto proto = Proto::None; Access access = Access::ReadWrite; DType type = DType::UInt16;
   bool swap = false, enabled = true; int unit = 1;
+  uint32_t everyMs = 0;              // Params.every: chu kỳ đọc RIÊNG của thiết bị ngoài (ms); 0 = theo PollMs chung. I/O board bỏ qua
   uint32_t minToggleMs = 0;          // đầu ra số: ms tối thiểu giữa hai lần ĐỔI trạng thái (PackMap.MinToggleMs), 0 = không giới hạn
   uint32_t lossOffSec = 0;           // DO board: mất người điều khiển quá ngần này giây → tự TẮT (PackMap.LossOffSec), 0 = giữ nguyên
   // Tuỳ chọn Modbus riêng của board (PackMap.Params — gateway PC giữ nguyên nhưng không dùng): đặt bởi mẫu thiết bị (trang cài đặt điện thoại)
@@ -221,7 +222,17 @@ void setCloudPassword(const String& v);
 String configMessage();                          // bản tin <base>/config (ConfigBuilder.cs)
 /// Nhãn/đơn vị/ngưỡng hiển thị của field (MetaDescriber của GatewayApp): ngưỡng chỉ có với kiểu bồn/đồng hồ.
 struct FieldLook { String devTitle, label, unit; bool hasLow = false, hasHigh = false; double low = 0, high = 0; };
-FieldLook fieldLook(const Field& f);
+/// Tra nhanh g_raw["Fields"]["<child>.<field>"]: ArduinoJson tìm tuyến tính nên tra từng field của cấu hình 1024 field là O(n²) (vài
+/// giây, giữ main quá hạn watchdog). Dựng một lần cho mỗi lượt duyệt, chỉ sống trong lúc còn giữ Lock.
+class FieldIndex {
+ public:
+  explicit FieldIndex(JsonObjectConst fields);
+  [[nodiscard]] JsonObjectConst find(const String& child, const String& field) const;
+ private:
+  std::vector<std::pair<const char*, JsonObjectConst>> v_;   // xếp theo khoá
+};
+FieldLook fieldLook(const Field& f, const FieldIndex* index = nullptr);
+ArduinoJson::Allocator* jsonPsram();             // bộ cấp phát PSRAM cho tài liệu JSON lớn (cấu hình)
 
 // ---------------------------------------------------------------- net.cpp: cấu hình IP (NVS, tách khỏi ApiConfig — admin đẩy cấu hình thiết bị không đụng tới)
 struct NetCfg { bool dhcp = false, autoIp = false; String ip, mask, gw, dns; };   // autoIp: DHCP, không có thì NET_AUTO_IP (dhcp = true)
@@ -426,6 +437,7 @@ extern bool g_running;
 extern String g_status;                          // online | plc_fault | no_devices | đã dừng — task poll ghi (giữ Lock); task khác đọc qua engineStatus()
 String engineStatus();                           // bản sao g_status (giữ Lock) — String đọc trong lúc task khác gán là dùng vùng nhớ đã giải phóng
 void engineBegin();
+void engineDiChanged();                          // task di: DI vừa đổi mức (đã lọc rung) → thread poll cập nhật ngay, không chờ vòng RS485
 void engineRestart();                            // cấu hình đổi: bỏ giá trị cũ, đọc lại ngay
 /// "" = ok, còn lại mã lỗi (read_only, value_out_of_range, logic_need…). byLogic = lệnh do chương trình logic (offline.cpp) quyết định.
 [[nodiscard]] String engineWrite(const String& child, const String& key, double v, bool byWire, bool byLogic = false);

@@ -146,6 +146,7 @@ const uint32_t kHealthCrashWarn = 1, kHealthCrashCrit = 3;                   // 
 const uint32_t kMemLowMs = 60000;            // …liên tục ngần này → khởi động lại "wdt:mem"
 const uint32_t kHealthLogMs = 10UL * 60 * 1000;   // nhật ký sức khoẻ (USB)
 // hàng đợi tác vụ của main thread (actions.cpp)
+const uint32_t kConfigStepWaitMs = 30000;    // lưu / áp cấu hình: mỗi bước chờ tới lượt trên main tối đa (không bỏ dở giữa chừng)
 const uint32_t kActWaitMs = 5000;            // thread khác chờ tới lượt trên main tối đa → quá hạn: huỷ, "busy"
 const size_t kActQueueMax = 32;              // tác vụ chờ tối đa — đầy thì từ chối ngay
 const uint32_t kActBudgetMs = 50;            // main chạy tác vụ tối đa ngần này mỗi lượt rồi làm việc định kỳ (BOOT, LED…)
@@ -204,6 +205,8 @@ const uint32_t kMqttRejoinMaxMs = 30000;     // mất kết nối giữa chừng
 const uint32_t kMqttLocalRejoinMs = 1500;    // đứt do mất byte trên RS485 của chính board: nối lại sớm
 const uint32_t kMqttBootJitterMaxMs = 15000; // khởi động: lần nối đầu chờ ngẫu nhiên 0–15 s (cả khu vực có điện lại cùng lúc)
 const uint32_t kMqttResolveMs = 4000;        // DNS tên broker (thường 0: broker theo IP / đã đệm)
+const unsigned kConfigPlainMax = 16000;      // bản tin config tới ngần này byte gửi nguyên (broker max_packet_size 16384, trừ topic + đầu gói)
+const unsigned kConfigPartBytes = 9000;      // lớn hơn: mỗi phần ngần này byte (base64 ≈ 12 KB)
 const uint16_t kMqttBufferBytes = 16384 + 512;   // bản tin config tối đa 16 KB (max_packet_size của broker)
 // HTTPS tới server
 const int kOnCloudTries = 3;                 // HTTPS nhờ task cloud: số lượt chờ (mỗi lượt kHttpWaitMs) trước khi báo busy
@@ -269,6 +272,7 @@ const uint32_t kExpediteMs = 3000;           // sau lệnh / logic đổi đầu
 const uint32_t kSeenIdTtlMs = 300000;        // nhớ id lệnh đã thấy (chống phát lại)
 const size_t kSeenIdMax = 512;
 const unsigned kRpcPartChars = 1400;         // trả lời cài đặt từ xa chia phần (server chặn gói > 4 KB; board 0.5.1 rớt khi trả lời nhiều phần 3000)
+const size_t kFlashChunkBytes = 4096;       // storeSave: ghi cấu hình xuống flash theo khối ngần này, báo sống giữa các khối
 const size_t kFieldsMax = 1024;              // tổng số field (Pack) tối đa của board: quá thì bỏ phần dư + ghi lỗi (mỗi field tốn ~1 KB RAM trong ở các bản sao)
 const size_t kCustomFieldsMax = 40;          // thiết bị RS485 chủ gateway tự khai: số thanh ghi tối đa
 const uint32_t kRpcMaxAgeMs = 60000;         // rpc lệch giờ quá ngần này → stale_rpc
@@ -277,7 +281,7 @@ const unsigned kRpcMaxBytes = 16000, kCmdMaxBytes = 1024;
 // ba hàng đợi gửi độc lập: số gói / số byte tối đa mỗi hàng
 const size_t kTxControlMax = 32, kTxControlBytes = size_t{16} * 1024;
 const size_t kTxMonitorMax = 24, kTxMonitorBytes = size_t{64} * 1024;   // config ≤ 16 KB + các phần telemetry
-const size_t kTxBulkMax = 80, kTxBulkBytes = size_t{256} * 1024;        // ≥ 64 phần của một trả lời rpc dài nhất (~3 KB / phần)
+const size_t kTxBulkMax = 280, kTxBulkBytes = size_t{512} * 1024;       // ≥ 256 phần của một trả lời rpc dài nhất (MAX_PARTS ở server, ~1,5 KB / phần)
 const size_t kRelInflight = 8;               // số tin đang chờ PUBACK cùng lúc
 const size_t kRelBulkInflight = 2;           // … trong đó trả lời cài đặt từ xa / gửi bù (việc phụ)
 const uint32_t kRelAckMs = 10000;            // quá hạn chưa có PUBACK → gửi lại
@@ -314,6 +318,10 @@ const uint32_t kRefreshClaimedMs = 300000, kRefreshUnclaimedMs = 60000; // chu k
 const unsigned kRefreshQuietMax = 2;         // không có gì đổi: giãn 5 → 10 → 20 phút (mỗi lần hỏi = một phiên TLS tạm ngốn ~58 KB RAM trong)
 const uint32_t kFirstRefreshMs = 5000;       // sau khi nối MQTT
 const int kLiveTtlMinSec = 5, kLiveTtlMaxSec = 600, kLiveTtlDefSec = 60;   // "có người xem webapp"
+const uint32_t kEveryMaxMs = 60000;          // chu kỳ đọc riêng của một thiết bị: tối đa
+const uint32_t kDiPushMinMs = 50;            // DI đổi dồn dập: cập nhật ngoài vòng đọc cách nhau ít nhất ngần này
+const uint32_t kDiExpediteMs = 10000;        // DI đổi thì gửi cloud ngay cả khi không ai xem, nhưng tối đa một lần mỗi ngần này (ngõ đếm xung không làm tốn data)
+const int kTeleFloorMs = 1000;              // nhịp gửi giám sát nhanh nhất: cấu hình / server đặt thấp hơn cũng dùng 1 s
 const uint32_t kTeleLateMs = 1500;           // gói giám sát cách nhau quá ngần này (khi nhịp 1 s) = trễ: đếm ở Diag.Tele.Late
 // debug từ xa (debug.cpp)
 const size_t kModemProfileCmds = 8;                  // số lệnh tối đa trong một chuỗi lệnh của hồ sơ modem

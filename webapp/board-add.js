@@ -399,7 +399,7 @@
 
   async function regSheet(child, eth) {
     const old = eth && child ? ethDevs().find((x) => x.Child === child) : null;
-    F = { child: child || '', title: '', unit: eth ? 1 : nextFree(), regs: [newReg()], read: {}, note: '', saved: Boolean(child),
+    F = { child: child || '', title: '', unit: eth ? 1 : nextFree(), regs: [newReg()], read: {}, note: '', saved: Boolean(child), every: (child && S?.Devices?.find((x) => x.Child === child)?.Every) || 0,
       tcp: eth ? { Host: old?.Host || '', Port: old?.Port || 502 } : null };
     if (!child) return sheetReg();
     const mine = F;
@@ -445,6 +445,11 @@
     sheetReg();
   }
 
+  const EVERY = [[0, 'Theo chu kỳ chung'], [1000, '1 giây'], [2000, '2 giây'], [5000, '5 giây'], [10000, '10 giây'], [30000, '30 giây'], [60000, '60 giây']];
+  const everyHtml = () => (S?.DevEvery ? `<label>Chu kỳ đọc thiết bị này</label><select id="ev">${EVERY.map(([v, n]) => `<option value="${v}"${v === (F.every || 0) ? ' selected' : ''}>${n}</option>`).join('')}</select><p class="muted">Thiết bị đổi chậm (công tơ, nhiệt độ) đặt chu kỳ dài để thiết bị khác được đọc nhanh hơn.</p>` : '');
+  const everyWire = (sh) => { const el = $('#ev', sh); if (el) el.onchange = () => { F.every = Number(el.value); F.saved = false; }; };
+  const everyArg = () => (S?.DevEvery ? F.every || 0 : undefined);
+
   function sheetReg() {
     const used = unitUser(F.unit);
     const wrap = $('#ba-sheet .in', box); const top = wrap?.scrollTop || 0;
@@ -456,6 +461,7 @@
       <label>Địa chỉ trạm (Slave ID)</label>
       <div class="stepper"><button type="button" data-u="-1">−</button><input id="un" type="number" inputmode="numeric" min="1" max="247" value="${F.unit}" class="${used ? 'err' : ''}"><button type="button" data-u="1">+</button></div>
       ${used ? `<div class="errtx">Địa chỉ ID ${F.unit} đã dùng cho "${esc(used.Title)}", chọn số khác (gợi ý: ID ${nextFree(F.unit)}).</div>` : ''}
+      ${everyHtml()}
       <p class="muted">Chưa rõ thiết bị? Thêm vài thanh ghi liên tiếp, bấm “Đọc thử”, giữ lại thanh ghi ra số đúng.</p>
       <datalist id="ba-names">${NAMES.map(([n]) => `<option value="${n}">`).join('')}</datalist><datalist id="ba-scales"><option value="1"><option value="10"><option value="100"><option value="1000"></datalist>
       <label>Thanh ghi</label>${F.regs.map(regHtml).join('')}
@@ -466,6 +472,7 @@
     const again = $('#ba-sheet .in', box); if (again) again.scrollTop = top;
     const dirty = (r) => { F.saved = false; if (r) delete F.read[r.key]; };
     $('#ti', sh).oninput = (e) => { F.title = e.target.value; };
+    everyWire(sh);
     const he = $('#hweth', sh); if (he) he.onclick = () => hwSheet('eth', { model: F.model, serial: F.serial });
     const use = $('#usetpl', sh);
     if (use) use.onchange = () => { useTpl(use.value); };
@@ -517,7 +524,7 @@
     const bad = regErr(); if (bad) return toast(bad, 'bad');
     const mine = F; const btn = $('#ssave', box); btn.disabled = true; btn.textContent = 'Đang lưu…';
     if (!await saveAlerts()) { if (F === mine) sheetReg(); return; }
-    const j = await mut('POST', '/api/m/device', { Custom: toTpl(), Unit: F.unit, Title: F.title.trim(), Child: F.child || undefined, Tcp: F.tcp || undefined });
+    const j = await mut('POST', '/api/m/device', { Custom: toTpl(), Unit: F.unit, Title: F.title.trim(), Child: F.child || undefined, Tcp: F.tcp || undefined, Every: everyArg() });
     if (!box || F !== mine) return;
     if (!j.Ok) { if (j.Suggest) F.unit = j.Suggest; toast(j.Msg || j.Err || 'Không lưu được', 'bad'); return sheetReg(); }
     if (j.Queued) { closeSheet(); toast(j.Msg, 'ok'); return draw(); }
@@ -542,7 +549,7 @@
 
   async function tplSheet(child) {
     const d = child ? devs('rs485').find((x) => x.Child === child) : null;
-    F = { child: child || '', tpl: d ? d.Model : '', unit: d ? d.Unit : nextFree(), title: d ? d.Title : '', show: d ? d.Fields.map((f) => f.Field) : null };
+    F = { child: child || '', tpl: d ? d.Model : '', unit: d ? d.Unit : nextFree(), title: d ? d.Title : '', show: d ? d.Fields.map((f) => f.Field) : null, every: d?.Every || 0 };
     openSheet('<p class="muted">Đang tải…</p>');
     if (!CAT) { const c = await m('POST', '/api/m/catalog', {}); if (c.Ok) CAT = c.Templates || []; else { closeSheet(); return toast(c.Msg || 'Không tải được thiết bị mẫu', 'bad'); } }
     sheetDev();
@@ -557,7 +564,7 @@
       <label>2. Địa chỉ trạm (Slave ID)</label>
       <div class="stepper"><button type="button" data-u="-1">−</button><input id="un" type="number" inputmode="numeric" min="1" max="247" value="${F.unit}" class="${used ? 'err' : ''}"><button type="button" data-u="1">+</button></div>
       ${used ? `<div class="errtx">Địa chỉ ID ${F.unit} đã dùng cho "${esc(used.Title)}", vui lòng chọn số khác (gợi ý: ID ${nextFree(F.unit)}).</div>` : ''}
-      <label>3. Tên gọi hiển thị trên app</label><input id="ti" placeholder="${esc(t ? t.name : 'Ví dụ: Quạt hút xưởng 1')}" value="${esc(F.title)}">`;
+      <label>3. Tên gọi hiển thị trên app</label><input id="ti" placeholder="${esc(t ? t.name : 'Ví dụ: Quạt hút xưởng 1')}" value="${esc(F.title)}">${everyHtml()}`;
     if (t) {
       const show = F.show || t.fields.filter((f) => f.show !== false).map((f) => f.key); F.show = show;
       h += `<label>Thông số hiện trên app chủ xưởng</label>${t.fields.map((f) => `<label class="chk"><input type="checkbox" data-f="${esc(f.key)}"${show.includes(f.key) ? ' checked' : ''}><span>${esc(f.label)}${f.unit ? ` (${esc(f.unit)})` : ''}${f.access === 'w' ? ' <small class="muted">· lệnh</small>' : f.access === 'rw' ? ' <small class="muted">· đọc/ghi</small>' : ''}</span></label>`).join('')}<div id="pp2"></div>`;
@@ -569,6 +576,7 @@
     sh.querySelectorAll('[data-u]').forEach((b) => { b.onclick = () => { F.unit = Math.min(247, Math.max(1, F.unit + Number(b.dataset.u))); sheetDev(); }; });
     $('#un', sh).onchange = (e) => { F.unit = Math.min(247, Math.max(1, +e.target.value || 1)); sheetDev(); };
     $('#ti', sh).oninput = (e) => { F.title = e.target.value; };
+    everyWire(sh);
     sh.querySelectorAll('[data-f]').forEach((c) => { c.onchange = () => { F.show = F.show.filter((x) => x !== c.dataset.f); if (c.checked) F.show.push(c.dataset.f); }; });
     $('#scancel', sh).onclick = closeSheet;
     $('#sprobe', sh)?.addEventListener('click', async () => {
@@ -579,7 +587,7 @@
     withAlerts($('#ssave', sh));
     $('#ssave', sh).onclick = async () => {
       if (!await saveAlerts()) return;
-      const j = await mut('POST', '/api/m/device', { Template: F.tpl, Unit: F.unit, Title: F.title.trim(), Show: F.show, Child: F.child || undefined });
+      const j = await mut('POST', '/api/m/device', { Template: F.tpl, Unit: F.unit, Title: F.title.trim(), Show: F.show, Child: F.child || undefined, Every: everyArg() });
       if (!j.Ok) { if (j.Suggest) F.unit = j.Suggest; toast(j.Msg || j.Err, 'bad'); return sheetDev(); }
       closeSheet(); toast(j.Msg || 'Đã lưu — bấm "Đọc thử" để kiểm tra đấu dây', j.Msg ? '' : 'ok'); draw();
       window.DevicesUi?.load?.().catch(() => {});

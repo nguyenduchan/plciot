@@ -226,12 +226,15 @@ void hState() {
     // link / QR kích hoạt = quyền nhận board → chỉ đưa cho người cài tại chỗ, không qua relay / phiên mở từ webapp
     if (!a["Registered"].as<bool>() && !s_remoteTech && !apiRpcCaller().length()) { claimState(a); } }
   d["TcpOk"] = true;    // board thêm được thiết bị sau module Ethernet (IP riêng từng thiết bị)
+  d["DevEvery"] = true;   // board nhận chu kỳ đọc riêng từng thiết bị (webapp hiện ô chọn)
   d["Custom"] = true;   // board nhận danh sách thanh ghi khai tay (webapp hiện màn nhập từng thanh ghi)
   d["Rev"] = g_rev; d["Enabled"] = mobileEnabled(); d["Remote"] = apiRpcCaller().length() > 0;
   { String w, e; netLan(w, e); const JsonObject n = d["Net"].to<JsonObject>(); n["Wifi"] = w; n["Eth"] = e; n["Ap"] = mobileApWanted(); }   // địa chỉ board trong mạng (lần sau vào thẳng)
   { const JsonArray t = d["Techs"].to<JsonArray>(); const uint32_t now = millis(); for (const auto& x : s_tech) { if (now - x.last <= kMobileIdleMs) { t.add(x.name); } } }
   if (s_lastRev >= 0) { const JsonObject lc = d["LastChange"].to<JsonObject>(); lc["By"] = s_lastBy; lc["What"] = s_lastWhat; lc["Rev"] = s_lastRev; }
-  JsonDocument raw; copyRaw(raw);
+  {
+  const Lock lk;   // đọc thẳng g_raw (chép cả cấu hình 1024 field mất ~1 s); chỉ ĐỌC
+  JsonDocument& raw = g_raw;
   const JsonObject cfg = raw["Config"];
   const JsonObject port = d["Port"].to<JsonObject>();
   const JsonObject k = rtuConn(cfg);
@@ -242,34 +245,43 @@ void hState() {
   for (int i = 0; i < 8; i++) { adi.add((di >> i) & 1); ado.add((dout >> i) & 1); }
   // thiết bị theo thứ tự xuất hiện
   const JsonArray devs = d["Devices"].to<JsonArray>();
-  std::vector<String> order;
-  for (const JsonObject p : cfg["Pack"].as<JsonArray>()) { const String c = p["Child"] | ""; if (std::find(order.begin(), order.end(), c) == order.end()) { order.push_back(c); } }
-  JsonDocument vals; const JsonObject vo = vals.to<JsonObject>(); engineValues(vo);
-  for (const auto& c : order) {
+  std::vector<String> order; std::vector<std::vector<JsonObject>> of;   // field gom theo thiết bị trong MỘT lượt duyệt
+  for (const JsonObject p : cfg["Pack"].as<JsonArray>()) {
+    const String c = p["Child"] | "";
+    size_t k = 0;
+    while (k < order.size() && order[k] != c) { k++; }
+    if (k == order.size()) { order.push_back(c); of.emplace_back(); }
+    of[k].push_back(p);
+  }
+  const FieldIndex fieldMeta(raw["Fields"].as<JsonObjectConst>());
+  for (size_t ci = 0; ci < order.size(); ci++) {
+    const String& c = order[ci];
+    wdtFeedSelf();
     const JsonObject o = devs.add<JsonObject>();
     const JsonObject meta = raw["Devices"][c];
     o["Child"] = c; o["Title"] = childTitle(raw, c); o["Icon"] = String(meta["Template"] | ""); o["Model"] = String(meta["Model"] | "");
     String kind = "other"; int unit = -1, ch = 0;
     const JsonArray fs = o["Fields"].to<JsonArray>();
     bool paused = false;
-    for (const JsonObject p : cfg["Pack"].as<JsonArray>()) {
-      if (c != (p["Child"] | "")) { continue; }
+    for (const JsonObject p : of[ci]) {
+      if (const int ev = String(p["Params"]["every"] | "0").toInt(); ev > 0) { o["Every"] = ev; }
       const String proto = p["Protocol"] | ""; const int u = String(p["Params"]["unit"] | "1").toInt(); const int a = p["Address"] | 0;
       if (proto == "ModbusRtu" && u == 0) { kind = "dio"; if (a >= 20 && a <= 27 && !ch) { ch = a - 19; } else if (a >= 10 && a <= 17 && !ch) { ch = -(a - 9); } }
       else if (proto == "ModbusRtu") { kind = "rs485"; unit = u; }
       else if (proto == "ModbusTcp" && kind == "other") { kind = "tcp"; unit = u; const String h = p["Params"]["host"] | ""; if (h.length()) { o["Host"] = h; o["Port"] = String(p["Params"]["port"] | "502").toInt(); } }
       if (!(p["Enabled"] | true)) { paused = true; }
       const String f = p["Field"] | "";
-      const JsonObject m = raw["Fields"][c + "." + f];
+      const JsonObjectConst m = fieldMeta.find(c, f);
       const JsonObject x = fs.add<JsonObject>();
       x["Field"] = f; const String t = m["Title"] | ""; x["Label"] = t.length() ? t : f; x["Unit"] = String(m["Unit"] | ""); x["Access"] = String(p["Access"] | "ReadWrite");
       x["Kind"] = String(m["Kind"] | "auto"); x["On"] = String(m["OnText"] | ""); x["Off"] = String(m["OffText"] | "");
       if (String(p["Params"]["ron"] | "") == "0" && String(p["Params"]["von"] | "") == "1") { x["Nc"] = true; }   // đọc đảo (tiếp điểm thường đóng)
       if (!p["Min"].isNull()) { x["Min"] = p["Min"]; }
       if (!p["Max"].isNull()) { x["Max"] = p["Max"]; }
-      const String key = c + "." + f; if (!vo[key].isNull()) { x["Value"] = vo[key]; }
+      if (double v = 0; engineLatest(c + "." + f, v)) { x["Value"] = v; }
     }
     o["Kind"] = kind; if (unit >= 0) { o["Unit"] = unit; } if (ch) { o["Ch"] = ch; } if (paused) { o["Paused"] = true; }
+  }
   }
   modemStatus(d["Modem"].to<JsonObject>());
   sendDoc(d);
@@ -410,6 +422,9 @@ void hDevice() {
     sendDoc(o, 409); return;
   }
   const bool editing = child.length() > 0;
+  int every = d["Every"] | -1;   // không gửi = giữ chu kỳ cũ
+  if (every < 0) { every = 0; for (const JsonObject p : nd["Config"]["Pack"].as<JsonArray>()) { if (editing && child == (p["Child"] | "")) { every = String(p["Params"]["every"] | "0").toInt(); break; } } }
+  if (every != 0 && (every < 200 || every > static_cast<int>(kEveryMaxMs))) { fail("bad_poll", "Chu kỳ đọc của thiết bị từ 0,2 đến 60 giây."); return; }
   if (editing) { removeChild(nd, child); } else { child = newChild(nd, custom.isNull() ? tid : String(tpl["id"] | "rs485")); }
   const JsonObject cfg = nd["Config"];
   const bool hadPort = !rtuConn(cfg).isNull() && !host.length();
@@ -418,6 +433,7 @@ void hDevice() {
   tplPack(tpl, unit, child, show, cfg["Pack"].as<JsonArray>(), nd["Fields"].as<JsonObject>());
   if (!childExists(nd, child)) { fail("no_fields", "Chọn ít nhất một thông số để hiển thị."); return; }
   if (host.length()) { toTcp(cfg["Pack"].as<JsonArray>(), child, host, port); }
+  if (every > 0) { for (const JsonObject p : cfg["Pack"].as<JsonArray>()) { if (child == (p["Child"] | "")) { p["Params"]["every"] = String(every); } } }
   const JsonObject dm = nd["Devices"][child].to<JsonObject>();
   dm["Title"] = title; dm["Template"] = String(tpl["icon"] | "dev"); dm["Icon"] = ""; dm["Color"] = ""; dm["Model"] = tid;
   if (!commit(nd, String(editing ? "sửa" : "thêm") + " thiết bị " + String(host.length() ? "Ethernet \"" : "RS485 \"") + title + "\" (" + tid + ", ID " + String(unit) + ")")) { return; }

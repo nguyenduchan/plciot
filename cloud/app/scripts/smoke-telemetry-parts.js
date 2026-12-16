@@ -50,6 +50,18 @@ const rows = agg.sweep(base + 61_000);
 const d = rows.length ? JSON.parse(rows[0].payload).d : {};
 ok(rows.length === 1 && d.pump && d.tank && d.valve, 'gộp 1 phút: một dòng đủ thiết bị của mọi phần');
 
+// Một lần gửi nhiều phần chỉ tính MỘT gói vào giới hạn chống dồn (120/phút); phần 2+ có trần riêng, không tự chặn
+const { evaluateIngest } = await import('../src/policy.js');
+const reasons = new Set();
+for (let k = 0; k < 100; k++) {
+  for (let part = 1; part <= 6; part++) {
+    const v = evaluateIngest(db, { topic: 'gw/x/telemetry', parsed: { site: 'fs', device: 'fg', kind: 'telemetry', tenant: 'default' },
+      payloadBuf: Buffer.from(JSON.stringify({ schema: 2, d: { a: { [`f${part}`]: 1 } }, part, parts: 6 })) });
+    if (!v.allow) reasons.add(v.reason);
+  }
+}
+ok(!reasons.has('flood') && !reasons.has('part_rate') && !reasons.has('blocked'), '100 lần gửi x 6 phần trong 1 phút: không bị coi là flood');
+
 db.close();
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* */ }
 console.log(fails ? `\n${fails} FAILED` : '\nsmoke-telemetry-parts OK');

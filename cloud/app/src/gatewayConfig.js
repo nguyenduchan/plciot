@@ -19,8 +19,38 @@ import crypto from 'node:crypto';
 const ID = /^[a-zA-Z0-9_-]{1,48}$/;
 const KEY = /^[A-Za-z0-9_]{1,32}$/;
 export const MAX_CONFIG_BYTES = Number(process.env.POLICY_MAX_CONFIG_BYTES || 16384);
-const MAX_DEVICES = 64;
-const MAX_FIELDS = 32;
+// Trần phải ≥ sức chứa của board (kFieldsMax = 1024 field, có thể dồn vào MỘT thiết bị con): thấp hơn là webapp âm thầm thiếu dữ liệu.
+const MAX_DEVICES = 256;
+const MAX_FIELDS = 1024;
+
+// Cấu hình lớn hơn một bản tin MQTT: board gửi nhiều phần {cfg, i, n, z: base64}, cfg = 16 hex đầu của SHA-256 bản đầy đủ.
+const PART_MAX = 64;
+const ASSEMBLED_MAX = 512 * 1024;
+const PART_TTL_MS = 5 * 60_000;
+const pending = new Map(); // khoá gateway -> { id, n, parts, at }
+
+export const isConfigPart = (p) => !!p && typeof p === 'object' && typeof p.cfg === 'string';
+
+/** Nhận một phần. @returns {{ wait: true } | { ok: true, payload: object } | { error: string }} */
+export function takeConfigPart(key, p, now = Date.now()) {
+  const n = Number(p.n); const i = Number(p.i);
+  if (!/^[0-9a-f]{16}$/.test(p.cfg) || !Number.isInteger(n) || n < 1 || n > PART_MAX || !Number.isInteger(i) || i < 0 || i >= n || typeof p.z !== 'string') {
+    return { error: 'config_part_shape' };
+  }
+  for (const [k, v] of pending) if (now - v.at > PART_TTL_MS) pending.delete(k);
+  let s = pending.get(key);
+  if (!s || s.id !== p.cfg || s.n !== n) { s = { id: p.cfg, n, parts: new Map(), at: now }; pending.set(key, s); }
+  s.at = now;
+  s.parts.set(i, Buffer.from(p.z, 'base64'));
+  let size = 0;
+  for (const b of s.parts.values()) size += b.length;
+  if (size > ASSEMBLED_MAX) { pending.delete(key); return { error: 'config_too_large' }; }
+  if (s.parts.size < n) return { wait: true };
+  pending.delete(key);
+  const full = Buffer.concat(Array.from({ length: n }, (_, k) => s.parts.get(k)));
+  if (crypto.createHash('sha256').update(full).digest('hex').slice(0, 16) !== s.id) return { error: 'config_part_hash' };
+  try { return { ok: true, payload: JSON.parse(full.toString('utf8')) }; } catch { return { error: 'config_part_json' }; }
+}
 
 /** Tên widget phía gateway → kind của UI contract. Lạ → kpi. */
 export const GW_WIDGET_TO_KIND = Object.freeze({

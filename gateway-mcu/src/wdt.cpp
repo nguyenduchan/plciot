@@ -235,7 +235,7 @@ void wdtHwAttachSelf() {
 
 void wdtHwFeed() {
 #ifndef GW_SIM
-  esp_task_wdt_reset();
+  if (esp_task_wdt_status(nullptr) == ESP_OK) { esp_task_wdt_reset(); }   // hàm dùng chung còn chạy ở task không đăng ký (lúc khởi động): reset mù sẽ in lỗi liên tục
 #endif
 }
 

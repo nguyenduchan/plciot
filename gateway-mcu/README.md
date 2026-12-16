@@ -63,7 +63,7 @@ hoặc Modbus TCP `127.0.0.1:5020`. Thử tự động: `GatewayApp.exe --iotest
 | Cấu hình | `ScadaConfig` + metadata hiển thị | cùng JSON `ApiConfig` (`/config.json` trên LittleFS), trả lại nguyên vẹn mọi trường |
 | Đọc PLC | `PackDriverPool` + `PackCodec` | `engine.cpp` — gom field cùng PLC (≤ 8 word cách, ≤ 100 word/lần), cùng kiểu UINT/INT/BOOL/UDINT/DINT/REAL/LREAL, đảo word, hệ số |
 | Ghi lệnh | `ScadaCore.ExecuteKeyAsync` | `engineWrite` — Min/Max, `read_only`, `bad_value`, `plc_error` |
-| Telemetry | `{"schema":2,"d":{child:{khoá:số}}}`, `TelemetryGate` | giống hệt (vừa có lệnh → ngay; có người xem `sys:live` → `CloudTelemetryMinMs`; không ai xem → `CloudIdleTelemetryMs`) |
+| Telemetry | `{"schema":2,"d":{child:{khoá:số}}}`, `TelemetryGate` | giống hệt (board không gửi dày hơn 1 s; vừa có lệnh / có người xem `sys:live` → `CloudTelemetryMinMs`; không ai xem → `CloudIdleTelemetryMs`) |
 | Status / LWT | `online` / `plc_fault` / `offline` retain | giống |
 | Config | `ConfigBuilder` → `<base>/config` retain | `configMessage()` — cùng nhãn/đơn vị/widget/ngưỡng |
 | Lệnh cloud | chữ ký server (`CmdSignature`), chống phát lại, `sys:*`, `RemoteCmdPerSec` | `cloud.cpp` — giống; không có `CloudCmdKey` thì từ chối điều khiển (`otp_required`, board không có mở khoá tại máy) |

@@ -121,6 +121,7 @@ Telemetry vẫn là `<base>/telemetry`: `{"schema":2,"ts":…,"data":{"bien_ap_0
 - `widget`: `gauge | chart(line) | bar | sparkline | ring | kpi | text | chip | led_status | switch | slider`; lạ → `kpi`.
 - Widget chỉ là gợi ý hiển thị. `switch/slider` chỉ điều khiển được khi `writable:true`; lệnh vẫn qua `/api/control/cmd` (step-up, limits/critical).
 - `id` `[A-Za-z0-9_-]{1,48}`, `key` `[A-Za-z0-9_]{1,32}`; tối đa 64 thiết bị × 32 field, 16 KB (khớp `max_packet_size` của broker) (`POLICY_MAX_CONFIG_BYTES`).
+- **Cấu hình lớn (> 16 000 byte, board Waveshare ≳ 150 field)**: board xoá bản retain (publish rỗng) rồi gửi nhiều phần QoS 1, không retain, lên cùng topic: `{"cfg":"<16 hex đầu SHA-256 bản đầy đủ>","i":0,"n":8,"z":"<base64 của một đoạn ≤ 9000 byte>"}`. Server ghép đủ phần, khớp mã băm rồi mới áp (`gatewayConfig.js takeConfigPart`, tối đa 64 phần / 512 KB). Phần không có `devices` nên server cũ bỏ qua, giữ nguyên cấu hình đang có.
 - Config trùng bản cũ (hash) → bỏ qua; thiết bị `dynamic` vắng trong config mới → gỡ khỏi dashboard. Thiết bị gắn bằng QR giữ nguyên.
 - Topic `config` được ghi bởi `gw`/`edge`/thiết bị, đọc bởi ingest và user có scope `telemetry`.
 - **`toggleMs`** (field ghi được, thường `switch`): thời gian tối thiểu (ms, 1…3 600 000) giữa hai lần **đổi** trạng thái — bảo vệ tiếp điểm relay / máy nén. Nguồn: `PackMap.MinToggleMs` (GatewayApp: ô *Tối thiểu giữa 2 lần bật/tắt* khi thêm thiết bị). Chỉ lần ĐỔI giá trị mới tính; gửi lại đúng trạng thái đang có luôn được.

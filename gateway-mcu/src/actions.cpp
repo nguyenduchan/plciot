@@ -159,6 +159,7 @@ bool actLoop() {
       j->state = 1; s_running = j->name;
     }
     const uint32_t a = millis();
+    wdtWhere(j->name);   // watchdog cắn thì biết main kẹt ở tác vụ nào
     j->fn();
     const uint32_t dt = millis() - a;
     if (dt > s_maxRunMs) { s_maxRunMs = dt; }

@@ -133,6 +133,27 @@ function checkBackfillFlood(site, device) {
   return b.n > max ? { reason: 'backfill_rate', detail: `${b.n}/${max} per 60s` } : null;
 }
 
+/** Phần thứ 2 trở đi của MỘT lần gửi telemetry đã tách (part/parts, board nhiều field) đếm ở bucket riêng: cả lần gửi chỉ tính một gói
+ *  vào giới hạn thường (phần 1), không bị tự chặn oan. Vẫn có trần riêng cho gói giả part. */
+const partBuckets = new Map();
+const isLaterPart = (text) => {
+  const m = /"part"\s*:\s*(\d{1,2})\s*,\s*"parts"\s*:\s*(\d{1,2})\s*\}\s*$/.exec(text);
+  return !!m && Number(m[1]) > 1 && Number(m[1]) <= Number(m[2]) && Number(m[2]) <= 64;
+};
+function checkPartFlood(site, device) {
+  const max = Number(process.env.POLICY_PART_FLOOD_MAX || 1200);
+  const key = `${site}/${device}`;
+  const now = Date.now();
+  let b = partBuckets.get(key);
+  if (!b || now - b.windowStart >= 60_000) {
+    if (partBuckets.size > 20_000) partBuckets.clear();
+    b = { n: 0, windowStart: now };
+    partBuckets.set(key, b);
+  }
+  b.n += 1;
+  return b.n > max ? { reason: 'part_rate', detail: `${b.n}/${max} per 60s` } : null;
+}
+
 function maybeAutoBlock(db, { site, device, tenant, reason }) {
   const cfg = autoBlockAfter();
   if (cfg.n <= 0) return;
@@ -180,7 +201,7 @@ function validatePayload(kind, text, bufLen, resolved = null) {
     if (data.d && typeof data.d === 'object' && !Array.isArray(data.d)) {
       const keys = Object.keys(data.d);
       if (!keys.length) return { reason: 'policy_telemetry_shape', detail: 'empty d' };
-      if (keys.length > 128) return { reason: 'policy_telemetry_shape', detail: 'd too many keys' };
+      if (keys.length > 1024) return { reason: 'policy_telemetry_shape', detail: 'd too many keys' };
       return null;
     }
 
@@ -221,7 +242,8 @@ export function evaluateIngest(db, {
   }
 
   const backfill = kind === 'telemetry' && /"bf"\s*:\s*(1|true)\b/.test(text);
-  const flood = backfill ? checkBackfillFlood(site, device) : checkFlood(site, device);
+  const flood = backfill ? checkBackfillFlood(site, device)
+    : kind === 'telemetry' && isLaterPart(text) ? checkPartFlood(site, device) : checkFlood(site, device);
   if (flood) return { allow: false, reason: flood.reason, detail: flood.detail };
 
   // Size trước parse — tránh lệch reason (invalid_json vs payload_too_large)

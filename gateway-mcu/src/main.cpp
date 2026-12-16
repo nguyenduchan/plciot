@@ -210,6 +210,7 @@ void loop() {
   wdtHwFeed();
   simHangPoint("loop");
   const bool more = actLoop();   // 1. tác vụ các thread khác đẩy vào (lệnh, cấu hình, kết quả đọc PLC, gói cloud…) — lần lượt
+  wdtWhere("vòng lặp main");
   ioLoop();                // 2. nút BOOT
   ioPulseTick();           //    xung DO đến hạn thì tắt
   if (millis() - s_ioAt >= kIoTickMs) { s_ioAt = millis(); ioTick(); }   // 3. TCA9554 + chương trình logic + bộ đếm an toàn

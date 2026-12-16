@@ -127,7 +127,7 @@ export function seedFromHardware(hw) {
         type,
         title: s.title ? String(s.title).slice(0, 120) : null,
         fields: type === 'dynamic' && Array.isArray(s.fields)
-          ? s.fields.map((k) => String(k)).filter((k) => /^[A-Za-z0-9_]{1,32}$/.test(k)).slice(0, 32)
+          ? s.fields.map((k) => String(k)).filter((k) => /^[A-Za-z0-9_]{1,32}$/.test(k)).slice(0, 1024)
           : childFields(type),
         limits: normalizeLimits(s.limits),
       });

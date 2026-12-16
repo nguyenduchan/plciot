@@ -241,14 +241,29 @@ void hGetConfig() {
 /// Bản tin <base>/config đúng như board sẽ publish lên cloud (chỉ đọc): để GatewayApp xem trước / kiểm thử cặp lệnh ↔ phản hồi (fb).
 void hConfigMessage() { send(200, configMessage()); }
 
-void applyChange(const char* why) {
-  storeSave(); storeApply(); engineRestart(); cloudRestart();
-  g_rev++;
-  logf("%s (rev %d)", why, g_rev);
+/// Một bước nặng của việc lưu / áp cấu hình (1024 field ≈ 220 KB: mỗi bước vài giây) = MỘT tác vụ riêng trên main. Gọi từ thread khác:
+/// giữa hai bước main chạy vòng lặp của nó (watchdog, nút BOOT, I/O, kết quả đọc PLC). Đang ở trên main: chạy ngay, báo sống trước mỗi bước.
+bool configStep(const char* name, const std::function<void()>& step) {
+  return actRun(name, [&] {
+    wdtWhere(name); wdtHwFeed();
+    const uint32_t t0 = millis();
+    step();
+    if (millis() - t0 >= kActSlowMs) { logf("%s: %u ms", name, static_cast<unsigned>(millis() - t0)); }
+  }, kConfigStepWaitMs);
 }
 
+bool applyChange(const char* why) {
+  wdtWhere("cấu hình: ghi flash"); wdtHwFeed();
+  storeSave();   // ngay trên thread gọi (không phải tác vụ main): ghi flash lâu, tự báo sống theo khối
+  const bool ok = configStep("cấu hình: áp dụng", [] { storeApply(); })
+    && configStep("cấu hình: khởi động lại vòng đọc", [&] { engineRestart(); cloudRestart(); g_rev++; logf("%s (rev %d)", why, g_rev); });
+  if (!ok) { logErr("Main bận quá lâu: cấu hình chưa áp dụng xong (%s)", why); }
+  return ok;
+}
+
+/// Chạy ở THREAD GỌI (blockingRoute): đọc + kiểm tra JSON lớn không giữ main; phần đổi trạng thái đẩy về main thành từng bước.
 void hPutConfig() {
-  JsonDocument in;
+  JsonDocument in(jsonPsram());
   if (!body(in)) { return; }
   const JsonObject c = in["Config"];
   if (c.isNull()) { err("bad_request"); return; }
@@ -268,12 +283,13 @@ void hPutConfig() {
   const String e = storeValidate(c);
   if (e.length()) { err(e); return; }
   const String pw = c["CloudPassword"] | "";
-  if (pw.length()) { setCloudPassword(pw);           // để trống = giữ mật khẩu hiện có
-  }
   c["CloudPassword"] = "";
   c.remove("GatewayKey");
-  { const Lock l; g_raw.set(in); if (!g_raw["Fields"].is<JsonObject>()) { g_raw["Fields"].to<JsonObject>(); } if (!g_raw["Devices"].is<JsonObject>()) { g_raw["Devices"].to<JsonObject>(); } }
-  applyChange("Quản trị viên đã cập nhật cấu hình gateway");
+  const bool taken = configStep("cấu hình: nhận", [&] {
+    if (pw.length()) { setCloudPassword(pw); }   // để trống = giữ mật khẩu hiện có
+    const Lock l; g_raw = std::move(in); if (!g_raw["Fields"].is<JsonObject>()) { g_raw["Fields"].to<JsonObject>(); } if (!g_raw["Devices"].is<JsonObject>()) { g_raw["Devices"].to<JsonObject>(); }
+  });
+  if (!taken || !applyChange("Quản trị viên đã cập nhật cấu hình gateway")) { err("busy"); return; }
   ok();
 }
 
@@ -542,6 +558,7 @@ bool apiTake() {
 bool blockingRoute(const HttpRequest& q) {
   static const char* const kBlocking[][2] = {
     {"POST", "/api/ota"},                                   // nhận firmware (phút)
+    {"PUT", "/api/config"},                                 // đọc + kiểm tra JSON lớn; áp dụng đẩy về main từng bước (hPutConfig)
     {"GET", "/api/wifi/scan"}, {"PUT", "/api/wifi"},        // quét ~4 s / nối thử ≤ 12 s
     {"POST", "/api/cloud"},                                 // đăng ký / enroll qua HTTPS
     {"POST", "/api/write"},                                 // ghi field RS485/TCP (chờ thiết bị)
