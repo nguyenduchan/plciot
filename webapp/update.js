@@ -4,6 +4,7 @@
  * thanh "Có bản mới" + nút Cập nhật. Tự áp dụng chỉ khi: vừa mở app và chưa chạm gì, hoặc rời app rồi quay lại và không
  * đang nhập liệu / mở hộp thoại. (Không tải lại lúc app đang ở nền: giữ nguyên luật khoá 60 giây của security/session.js.)
  * Cài đặt → Giao diện có nút "Kiểm tra cập nhật".
+ * Cuối file: app trên Màn hình chính mở lại thì về màn đợi và tải lại.
  */
 (function () {
   const FRESH_MS = 8000;      // vừa mở app
@@ -55,6 +56,48 @@
     hiddenAt = 0;
     if (pending && away && !busy()) setTimeout(applyNow, 0);   // sau trình xử lý khoá của session.js
   });
+
+  /* ---- Mở lại app trên Màn hình chính: luôn về màn đợi, tải lại trang (mọi kết nối được dựng mới — iPhone đóng băng trang ở nền,
+     kết nối cũ chết mà trang không biết), app.js giữ màn đợi tới khi nối được máy chủ. Đang nhập / mở hộp thoại thì không đụng vào.
+     Tab trình duyệt thường không bị ảnh hưởng. */
+  const AWAY_EVENT_MS = 1000;    // có visibilitychange: coi là "mở lại"
+  const FROZEN_GAP_MS = 10000;   // không có sự kiện (iOS): đồng hồ đứng quá ngần này cũng coi là mở lại
+  const standalone = () => navigator.standalone === true || window.matchMedia?.('(display-mode: standalone)').matches;
+  let seenAt = Date.now(), hiddenSince = 0, reopening = false;
+  async function reachable() {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 5000);
+    try { return (await fetch('/api/health', { cache: 'no-store', signal: stop.signal })).ok; } catch { return false; } finally { clearTimeout(timer); }
+  }
+  async function reopen() {
+    if (reopening || !standalone() || busy() || window.AppLock?.isLocked?.()) return;
+    reopening = true;
+    let skipped = false;
+    window.IosUI?.hold?.(() => false, { onSkip: () => { skipped = true; } });
+    while (!skipped && !window.AppLock?.isLocked?.()) {   // chờ tới khi máy chủ trả lời rồi mới tải lại (mất mạng thì tải lại cũng vô ích)
+      if (!document.hidden && await reachable()) {
+        if (skipped) break;
+        saveView(); window.AppLock?.allowNavigation?.(); location.reload(); return;
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    reopening = false;
+  }
+  /** Đồng hồ chỉ tiến khi trang đang hiện → khoảng hở lớn = vừa bị đóng băng, kể cả khi iOS không báo visibilitychange. */
+  function onTick() {
+    if (document.hidden) return;
+    const now = Date.now(), gap = now - seenAt;
+    seenAt = now;
+    if (gap >= FROZEN_GAP_MS && !hiddenSince) reopen();
+  }
+  document.addEventListener('visibilitychange', () => {   // session.js đăng ký trước: cần khoá thì đã khoá
+    if (document.hidden) { hiddenSince = Date.now(); return; }
+    const away = hiddenSince && Date.now() - hiddenSince >= AWAY_EVENT_MS;
+    hiddenSince = 0; seenAt = Date.now();
+    if (away) reopen();
+  });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) reopen(); });
+  setInterval(onTick, 1000);
 
   document.addEventListener('DOMContentLoaded', () => {
     const btn = $('app-update-check');

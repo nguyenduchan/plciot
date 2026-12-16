@@ -144,9 +144,10 @@
 
   /* ---------- Màn đợi (#splash trong index.html) ---------- */
   const waiting = new Set(['app', 'devices']);
+  let holding = null;   // đang giữ màn đợi tới khi nối được máy chủ
   function hideSplash() {
     const s = document.getElementById('splash');
-    if (!s || s.classList.contains('out')) return;
+    if (holding || !s || s.classList.contains('out')) return;
     s.classList.add('out');
     setTimeout(() => s.remove(), 400);
   }
@@ -154,8 +155,42 @@
   function ready(part) { waiting.delete(part); if (!waiting.size) hideSplash(); }
   window.addEventListener('load', () => setTimeout(hideSplash, 8000));   // mạng chậm / lỗi: không giữ màn đợi mãi
 
+  /**
+   * Giữ (hoặc dựng lại) màn đợi cho tới khi isReady() đúng. Sau SKIP_AFTER_MS vẫn chưa được thì hiện nút "Xem số liệu cũ"
+   * để người dùng không bị nhốt ngoài app khi mất mạng.
+   */
+  const SKIP_AFTER_MS = 15000;
+  function hold(isReady, { onSkip } = {}) {
+    if (holding) { clearInterval(holding.timer); clearTimeout(holding.late); }
+    let s = document.getElementById('splash');
+    if (!s || s.classList.contains('out')) {
+      s?.remove();
+      s = document.createElement('div');
+      s.id = 'splash';
+      s.setAttribute('role', 'status');
+      s.innerHTML = '<img src="icon.svg?v=3" alt="" width="76" height="76"><b>Giám sát PLC</b><i class="ios-spin" aria-hidden="true"></i><span></span><a href="index.html">Chờ lâu quá? Tải lại</a>';
+      document.body.appendChild(s);
+    }
+    s.querySelector('span').textContent = 'Đang kết nối tới máy chủ…';
+    s.querySelector('button')?.remove();
+    const release = () => {
+      clearInterval(holding.timer); clearTimeout(holding.late); holding = null;
+      if (!waiting.size) hideSplash(); else setTimeout(hideSplash, 4000);   // danh sách thiết bị chậm: không chờ thêm mãi
+    };
+    holding = {
+      timer: setInterval(() => { if (isReady()) release(); }, 200),
+      late: setTimeout(() => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.textContent = 'Xem số liệu cũ';
+        b.onclick = () => { release(); hideSplash(); onSkip?.(); };
+        s.appendChild(b);
+      }, SKIP_AFTER_MS),
+    };
+  }
+
   window.IosUI = {
     ready,
+    hold,
     morph,
     shake,
     alert: (message, opts) => show('alert', message, opts),

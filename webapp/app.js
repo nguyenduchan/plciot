@@ -812,6 +812,10 @@ setInterval(() => {
   if (slept) wakeLink(); else healLink();
 }, WATCH_MS);
 window.addEventListener('pageshow', wakeLink);
+// App trên Màn hình chính: giữ màn đợi tới khi nối được máy chủ (tài khoản chưa có gateway thì chỉ cần /api/me trả lời).
+if (navigator.standalone === true || window.matchMedia?.('(display-mode: standalone)').matches) {
+  window.IosUI?.hold?.(() => linkStarted && Boolean(link?.c?.ready || (meOk && link && !link.bases.length)));
+}
 window.addEventListener('plc-unreachable', () => { meOk = false; wakeLink(); });   // gửi lệnh không tới máy chủ (control.js)
 window.addEventListener('focus', wakeLink);
 document.addEventListener('resume', wakeLink);
