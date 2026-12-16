@@ -21,3 +21,23 @@ Chưa áp dụng: số liệu hiện trong sơ đồ của giao diện giải ph
 
 Mỗi số đo là một ô (`.dw.vt` trong `webapp/ios-app.css`): đồng hồ / bồn / biểu tượng đại lượng hiện giá trị hiện tại, bên dưới là đường nhỏ 24 giờ với **đúng nhịp lưu nhỏ nhất của gói** (`storeMs`, vd mỗi 1 phút). 24 giờ qua không có số thì vẽ 24 giờ cuối cùng có số đã lưu, ghi ngày.
 
+Đường luôn vẽ liền (nối qua cả chỗ thiếu số) và kết thúc ở số trực tiếp mới nhất. Biểu đồ phóng to luôn hiện giá trị hiện tại ở đầu; đang xem tới "nay" thì khung giờ trôi theo số mới.
+
+## Loại biểu đồ
+
+| Số liệu | Mặc định |
+|---|---|
+| bật / tắt, giá trị đặt | bậc thang (ghi % thời gian bật) |
+| số đếm cộng dồn (kWh, m³, xung…), mưa | cột; số chỉ tăng thì vẽ lượng dùng từng khoảng |
+| mức bồn / mức chứa | miền (từ 0) |
+| nhiệt độ, độ ẩm | đường mượt |
+| còn lại | đường |
+
+Ở biểu đồ phóng to đổi được loại; lựa chọn nhớ trên máy theo từng cảm biến.
+
+## Tab có nhiều cảm biến
+
+- Chỉ thẻ ở gần khung nhìn được vá số liệu và đọc / tải biểu đồ (IntersectionObserver); thẻ khác giữ chỗ, cuộn tới mới dựng.
+- `content-visibility:auto` cho thẻ; trên 40 thiết bị, số liệu dồn dập vẽ tối đa ~1,4 lần/giây.
+- Đường nhỏ vẽ gọn 120 cột (giữ thấp nhất + cao nhất mỗi cột); số liệu vẫn đúng nhịp của gói.
+

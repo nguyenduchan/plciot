@@ -310,3 +310,6 @@ body .dev-card.dev-card .dev-widgets .dw.vt .hc-spark{width:100%;margin-top:auto
 .dev-widgets .dw.vt .hc-spark svg{height:44px}
 .dev-widgets .dw.vt .hc-spark span{font-size:10px;justify-content:center}
 body.ui-simple .dev-card.dev-card .dw.ctlw>.hc-spark{grid-column:1/-1;width:100%;border:0;background:none;box-shadow:none;padding:4px 0 0}
+
+/* Nhiều cảm biến: thẻ ngoài màn hình không phải dàn trang / vẽ */
+#dev-grid .gw-cards>.dev-card{content-visibility:auto;contain-intrinsic-size:auto 260px}

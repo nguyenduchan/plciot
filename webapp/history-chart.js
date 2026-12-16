@@ -104,6 +104,17 @@
   /* ------------------------------------------------------------ số liệu trực tiếp ------------------------------------------------------------ */
   const live = new Map();      // "base|child|field" → Map(phút → [tổng, số mẫu])
   const tracked = new Map();   // "base|child" → Set(field) đang có biểu đồ
+  const last = new Map();      // "base|child|field" → [lúc nhận, giá trị] mới nhất
+  const FRESH = 2 * MIN;       // quá lâu không có số mới: không còn là "hiện tại"
+  const lastOf = (s) => last.get(`${s.base}|${s.child}|${s.field}`);
+  const isFresh = (s) => Date.now() - (lastOf(s)?.[0] || 0) < FRESH;
+  /** Đường luôn kết thúc ở số trực tiếp mới nhất. */
+  function withLast(s, pts, from, to, step) {
+    const l = lastOf(s);
+    if (!l || l[0] < from || l[0] > to + MIN) return pts;
+    const b = Math.floor(l[0] / step) * step;
+    return [...pts.filter((p) => p[0] < b), l];
+  }
   function sample(base, child, obj) {
     const fields = tracked.get(`${base}|${child}`);
     if (!fields) return;
@@ -117,6 +128,9 @@
       const a = map.get(m);
       if (a) { a[0] += v; a[1]++; } else map.set(m, [v, 1]);
       if (map.size > 1500) map.delete(map.keys().next().value);
+      last.set(k, [Date.now(), v]);
+      const s = byKey.get(k);
+      if (s) s.dirty = true;
     }
   }
   function liveRec(s) {
@@ -200,43 +214,81 @@
   const CHART_KIND = new Set(['sparkline', 'line', 'bar']);
   const REASK = 10 * MIN;
   const series = new Map();    // id → { id, gw, base, child, field, label, unit, title, svg, to, asked }
+  const byKey = new Map();     // "base|child|field" → cùng đối tượng
   const wanted = new Set();
   let flushTimer = null;
   const changed = () => { for (const s of series.values()) s.dirty = true; redrawCards(); };
   let redrawTimer = null;
-  function redrawCards() { clearTimeout(redrawTimer); redrawTimer = setTimeout(() => window.DevicesUi?.render(), 100); }
+  function redrawCards() { clearTimeout(redrawTimer); redrawTimer = setTimeout(() => window.DevicesUi?.refresh(), 100); }
 
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmt = (v) => (v == null ? '—' : String(Number(v.toPrecision(Math.abs(v) >= 1000 ? 6 : 4))));
 
   /** Đường nhỏ = đúng nhịp lưu nhỏ nhất của gói (vd mỗi 1 phút) trong 24 giờ. */
   const sparkStep = (gw) => info.get(gw)?.storeMs || MIN;
-  function sparkSvg(pts, from, to, step, binary) {
+  /* Loại biểu đồ chuẩn theo loại số liệu; người dùng đổi được ở biểu đồ phóng to (nhớ theo từng cảm biến). */
+  const TYPES = [['line', 'Đường'], ['smooth', 'Mượt'], ['area', 'Miền'], ['bar', 'Cột'], ['step', 'Bậc thang']];
+  const COUNTER_UNIT = /^(kwh|wh|mwh|kvarh|m3|m³|xung|pulse|lần|sp)$/i;   // số đếm cộng dồn: vẽ cột lượng dùng
+  function autoType(s) {
+    if (s.binary || s.kind === 'slider') return 'step';                  // bật/tắt, giá trị đặt: đổi là nhảy bậc
+    const q = window.PlcQIcons?.forField(s.field, s.unit, s.label, s.kind);
+    if (COUNTER_UNIT.test(s.unit || '') || q === 'count' || q === 'rain') return 'bar';
+    if (s.kind === 'tank' || q === 'level' || q === 'fuel') return 'area';   // mức chứa: tô từ đáy
+    if (q === 'temp' || q === 'thermo' || q === 'humidity') return 'smooth'; // đại lượng biến thiên chậm
+    return 'line';
+  }
+  const typeKey = (s) => `plc.chart.${s.id}`;
+  const chartType = (s) => { let t = null; try { t = localStorage.getItem(typeKey(s)); } catch { /* */ } return TYPES.some((x) => x[0] === t) ? t : autoType(s); };
+  /** Số cộng dồn (chỉ tăng) → lượng dùng của từng ô; không phải thì giữ nguyên. */
+  function usage(s, pts) {
+    if (chartType(s) !== 'bar' || !COUNTER_UNIT.test(s.unit || '') || pts.length < 3) return null;
+    if (pts[pts.length - 1][1] <= pts[0][1] || pts.some((p, i) => i && p[1] < pts[i - 1][1])) return null;
+    return pts.slice(1).map((p, i) => [p[0], Number((p[1] - pts[i][1]).toPrecision(7))]);
+  }
+
+  const COLS = 120;   // số cột của đường nhỏ (khung ~150–330 px)
+  function thin(pts, from, to) {
+    if (pts.length <= COLS * 2) return pts;
+    const out = [];
+    let col = -1, lo = null, hi = null, last = null;
+    const push = () => { if (lo) out.push(...(lo === hi ? [lo] : lo[0] < hi[0] ? [lo, hi] : [hi, lo])); };
+    for (const p of pts) {
+      const c = Math.floor(((p[0] - from) / (to - from)) * COLS);
+      if (c !== col) { push(); col = c; lo = hi = p; } else { if (p[1] < lo[1]) lo = p; if (p[1] > hi[1]) hi = p; }
+      last = p;
+    }
+    push();
+    if (out[out.length - 1] !== last) out.push(last);   // luôn kết thúc ở số mới nhất
+    return out;
+  }
+  function sparkSvg(pts, from, to, type, binary) {
     let lo = binary ? 0 : Infinity, hi = binary ? 1 : -Infinity;
     for (const [, v] of pts) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    const min = lo;   // số ghi dưới đường là thấp nhất THẬT, không phải đáy thang vẽ
+    if (type === 'bar' || type === 'area') lo = Math.min(0, lo);
     const flat = hi - lo < 1e-9;
     const x = (t) => (((t - from) / (to - from)) * 200).toFixed(1);
     const y = (v) => (flat ? 18 : 33 - ((v - lo) / (hi - lo)) * 30).toFixed(1);
-    const segs = [];   // đoạn liền nét (mất số liệu thì đứt)
-    let prev = -Infinity;
-    for (const [t, v] of pts) { if (t - prev > 3 * step) segs.push([]); segs[segs.length - 1].push([x(t), y(v)]); prev = t; }
-    const line = (g) => g.map(([a, b], i) => `${i ? 'L' : 'M'}${a} ${b}`).join('') + (g.length === 1 ? 'h.1' : '');
-    const d = segs.map(line).join('');
-    const area = segs.filter((g) => g.length > 1).map((g) => `${line(g)}L${g[g.length - 1][0]} 36L${g[0][0]} 36Z`).join('');
-    return { svg: `<svg viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true">${area ? `<path class="hc-area" d="${area}"/>` : ''}<path d="${d}"/></svg>`, lo, hi };
+    const g = thin(pts, from, to).map(([t, v]) => [x(t), y(v)]);
+    if (type === 'bar') return { svg: `<svg viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true"><path class="hc-bar" d="${g.map(([a, b]) => `M${a} 36V${b}`).join('')}"/></svg>`, lo: min, hi };
+    // một đường liền, nối qua cả chỗ thiếu số
+    const d = g.map(([a, b], i) => (i ? (type === 'step' ? `H${a}V${b}` : `L${a} ${b}`) : `M${a} ${b}`)).join('') + (g.length === 1 ? 'h.1' : '');
+    const area = type !== 'line' && g.length > 1 ? `${d}L${g[g.length - 1][0]} 36L${g[0][0]} 36Z` : '';
+    return { svg: `<svg viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true">${area ? `<path class="hc-area" d="${area}"/>` : ''}<path d="${d}"/></svg>`, lo: min, hi };
   }
   async function buildSpark(s) {
     const step = sparkStep(s.gw), inf = info.get(s.gw);
     let to = Math.ceil(Date.now() / step) * step;
     // 24 giờ qua không có số (gateway tắt): vẽ 24 giờ cuối cùng CÓ số đã lưu, ghi rõ ngày
-    const old = inf?.newest != null && inf.newest < to - DAY;
+    const old = inf?.newest != null && inf.newest < to - DAY && !isFresh(s);
     if (old) to = Math.ceil((inf.newest + 1) / step) * step;
     const from = to - DAY;
-    const pts = old ? points((await loadRec(keyOf(s.gw, s, step))), [], from, to, step) : await read(s.gw, s, from, to, step);
+    const pts = old ? points((await loadRec(keyOf(s.gw, s, step))), [], from, to, step) : withLast(s, await read(s.gw, s, from, to, step), from, to, step);
     let html = '';
     if (pts.length && inf?.history !== false) {
-      const g = sparkSvg(pts, from, to, step, s.binary);
-      const sum = s.binary ? `Bật ${Math.round((pts.reduce((a, p) => a + Math.min(1, p[1]), 0) / pts.length) * 100)}% thời gian` : `${fmt(g.lo)} – ${fmt(g.hi)}${s.unit ? ' ' + esc(s.unit) : ''}`;
+      const used = usage(s, pts);
+      const g = sparkSvg(used || pts, from, to, chartType(s), s.binary);
+      const sum = used ? `Dùng ${fmt(used.reduce((a, p) => a + p[1], 0))} ${esc(s.unit)}` : s.binary ? `Bật ${Math.round((pts.reduce((a, p) => a + Math.min(1, p[1]), 0) / pts.length) * 100)}% thời gian` : `${fmt(g.lo)} – ${fmt(g.hi)}${s.unit ? ' ' + esc(s.unit) : ''}`;
       const d = new Date(to);
       const head = old ? `24 giờ đến ${p2(d.getDate())}/${p2(d.getMonth() + 1)}` : '24 giờ';
       html = `<button type="button" class="hc-spark" data-hc="${esc(s.id)}" aria-label="Phóng to biểu đồ ${esc(s.label)}">${g.svg}<span><i>${head} · mỗi ${stepName(step)}</i></span><span><i>${sum}</i></span></button>`;
@@ -265,7 +317,7 @@
     }
   }
   /** devices.js gọi khi dựng một ô số liệu: trả HTML đường nhỏ (rỗng nếu gateway không lưu / chưa có số). */
-  function spark(dev, w) {
+  function spark(dev, w, cur, visible = true) {
     if (!dev.gw?.site || !dev.gw.device || !w.bind || w.locked || !NUMERIC.has(w.kind)) return '';
     if (!CHART_KIND.has(w.kind) && dev.widgets.some((x) => x.bind === w.bind && CHART_KIND.has(x.kind))) return '';   // đã có ô biểu đồ riêng
     const gw = `${dev.gw.site}/${dev.gw.device}`, base = dev.gw.base || '';
@@ -273,14 +325,17 @@
     let s = series.get(id);
     if (!s) {
       series.set(id, s = { id, gw, base, child: dev.childId, field: w.bind, html: '', asked: 0, at: 0, dirty: true });
+      byKey.set(`${base}|${dev.childId}|${w.bind}`, s);
       const k = `${base}|${dev.childId}`;
       if (!tracked.has(k)) tracked.set(k, new Set());
       tracked.get(k).add(w.bind);
     }
-    Object.assign(s, { binary: BINARY.has(w.kind), label: w.label || w.bind, unit: w.unit || '', title: dev.title || dev.childId, low: w.low ?? null, high: w.high ?? null });
+    Object.assign(s, { cur, kind: w.kind, onText: w.onText || 'Bật', offText: w.offText || 'Tắt', binary: BINARY.has(w.kind) || (w.kind === 'kpi' && w.min != null && Number(w.min) === 0 && Number(w.max) === 1), label: w.label || w.bind, unit: w.unit || '', title: dev.title || dev.childId, low: w.low ?? null, high: w.high ?? null });
+    // thẻ chưa cuộn tới: giữ chỗ, chưa đọc / tải gì
+    if (!visible) return s.html || (info.get(gw)?.history === false ? '' : '<div class="hc-spark hc-wait"></div>');
     const now = Date.now();
     if (now - s.asked > REASK) { s.asked = now; wanted.add(id); flushTimer ||= setTimeout(flush, 250); }
-    else if ((s.dirty || now - s.at > MIN) && !s.busy) { s.busy = true; buildSpark(s).finally(() => { s.busy = false; }); }   // số trực tiếp: vẽ lại mỗi phút, không tải gì
+    else if (((s.dirty && now - s.at > 5000) || now - s.at > MIN) && !s.busy) { s.busy = true; buildSpark(s).finally(() => { s.busy = false; }); }   // số trực tiếp: vẽ lại mỗi phút, không tải gì
     return s.html;
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { for (const s of series.values()) s.asked = 0; redrawCards(); } });
@@ -297,8 +352,13 @@
 .hc-spark{display:block;width:100%;min-height:0;margin:8px 0 0;padding:4px 6px;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;cursor:zoom-in;text-align:left}
 .hc-spark svg{display:block;width:100%;height:36px}
 .hc-spark path{fill:none;stroke:var(--q,var(--acc));stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.hc-spark path.hc-bar{stroke-width:1.2;stroke-linecap:butt}
+.hc-types{display:flex;gap:4px}
+.hc-types button{flex:1 1 0;min-width:0;width:auto;min-height:32px;margin:0;padding:2px;font-size:12px;white-space:nowrap}
+.hc-types button.sel{background:var(--fg);color:var(--card)}
 .hc-spark path.hc-area{stroke:none;fill:var(--q,var(--acc));opacity:.16}
 .hc-spark{min-width:0}
+.hc-wait{height:74px;box-sizing:border-box;cursor:default}
 .hc-spark span{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--mut);font-variant-numeric:tabular-nums}
 .hc-spark i{font-style:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hc-modal{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:#0009}
@@ -310,8 +370,11 @@
 .hc-ranges{display:flex;gap:4px}
 .hc-ranges button{flex:1 1 0;min-width:0;width:auto;min-height:40px;margin:0;padding:6px 2px;font-size:12px;white-space:nowrap}
 .hc-ranges button.sel{background:var(--fg);color:var(--card)}
-.hc-read{min-height:32px;font-size:13px;font-variant-numeric:tabular-nums}
-.hc-read b{font-size:26px;margin-right:4px}
+.hc-now{display:flex;align-items:baseline;gap:8px;font-variant-numeric:tabular-nums}
+.hc-now b{font-size:32px;line-height:1.1}
+.hc-now small{font-size:12px;color:var(--mut)}
+.hc-read{min-height:20px;font-size:13px;font-variant-numeric:tabular-nums}
+.hc-read b{font-size:15px;margin-right:4px}
 .hc-nav{display:flex;align-items:center;gap:6px;font-size:12px}
 .hc-nav button{width:auto;min-width:40px;min-height:36px;margin:0;padding:4px 10px}
 .hc-period{flex:1;text-align:center;font-variant-numeric:tabular-nums}
@@ -332,7 +395,7 @@
 
   function close() {
     if (!view) return;
-    view.u?.destroy(); view.ro?.disconnect(); view.el.remove(); view = null;
+    clearInterval(view.timer); view.u?.destroy(); view.ro?.disconnect(); view.el.remove(); view = null;
     document.removeEventListener('keydown', onKey);
   }
   const onKey = (e) => { if (e.key === 'Escape') close(); };
@@ -346,7 +409,9 @@
     el.innerHTML = `<div class="hc-box" role="dialog" aria-modal="true" aria-label="Biểu đồ ${esc(s.label)}">
       <div class="hc-head"><h3>${esc(s.title)} · ${esc(s.label)}${s.unit ? ` (${esc(s.unit)})` : ''}</h3><button type="button" data-back-close class="close" aria-label="Đóng">✕</button></div>
       <div class="hc-ranges">${RANGES.map(([n, ms]) => `<button type="button" data-r="${ms}">${n}</button>`).join('')}</div>
-      <div class="hc-read" aria-live="polite"></div>
+      <div class="hc-now" aria-live="polite"></div>
+      <div class="hc-types">${TYPES.filter(([k]) => !s.binary || k === 'step' || k === 'bar').map(([k, n]) => `<button type="button" data-t="${k}">${n}</button>`).join('')}</div>
+      <div class="hc-read"></div>
       <div class="hc-nav"><button type="button" data-p="-1" aria-label="Khoảng trước">‹</button><span class="hc-period"></span><button type="button" data-p="1" aria-label="Khoảng sau">›</button><span class="hc-day">📅<input type="date" class="hc-date" aria-label="Xem một ngày"></span><button type="button" data-now>Bây giờ</button></div>
       <div class="hc-plot"><div class="hc-empty">Đang tải…</div></div>
       <div class="hc-stats"></div>
@@ -358,6 +423,13 @@
     el.addEventListener('click', (e) => {
       if (e.target === el || e.target.closest('.close')) return close();
       const r = e.target.closest('[data-r]'); if (r) return show(Date.now() - Number(r.dataset.r), Date.now());
+      const t = e.target.closest('[data-t]');
+      if (t) {   // đổi loại biểu đồ: dựng lại, nhớ cho cảm biến này
+        try { localStorage.setItem(typeKey(view.s), t.dataset.t); } catch { /* */ }
+        view.u?.destroy(); view.u = null; view.s.dirty = true; view.s.at = 0;
+        buildSpark(view.s);
+        return show(view.from, view.to);
+      }
       const z = e.target.closest('[data-z]'); if (z) return zoom(Number(z.dataset.z), 0.5);
       const span = view.to - view.from;
       const p = e.target.closest('[data-p]'); if (p) return show(view.from + Number(p.dataset.p) * span, view.to + Number(p.dataset.p) * span);
@@ -374,7 +446,30 @@
     const age = Date.now() - (info.get(s.gw)?.newest || Date.now());   // số mới nhất đã cũ: mở khoảng đủ rộng để thấy
     if (age > DAY) view.from = Date.now() - (RANGES.find(([, ms]) => ms >= age * 1.2) || RANGES[RANGES.length - 1])[1];
     show(view.from, view.to);
+    nowLine();
+    view.timer = setInterval(tick, 1000);
     return true;
+  }
+  /** Giá trị HIỆN TẠI: luôn ở đầu biểu đồ phóng to, dù đang xem khoảng quá khứ. */
+  function nowLine() {
+    const v = view; if (!v) return;
+    const l = lastOf(v.s);
+    let x = v.s.cur?.();
+    if (x == null || x === '') x = l ? l[1] : v.pts?.[v.pts.length - 1]?.[1];
+    const text = x == null ? '—' : v.s.binary ? (Number(x) > 0 ? v.s.onText : v.s.offText) : `${typeof x === 'number' ? window.fullNum?.(x) ?? x : x}${v.s.unit ? ' ' + v.s.unit : ''}`;
+    const newest = l?.[0] || info.get(v.s.gw)?.newest;
+    const html = `<small>${isFresh(v.s) ? 'Hiện tại' : 'Giá trị cuối'}</small><b>${esc(text)}</b><small>${newest ? esc(when(newest).slice(0, isFresh(v.s) ? 5 : 16)) : ''}</small>`;
+    const box = v.el.querySelector('.hc-now');
+    if (box.innerHTML !== html) box.innerHTML = html;
+  }
+  /** Mỗi giây: cập nhật số hiện tại; đang xem tới "nay" thì khung giờ trôi theo số mới. */
+  function tick() {
+    const v = view; if (!v) return;
+    nowLine();
+    if (!v.follow || v.busy || !isFresh(v.s) || Date.now() - v.painted < 5000) return;
+    const span = v.to - v.from;
+    v.to = Date.now(); v.from = v.to - span;
+    paint();
   }
   function zoom(f, at) {
     const span = view.to - view.from, next = Math.min(5 * 365 * DAY, Math.max(10 * MIN, span * f));
@@ -387,6 +482,7 @@
     const now = Date.now();
     if (to > now) { from -= to - now; to = now; }
     view.from = from; view.to = to;
+    view.follow = now - to < MIN;
     const span = to - from;
     const short = (ms) => { const d = new Date(ms); return span <= 2 * DAY ? `${p2(d.getHours())}:${p2(d.getMinutes())} ${p2(d.getDate())}/${p2(d.getMonth() + 1)}` : `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()}`; };
     view.el.querySelector('.hc-period').textContent = `${short(from)} – ${now - to < MIN ? 'nay' : short(to)}`;
@@ -403,22 +499,24 @@
       if (view === v && v.seq === my) { v.loading = false; paint(); }
     }, 200);
   }
-  const gapMs = (t, step) => Math.max(3 * step, 2.5 * planMs(view.s.gw, Date.now() - t));
   async function paint() {
     const v = view; if (!v) return;
     const box = v.el.querySelector('.hc-plot');
     const span = v.to - v.from;
     const plan = planMs(v.s.gw, Date.now() - v.to);
-    const step = stepFor(span, CHART_PTS, plan);
+    const type = chartType(v.s);
+    const step = stepFor(span, type === 'bar' ? 48 : CHART_PTS, plan);   // cột: ít mà to mới đọc được
     v.step = step;
+    v.el.querySelectorAll('[data-t]').forEach((b) => b.classList.toggle('sel', b.dataset.t === type));
     const from = v.from, to = v.to;
-    const pts = await read(v.s.gw, v.s, Math.floor(from / step) * step, to, step);
+    v.painted = Date.now();
+    const stored = await read(v.s.gw, v.s, Math.floor(from / step) * step, to, step);
     if (view !== v || v.from !== from || v.to !== to) return;
+    const raw = type === 'bar' ? stored : withLast(v.s, stored, from, to, step);
+    const used = usage(v.s, raw);
+    const pts = used || raw;
     const xs = [], ys = [];
-    for (let i = 0; i < pts.length; i++) {
-      if (i && pts[i][0] - pts[i - 1][0] > gapMs(pts[i - 1][0], step)) { xs.push((pts[i - 1][0] + step) / 1000); ys.push(null); }
-      xs.push(pts[i][0] / 1000); ys.push(pts[i][1]);
-    }
+    for (const [t, y] of pts) { xs.push(t / 1000); ys.push(y); }
     const inView = pts.filter((p) => p[0] >= from - step);
     v.el.querySelector('.hc-empty').textContent = inView.length ? '' : v.loading ? 'Đang tải…' : 'Chưa có số liệu trong khoảng này.';
     const unit = v.s.unit ? ` ${v.s.unit}` : '';
@@ -428,13 +526,15 @@
       const avg = inView.reduce((a, b) => a + b[1], 0) / inView.length;
       v.el.querySelector('.hc-stats').innerHTML = [['Thấp nhất', lo[1], lo[0]], ['Trung bình', avg, null], ['Cao nhất', hi[1], hi[0]]]
         .map(([n, x, t]) => `<span>${n}<b>${esc(fmt(x) + unit)}</b><small>${t == null ? '&nbsp;' : esc(when(t).slice(0, 11))}</small></span>`).join('');
+      if (used) v.el.querySelector('.hc-stats').insertAdjacentHTML('afterbegin', `<span>Tổng dùng<b>${esc(fmt(used.reduce((a, b) => a + b[1], 0)) + unit)}</b><small>&nbsp;</small></span>`);
+      if (v.s.binary) v.el.querySelector('.hc-stats').innerHTML = `<span>Tỷ lệ bật<b>${Math.round(Math.min(1, avg) * 100)}%</b><small>trong khung đang xem</small></span>`;
     }
     v.el.querySelector('.hc-note').textContent = v.error || `${v.loading ? 'Đang tải thêm… · ' : ''}${step <= plan ? `Mỗi điểm ${stepName(step)}, đúng nhịp lưu của gói.` : `Khung rộng: mỗi điểm là trung bình ${stepName(step)} — phóng to để thấy đủ mỗi ${stepName(plan)}.`}`;
     v.el.querySelector('.hc-plan').textContent = (info.get(v.s.gw)?.levels || []).map(([, every, label]) => `${label} mỗi ${stepName(every)}`).join(' · ');
     v.pts = inView;
     readout(null);
     const data = [xs, ys];
-    if (!v.u) v.u = plot(box, data);
+    if (!v.u) v.u = plot(box, data, type);
     else v.u.setData(data, false);
     v.u.setScale('x', { min: from / 1000, max: to / 1000 });
   }
@@ -443,10 +543,10 @@
     const unit = v.s.unit ? ` ${v.s.unit}` : '';
     const d = v.u?.data;
     let t = null, y = null;
-    if (i != null && d && d[1][i] != null) { t = d[0][i] * 1000; y = d[1][i]; } else if (v.pts?.length) [t, y] = v.pts[v.pts.length - 1];
+    if (i != null && d && d[1][i] != null) { t = d[0][i] * 1000; y = d[1][i]; }
     v.el.querySelector('.hc-read').innerHTML = t == null ? '' : `<b>${esc(fmt(y) + unit)}</b> <span class="muted">· ${esc(when(t))}</span>`;
   }
-  function plot(box, data) {
+  function plot(box, data, type) {
     const css2 = getComputedStyle(document.documentElement);
     const color = (n) => css2.getPropertyValue(n).trim() || '#888';
     const axis = { stroke: color('--mut'), grid: { stroke: color('--line'), width: 1 }, ticks: { show: false }, font: '11px system-ui' };
@@ -458,15 +558,17 @@
       width: box.clientWidth || 320, height: box.clientHeight || 260,
       legend: { show: false },
       cursor: { y: false, drag: { x: false, y: false }, points: { size: 9 } },
-      scales: { x: { time: true }, y: { range: (_u, lo, hi) => (lo == null ? [0, 1] : lo === hi ? [lo - (Math.abs(lo) * 0.05 || 1), hi + (Math.abs(hi) * 0.05 || 1)] : [lo - (hi - lo) * 0.08, hi + (hi - lo) * 0.08]) } },
+      scales: { x: { time: true }, y: { range: (_u, lo, hi) => (lo != null && (type === 'bar' || type === 'area' || view?.s.binary) ? [Math.min(0, lo), view?.s.binary ? 1.1 : hi + (Math.abs(hi - Math.min(0, lo)) * 0.08 || 1)] : lo == null ? [0, 1] : lo === hi ? [lo - (Math.abs(lo) * 0.05 || 1), hi + (Math.abs(hi) * 0.05 || 1)] : [lo - (hi - lo) * 0.08, hi + (hi - lo) * 0.08]) } },
       axes: [{ ...axis, values: xLabels, space: 70 }, { ...axis, size: 52 }],
-      series: [{}, { stroke: color('--acc'), width: 2, points: { show: true, size: 4, filter: alone }, fill: (x) => area(x, color('--acc')) }],
+      series: [{}, { stroke: color('--acc'), width: type === 'bar' ? 1 : 2, points: { show: type !== 'bar', size: 4, filter: alone },
+        paths: { bar: () => window.uPlot.paths.bars({ size: [0.7, 40], align: 1 }), step: () => window.uPlot.paths.stepped({ align: 1 }), smooth: () => window.uPlot.paths.spline() }[type]?.(),
+        fill: type === 'line' ? undefined : type === 'bar' ? `${color('--acc')}b0` : (x) => area(x, color('--acc')) }],
       hooks: { setCursor: [(x) => readout(x.cursor.idx)], draw: [limits] },
     }, data, box);
     gestures(u);
     return u;
   }
-  /** Chỉ chấm điểm đứng một mình giữa hai khoảng trống (không nối được thành đường). */
+  /** Chỉ chấm điểm khi cả khung có đúng một điểm (không nối được thành đường). */
   const alone = (u, si) => u.data[si].flatMap((y, i, ys) => (y != null && ys[i - 1] == null && ys[i + 1] == null ? [i] : []));
   /** Nền nhạt dần dưới đường. */
   function area(u, c) {

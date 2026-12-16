@@ -217,10 +217,22 @@
     return `<div class="dw-fb bad" role="alert"><i class="lamp"></i>⚠ Lệnh ${esc(lab(w, cmdOn))} nhưng ${esc(fbName(dev, w))} báo ${esc(lab(w, fbOn))} — kiểm tra relay / dây / cảm biến</div>`;
   }
 
+  /* ---- Nhiều cảm biến: chỉ cập nhật + tải biểu đồ cho thẻ đang xem (và một màn hình trên / dưới) ---- */
+  var near = new Set();   // dev.id của thẻ đang ở gần khung nhìn
+  var watchCards = typeof IntersectionObserver === 'function' ? new IntersectionObserver((list) => {
+    let came = false;
+    for (const e of list) {
+      const id = e.target.dataset.id;
+      if (!e.isIntersecting) near.delete(id); else if (!near.has(id)) { near.add(id); came = true; }
+    }
+    if (came) scheduleRender();
+  }, { rootMargin: '100% 0px' }) : null;
+  const isNear = (id) => !watchCards || near.has(String(id));
+
   /** Widget kèm dòng cảnh báo (notif.js) ở phía dưới, nếu cảm biến này đang báo lỗi. */
   function widgetHtml(dev, w) {
     let html = widgetBody(dev, w).trim();
-    const chart = window.HistChart?.spark(dev, w) || '';   // đường 24 giờ từ số đã lưu (history-chart.js)
+    const chart = window.HistChart?.spark(dev, w, () => val(dev, w.bind), isNear(dev.id)) || '';   // đường 24 giờ từ số đã lưu (history-chart.js)
     if (chart && html.endsWith('</div>')) html = `${html.slice(0, -'</div>'.length).replace('<div class="d muted">biểu đồ live</div>', '')}${chart}</div>`;
     const warn = w.locked ? '' : window.AlertPoints?.html(dev, w) || '';
     return warn && html.endsWith('</div>') ? `${html.replace('class="dw', 'class="dw has-warn').slice(0, -'</div>'.length)}${warn}</div>` : html;
@@ -556,9 +568,10 @@
   }
 
   function patchLive(host, order, byId) {
+    const cards = new Map([...host.querySelectorAll('.dev-card')].map((c) => [c.dataset.id, c]));
     for (const id of order) {
-      const d = byId[id]; if (!d) continue;
-      const cardEl = host.querySelector(`.dev-card[data-id="${id}"]`);
+      const d = byId[id]; if (!d || !isNear(d.id)) continue;   // thẻ ngoài tầm nhìn: để đó, cuộn tới mới vá
+      const cardEl = cards.get(String(id));
       const box = cardEl?.querySelector('.dev-widgets');
       if (!box) continue;
       syncCardState(cardEl, d);
@@ -779,7 +792,7 @@
   const gridShown = () => { const h = $('#dev-grid'); return !!h && h.getClientRects().length > 0; };
   function scheduleRender() {
     if (document.hidden || !gridShown()) { renderLate = true; return; }
-    if (!renderQ) renderQ = setTimeout(render, 150);
+    if (!renderQ) renderQ = setTimeout(render, (dashboard?.devices?.length || 0) > 40 ? 700 : 150);
   }
   const catchUp = () => { if (renderLate && !document.hidden && gridShown()) { renderLate = false; render(); } };
   document.addEventListener('visibilitychange', catchUp);
@@ -867,6 +880,7 @@
         <div class="gw-cards">${g.devs.filter((d) => !isUnreg(d)).map((d) => cardHtml(d, false)).join('')}${g.devs.filter(isUnreg).map(unregCard).join('')}</div>
       </section>`).join('');
 
+    if (watchCards) host.querySelectorAll('.dev-card[data-id]').forEach((c) => watchCards.observe(c));
     host.querySelectorAll('.dw.locked').forEach((el) => {
       el.onclick = () => window.PlanUi?.show('widget_locked');
       el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); window.PlanUi?.show('widget_locked'); } };
@@ -1128,7 +1142,7 @@
     return [hit, ...cards, host].find((el) => el?.getClientRects().length) || host;
   }
 
-  window.DevicesUi = { fbName, load, onConfig, onTelemetry, onAck, openModal, openPoint, getDashboard: () => dashboard, catchUp, render: () => render(),
+  window.DevicesUi = { fbName, load, onConfig, onTelemetry, onAck, openModal, openPoint, getDashboard: () => dashboard, catchUp, render: () => render(), refresh: () => scheduleRender(),
     activeBase: () => currentGw()?.base || '', activeName: () => currentGw()?.name || currentGw()?.device || '',
     activeKey: () => currentGw()?.key || '', activeShared: () => Boolean(currentGw()?.shared), activeOwnKey: () => { const g = currentGw(); return g?.site && !g.shared ? `${g.site}/${g.device}` : ''; }, activeLink: () => linkName(currentGw()?.base), onLink };   // topic gốc gw/<mqttId> của tab gateway đang chọn
 
