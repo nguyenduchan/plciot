@@ -28,10 +28,19 @@ board khởi động lại liên tục (16 lần / 12 phút). Sửa: **task clou
 Nâng ưu tiên LUỒNG ĐỌC lên 2 thì tệ hơn (đói `loop`/`sync`/`cloud`) — `kPrioLane = 1`.
 Watchdog nay in kèm bước task đang ở (`wdtWhere`, vd `WATCHDOG: task "cloud" không phản hồi 15043 ms (hạn 15000) · bước cuối: ws.open`) để lần sau không phải đoán.
 
+## Kẹt cổng USB — ĐÃ SỬA (2026-12-16)
+`HWCDC::begin()` xoá cờ ngắt mà không đọc FIFO nhận: gói máy tính gửi lúc board đang khởi động nằm lại, cổng từ chối mọi gói sau.
+Tái hiện: khởi động im lặng 3/3 ổn, ghi trong lúc khởi động 4/4 kẹt; sau sửa 6/6 ổn (`serialCfgUnstick`, `serialcfg.cpp`).
+
+## `wdt:cloud` khi DNS hỏng (2026-12-16)
+Một lời gọi `connect()` TLS đã dài tới ~15 s (nối TCP 5 s + bắt tay 8–10 s), không báo sống giữa chừng được → hạn watchdog task cloud **30 s** (`kCloudWdMs`).
+Đo đường dây với DNS hỏng thật: task cloud từng im 18,4 s (hạn cũ 15 s sẽ khởi động lại); sau sửa 190 field 10 phút + 10 field 3 phút: 0 lần khởi động lại.
+Task `dns` im tới ~14 s là đúng thiết kế (lwIP chặn ≤ 7 s × tối đa 3 máy chủ = 21 s, hạn 25 s), không sửa.
+
 ## Còn tồn đọng
-- Khi DNS hỏng (7 s mỗi lần) ở đường dây/Wi-Fi, `connectMqtt` có thể im > 15 s; cần `wdtFeedSelf()` giữa các bước chặn trong `tryDirect` (phụ thuộc phần tái cấu trúc đường thẳng của phiên khác, chưa commit).
-- Task `dns` im tới 13,9 s (hạn 25 s) khi DNS hỏng ở tải cao.
-- Cổng USB kẹt không nhận lệnh ghi sau khi nạp / khi board khởi động lại liên tục (đọc vẫn được): reset bằng `esptool ... read_mac` (script thử tải tự làm).
+- Luồng đọc Modbus TCP đã hai lần im quá hạn (`wdt:pollt2`, `wdt:pollt4`, đường `dwg`, máy giả lập qua Ethernet) — chưa tái hiện lại được (20 phút ở 190/150 field: 0 lần).
+  Nay watchdog ghi bước kẹt vào nhật ký lỗi (`GET /api/errors`, dòng `WATCHDOG: … · bước cuối: …`): lần sau xem ở đó.
+- Ở 190 field chu kỳ đọc ~1 s, health "không đạt"; RAM trong thấp nhất 26 KB; task `loop` từng im 5,6 s (hạn 8 s). **Tối đa khuyến nghị vẫn là 150 field.**
 - Chỉ 16 socket lwIP: 6 máy Modbus TCP là trần thực tế (13/16 ở 4 máy).
 
 ## Chạy lại
