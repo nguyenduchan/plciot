@@ -140,6 +140,8 @@ const isLaterPart = (text) => {
   const m = /"part"\s*:\s*(\d{1,2})\s*,\s*"parts"\s*:\s*(\d{1,2})\s*\}\s*$/.exec(text);
   return !!m && Number(m[1]) > 1 && Number(m[1]) <= Number(m[2]) && Number(m[2]) <= 64;
 };
+/** Cấu hình lớn chia nhiều phần: phần 0 tính vào giới hạn thường, phần sau đếm ở trần riêng như telemetry. */
+const isLaterConfigPart = (text) => /^\{"cfg":"[0-9a-f]{16}","i":[1-9]\d?,/.test(text);
 function checkPartFlood(site, device) {
   const max = Number(process.env.POLICY_PART_FLOOD_MAX || 1200);
   const key = `${site}/${device}`;
@@ -243,7 +245,7 @@ export function evaluateIngest(db, {
 
   const backfill = kind === 'telemetry' && /"bf"\s*:\s*(1|true)\b/.test(text);
   const flood = backfill ? checkBackfillFlood(site, device)
-    : kind === 'telemetry' && isLaterPart(text) ? checkPartFlood(site, device) : checkFlood(site, device);
+    : (kind === 'telemetry' && isLaterPart(text)) || (kind === 'config' && isLaterConfigPart(text)) ? checkPartFlood(site, device) : checkFlood(site, device);
   if (flood) return { allow: false, reason: flood.reason, detail: flood.detail };
 
   // Size trước parse — tránh lệch reason (invalid_json vs payload_too_large)

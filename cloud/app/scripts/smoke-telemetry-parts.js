@@ -60,6 +60,16 @@ for (let k = 0; k < 100; k++) {
     if (!v.allow) reasons.add(v.reason);
   }
 }
+for (let i = 1; i < 60; i++) {
+  const v = evaluateIngest(db, { topic: 'gw/y/config', parsed: { site: 'cs', device: 'cg', kind: 'config', tenant: 'default' },
+    payloadBuf: Buffer.from(JSON.stringify({ cfg: '0123456789abcdef', i, n: 60, z: 'AA==' })) });
+  if (!v.allow) reasons.add(v.reason);
+}
+for (let k = 0; k < 3; k++) for (let i = 1; i < 60; i++) {
+  const v = evaluateIngest(db, { topic: 'gw/y/config', parsed: { site: 'cs', device: 'cg', kind: 'config', tenant: 'default' },
+    payloadBuf: Buffer.from(JSON.stringify({ cfg: '0123456789abcdef', i, n: 60, z: 'AA==' })) });
+  if (!v.allow) reasons.add(v.reason);
+}
 ok(!reasons.has('flood') && !reasons.has('part_rate') && !reasons.has('blocked'), '100 lần gửi x 6 phần trong 1 phút: không bị coi là flood');
 
 db.close();
