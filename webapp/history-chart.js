@@ -303,7 +303,22 @@
     : s.kind === 'slider' ? [['step', 'Bậc thang']]
       : isCounter(s) ? [['bar', 'Cột'], ['line', 'Đường']] : [['band', 'Đường + dải'], ['line', 'Đường'], ['candle', 'Nến']]);
   const autoType = (s) => typesOf(s)[0][0];
-  const typeKey = (s) => `plc.chart.${s.id}`;
+  /** Màu theo loại số đo (cùng bảng với ô số đo trên màn giám sát, ios-app.css .dw.vt[data-q]); bật / tắt = xanh lá; không rõ loại = màu chính. */
+  const Q_COLORS = [[['temp', 'thermo', 'flame'], '#ff7a45'], [['humidity', 'drop', 'rain', 'snow'], '#32ade6'], [['level', 'flow', 'pipe', 'wave', 'pump', 'valve'], '#0a84ff'],
+    [['pressure', 'ph', 'chem', 'vib'], '#af52de'], [['voltage', 'current', 'power', 'energy', 'bolt', 'light', 'bulb'], '#ff9f0a'], [['freq', 'speed', 'eff', 'leaf', 'oxygen', 'battery'], '#30c26b'], [['alarm', 'warn', 'fuel'], '#ff453a']];
+  /** Dịu màu cho biểu đồ lớn (nền tối, nhìn lâu): pha 32% về xám cùng độ sáng — giữ nguyên sắc, bớt chói (như bảng màu biểu đồ của Grafana / Home Assistant). */
+  function soften(hex, k = 0.32) {
+    const n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255];
+    const g = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    return `#${c.map((x) => Math.round(x * (1 - k) + g * k).toString(16).padStart(2, '0')).join('')}`;
+  }
+  function qColor(s) {
+    if (s.binary) return soften('#30d158');
+    const q = window.PlcQIcons?.forField(s.field, s.unit, s.label, s.kind);
+    const c = Q_COLORS.find(([ids]) => ids.includes(q))?.[1];
+    return c ? soften(c) : null;
+  }
+  const typeKey = (s) => `plc.chart2.${s.id}`;   // chart2: bỏ các lựa chọn lúc so sánh kiểu (18/12/2026) để mọi cảm biến theo mặc định mới
   const chartType = (s) => { let t = null; try { t = localStorage.getItem(typeKey(s)); } catch { /* */ } return typesOf(s).some((x) => x[0] === t) ? t : autoType(s); };
   /** Bật / tắt cần thêm nhỏ nhất / lớn nhất của ô để đếm số lần đóng cắt trong ô. */
   const wantMm = (s) => ['candle', 'band'].includes(chartType(s)) || s.binary;
@@ -372,6 +387,24 @@
     const area = type !== 'line' && g.length > 1 ? `${d}L${g[g.length - 1][0]} 36L${g[0][0]} 36Z` : '';
     return { svg: `<svg viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true">${area ? `<path class="hc-area" d="${area}"/>` : ''}<path d="${d}"/></svg>`, lo: min, hi };
   }
+  /** Đường + dải 24 giờ (thẻ ngoài giám sát): gộp COLS cột; đường nối trung bình từng cột, dải mờ = nhỏ nhất – lớn nhất của cột.
+      Cùng cách trục như biểu đồ lớn (yRange: không phóng nhiễu nhỏ). */
+  function bandSvg(pts, from, to) {
+    const span = to - from, cols = new Array(COLS).fill(null);
+    for (const p of pts) {
+      const c = Math.min(COLS - 1, Math.floor(((p[0] - from) / span) * COLS));
+      if (c < 0) continue;
+      const v = p[1], l = p[2] ?? v, h = p[3] ?? v, a = cols[c];
+      if (!a) cols[c] = [v, 1, l, h]; else { a[0] += v; a[1]++; if (l < a[2]) a[2] = l; if (h > a[3]) a[3] = h; }
+    }
+    const list = cols.map((a, c) => (a ? { x: (((c + 0.5) / COLS) * 200).toFixed(1), v: a[0] / a[1], l: a[2], h: a[3] } : null)).filter(Boolean);
+    let lo = Infinity, hi = -Infinity;
+    for (const q of list) { if (q.l < lo) lo = q.l; if (q.h > hi) hi = q.h; }
+    const [y0, y1] = yRange(lo, hi), y = (v) => (33 - ((v - y0) / (y1 - y0)) * 30).toFixed(1);
+    const line = list.map((q, i) => `${i ? 'L' : 'M'}${q.x} ${y(q.v)}`).join('') + (list.length === 1 ? 'h.1' : '');
+    const band = list.length > 1 ? `${list.map((q, i) => `${i ? 'L' : 'M'}${q.x} ${y(q.h)}`).join('')}${[...list].reverse().map((q) => `L${q.x} ${y(q.l)}`).join('')}Z` : '';
+    return { svg: `<svg viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true">${band ? `<path class="hc-band" d="${band}"/>` : ''}<path d="${line}"/></svg>`, lo, hi };
+  }
   /** Băng chạy / dừng 24 giờ: mỗi cột (1/COLS khung) đậm theo tỷ lệ thời gian bật; cột không có số thì để trống. */
   function timelineSvg(pts, from, to, step) {
     const span = to - from, on = new Array(COLS).fill(0), cov = new Array(COLS).fill(0);
@@ -402,7 +435,7 @@
     if (pts.length && inf?.history !== false) {
       const used = usage(s, pts);
       const type = chartType(s), st = s.binary ? window.HistCore.runStats(pts, step, from, Math.min(to, Date.now())) : null;
-      const g = s.binary ? timelineSvg(pts, from, to, step) : sparkSvg(used || pts, from, to, type === 'band' ? 'line' : type, s.binary);
+      const g = s.binary ? timelineSvg(pts, from, to, step) : type === 'band' ? bandSvg(used || pts, from, to) : sparkSvg(used || pts, from, to, type === 'band' ? 'line' : type, s.binary);
       const sum = used ? `Dùng ${fmt(used.reduce((a, p) => a + p[1], 0))} ${esc(s.unit)}` : st ? `Chạy ${window.HistCore.fmtDur(st.on)} · ${Math.round(st.pct * 100)}%` : `${fmt(g.lo)} – ${fmt(g.hi)}${s.unit ? ' ' + esc(s.unit) : ''}`;
       const d = new Date(to);
       const head = old ? `24 giờ đến ${p2(d.getDate())}/${p2(d.getMonth() + 1)}` : '24 giờ';
@@ -470,9 +503,10 @@
 .hc-spark path.hc-bar{stroke-width:1.2;stroke-linecap:butt}
 .hc-types{display:flex;gap:4px}
 .hc-types button{flex:1 1 0;min-width:0;width:auto;min-height:32px;margin:0;padding:2px;font-size:12px;white-space:nowrap}
-.hc-types button.sel{background:var(--fg);color:var(--card)}
+.hc-types button.sel{background:var(--hq,var(--fg));color:#fff}
 .hc-spark rect{fill:var(--q,var(--acc));stroke:none}
 .hc-spark rect.hc-off{fill:var(--line)}
+.hc-spark path.hc-band{stroke:none;fill:var(--q,var(--acc));opacity:.3}
 .hc-spark path.hc-area{stroke:none;fill:var(--q,var(--acc));opacity:.16}
 .hc-spark{min-width:0}
 .hc-wait{height:74px;box-sizing:border-box;cursor:default}
@@ -486,7 +520,8 @@
 .hc-head button,.hc-tools button{width:auto;min-width:44px;min-height:40px;margin:0;padding:6px 12px}
 .hc-ranges{display:flex;gap:4px}
 .hc-ranges button{flex:1 1 0;min-width:0;width:auto;min-height:40px;margin:0;padding:6px 2px;font-size:12px;white-space:nowrap}
-.hc-ranges button.sel{background:var(--fg);color:var(--card)}
+.hc-ranges button.sel{background:var(--hq,var(--fg));color:#fff}
+.hc-now b{color:var(--hq,inherit)}
 .hc-now{display:flex;align-items:baseline;gap:8px;font-variant-numeric:tabular-nums}
 .hc-now b{font-size:32px;line-height:1.1}
 .hc-now small{font-size:12px;color:var(--mut)}
@@ -507,7 +542,8 @@
 .hc-stats small{display:block;font-size:11px}
 .hc-tools{display:flex;align-items:center;gap:6px}
 .hc-note{flex:1;font-size:12px;color:var(--mut)}
-.hc-plan{font-size:11px;color:var(--mut)}`;
+.hc-plan{font-size:11px;color:var(--mut)}
+.hc-stats span{border-top:2px solid var(--hq,var(--line))}`;
   document.head.appendChild(css);
 
   function close() {
@@ -536,6 +572,7 @@
       <div class="hc-tools"><span class="hc-note"></span><button type="button" data-z="2" aria-label="Thu nhỏ">−</button><button type="button" data-z="0.5" aria-label="Phóng to">+</button></div>
     </div>`;
     document.body.appendChild(el);
+    const qc = qColor(s); if (qc) el.querySelector('.hc-box').style.setProperty('--hq', qc);
     view = { s, el, from: Date.now() - DAY, to: Date.now(), seq: 0, u: null };
     el.addEventListener('click', (e) => {
       if (e.target === el || e.target.closest('.close')) return close();
@@ -696,6 +733,7 @@
   function plot(box, data, type) {
     const css2 = getComputedStyle(document.documentElement);
     const color = (n) => css2.getPropertyValue(n).trim() || '#888';
+    const ac = qColor(view.s) || color('--acc');
     const axis = { stroke: color('--mut'), grid: { stroke: color('--line'), width: 1 }, ticks: { show: false }, font: '11px system-ui' };
     const xLabels = (u, ticks) => {
       const span = u.scales.x.max - u.scales.x.min;
@@ -707,10 +745,10 @@
       cursor: { y: false, drag: { x: false, y: false }, points: { size: 9 } },
       scales: { x: { time: true }, y: { range: (_u, lo, hi) => (type === 'timeline' ? [0, 1] : lo != null && (type === 'bar' || view?.s.binary) ? [Math.min(0, lo), view?.s.binary && type !== 'bar' ? 1.1 : hi + (Math.abs(hi - Math.min(0, lo)) * 0.08 || 1)] : lo == null ? [0, 1] : yRange(lo, hi)) } },
       axes: [{ ...axis, values: xLabels, space: 70 }, { ...axis, size: 52, show: type !== 'timeline' }],
-      bands: type === 'band' ? [{ series: [3, 2], fill: alpha(color('--acc'), '30') }] : undefined,
-      series: type === 'timeline' ? [{}, { paths: () => null, points: { show: false } }] : type === 'band' ? [{}, { stroke: color('--acc'), width: 2, points: { show: true, size: 4, filter: alone } }, ...[0, 1].map(() => ({ stroke: alpha(color('--acc'), '80'), width: 1, points: { show: false } }))] : type === 'candle' ? [{}, ...['Mở', 'Cao', 'Thấp', 'Đóng'].map((label) => ({ label, paths: () => null, points: { show: false } })), { label: 'MA', stroke: '#f5a524', width: 1.5, points: { show: false } }, { label: 'TB', paths: () => null, points: { show: false } }] : [{}, { stroke: color('--acc'), width: type === 'bar' ? 1 : 2, points: { show: type !== 'bar', size: 4, filter: alone },
+      bands: type === 'band' ? [{ series: [3, 2], fill: alpha(ac, '22') }] : undefined,
+      series: type === 'timeline' ? [{}, { paths: () => null, points: { show: false } }] : type === 'band' ? [{}, { stroke: ac, width: 1.75, points: { show: true, size: 4, filter: alone } }, ...[0, 1].map(() => ({ stroke: alpha(ac, '66'), width: 1, points: { show: false } }))] : type === 'candle' ? [{}, ...['Mở', 'Cao', 'Thấp', 'Đóng'].map((label) => ({ label, paths: () => null, points: { show: false } })), { label: 'MA', stroke: '#f5a524', width: 1.5, points: { show: false } }, { label: 'TB', paths: () => null, points: { show: false } }] : [{}, { stroke: ac, width: type === 'bar' ? 1 : 1.75, points: { show: type !== 'bar', size: 4, filter: alone },
         paths: { bar: () => window.uPlot.paths.bars({ size: [0.7, 40], align: 1 }), step: () => window.uPlot.paths.stepped({ align: 1 }) }[type]?.(),
-        fill: type === 'line' ? undefined : type === 'bar' ? `${color('--acc')}b0` : (x) => area(x, color('--acc')) }],
+        fill: type === 'line' ? undefined : type === 'bar' ? `${ac}a0` : (x) => area(x, ac) }],
       hooks: { setCursor: [(x) => readout(x.cursor.idx)], draw: type === 'candle' ? [drawCandles, limits] : type === 'timeline' ? [drawTimeline] : [limits] },
     }, data, box);
     gestures(u);
@@ -766,7 +804,7 @@
     const tl = view?.tl; if (!tl) return;
     const g = u.ctx, b = u.bbox, r = window.devicePixelRatio || 1;
     const css2 = getComputedStyle(document.documentElement);
-    const acc = css2.getPropertyValue('--acc').trim() || '#2563eb', off = css2.getPropertyValue('--line').trim() || '#ccc';
+    const acc = qColor(view.s) || css2.getPropertyValue('--acc').trim() || '#2563eb', off = css2.getPropertyValue('--line').trim() || '#ccc';
     const h = Math.min(b.height * 0.6, 64 * r), top = b.top + (b.height - h) / 2;
     const X = (t) => u.valToPos(t / 1000, 'x', true);
     g.save(); g.beginPath(); g.rect(b.left, b.top, b.width, b.height); g.clip();

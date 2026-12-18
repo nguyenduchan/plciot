@@ -410,10 +410,14 @@
     return `<span class="muted">${esc(label)}</span>`;
   }
 
+  /** Nhãn widget chỉ lặp lại tên thiết bị ("Ánh sáng 1" / "Ánh sáng"): ô nhỏ bỏ nhãn. */
+  const sameName = (title, label) => { const n = (x) => String(x ?? '').toLowerCase().replace(/\s+/g, ' ').trim(); return !!n(label) && n(title).startsWith(n(label)); };
   function cardHtml(d, readonly) {
     const st = devState(d);
     const icon = window.PlcIcons ? `<span class="dev-ic" aria-hidden="true">${window.PlcIcons.device(iconFor(d), { on: st.on, speed: st.spin })}</span>` : '';
-    return `<article class="dev-card${window.PlcIcons?.category ? ` cat-${window.PlcIcons.category(iconFor(d))}` : ''}${d.color ? ` acc-${esc(d.color)}` : ''}${readonly ? ' readonly' : ''}${st.on ? '' : ' is-off'}" data-id="${esc(d.id)}" data-child="${esc(d.childId)}" data-type="${esc(d.type)}">
+    // ô nhỏ (lưới 2 cột trên điện thoại): thiết bị chỉ có MỘT widget đo / điều khiển bật-tắt; nhiều widget hoặc thanh trượt thì cả hàng
+    const tile = d.widgets.length === 1 && !d.widgets[0].locked && d.widgets[0].kind !== 'slider';
+    return `<article class="dev-card${tile ? ' tile' : ''}${tile && sameName(d.title, d.widgets[0].label) ? ' tile-same' : ''}${window.PlcIcons?.category ? ` cat-${window.PlcIcons.category(iconFor(d))}` : ''}${d.color ? ` acc-${esc(d.color)}` : ''}${readonly ? ' readonly' : ''}${st.on ? '' : ' is-off'}" data-id="${esc(d.id)}" data-child="${esc(d.childId)}" data-type="${esc(d.type)}">
       <header>${icon}<h3>${esc(d.title)}</h3>${typeTag(d)}${licTag(d)}${!readonly && d.gw && !sharedGw(d.gw) ? `<button type="button" class="dev-set" data-set="${esc(d.childId)}" data-set-gw="${esc(`${d.gw.site}/${d.gw.device}`)}" title="Cài đặt thiết bị" aria-label="Cài đặt thiết bị ${esc(d.title)}">⚙</button>` : ''}
       </header>
       <div class="dev-widgets">${d.widgets.map((w) => widgetHtml(d, w)).join('')}</div>

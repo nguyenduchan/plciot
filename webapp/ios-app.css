@@ -321,3 +321,49 @@ body.ui-simple .gw-group .dev-card:nth-child(n+5){animation:none}
 /* Mới mở, chưa nối máy chủ: nút điều khiển khoá (app.js: net-wait) */
 body.net-wait .dw-toggle,body.net-wait .dw-send,body.net-wait .dw-step,body.net-wait .dw-slider,body.net-wait .dw-numin,body.net-wait .dw-cancel{pointer-events:none;opacity:.4;filter:grayscale(.6)}
 body.net-wait #dev-grid::before{grid-column:1/-1;content:'Đang tải dữ liệu mới nhất… nút điều khiển mở sau giây lát';display:block;margin:0 0 10px;padding:8px 12px;border-radius:12px;background:color-mix(in srgb,#ff9f0a 16%,transparent);color:var(--fg);font-size:14px}
+
+/* ===== Lưới ô 2 cột trên điện thoại (2026-12-18): thiết bị một widget = một ô nhỏ; thẻ nhiều widget / thanh trượt / khoá = cả hàng.
+   Ô rơ-le: biểu tượng + tên + công tắc + băng chạy mảnh. Ô số đo: số lớn + đường dải. Đồng hồ tròn thay bằng số (vượt ngưỡng: viền vàng / đỏ). ===== */
+@media (max-width:899px){
+  body.ui-simple #dev-grid .gw-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  body.ui-simple #dev-grid .gw-cards>.dev-card:not(.tile){grid-column:1/-1}
+  body.ui-simple #dev-grid .gw-cards>.dev-card.tile{contain-intrinsic-size:auto 130px;border-radius:16px;min-width:0}
+  body.ui-simple .dev-card.dev-card.tile header{padding:10px 6px 0 12px;gap:6px;align-items:center}
+  body.ui-simple .dev-card.dev-card.tile header h3{font-size:14px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  body.ui-simple .dev-card.dev-card.tile header :is(.muted,.lic-tag){display:none}
+  html body.ui-simple .dev-card.dev-card.tile .dev-ic{width:26px;height:26px;min-width:26px}
+  html body.ui-simple .dev-card.dev-card.tile .dev-ic :is(.ic,.icr,.ic3){width:24px;height:24px}
+  body.ui-simple .dev-card.dev-card.tile header .dev-set{min-width:26px;min-height:26px;width:26px;padding:0;font-size:14px;opacity:.55;background:none!important}
+  body.ui-simple .dev-card.dev-card.tile .hc-spark{background:none!important;border:0;box-shadow:none;border-radius:0}
+  body.ui-simple .dev-card.dev-card.tile .dev-widgets{display:block;padding:4px 12px 12px}
+  body.ui-simple .dev-card.dev-card.tile .dev-widgets .dw{margin:0;padding:0;border:0;background:transparent;min-width:0;text-align:left;align-items:stretch}
+  /* vượt ngưỡng: cả ô có viền */
+  body.ui-simple .dev-card.tile:has(.dw.high){box-shadow:var(--ios-card),inset 0 0 0 1.5px #f2495c}
+  body.ui-simple .dev-card.tile:has(.dw.low){box-shadow:var(--ios-card),inset 0 0 0 1.5px #f2b705}
+  /* rơ-le: nhãn trùng tên ô nên chỉ giữ ⏰ và khiên; công tắc bên phải; băng chạy mảnh phía dưới */
+  body.ui-simple .dev-card.tile .dw.ctlw:has(.dw-toggle)>.k{font-size:0;min-height:31px}
+  body.ui-simple .dev-card.tile .dw.ctlw:has(.dw-toggle)>.k>*{font-size:12px}
+  body.ui-simple .dev-card.tile .dw.ctlw:has(.dw-toggle)>.k .dw-trust{font-size:0}
+  body.ui-simple .dev-card.tile .dw.ctlw .dw-timer{min-height:24px;padding:0 8px;margin:0}
+  body.ui-simple .dev-card.tile .dw.ctlw .hc-spark svg{height:14px}
+  body.ui-simple .dev-card.tile .dw.ctlw .hc-spark{padding:6px 0 0}
+  body.ui-simple .dev-card.tile .dw.ctlw .hc-spark span:first-of-type{display:none}
+  body.ui-simple .dev-card.tile .dw.ctlw .hc-spark span:last-of-type{justify-content:flex-start}
+  /* số đo: nhãn nhỏ, số lớn, bỏ đồng hồ tròn / biểu tượng tròn */
+  body .dev-card.dev-card.tile .dev-widgets .dw.vt{display:flex;flex-direction:column;align-items:stretch;gap:2px;flex:none}
+  body .dev-card.dev-card.tile .dw.vt>.vt-ic,body .dev-card.dev-card.tile .rg-val .vt-ic,body .dev-card.dev-card.tile .rg-svg,body .dev-card.dev-card.tile .rg-range{display:none}
+  body .dev-card.dev-card.tile .dw.vt .k{align-self:flex-start;font-size:12px;color:var(--mut)}
+  body .dev-card.dev-card.tile .rg-wrap{width:100%}
+  body .dev-card.dev-card.tile .rg-val{position:static;transform:none;display:flex;align-items:baseline;gap:4px}
+  body .dev-card.dev-card.tile .rg-val b,body .dev-card.dev-card.tile .rg-val b.long,body .dev-card.dev-card.tile .dw.vt .v{font-size:26px;font-weight:600;line-height:1.1;letter-spacing:-.02em}
+  body .dev-card.dev-card.tile .dw.vt .v small,body .dev-card.dev-card.tile .rg-val small{font-size:12px;font-weight:400;color:var(--mut);opacity:1}
+  body .dev-card.dev-card.tile .dw.vt .hc-spark{padding:6px 0 0;margin-top:4px}
+  body .dev-card.dev-card.tile .dw.vt .hc-spark svg{height:34px}
+  body .dev-card.dev-card.tile .dw.vt .hc-spark span:first-of-type{display:none}
+  body .dev-card.dev-card.tile .dw.vt .hc-spark span:last-of-type{justify-content:flex-start;font-size:11px}
+  /* bồn: hình nhỏ bên trái, chữ bên phải, biểu đồ nhỏ phía dưới */
+  body .dev-card.dev-card.tile .dev-widgets .dw.vt.tank3d{flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px}
+  body.ui-simple .dev-card.tile-same .dw.vt>.k,body.ui-simple .dev-card.tile-same .dw.vt .tank3d>div>.k,body.ui-simple .dev-card.tile-same .dw.vt>div>.k{display:none}
+  body .dev-card.dev-card.tile .tank3d .t3-svg{width:36px;height:44px}
+  body .dev-card.dev-card.tile .tank3d .hc-spark{flex:1 1 100%}
+}
