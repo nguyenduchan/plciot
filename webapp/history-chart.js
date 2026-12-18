@@ -23,7 +23,7 @@
     for (const [a, b] of cut) out = out.flatMap(([x, y]) => (b <= x || a >= y ? [[x, y]] : [[x, Math.min(a, y)], [Math.max(b, x), y]].filter(([p, q]) => q > p)));
     return out;
   }
-  /** mm = bản ghi có thêm nhỏ nhất / lớn nhất / đầu / cuối của ô (lo / hi / op / cl; null = bằng chính giá trị) — dùng cho nến. */
+  /** mm = bản ghi có thêm nhỏ nhất / lớn nhất / đầu / cuối của ô (lo / hi / op / cl; null = bằng chính giá trị) — dùng cho dải nhỏ nhất–lớn nhất và đếm số lần bật. */
   const newRec = (mm = false) => (mm ? { iv: [], t: [], v: [], lo: [], hi: [], op: [], cl: [], sw: [] } : { iv: [], t: [], v: [] });
   const lower = (t, x) => { let a = 0, b = t.length; while (a < b) { const m = (a + b) >> 1; if (t[m] < x) a = m + 1; else b = m; } return a; };
   /** Số liệu server cho [from, to); chỉ đánh dấu "đã có" tới coverTo (ô đang chạy còn đổi nên lần sau hỏi lại). */
@@ -64,7 +64,7 @@
   /** Nhịp lưu của dữ liệu có tuổi `age` theo các tầng của gói: levels = [[cũ hơn (ms), nhịp (ms)], …]. */
   const planAt = (levels, age) => (levels || []).reduce((ms, [older, every]) => (age >= older ? every : ms), MIN);
   /** Khoảng cách điểm cho cả khung [from, to): theo tầng THƯA NHẤT mà khung chạm tới (phía cũ nhất), để mọi điểm cùng độ dày —
-      dữ liệu mới (lưu mỗi phút) lẫn dữ liệu cũ (mỗi 10 phút / giờ) không còn trộn hai độ dày: giờ chạy, lượng dùng, cột, nến đều đúng. */
+      dữ liệu mới (lưu mỗi phút) lẫn dữ liệu cũ (mỗi 10 phút / giờ) không còn trộn hai độ dày: giờ chạy, lượng dùng, cột, dải đều đúng. */
   const frameStep = (levels, now, from, to, maxPts) => stepFor(to - from, maxPts, planAt(levels, now - from));
 
   /* ---- Điểm bật / tắt (0..1 = tỷ lệ thời gian bật trong ô): giờ chạy, số lần đóng cắt, lần chạy dài nhất.
@@ -410,40 +410,12 @@
   const typeKey = (s) => `plc.chart2.${s.id}`;   // chart2: bỏ các lựa chọn lúc so sánh kiểu (18/12/2026) để mọi cảm biến theo mặc định mới
   const chartType = (s) => { let t = null; try { t = localStorage.getItem(typeKey(s)); } catch { /* */ } return typesOf(s).some((x) => x[0] === t) ? t : autoType(s); };
   /** Bật / tắt cần thêm nhỏ nhất / lớn nhất của ô để đếm số lần đóng cắt trong ô. */
-  const wantMm = (s) => ['candle', 'band'].includes(chartType(s)) || s.binary || !!s.states;
+  const wantMm = (s) => chartType(s) === 'band' || s.binary || !!s.states;
   /** Số cộng dồn (chỉ tăng) → lượng dùng của từng ô; không phải thì giữ nguyên. */
   function usage(s, pts) {
     if (chartType(s) !== 'bar' || s.binary || !COUNTER_UNIT.test(s.unit || '') || pts.length < 3) return null;
     if (pts[pts.length - 1][1] <= pts[0][1] || pts.some((p, i) => i && p[1] < pts[i - 1][1])) return null;
     return pts.slice(1).map((p, i) => [p[0], Number((p[1] - pts[i][1]).toPrecision(7))]);
-  }
-
-  /* ---- Nến (kiểu giao dịch): mở / cao / thấp / đóng của từng khoảng, dựng từ các điểm ĐÃ LƯU. Mỗi điểm lưu có trung bình + nhỏ nhất / lớn nhất
-     của ô (server ghi từ 18/12/2026; dữ liệu cũ hơn chỉ có trung bình nên nến phẳng). Thu nhỏ khung thì nến dày hơn, phóng to thì nến mịn tới đúng nhịp lưu. */
-  const CANDLES = 40, MA_N = 5;
-  // Khung nến theo thang cố định như Binance (1p, 5p, 15p, 1g, 4g, 1 ngày…) và ô nến canh theo mốc tròn (ngày theo giờ VN, UTC+7);
-  // nến lớn = gộp nến nhỏ: mở = mở của nến đầu, đóng = đóng của nến cuối, cao = lớn nhất, thấp = nhỏ nhất.
-  const M = 60000, FRAMES = [1, 3, 5, 15, 30, 60, 120, 240, 360, 720, 1440, 4320, 10080].map((m) => m * M), TZ = 7 * 3600000;
-  function candlesOf(pts, from, to, fine) {
-    const want = (to - from) / CANDLES;
-    let ms = FRAMES.find((f) => f >= want && f >= fine && f % fine === 0);
-    if (!ms) ms = Math.max(fine, Math.round(want / fine) * fine);
-    const off = ms >= 1440 * M && ms % (1440 * M) === 0 ? TZ : 0;
-    const out = { ms, t: [], o: [], h: [], l: [], c: [], ma: [], avg: [] }, sum = [], cnt = [];
-    let key = null;
-    for (const [t, v, lo, hi, op, cl] of pts) {
-      if (t < from - ms) continue;
-      const k = Math.floor((t + off) / ms), L = lo ?? v, H = hi ?? v;
-      if (k !== key) { key = k; out.t.push(Math.min(k * ms - off + ms / 2, to - ms * 0.4)); out.o.push(op ?? v); out.h.push(H); out.l.push(L); out.c.push(cl ?? v); sum.push(v); cnt.push(1); continue; }
-      const i = out.t.length - 1;
-      sum[i] += v; cnt[i]++;
-      if (H > out.h[i]) out.h[i] = H;
-      if (L < out.l[i]) out.l[i] = L;
-      out.c[i] = cl ?? v;
-    }
-    out.t.forEach((_, i) => out.avg.push(Number((sum[i] / cnt[i]).toPrecision(7))));
-    out.c.forEach((_, i) => { out.ma.push(i + 1 < MA_N ? null : Number((out.c.slice(i + 1 - MA_N, i + 1).reduce((a, b) => a + b, 0) / MA_N).toPrecision(7))); });
-    return out;
   }
 
   const COLS = 120;   // số cột của đường nhỏ (khung ~150–330 px)
@@ -874,7 +846,7 @@
     box.style.display = bin && !v.s.states && !v.L.has('tl') ? 'none' : '';   // ẩn dòng thời gian: các kiểu còn lại vẫn vẽ
     const target = ptsFor(box.clientWidth); v.ptsT = target;
     // bật / tắt, mã trạng thái: giữ mịn (không vẽ điểm; đếm giờ chạy / đổi trạng thái đúng); còn lại theo bề rộng màn
-    const step = stepFor(span, bin || v.s.states ? CHART_PTS : type === 'bar' ? 48 : target, plan);   // cột: ít mà to mới đọc được; nến: mỗi nến ~6 điểm; bật/tắt: mịn để đếm giờ chạy đúng
+    const step = stepFor(span, bin || v.s.states ? CHART_PTS : type === 'bar' ? 48 : target, plan);   // cột: ít mà to mới đọc được; ~6 điểm; bật/tắt: mịn để đếm giờ chạy đúng
     v.step = step;
     v.el.querySelectorAll('[data-t]').forEach((b) => b.classList.toggle('sel', b.dataset.t === type));
     const from = v.from, to = v.to;
@@ -882,7 +854,6 @@
     const stored = await read(v.s.gw, v.s, Math.floor(from / step) * step, to, step, wantMm(v.s));
     if (view !== v || v.from !== from || v.to !== to) return;
     const raw = type === 'bar' && !bin ? stored : withLast(v.s, stored, from, to, step);
-    v.cand = null;
     const used = usage(v.s, raw);
     v.tl = (bin || v.s.states) && type === 'timeline' ? { pts: raw, step } : null;   // dòng thời gian: vẽ từng đoạn theo điểm gốc
     v.runBars = bin && type === 'bar';
@@ -902,7 +873,7 @@
         v.el.querySelector('.hc-legend').innerHTML = declared.map((c) => `<i><b style="background:${stateInfo(v.s, c).c}"></b>${esc(stateInfo(v.s, c).t)}</i>`).join('')
           + (other.length ? `<i><b style="background:${stateInfo(v.s, NaN).c}"></b>Mã khác (${other.length} giá trị)</i>` : '');   // mã chưa khai gộp một dòng (trường số đo khai nhầm thành mã không làm chú giải dài hàng trăm dòng)
       } else {
-      const mm = type === 'candle' || type === 'band', lowOf = (p) => (mm ? p[2] ?? p[1] : p[1]), highOf = (p) => (mm ? p[3] ?? p[1] : p[1]);   // nến: nhỏ nhất / lớn nhất thật của ô
+      const mm = type === 'band', lowOf = (p) => (mm ? p[2] ?? p[1] : p[1]), highOf = (p) => (mm ? p[3] ?? p[1] : p[1]);   // nến: nhỏ nhất / lớn nhất thật của ô
       const lo = inView.reduce((a, b) => (lowOf(b) < lowOf(a) ? b : a)), hi = inView.reduce((a, b) => (highOf(b) > highOf(a) ? b : a));
       const avg = inView.reduce((a, b) => a + b[1], 0) / inView.length;
       v.el.querySelector('.hc-stats').innerHTML = [['Thấp nhất', lowOf(lo), lo[0]], ['Trung bình', avg, null], ['Cao nhất', highOf(hi), hi[0]]]
@@ -929,12 +900,6 @@
     if (type === 'band') data = [xs, ys, pts.map((p) => p[2] ?? p[1]), pts.map((p) => p[3] ?? p[1])];
     v.band = type === 'band';
     if (type === 'band') v.el.querySelector('.hc-note').textContent = v.error || `${v.loading ? 'Đang tải thêm… · ' : ''}Đường = trung bình mỗi ${stepName(step)}; dải mờ = nhỏ nhất – lớn nhất trong ô (dữ liệu từ 18/12/2026; trước đó dải trùng đường).`;
-    if (type === 'candle') {
-      const c = candlesOf(pts, from, to, step);
-      v.cand = c;
-      data = [c.t.map((t) => t / 1000), c.o, c.h, c.l, c.c, c.ma, c.avg];
-      v.el.querySelector('.hc-note').textContent = v.error || `${v.loading ? 'Đang tải thêm… · ' : ''}Mỗi nến ${stepName(c.ms)}${c.ms <= step ? ' (bằng nhịp lưu: nến phẳng)' : ''} · đường tím nối trung bình từng nến · nến xanh dương = đóng ≥ mở, cam = giảm · đường vàng = trung bình ${MA_N} nến.`;
-    }
     if (!v.u) v.u = plot(box, data, type);
     else v.u.setData(data, false);
     v.u.setScale('x', { min: from / 1000, max: to / 1000 });
@@ -944,11 +909,6 @@
     const v = view; if (!v) return;
     const unit = v.s.unit ? ` ${v.s.unit}` : '';
     const d = v.u?.data;
-    if (v.cand && d && i != null && d[4]?.[i] != null) {
-      const f = (x) => esc(fmt(x)), up = d[4][i] >= d[1][i], pct = d[1][i] ? ((d[4][i] - d[1][i]) / Math.abs(d[1][i])) * 100 : 0;
-      v.el.querySelector('.hc-read').innerHTML = `<span class="muted">Mở</span> <b>${f(d[1][i])}</b> <span class="muted">Cao</span> <b>${f(d[2][i])}</b> <span class="muted">Thấp</span> <b>${f(d[3][i])}</b> <span class="muted">Đóng</span> <b style="color:${up ? '#2563eb' : '#f97316'}">${f(d[4][i])} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)</b> <span class="muted">TB</span> <b>${f(d[6][i])}</b>${unit ? ` <span class="muted">${esc(unit.trim())}</span>` : ''} <span class="muted">· ${esc(when(d[0][i] * 1000 - v.cand.ms / 2))}</span>`;
-      return;
-    }
     let t = null, y = null;
     if (i != null && d && d[1][i] != null) { t = d[0][i] * 1000; y = d[1][i]; }
     if (v.band && t != null && d[2]?.[i] != null) { v.el.querySelector('.hc-read').innerHTML = `<b>${esc(fmt(y) + unit)}</b> <span class="muted">trung bình · thấp nhất</span> <b>${esc(fmt(d[2][i]))}</b> <span class="muted">cao nhất</span> <b>${esc(fmt(d[3][i]))}</b> <span class="muted">· ${esc(when(t))}</span>`; return; }
@@ -975,55 +935,10 @@
       series: type === 'timeline' ? [{}, { paths: () => null, points: { show: false } }] : type === 'band' ? [{}, { stroke: ac, width: 1.75, points: { show: true, size: 4, filter: alone } }, ...[0, 1].map(() => ({ stroke: alpha(ac, '66'), width: 1, points: { show: false } }))] : type === 'candle' ? [{}, ...['Mở', 'Cao', 'Thấp', 'Đóng'].map((label) => ({ label, paths: () => null, points: { show: false } })), { label: 'MA', stroke: '#f5a524', width: 1.5, points: { show: false } }, { label: 'TB', paths: () => null, points: { show: false } }] : [{}, { stroke: ac, width: type === 'bar' ? 1 : 1.75, points: { show: type !== 'bar', size: 4, filter: alone },
         paths: { bar: () => window.uPlot.paths.bars({ size: [0.7, 40], align: 1 }), step: () => window.uPlot.paths.stepped({ align: 1 }) }[type]?.(),
         fill: type === 'line' ? undefined : type === 'bar' ? `${ac}a0` : (x) => area(x, ac) }],
-      hooks: { setCursor: [(x) => readout(x.cursor.idx)], draw: type === 'candle' ? [drawCandles, limits] : type === 'timeline' ? [drawTimeline] : [limits] },
+      hooks: { setCursor: [(x) => readout(x.cursor.idx)], draw: type === 'timeline' ? [drawTimeline] : [limits] },
     }, data, box);
     gestures(u);
     return u;
-  }
-  /** Vẽ nến: thân xanh khi đóng >= mở, đỏ khi giảm; râu từ thấp tới cao; vạch giá hiện tại kéo ngang. */
-  function drawCandles(u) {
-    const c = view?.cand; if (!c || !c.t.length) return;
-    const g = u.ctx, b = u.bbox, r = window.devicePixelRatio || 1;
-    const xs = u.scales.x, pxPerMs = b.width / ((xs.max - xs.min) * 1000);
-    const w = Math.max(2 * r, Math.min(c.ms * pxPerMs * 0.7, 28 * r));
-    const Y = (v) => u.valToPos(v, 'y', true);
-    g.save(); g.beginPath(); g.rect(b.left, b.top, b.width, b.height); g.clip();
-    g.lineWidth = Math.max(1, r);
-    for (let i = 0; i < c.t.length; i++) {
-      const x = u.valToPos(c.t[i] / 1000, 'x', true);
-      const o = Y(c.o[i]), cl = Y(c.c[i]), hi = Y(c.h[i]), lo = Y(c.l[i]);
-      const flat = c.o[i] === c.c[i] && c.h[i] === c.l[i];
-      g.strokeStyle = g.fillStyle = flat ? '#8e8e93' : c.c[i] >= c.o[i] ? '#2563eb' : '#f97316';
-      g.beginPath(); g.moveTo(x, hi); g.lineTo(x, lo); g.stroke();
-      if (flat) { g.beginPath(); g.moveTo(x - w / 2, o); g.lineTo(x + w / 2, o); g.stroke(); }
-      else g.fillRect(x - w / 2, Math.min(o, cl), w, Math.max(Math.abs(cl - o), r));
-    }
-    // đường liền nối trung bình của từng nến (vẽ SAU nến để không bị thân nến che)
-    g.strokeStyle = g.fillStyle = '#a855f7'; g.lineWidth = Math.max(1.5, 1.5 * r); g.lineJoin = 'round';
-    g.beginPath();
-    c.avg.forEach((v, i) => { const x = u.valToPos(c.t[i] / 1000, 'x', true), y = Y(v); if (i) g.lineTo(x, y); else g.moveTo(x, y); });
-    g.stroke();
-    for (let i = 0; i < c.avg.length; i++) { g.beginPath(); g.arc(u.valToPos(c.t[i] / 1000, 'x', true), Y(c.avg[i]), 2 * r, 0, 6.2832); g.fill(); }
-    g.lineWidth = Math.max(1, r);
-    // nhãn giá cao nhất / thấp nhất của cả khung (như Binance)
-    let iH = 0, iL = 0;
-    c.t.forEach((_, i) => { if (c.h[i] > c.h[iH]) iH = i; if (c.l[i] < c.l[iL]) iL = i; });
-    if (c.h[iH] !== c.l[iL]) {
-      g.font = `${11 * r}px system-ui`; g.fillStyle = '#8e8e93';
-      for (const [i, v, top] of [[iH, c.h[iH], true], [iL, c.l[iL], false]]) {
-        const x = u.valToPos(c.t[i] / 1000, 'x', true), text = `${top ? 'Cao' : 'Thấp'} ${fmt(v)}`, tw = g.measureText(text).width;
-        const right = x + tw + 8 * r < b.left + b.width;
-        g.textAlign = right ? 'left' : 'right'; g.textBaseline = top ? 'bottom' : 'top';
-        g.fillText(text, right ? x + 6 * r : x - 6 * r, Y(v) + (top ? -2 * r : 2 * r));
-      }
-    }
-    const last = c.c[c.c.length - 1], y = Y(last);
-    g.strokeStyle = g.fillStyle = '#8e8e93'; g.setLineDash([3 * r, 3 * r]);
-    g.beginPath(); g.moveTo(b.left, y); g.lineTo(b.left + b.width, y); g.stroke(); g.setLineDash([]);
-    const label = fmt(last); g.font = `${11 * r}px system-ui`; const tw = g.measureText(label).width + 8 * r;
-    g.fillRect(b.left + b.width - tw, y - 8 * r, tw, 16 * r);
-    g.fillStyle = '#fff'; g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillText(label, b.left + b.width - 4 * r, y);
-    g.restore();
   }
   /** Dòng thời gian bật / tắt: một băng ngang; đoạn bật tô màu chính (đậm theo tỷ lệ bật của ô), đoạn tắt xám, chỗ không có số để trống. */
   function drawTimeline(u) {

@@ -57,7 +57,7 @@ Dữ liệu cũ đã thưa (1 phút → 10 phút → giờ → ngày, `HISTORY-T
 
 **Đường + dải**: đường trung bình mỗi ô và dải mờ nhỏ nhất – lớn nhất của ô. Lý do: khung rộng thì đường trung bình phẳng đi (điện áp 11,4 V ở khung 24 giờ chỉ còn ~4,8 V ở khung 10 ngày) còn dải giữ biên độ thật. Số đo thường chỉ còn hai kiểu: **Đường + dải** và Nến (đã bỏ kiểu Đường thuần, chốt 2026-12-18; lựa chọn cũ "line" tự về mặc định); số đếm cộng dồn vẫn Cột / Đường; dữ liệu trước 18/12/2026 không có nhỏ nhất / lớn nhất nên dải trùng đường. Trục Y có khung nhìn tối thiểu 2% độ lớn số đo (`yRange`).
 
-Giới hạn số ô: kiểu này chỉ vẽ ~400 ô mỗi khung (`BAND_PTS`; dải đã giữ nhỏ nhất / lớn nhất nên không cần dày hơn — 1.460 ô trên màn rộng ~300 px thành một khối đặc). Kiểu Đường vẫn vẽ đến `CHART_PTS` (1500).
+Giới hạn số ô: kiểu này chỉ vẽ ~400 ô mỗi khung (`BAND_PTS`; dải đã giữ nhỏ nhất / lớn nhất nên không cần dày hơn — 1.460 ô trên màn rộng ~300 px thành một khối đặc). (Số điểm thực tế còn bị giới hạn theo bề rộng màn, xem mục "số điểm theo bề rộng".) Mã biểu đồ nến đã được gỡ hẳn khỏi `history-chart.js` (2026-12-19).
 
 **Đường nhỏ 24 giờ** ngoài màn giám sát cũng là đường + dải (`bandSvg`): dải lấy nhỏ nhất / lớn nhất của mỗi cột ~12 phút từ các điểm đã có, không tải thêm.
 
