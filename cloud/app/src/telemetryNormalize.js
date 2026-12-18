@@ -6,9 +6,9 @@
  */
 /**
  * Thống kê của một chu kỳ gửi (board tính khi chu kỳ gửi dài hơn nhịp đọc): mn / mx = nhỏ nhất / lớn nhất, bg / en = giá trị đầu / cuối
- * của chu kỳ, còn `d` = trung bình. Cùng hình với d: { child: { field: số } }. Chỉ giữ số hữu hạn; sai hình thì bỏ.
+ * của chu kỳ, sw = số lần đổi trạng thái 0 ↔ 1 (chỉ DI / DO), còn `d` = trung bình. Cùng hình với d: { child: { field: số } }. Chỉ giữ số hữu hạn; sai hình thì bỏ.
  */
-export const STAT_KEYS = ['mn', 'mx', 'bg', 'en'];
+export const STAT_KEYS = ['mn', 'mx', 'bg', 'en', 'sw'];   // sw = số lần đổi trạng thái 0 ↔ 1 trong chu kỳ gửi (DI / DO; board đếm ở nhịp đọc nhanh hơn nhịp gửi) — là SỐ ĐẾM, cộng dồn chứ không lấy nhỏ nhất / lớn nhất
 export function cleanStats(x) {
   if (!x || typeof x !== 'object' || Array.isArray(x)) return undefined;
   const out = {};

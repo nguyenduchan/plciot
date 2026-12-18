@@ -110,3 +110,19 @@ Bảo trì quen **số lần khởi động** (tắt → bật), nên webapp hi�
 - Test: `smoke-history-series.js` (cột theo giờ, `runUnitAny`).
 
 - 2026-12-19: đã BỎ kiểu "Giờ × ngày" (bản đồ giờ trong ngày) — không dùng chung trục thời gian.
+
+## Mọi khung cùng số ô + mốc "Tất cả" (2026-12-19)
+
+- **Mọi khung thời gian vẽ CÙNG số ô** (`ptsFor`: 1 ô mỗi ~10 px màn, 24–120; điện thoại ~30). Điểm lấy về theo bậc lớn nhất ≤ khung / N (`HistCore.fetchStepFor`, không mịn hơn nhịp lưu), rồi gộp thành đúng N ô đều nhau từ mép trái khung (`HistCore.rebin`: trung bình, nhỏ nhất / lớn nhất, đầu / cuối, tổng số lần đổi; số cộng dồn và giá trị đặt lấy giá trị muộn nhất). Cột giờ chạy / tỷ lệ bật / số lần bật dùng cùng lưới (`runBuckets` với `unit` là số mili giây) — không còn theo lịch giờ / ngày / tuần / tháng; cột số lần bật riêng cho khung ngắn đã bỏ. Dữ liệu lưu thưa hơn ô vẽ (hoặc khung dài hơn số liệu đang có) thì ô chưa có số liệu để trống / ô vẽ rộng bằng nhịp lưu: không bịa điểm.
+- **Nút "Tất cả"** ở hàng khung thời gian: từ số liệu cũ nhất còn lưu của gateway (`oldest` do server trả, lùi về đầu giờ, tối đa 5 năm) đến nay.
+
+## Bật / tắt: mỗi biểu đồ MỘT thông tin, không gộp (2026-12-19)
+
+- Điểm bật / tắt hiện mặc định đủ bốn biểu đồ riêng, cùng trục thời gian: **Dòng thời gian** (trạng thái) · **Giờ chạy** · **Tỷ lệ bật** · **Số lần bật**. Nút chọn chỉ để ẩn / hiện từng cái (còn ít nhất một).
+- Không còn vẽ gộp nhiều thông tin trong một biểu đồ: dòng thời gian chỉ vẽ trạng thái từng đoạn (khung rộng cũng vậy, không phủ ô thô kèm số lần đổi); giờ chạy không kèm số lần bật; số lần bật chỉ ở biểu đồ của nó.
+- **Board báo đủ thông tin dù gửi thưa** (mỗi phút một gói): ngoài `mn / mx / bg / en`, field DI / DO có thêm **`sw`** = số lần đổi 0 ↔ 1 giữa các mẫu ĐỌC trong chu kỳ gửi (đếm ở nhịp đọc nhanh, nên xung ngắn giữa hai lần gửi không mất). Server (`aggregate.js`) cộng dồn `sw` của các gói trong cùng ô lưu (kèm +1 ở chỗ nối hai chu kỳ nếu đổi đúng ở đó), kẹp 0…100000; board cũ không gửi `sw` thì ô lưu không có khoá `sw` như trước. Test: `node cloud/app/scripts/smoke-tele-sw.js`. Firmware: `gateway-mcu/src/engine.cpp` (`accSw`, `engineTelemetryParts` tách 6 phần d/mn/mx/bg/en/sw), kiểm sim `--swtest` (cần build sim chạy được).
+
+## Không cho chọn kiểu; nhiều biểu đồ cùng khung, mỗi biểu đồ có tên (2026-12-19)
+
+- Bỏ HẾT nút chọn kiểu / ẩn hiện. Mỗi loại số liệu có bộ biểu đồ CỐ ĐỊNH xếp chồng, cùng khung thời gian và cùng lề trái / phải (`alignPanels`): bật / tắt = dòng thời gian + giờ chạy + tỷ lệ bật + số lần bật · số đo thường = đường + dải, **biên độ dao động mỗi ô** (cao nhất − thấp nhất; ẩn nếu không biến động) · số đếm = cột lượng dùng + **giá trị tích luỹ** · giá trị đặt = bậc thang · mã trạng thái = dòng thời gian nhiều màu. Lựa chọn lưu cũ (`plc.chart2`, `plc.chart2v`) không còn được đọc.
+- ĐẦU MỖI biểu đồ có dòng tên + câu giải thích cách đọc (biểu đồ chính: `.hc-ttl` / `.hc-ttls`; biểu đồ phụ: dòng `.hd`). Biểu đồ mới phải có tên ở đầu.

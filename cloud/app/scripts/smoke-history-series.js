@@ -150,6 +150,61 @@ ok(J(C.points(own, [fine], 0, 15 * MIN, 5 * MIN)) === J([[0, 3], [5 * MIN, 8]]),
   ok(hr.length === 3 && hr[0][1] === 1 && hr[1][1] === 0 && hr[2][1] === null && hr[0][3] === 1, `cột theo giờ: ${JSON.stringify(hr.map((x) => x[1]))}, giờ tối đa 1`);
 }
 
+/* ---- mọi khung xem đều có CÙNG số ô vẽ ---- */
+{
+  const MN = 60_000, HR = 3_600_000, DY = 86_400_000, T0 = 1_000_000 * MN, N = 30;
+  // khung 1 giờ → 1 ngày → 1 tuần → 1 tháng → 1 năm: điểm lấy về luôn ≤ ô vẽ (span / N), và gộp ra đúng N ô
+  for (const span of [HR, 6 * HR, DY, 7 * DY, 30 * DY, 365 * DY]) {
+    const st = C.fetchStepFor(span, N, MN), w = Math.max(Math.ceil(span / N), st);
+    ok(st <= span / N && st >= MN, `khung ${Math.round(span / HR)} giờ: bước lấy ${st / MN} phút ≤ ô vẽ ${Math.round(w / MN)} phút`);
+    const pts = []; for (let t = T0; t < T0 + span; t += st) pts.push([t, Math.sin(t / HR)]);
+    const cells = C.rebin(pts, st, T0, T0 + span, w, false);
+    ok(cells.length === N || cells.length === N - 1 || (st > span / N && cells.length < N), `khung ${Math.round(span / HR)} giờ → ${cells.length} ô (N = ${N})`);
+  }
+  ok(C.fetchStepFor(DY, N, 10 * MN) >= 10 * MN, 'lưu thưa hơn ô vẽ: theo nhịp lưu, không lấy mịn hơn');
+  // gộp: trung bình, nhỏ nhất / lớn nhất, đầu / cuối, số lần đổi; last = giá trị muộn nhất
+  const raw = [[T0, 10, 8, 12, 9, 11, 1], [T0 + MN, 20, 15, 25, 16, 24, 2], [T0 + 2 * MN, 30, null, null, null, null, null], [T0 + 5 * MN, 40]];
+  const c = C.rebin(raw, MN, T0, T0 + 6 * MN, 3 * MN, false);
+  ok(c.length === 2 && c[0][1] === 20 && c[0][2] === 8 && c[0][3] === 30 && c[0][4] === 9 && c[0][5] === 30 && c[0][6] === 3, `ô 1: ${JSON.stringify(c[0])}`);
+  ok(c[1][0] === T0 + 3 * MN && c[1][1] === 40, 'ô 2 bắt đầu đúng mốc, ô rỗng bị bỏ');
+  ok(C.rebin(raw, MN, T0, T0 + 6 * MN, 3 * MN, true)[0][1] === 30, 'last: giá trị muộn nhất của ô (số cộng dồn)');
+  ok(C.rebin([[T0 - MN / 2, 5]], MN, T0, T0 + 3 * MN, MN, false)[0][0] === T0, 'điểm bắt đầu trước khung nhưng còn chồng vào khung: tính vào ô đầu');
+  // cột bật / tắt theo lưới đều
+  const on = [[T0, 1], [T0 + HR, 0], [T0 + 2 * HR, 1]];
+  const g = C.runBuckets(on, HR, T0, T0 + 3 * HR, 90 * MN);
+  ok(g.length === 2 && g[0][1] === 1.0 && g[0][3] === 1.5 && g[1][0] === T0 + 90 * MN, `lưới 90 phút: ${JSON.stringify(g.map((x) => x[1]))}`);
+}
+
+/* ---- bật / tắt khung rộng: mỗi ô có tỷ lệ bật + SỐ LẦN ĐỔI trạng thái ---- */
+{
+  const HR = 3_600_000, T0 = 1_000_000 * HR, MN = 60_000;
+  const pts = [[T0, 0], [T0 + HR, 1], [T0 + 2 * HR, 0], [T0 + 3 * HR, 1]];   // tắt, bật, tắt, bật (mỗi ô 1 giờ)
+  const c = C.runBuckets(pts, HR, T0, T0 + 4 * HR, HR);
+  ok(c.map((x) => x[5]).join() === '0,1,1,1' && c.map((x) => x[4]).join() === '0,1,0,1', `số lần đổi theo ô ${c.map((x) => x[5])}, số lần bật ${c.map((x) => x[4])}`);
+  // ô rộng 2 giờ gộp 2 ô 1 giờ: bật 1 / có số liệu 2 giờ, 1 lần đổi trong ô + 1 ở chỗ nối
+  const w2 = C.runBuckets(pts, HR, T0, T0 + 4 * HR, 2 * HR);
+  ok(w2.length === 2 && w2[0][1] === 1 && w2[0][2] === 2 && w2[0][5] === 1 && w2[1][5] === 2, `ô 2 giờ: bật ${w2.map((x) => x[1])}, đổi ${w2.map((x) => x[5])}`);
+  // một lần bật NGẮN (1 phút trong ô 1 giờ có sw ghi sẵn từ server) không bị mất ở khung rộng
+  const short = [[T0, 0, 0, 1, 0, 0, 2]];
+  const sc = C.runBuckets(short, HR, T0, T0 + HR, HR);
+  ok(sc[0][5] === 2 && sc[0][4] === 1, `lần bật ngắn trong ô: đổi ${sc[0][5]} lần, bật ${sc[0][4]} lần (không mất dù giờ chạy ~0)`);
+}
+
+/* ---- chạm vào một đoạn: bắt đầu / kết thúc của cả đoạn liên tục cùng trạng thái ---- */
+{
+  const HR = 3_600_000, T0 = 1_000_000 * HR;
+  const pts = [[T0, 1], [T0 + HR, 1], [T0 + 2 * HR, 1], [T0 + 3 * HR, 0], [T0 + 4 * HR, 0], [T0 + 5 * HR, 1], [T0 + 8 * HR, 1]];   // bật 0–3 giờ · tắt 3–5 · bật 5–6 · THIẾU 6–8 · bật 8–9
+  const r1 = C.runAt(pts, HR, T0, T0 + 9 * HR, T0 + 90 * 60_000, false), r2 = C.runAt(pts, HR, T0, T0 + 9 * HR, T0 + 4 * HR + 1, false);
+  ok(r1 && r1[0] === T0 && r1[1] === T0 + 3 * HR, 'chạm vào giữa đoạn bật: bắt đầu 0 giờ, kết thúc 3 giờ (gộp 3 ô liền nhau)');
+  ok(r2 && r2[0] === T0 + 3 * HR && r2[1] === T0 + 5 * HR, 'đoạn tắt 3 → 5 giờ');
+  ok(C.runAt(pts, HR, T0, T0 + 9 * HR, T0 + 7 * HR, false) === null, 'chỗ thiếu số liệu: không có đoạn');
+  const r3 = C.runAt(pts, HR, T0, T0 + 9 * HR, T0 + 5 * HR + 1, false);
+  ok(r3 && r3[0] === T0 + 5 * HR && r3[1] === T0 + 6 * HR, 'đoạn bật 5 → 6 giờ không dính sang đoạn sau chỗ thiếu');
+  const sp = [[T0, 2], [T0 + HR, 2], [T0 + 2 * HR, 1]];
+  const r4 = C.runAt(sp, HR, T0, T0 + 3 * HR, T0 + HR + 5, true);
+  ok(r4 && r4[0] === T0 && r4[1] === T0 + 2 * HR, 'mã trạng thái: gộp các ô liền nhau cùng mã');
+}
+
 /* ---- DI / DO: số lần đổi 0 ↔ 1 trong từng ô (sw) ---- */
 {
   const b0 = t0 + 2 * H;   // vùng riêng, không lẫn dữ liệu ở trên

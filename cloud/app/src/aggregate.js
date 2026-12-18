@@ -11,13 +11,15 @@
  * gateway im lặng lâu hơn thì không giữ (khoảng mất liên lạc không bị tính như có dữ liệu).
  * Cửa sổ cuối được đẩy ra khi sample kế tiếp sang cửa sổ mới hoặc khi sweep() thấy cửa sổ đã kết thúc.
  */
+const num0 = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+const is01 = (x) => x === 0 || x === 1;
 export function createTeleAggregator() {
   const states = new Map();   // key -> { bucket, every, fields: Map("child\0field" -> {start,last,lastTs,area}), lastSampleTs, meta }
   const carry = new Map();    // key -> { bucket, every, until, values: Map(fieldKey -> value) }  (giá trị cuối của cửa sổ trước)
 
   function closeState(key, st) {
     const end = st.bucket + st.every;
-    const d = {}, mn = {}, mx = {}, bg = {}, en = {};
+    const d = {}, mn = {}, mx = {}, bg = {}, en = {}, sw = {};
     const held = new Map();
     for (const [k, a] of st.fields) {
       const [child, field] = k.split('\0');
@@ -25,6 +27,7 @@ export function createTeleAggregator() {
       const dur = end - a.start;
       (d[child] ||= {})[field] = round(dur > 0 ? area / dur : a.last);
       if (a.mx > a.mn) { (mn[child] ||= {})[field] = round(a.mn); (mx[child] ||= {})[field] = round(a.mx); (bg[child] ||= {})[field] = round(a.bg); (en[child] ||= {})[field] = round(a.en); }
+      if (a.sw > 0) (sw[child] ||= {})[field] = a.sw;
       held.set(k, a.last);
     }
     states.delete(key);
@@ -32,7 +35,7 @@ export function createTeleAggregator() {
     if (end - st.lastSampleTs <= st.every * 1.5) carry.set(key, { until: end, every: st.every, values: held });
     else carry.delete(key);
     if (!Object.keys(d).length) return null;
-    return { ts: st.bucket, meta: st.meta, payload: JSON.stringify({ schema: 2, ts: st.bucket, w: st.every, d, ...(Object.keys(mn).length ? { mn, mx, bg, en } : {}) }) };
+    return { ts: st.bucket, meta: st.meta, payload: JSON.stringify({ schema: 2, ts: st.bucket, w: st.every, d, ...(Object.keys(mn).length ? { mn, mx, bg, en } : {}), ...(Object.keys(sw).length ? { sw } : {}) }) };
   }
 
   /** Thêm một mẫu tại ts; trả về dòng { ts, meta, payload } cần lưu (cửa sổ trước vừa kết thúc) hoặc null. meta = thông tin người gọi cần để lưu (site/device). */
@@ -47,7 +50,7 @@ export function createTeleAggregator() {
       states.set(key, st);
       const c = carry.get(key);
       if (c && c.until === bucket && c.every === everyMs) {   // cửa sổ liền kề: giá trị cũ còn hiệu lực từ đầu cửa sổ
-        for (const [k, v] of c.values) st.fields.set(k, { start: bucket, last: v, lastTs: bucket, area: 0, mn: v, mx: v, bg: v, en: v });
+        for (const [k, v] of c.values) st.fields.set(k, { start: bucket, last: v, lastTs: bucket, area: 0, mn: v, mx: v, bg: v, en: v, sw: 0 });
       }
       carry.delete(key);
     }
@@ -61,13 +64,16 @@ export function createTeleAggregator() {
         const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : v);
         const lo = Math.min(v, num(ext?.mn?.[child]?.[field])), hi = Math.max(v, num(ext?.mx?.[child]?.[field]));
         const first = num(ext?.bg?.[child]?.[field]), end = num(ext?.en?.[child]?.[field]);
+        // số lần đổi trạng thái mà board đếm trong chu kỳ gửi (nhịp đọc nhanh hơn nhịp gửi): cộng dồn, kẹp để gói lạ không phá số liệu
+        const bsw = Math.max(0, Math.min(100000, Math.round(num0(ext?.sw?.[child]?.[field]))));
         const a = st.fields.get(k);
-        if (!a) st.fields.set(k, { start: ts, last: v, lastTs: ts, area: 0, mn: Math.min(lo, first, end), mx: Math.max(hi, first, end), bg: first, en: end });
+        if (!a) st.fields.set(k, { start: ts, last: v, lastTs: ts, area: 0, mn: Math.min(lo, first, end), mx: Math.max(hi, first, end), bg: first, en: end, sw: bsw });
         else {
           a.area += a.last * Math.max(0, ts - a.lastTs);
-          a.last = v; a.lastTs = ts; a.en = end;
+          a.prevEn = a.en; a.last = v; a.lastTs = ts; a.en = end;
           a.mn = Math.min(a.mn, lo, first, end);
           a.mx = Math.max(a.mx, hi, first, end);
+          a.sw = (a.sw || 0) + bsw + (is01(a.prevEn) && is01(first) && a.prevEn !== first ? 1 : 0);   // + đổi ở chỗ nối hai chu kỳ gửi liền nhau trong cùng cửa sổ
         }
       }
     }
