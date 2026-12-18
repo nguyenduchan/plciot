@@ -60,6 +60,37 @@ const own = C.newRec();
 ok(J(C.gaps([own], [fine], 0, 15 * MIN, 5 * MIN)) === J([[10 * MIN, 15 * MIN]]), 'đã có cấp mịn hơn thì không tải lại');
 ok(J(C.points(own, [fine], 0, 15 * MIN, 5 * MIN)) === J([[0, 3], [5 * MIN, 8]]), 'gộp cấp mịn thành cấp thưa');
 
+/* ---- bật / tắt: giờ chạy, đóng cắt, chạy liền dài nhất, giờ chạy theo ngày ---- */
+{
+  const S = 10 * MIN, b0 = Math.floor(Date.now() / H) * H - 6 * H;
+  // 0:00–1:00 bật, 1:00–2:00 tắt, 2:00–2:30 bật, 2:30–3:00 ô nửa bật (0.5), 3:00–3:30 thiếu số, 3:30–4:00 bật
+  const cells = [];
+  for (let i = 0; i < 6; i++) cells.push([b0 + i * S, 1]);
+  for (let i = 6; i < 12; i++) cells.push([b0 + i * S, 0]);
+  for (let i = 12; i < 15; i++) cells.push([b0 + i * S, 1]);
+  cells.push([b0 + 15 * S, 0.5, 0, 1, 1, 0]);
+  for (let i = 21; i < 24; i++) cells.push([b0 + i * S, 1]);
+  const st = C.runStats(cells, S, b0, b0 + 4 * H);
+  ok(st.on === 125 * MIN && st.seen === 190 * MIN, `giờ chạy cộng đúng theo tỷ lệ bật của ô, chỗ thiếu số không tính: ${C.fmtDur(st.on)} / có số ${C.fmtDur(st.seen)}`);
+  ok(st.longest === 60 * MIN, `chạy liền dài nhất (chỗ thiếu số cắt đoạn): ${C.fmtDur(st.longest)}`);
+  ok(st.switches === 3, `đóng cắt: bật→tắt, tắt→bật, ô nửa bật (đầu bật, cuối tắt); qua chỗ thiếu số không đoán: ${st.switches}`);
+  const bars = C.runBars(cells, S, b0, b0 + 4 * H);
+  ok(Math.abs(bars.reduce((a, p) => a + p[1], 0) - st.on / H) < 0.01, `giờ chạy theo cột cộng lại bằng tổng: ${J(bars.map((p) => p[1]))}`);
+  ok(C.fmtDur(0) === '0 phút' && C.fmtDur(90 * MIN) === '1 giờ 30 phút' && C.fmtDur(60 * MIN) === '1 giờ' && C.fmtDur(50 * H) === '2 ngày 2 giờ', 'ghi thời gian bằng chữ');
+}
+
+/* ---- lưu không đều theo tuổi: khung xem chạm tầng thưa thì cả khung vẽ theo độ dày thưa ---- */
+{
+  const D = 24 * H, lv = [[0, MIN], [30 * D, 10 * MIN], [180 * D, H], [730 * D, D]], now = 1_800_000_000_000;
+  ok(C.planAt(lv, 5 * D) === MIN && C.planAt(lv, 31 * D) === 10 * MIN && C.planAt(lv, 200 * D) === H && C.planAt(lv, 800 * D) === D, 'nhịp lưu theo tuổi dữ liệu');
+  ok(C.frameStep(lv, now, now - D, now, 1500) === MIN, '24 giờ gần đây: mỗi phút');
+  ok(C.frameStep(lv, now, now - 30.5 * D, now - 29.5 * D, 1500) === 10 * MIN, 'khung 24 giờ vắt qua mốc 30 ngày: theo tầng thưa (10 phút), không trộn 1 phút với 10 phút');
+  ok(C.frameStep(lv, now, now - 100 * D, now - 99 * D, 1500) === 10 * MIN && C.frameStep(lv, now, now - 400 * D, now - 399 * D, 1500) === H, 'khung ở vùng cũ: đúng nhịp tầng đó');
+  // dữ liệu cũ lưu mỗi 10 phút, bật suốt 2 giờ: vẽ ở độ dày 10 phút thì giờ chạy đủ 2 giờ (không bị đếm thiếu ×10)
+  const old10 = Array.from({ length: 12 }, (_, i) => [i * 10 * MIN, 1]);
+  ok(C.runStats(old10, 10 * MIN, 0, 2 * H).on === 2 * H, 'giờ chạy đúng khi dữ liệu cũ thưa');
+}
+
 try { db.close(); fs.rmSync(dir, { recursive: true, force: true }); } catch { /* Windows giữ file */ }
 console.log(fails ? `${fails} lỗi` : 'smoke-history-series OK');
 process.exit(fails ? 1 : 0);

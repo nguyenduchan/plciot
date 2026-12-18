@@ -41,3 +41,18 @@ Mỗi số đo là một ô (`.dw.vt` trong `webapp/ios-app.css`): đồng hồ 
 - `content-visibility:auto` cho thẻ; trên 40 thiết bị, số liệu dồn dập vẽ tối đa ~1,4 lần/giây.
 - Đường nhỏ vẽ gọn 120 cột (giữ thấp nhất + cao nhất mỗi cột); số liệu vẫn đúng nhịp của gói.
 
+
+## Điểm bật / tắt: dòng thời gian + giờ chạy (2026-12-18)
+
+- Mặc định của điểm bật / tắt (`toggle`, `status`, `chip`, kpi 0–1) là **Dòng thời gian**: một băng ngang, đoạn bật tô màu chính (đậm theo tỷ lệ bật của ô), tắt xám, chỗ không có số để trống. Thẻ nhỏ cũng là băng 24 giờ + "Chạy 5 giờ 12 phút · 22%".
+- Biểu đồ lớn có 4 số: **Giờ chạy**, **Tỷ lệ bật**, **Đóng cắt (≥ N lần)**, **Chạy liền dài nhất**; nút **Giờ chạy** vẽ cột giờ chạy theo giờ (khung ≤ 2 ngày) hoặc theo ngày.
+- Tính trong `HistCore` (`segments`, `runStats`, `runBars`, `fmtDur`), test trong `smoke-history-series.js`. Chỗ thiếu số không tính vào giờ chạy và cắt đoạn chạy liền.
+- Số lần đóng cắt chỉ là **cận dưới**: đếm đổi trạng thái giữa hai ô liền nhau, cộng thêm trong ô nếu có nhỏ nhất / lớn nhất (`mm`, server ghi từ 18/12/2026; dữ liệu cũ hơn chỉ có trung bình).
+
+## Lưu không đều theo tuổi (2026-12-18)
+
+Dữ liệu cũ đã thưa (1 phút → 10 phút → giờ → ngày, `HISTORY-TIERS.md`). Khung xem vắt qua mốc đổi tầng thì **cả khung vẽ theo độ dày của tầng thưa nhất nó chạm tới** (`HistCore.frameStep`, tính từ mép CŨ của khung) — không trộn điểm mỗi phút với điểm mỗi 10 phút. Nhờ vậy giờ chạy, lượng dùng, cột và nến không bị lệch ×10 ở chỗ đổi tầng; ghi chú dưới biểu đồ nói rõ khi khung có hai độ dày. Đường nhỏ 24 giờ của gateway mất kết nối lâu (24 giờ cuối có số đã nằm ở tầng thưa) cũng vẽ theo độ dày thưa đó (`oldStep`).
+
+## Kiểu mặc định của số đo thường (chốt 2026-12-18)
+
+**Đường + dải**: đường trung bình mỗi ô và dải mờ nhỏ nhất – lớn nhất của ô. Lý do: khung rộng thì đường trung bình phẳng đi (điện áp 11,4 V ở khung 24 giờ chỉ còn ~4,8 V ở khung 10 ngày) còn dải giữ biên độ thật. Kiểu Đường và Nến vẫn chọn được; dữ liệu trước 18/12/2026 không có nhỏ nhất / lớn nhất nên dải trùng đường. Trục Y có khung nhìn tối thiểu 2% độ lớn số đo (`yRange`).
