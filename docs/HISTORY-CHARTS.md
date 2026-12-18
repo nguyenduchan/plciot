@@ -56,3 +56,24 @@ Dữ liệu cũ đã thưa (1 phút → 10 phút → giờ → ngày, `HISTORY-T
 ## Kiểu mặc định của số đo thường (chốt 2026-12-18)
 
 **Đường + dải**: đường trung bình mỗi ô và dải mờ nhỏ nhất – lớn nhất của ô. Lý do: khung rộng thì đường trung bình phẳng đi (điện áp 11,4 V ở khung 24 giờ chỉ còn ~4,8 V ở khung 10 ngày) còn dải giữ biên độ thật. Kiểu Đường và Nến vẫn chọn được; dữ liệu trước 18/12/2026 không có nhỏ nhất / lớn nhất nên dải trùng đường. Trục Y có khung nhìn tối thiểu 2% độ lớn số đo (`yRange`).
+
+Giới hạn số ô: kiểu này chỉ vẽ ~400 ô mỗi khung (`BAND_PTS`; dải đã giữ nhỏ nhất / lớn nhất nên không cần dày hơn — 1.460 ô trên màn rộng ~300 px thành một khối đặc). Kiểu Đường vẫn vẽ đến `CHART_PTS` (1500).
+
+**Đường nhỏ 24 giờ** ngoài màn giám sát cũng là đường + dải (`bandSvg`): dải lấy nhỏ nhất / lớn nhất của mỗi cột ~12 phút từ các điểm đã có, không tải thêm.
+
+**Khoá lưu lựa chọn kiểu** là `plc.chart2.<id>` (trước là `plc.chart.`): đổi khoá có chủ đích để lựa chọn cũ ("Đường" bấm lúc so sánh) không đè mặc định mới. Đổi mặc định lần sau mà muốn áp cho mọi máy → đổi số khoá (`typeKey`). Mỗi lần sửa `history-chart.js` / `devices.js` / `ios-app.css` phải tăng `?v=` trong `index.html`, không thì trình duyệt giữ bản cũ.
+
+## Màu biểu đồ chi tiết (2026-12-18)
+
+Biểu đồ lớn tô theo **loại số đo** (`qColor`, tra `PlcQIcons.forField` rồi bảng `Q_COLORS` cùng nhóm màu với ô số đo ở `ios-app.css`): nhiệt độ cam đỏ · độ ẩm xanh da trời · mức / lưu lượng xanh dương · áp suất / pH tím · điện cam vàng · tần số / tốc độ xanh lá · cảnh báo đỏ · **bật / tắt xanh lá** · không rõ loại = màu chính. Màu được **pha dịu 32%** về xám cùng độ sáng (`soften`), nét 1,75 px, dải nhạt — nền tối nhìn lâu không chói. Áp cho đường, dải, cột, dòng thời gian, nút đang chọn (`--hq`), số "Hiện tại", viền ô thống kê. **Nến** giữ xanh dương / cam cố định (tăng / giảm) để không lẫn với màu loại. Ô số đo ngoài màn giám sát giữ màu gốc (chủ dự án chọn giữ nguyên).
+
+## Màn giám sát: lưới ô 2 cột trên điện thoại (2026-12-18)
+
+Kiểu iOS mặc định (`body.ui-simple`, màn < 900 px): thẻ chỉ có **một widget, không khoá, không slider** thành ô nhỏ (`devices.js` `cardHtml` thêm class `tile`; `tile-same` khi nhãn widget chỉ lặp tên thiết bị → ô bỏ nhãn). Lưới 2 cột ở `ios-app.css` (khối cuối file):
+
+- **Rơ-le / đầu ra:** biểu tượng + tên + công tắc + ⏰ hẹn giờ + khiên phản hồi, băng chạy / dừng mảnh và "Chạy … · %". 8 rơ-le = 4 hàng thay vì 8 thẻ ~170 px.
+- **Số đo:** số lớn + đơn vị, đường + dải, dòng thấp nhất – cao nhất; bỏ đồng hồ tròn và biểu tượng tròn. Mức bồn có hình bồn nhỏ cạnh số.
+- **Vượt ngưỡng:** viền ô vàng (thấp) / đỏ (cao).
+- Thẻ nhiều widget, bị khoá, slider vẫn rộng cả hàng. Màn PC (≥ 900 px) và các kiểu giao diện khác (Grafana, ThingsBoard, Carbon, SCADA) không đổi.
+
+Chưa làm: tiêu đề nhóm ("Đầu ra" / "Số đo"), gom ⚙ vào menu nhóm, kiểm chế độ sáng và màn 375 px thật.
