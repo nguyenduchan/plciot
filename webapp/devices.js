@@ -355,6 +355,11 @@
       return `<div class="dw vt statw" data-q="${qid(w)}" data-wid="${esc(w.id)}">${badge(w, on, dev)}<div class="k">${wic(w)}${esc(w.label)}</div>
         <div class="chip ${on ? 'on' : ''}"><i class="lamp"></i>${esc(w.onText || w.offText ? (on ? (w.onText || 'Bật') : (w.offText || 'Tắt')) : String(show))}</div></div>`;
     }
+    if (w.kind === 'state') {   // mã trạng thái nhiều giá trị: hiện NHÃN của mã hiện tại (server khai w.states = [{ v, t, c? }])
+      const cur = (w.states || []).find((x) => Number(x.v) === Math.round(Number(v)));
+      return `<div class="dw vt statw" data-q="${qid(w)}" data-wid="${esc(w.id)}">${badge(w, true, dev)}<div class="k">${wic(w)}${esc(w.label)}</div>
+        <div class="chip on"><i class="lamp"></i>${esc(cur ? cur.t : (v == null || v === '' ? '—' : `Mã ${show}`))}</div></div>`;
+    }
     if (w.kind === 'sparkline' || w.kind === 'line' || w.kind === 'bar') {
       return `<div class="dw vt num" data-q="${qid(w)}" data-wid="${esc(w.id)}">${badge(w, true, dev)}<div class="k">${wic(w)}${esc(w.label)}</div>
         <div class="v">${esc(show)}${unit}</div><div class="d muted">biểu đồ live</div></div>`;

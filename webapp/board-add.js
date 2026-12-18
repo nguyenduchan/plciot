@@ -97,6 +97,29 @@
     if (b.Err === 'rev_conflict') { await refresh(); draw(); }
     return b;
   }
+  /** Mã trạng thái của trường ("0=Dừng, 1=Chạy, 2=Lỗi") ↔ [{ v, t }]: lưu phía server (/api/gateways/…/display), board không cần biết. */
+  const parseStates = (txt) => String(txt || '').split(/[,;\n]+/).map((s) => s.trim().match(/^(-?\d+)\s*[=:]\s*(.+)$/)).filter(Boolean).map((x) => ({ v: Number(x[1]), t: x[2].trim() }));
+  const statesText = (st) => (st || []).map((x) => `${x.v}=${x.t}`).join(', ');
+  async function displayApi(method, child, body) {
+    const s = session(); if (!s?.token || !child) return null;
+    const [site, device] = gw.split('/');
+    try {
+      const r = await fetch(`${s.apiBase || location.origin}/api/gateways/${encodeURIComponent(site)}/${encodeURIComponent(device)}/children/${encodeURIComponent(child)}/display`, {
+        method, headers: { Authorization: `Bearer ${s.token}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      return r.ok ? await r.json() : null;
+    } catch { return null; }
+  }
+  /** Gửi nhãn mã của các trường chỉ đọc đã nhập / đã sửa; ô để trống = xoá (về số đo thường). */
+  async function saveStates() {
+    let ok = true;
+    for (const r of F.regs) {
+      if (!r.key || r.statesTxt === undefined || r.statesTxt === r.statesSaved) continue;
+      const st = parseStates(r.statesTxt);
+      const j = await displayApi('PUT', F.child, { key: r.key, states: st });
+      if (!j) ok = false; else { r.statesSaved = r.statesTxt; if (r.statesTxt.trim() && !j.states) ok = false; }
+    }
+    if (!ok) toast('Chưa lưu được nhãn mã trạng thái: cần ít nhất 2 mã dạng 0=Dừng, 1=Chạy.', 'bad');
+  }
   const mut = async (method, path, body) => { const j = await m(method, path, { Rev: S?.Rev, ...body }); if (j.Ok) await refresh(); return j; };
   async function refresh() { const j = await m('GET', '/api/m/state'); if (j.Ok) S = j; else { S = null; if (!j.NotMcu) toast(j.Msg || 'Không đọc được board', 'bad'); } return j; }
   function toast(t, k) {
@@ -415,6 +438,7 @@
     if (j.Tcp) F.tcp = { Host: j.Tcp.Host, Port: j.Tcp.Port };
     Object.assign(F, { title: j.Title || '', unit: j.Unit, regs: (j.Fields || []).map((f) => ({ ...f, label: f.label || f.key, unit: f.unit || '', order: fixOrder(f.type, f.order), kind: f.access === 'r' ? (f.kind === 'number' ? 'number' : 'gauge') : (f.kind === 'toggle' ? 'toggle' : 'slider') })) });
     sheetReg();
+    displayApi('GET', child).then((d) => { if (!d?.fields || F !== mine) return; let any = false; for (const r of F.regs) { const st = d.fields[r.key]?.states; if (st) { r.statesTxt = r.statesSaved = statesText(st); any = true; } } if (any) sheetReg(); });
   }
 
   function regHtml(r, i) {
@@ -433,7 +457,8 @@
         ${tg ? `<div class="row"><div><label>Chữ khi bật</label><input data-k="on" maxlength="16" placeholder="Bật" value="${esc(r.on || '')}"></div><div><label>Chữ khi tắt</label><input data-k="off" maxlength="16" placeholder="Tắt" value="${esc(r.off || '')}"></div></div>
         ${WORDS[r.type] === 1 ? `<details${r.open ? ' open' : ''}><summary>Thiết bị dùng số khác 1 / 0 (biến tần…)</summary><div class="row">${num('von', 'Ghi khi Bật', '1')}${num('voff', 'Ghi khi Tắt', '0')}</div><div class="row">${num('raddr', 'Thanh ghi trạng thái', 'như trên')}${num('ron', 'Đọc ra = đang bật', '')}</div></details>` : ''}`
     : `<div class="row">${num('min', 'Cho ghi nhỏ nhất', 'không giới hạn')}${num('max', 'Cho ghi lớn nhất', 'không giới hạn')}</div>`}`
-    : `<div class="row">${num('min', 'Thang đồng hồ từ', '0')}${num('max', 'đến', '100')}</div>`}
+    : `<div class="row">${num('min', 'Thang đồng hồ từ', '0')}${num('max', 'đến', '100')}</div>
+      <div class="row"><div style="flex:1 1 100%"><label>Mã trạng thái (tuỳ chọn)</label><input data-k="statesTxt" maxlength="200" placeholder="0=Dừng, 1=Chạy, 2=Lỗi" value="${esc(r.statesTxt || '')}"><div class="muted" style="font-size:12px">Chỉ điền nếu số này là MÃ (chế độ, lỗi…) thay vì số đo: biểu đồ sẽ tô màu từng mã và tính thời gian ở mỗi mã.</div></div></div>`}
       <div class="row" style="align-items:center;margin-top:8px"><div>${readLine}</div><button type="button" class="dan" data-del="${i}" style="flex:none">Bỏ</button></div>${test}</div>`;
   }
 
@@ -496,6 +521,7 @@
           if (k === 'type') r.order = fixOrder(r.type, r.order);
           const hit = k === 'label' && NAMES.find(([n]) => n === el.value);
           if (hit && !r.unit) { r.unit = hit[1]; card.querySelector('[data-k="unit"]').value = hit[1]; }
+          if (k === 'statesTxt') return;   // lưu riêng phía server, không đụng cấu hình board
           if (k === 'label' || k === 'unit') { F.saved = false; return; }
           dirty(r);
           if (el.tagName === 'SELECT') sheetReg();
@@ -536,6 +562,7 @@
     if (!j.Ok) { if (j.Suggest) F.unit = j.Suggest; toast(j.Msg || j.Err || 'Không lưu được', 'bad'); return sheetReg(); }
     if (j.Queued) { closeSheet(); toast(j.Msg, 'ok'); return draw(); }
     F.child = j.Child || F.child; F.saved = true; F.note = 'Đã lưu. Đang đọc thử…';
+    await saveStates();
     toast('Đã lưu', 'ok'); draw(); sheetReg(); window.DevicesUi?.load?.().catch(() => {});
     await testRead(true);
   }

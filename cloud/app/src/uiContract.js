@@ -18,6 +18,7 @@ export const WIDGET_KINDS = Object.freeze({
   bar: { fields: ['bind', 'label'] },
   table: { fields: ['columns'] },
   chip: { fields: ['bind', 'label'] },
+  state: { fields: ['bind', 'label', 'states'] },
   toggle: { fields: ['bind', 'label', 'cmd'] },
   button: { fields: ['label', 'cmd'] },
   status: { fields: ['bind', 'label'] },
@@ -230,6 +231,7 @@ export function widgetsFromFields(fields) {
       if (f.toggleMs > 0) w.toggleMs = f.toggleMs;   // tối thiểu giữa hai lần bật/tắt (do gateway khai)
     }
     if (kind === 'status') { if (f.on) w.onText = f.on; if (f.off) w.offText = f.off; }
+    if (Array.isArray(f.states) && f.states.length >= 2 && kind !== 'toggle' && kind !== 'slider') { w.states = f.states; w.kind = 'state'; }
     if (f.low !== undefined) w.low = f.low;
     if (f.high !== undefined) w.high = f.high;
     if (kind === 'slider') {

@@ -47,18 +47,26 @@ export function mergeTelemetry(payloads, bucket, bucketMs) {
         const lo = Math.min(v, num(p.mn?.[child]?.[field])), hi = Math.max(v, num(p.mx?.[child]?.[field]));
         const first = num(p.bg?.[child]?.[field]), end = num(p.en?.[child]?.[field]);
         const a = acc.get(k);
-        if (!a) acc.set(k, { area: v * w, w, lo, hi, first, end });   // payloads theo thứ tự thời gian: dòng đầu cho "đầu", dòng cuối cho "cuối"
-        else { a.area += v * w; a.w += w; a.end = end; if (lo < a.lo) a.lo = lo; if (hi > a.hi) a.hi = hi; }
+        const own = Number(p.sw?.[child]?.[field]) > 0 ? Number(p.sw[child][field]) : 0;   // số lần đổi 0 ↔ 1 ngay trong dòng này (dòng đã gộp trước đó)
+        const is01 = (x) => x === 0 || x === 1;
+        const bin = v >= 0 && v <= 1 && is01(lo) && is01(hi);   // dòng đã gộp có v phân số (tỷ lệ bật) nhưng nhỏ nhất / lớn nhất vẫn 0 / 1
+        if (!a) acc.set(k, { area: v * w, w, lo, hi, first, end, sw: own, bin });   // payloads theo thứ tự thời gian: dòng đầu cho "đầu", dòng cuối cho "cuối"
+        else {
+          a.area += v * w; a.w += w;
+          if ((a.end >= 0.5) !== (first >= 0.5)) a.sw++;   // đổi trạng thái giữa hai dòng liền nhau
+          a.sw += own; a.bin &&= bin; a.end = end; if (lo < a.lo) a.lo = lo; if (hi > a.hi) a.hi = hi;
+        }
       }
     }
   }
-  const d = {}, mn = {}, mx = {}, bg = {}, en = {};
+  const d = {}, mn = {}, mx = {}, bg = {}, en = {}, sw = {};
   for (const [k, a] of acc) {
     const [child, field] = k.split('\0');
     (d[child] ||= {})[field] = round(a.area / a.w);
+    if (a.bin && a.sw > 0) (sw[child] ||= {})[field] = a.sw;   // chỉ trường 0 / 1 (DI, DO): số lần đóng cắt trong ô — biểu đồ vẽ cột số lần bật / tắt
     if (a.hi > a.lo) { (mn[child] ||= {})[field] = round(a.lo); (mx[child] ||= {})[field] = round(a.hi); (bg[child] ||= {})[field] = round(a.first); (en[child] ||= {})[field] = round(a.end); }
   }
-  return { schema: 2, ...(payloads.some((p) => p.bf) ? { bf: 1 } : {}), ts: bucket, w: bucketMs, d, ...(Object.keys(mn).length ? { mn, mx, bg, en } : {}) };
+  return { schema: 2, ...(payloads.some((p) => p.bf) ? { bf: 1 } : {}), ts: bucket, w: bucketMs, d, ...(Object.keys(mn).length ? { mn, mx, bg, en } : {}), ...(Object.keys(sw).length ? { sw } : {}) };
 }
 
 function compactWindow(db, site, device, from, end, bucketMs) {

@@ -2,6 +2,7 @@
  * Thiết bị con trên dashboard + API /api/devices và /api/v1/ui/*.
  * Thêm bằng QR → tự lấy profile từ hardware_devices (không hỏi type).
  */
+import { withFieldDisplay } from './fieldDisplay.js';
 import crypto from 'node:crypto';
 import {
   claimHardwareDevice, decodeClaimQr, verifyClaimSignature, hashClaimSecret, audit,
@@ -121,7 +122,7 @@ function listRows(db, userId) {
       mqttId: mqttOfRow(r),
       spec: specFor(db, r),
       userCritical: parseUserKeys(r.criticalKeys),
-      ...(r.type === 'dynamic' ? { fields: dyn?.fields || [], icon: dyn?.icon, color: dyn?.color } : {}),
+      ...(r.type === 'dynamic' ? { fields: withFieldDisplay(db, r.site, r.gatewayDevice, r.childId, dyn?.fields || []), icon: dyn?.icon, color: dyn?.color } : {}),
     };
   });
 }
@@ -257,7 +258,7 @@ export function previewFromQr(db, { qr, ip, adminId }) {
     return {
       ...row,
       spec: specFor(db, row),
-      ...(c.type === 'dynamic' ? { fields: dyn?.fields || [], icon: dyn?.icon, color: dyn?.color } : {}),
+      ...(c.type === 'dynamic' ? { fields: withFieldDisplay(db, site, gatewayDevice, c.childId, dyn?.fields || []), icon: dyn?.icon, color: dyn?.color } : {}),
     };
   });
   const dash = resolveDashboard({ user: { notify_site: site, notify_device: gatewayDevice }, devices: rows, mode: 'simple', mqttId: mqttIdFor(db, DEFAULT_TENANT, site, gatewayDevice) });

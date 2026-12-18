@@ -91,6 +91,84 @@ ok(J(C.points(own, [fine], 0, 15 * MIN, 5 * MIN)) === J([[0, 3], [5 * MIN, 8]]),
   ok(C.runStats(old10, 10 * MIN, 0, 2 * H).on === 2 * H, 'giờ chạy đúng khi dữ liệu cũ thưa');
 }
 
+/* ---- mã trạng thái nhiều giá trị: lấy giá trị CUỐI của ô, đếm thời gian từng mã + số lần đổi ---- */
+{
+  const { stateOf, stateSegments, stateStats } = C, MIN = 60_000, T = 1_000_000 * MIN;
+  ok(stateOf([T, 1.4]) === 1 && stateOf([T, 1.6]) === 2, 'mã không có cl: làm tròn trung bình');
+  ok(stateOf([T, 1.5, 0, 3, 0, 3]) === 3, 'có cl: lấy giá trị cuối ô, không lấy trung bình');
+  // 10 phút mã 0, 20 phút mã 2, bỏ trống 10 phút, 10 phút mã 2 rồi mã 1
+  const pts = [[T, 0, 0, 0, 0, 0], [T + 10 * MIN, 2, 2, 2, 2, 2], [T + 20 * MIN, 2, 2, 2, 2, 2], [T + 40 * MIN, 2, 2, 2, 2, 2], [T + 50 * MIN, 1, 1, 1, 1, 1]];
+  const sg = stateSegments(pts, 10 * MIN, T, T + 60 * MIN);
+  ok(sg.length === 5 && sg[0][2] === 0 && sg[4][1] === T + 60 * MIN, 'đoạn mã: đúng số đoạn, cắt theo khung');
+  const st = stateStats(pts, 10 * MIN, T, T + 60 * MIN);
+  ok(st.seen === 50 * MIN, 'chỗ thiếu số không tính vào thời gian');
+  ok(st.list[0].v === 2 && st.list[0].ms === 30 * MIN && Math.round(st.list[0].pct * 100) === 60, 'mã chiếm nhiều nhất đứng đầu: 30/50 phút = 60%');
+  ok(st.list.map((x) => x.v).join() === '2,0,1', 'sắp theo thời gian giảm dần');
+  ok(st.changes === 2, 'đổi mã giữa hai ô liền nhau: 0→2 và 2→1 (qua chỗ trống không đếm)');
+}
+
+/* ---- webapp: số lần bật / tắt trong từng CỘT (HistCore.switchBars) + runStats dùng số đếm chính xác ---- */
+{
+  const MIN = 60_000, T = 1_000_000 * MIN, step = 10 * MIN;
+  // [t, v, lo, hi, op, cl, sw]: ô0 đổi 3 lần trong ô · ô1 đứng yên ở 1 · ô2 bắt đầu 0 (đổi ở chỗ nối) · ô3 dữ liệu cũ chỉ có lo/hi (≥1)
+  const pts = [[T, 0.6, 0, 1, 0, 1, 3], [T + step, 1, 1, 1, 1, 1, null], [T + 2 * step, 0.2, 0, 1, 0, 0, 2], [T + 3 * step, 0.5, 0, 1, 1, 0, null]];
+  const bars = C.switchBars(pts, step, T, T + 4 * step, 4);
+  ok(JSON.stringify(bars) === '[2,0,1,1]', `số lần BẬT theo cột: ${JSON.stringify(bars)} (ô0 đổi 3 lần từ tắt = 2 lần bật · ô1 đứng yên · ô2 nối tắt + đổi 2 trong ô từ tắt = 1 · ô3 nối vào ô bật = 1, đổi 1 từ bật = 0)`);
+  ok(C.switchBars(pts, step, T, T + 4 * step, 2).join() === '2,2', 'gộp hai ô vào một cột: cộng dồn');
+  const rs = C.runStats(pts, step, T, T + 4 * step);
+  ok(rs.switches === 8 && rs.starts === 4, `runStats: ${rs.switches} lần đổi, ${rs.starts} lần bật`);
+  ok(C.runStats([[T, 0], [T + step, 1], [T + 2 * step, 0], [T + 3 * step, 1]], step, T, T + 4 * step).starts === 2, 'tắt, bật, tắt, bật = 2 lần bật (đổi ở chỗ nối tính đúng chiều)');
+  ok(C.runStats([[T, 1], [T + step, 1], [T + 2 * step, 1]], step, T, T + 3 * step).starts === 0, 'bật suốt: 0 lần bật (không tính lần bật trước khung)');
+}
+
+/* ---- cột giờ chạy theo ngày / tuần / tháng (khung > 2 ngày) ---- */
+{
+  const HR = 3_600_000, L = (y, mo, d, h = 0) => new Date(y, mo - 1, d, h).getTime();
+  const starts = C.runBuckets([[L(2026, 12, 14, 0), 0], [L(2026, 12, 14, 1), 1], [L(2026, 12, 14, 2), 0], [L(2026, 12, 14, 3), 1], [L(2026, 12, 15, 0), 0]], HR, L(2026, 12, 14), L(2026, 12, 16), 'day');
+  ok(starts[0][4] === 2 && starts[1][4] === 0, `lần bật theo ngày: ${starts.map((x) => x[4])}`);
+  ok(C.runUnit(2 * 86_400_000) === null && C.runUnit(7 * 86_400_000) === 'day' && C.runUnit(60 * 86_400_000) === 'week' && C.runUnit(365 * 86_400_000) === 'month', 'đơn vị cột theo khung: ≤2 ngày không · 7 ngày = ngày · 60 ngày = tuần · 1 năm = tháng');
+  // thứ Hai 14/12/2026: bật cả 24 giờ; 15/12: 12 giờ đầu; 16–17/12: không có số liệu; 18/12: 6 giờ
+  const pts = [];
+  for (let h = 0; h < 24; h++) pts.push([L(2026, 12, 14, h), 1]);
+  for (let h = 0; h < 24; h++) pts.push([L(2026, 12, 15, h), h < 12 ? 1 : 0]);
+  for (let h = 0; h < 6; h++) pts.push([L(2026, 12, 18, h), 1]);
+  const day = C.runBuckets(pts, HR, L(2026, 12, 14), L(2026, 12, 21), 'day');
+  ok(day.length === 7 && day[0][1] === 24 && day[1][1] === 12 && day[2][1] === null && day[3][1] === null && day[4][1] === 6 && day[5][1] === null, `ngày: ${JSON.stringify(day.map((x) => x[1]))}`);
+  ok(day[0][3] === 24 && day[1][2] === 24 && day[4][2] === 6, 'giờ tối đa của cột 24, giờ có số liệu đúng (cột 18/12 chỉ có 6 giờ)');
+  const week = C.runBuckets(pts, HR, L(2026, 12, 9), L(2026, 12, 30), 'week');
+  ok(week.length === 4 && week.every(([k]) => new Date(k).getDay() === 1), 'tuần bắt đầu thứ Hai, đủ 4 cột từ 7/12 tới 28/12');
+  ok(week[1][1] === 42 && week[1][3] === 168, `tuần 14–20/12 = 24 + 12 + 6 = ${week[1][1]} giờ / tối đa 168`);
+  const mon = C.runBuckets(pts, HR, L(2026, 11, 15), L(2027, 1, 10), 'month');
+  ok(mon.length === 3 && mon[1][1] === 42 && mon[0][1] === null && mon[1][3] === 744, `tháng: 3 cột (11, 12, 1), tháng 12 = 42 giờ, tối đa 744 giờ`);
+}
+
+/* ---- bật / tắt: nhiều kiểu vẽ (cột theo giờ, bản đồ giờ × ngày) ---- */
+{
+  const HR = 3_600_000, L = (y, mo, d, h = 0) => new Date(y, mo - 1, d, h).getTime();
+  ok(C.runUnitAny(3 * HR) === 'hour' && C.runUnitAny(2 * 86_400_000) === 'hour' && C.runUnitAny(7 * 86_400_000) === 'day' && C.runUnitAny(365 * 86_400_000) === 'month', 'đơn vị cột: khung ngắn theo giờ, dài như cũ');
+  const hr = C.runBuckets([[L(2026, 12, 14, 0), 1], [L(2026, 12, 14, 1), 0]], HR, L(2026, 12, 14, 0), L(2026, 12, 14, 3), 'hour');
+  ok(hr.length === 3 && hr[0][1] === 1 && hr[1][1] === 0 && hr[2][1] === null && hr[0][3] === 1, `cột theo giờ: ${JSON.stringify(hr.map((x) => x[1]))}, giờ tối đa 1`);
+}
+
+/* ---- DI / DO: số lần đổi 0 ↔ 1 trong từng ô (sw) ---- */
+{
+  const b0 = t0 + 2 * H;   // vùng riêng, không lẫn dữ liệu ở trên
+  // ô 0 (10 phút đầu): 0,1,1,0,1 = 3 lần đổi · ô 1: 1,1 = 0 lần (đứng yên) · ô 2: một mẫu 0 = 0 lần
+  [0, 1, 1, 0, 1].forEach((v, i) => row(b0 + i * MIN, { di: { x: v } }));
+  row(b0 + 10 * MIN, { di: { x: 1 } }); row(b0 + 11 * MIN, { di: { x: 1 } }); row(b0 + 20 * MIN, { di: { x: 0 } });
+  // ô 3: dòng đã gộp có sw=4 (đã đổi 4 lần bên trong) rồi một dòng sau đó đổi nữa
+  row(b0 + 30 * MIN, { di: { x: 0.5 } }, { w: 5 * MIN, mn: { di: { x: 0 } }, mx: { di: { x: 1 } }, bg: { di: { x: 0 } }, en: { di: { x: 1 } }, sw: { di: { x: 4 } } });
+  row(b0 + 36 * MIN, { di: { x: 0 } });
+  const r = querySeries(db, { site: 's', device: 'g', series: [['di', 'x'], ['env', 't']], since: b0, until: b0 + 40 * MIN, step: 10 * MIN, mm: true });
+  const at = (n) => r.t.indexOf(n);
+  ok(r.sw[0][at(0)] === 3, `sw ô có 0,1,1,0,1: ${r.sw[0][at(0)]}`);
+  ok(r.sw[0][at(1)] === null && r.sw[0][at(2)] === null, 'ô đứng yên / một mẫu: null (0 lần)');
+  ok(r.sw[0][at(3)] === 5, `dòng đã gộp sw=4 + 1 lần đổi sau đó (1 → 0): ${r.sw[0][at(3)]}`);
+  ok(r.sw[1].every((x) => x === null), 'trường không phải 0 / 1 (nhiệt độ): không có sw');
+  const noMm = querySeries(db, { site: 's', device: 'g', series: [['di', 'x']], since: b0, until: b0 + 40 * MIN, step: 10 * MIN });
+  ok(noMm.sw === undefined, 'không xin mm: không trả sw (đỡ tải)');
+}
+
 try { db.close(); fs.rmSync(dir, { recursive: true, force: true }); } catch { /* Windows giữ file */ }
 console.log(fails ? `${fails} lỗi` : 'smoke-history-series OK');
 process.exit(fails ? 1 : 0);

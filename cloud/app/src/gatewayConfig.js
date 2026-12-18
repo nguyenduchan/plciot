@@ -80,6 +80,22 @@ const ICON = /^[a-z0-9_]{1,16}$/;
 const clip = (v, n) => String(v ?? '').trim().slice(0, n);
 const num = (v) => (Number.isFinite(Number(v)) && v !== '' && v !== null ? Number(v) : undefined);
 
+/**
+ * Nhãn các mã của một trường MÃ TRẠNG THÁI: [{ v: số nguyên, t: nhãn ≤ 24, c?: '#rrggbb' }] — tối đa 12 mã, bỏ mã lẻ / trùng / thiếu nhãn,
+ * cần ≥ 2 mã mới là trường trạng thái. null = không phải trường trạng thái.
+ */
+export function cleanStates(raw) {
+  if (!Array.isArray(raw)) return null;
+  const out = [], seen = new Set();
+  for (const x of raw.slice(0, 12)) {
+    const v = num(x?.v); const tx = clip(x?.t, 24).replace(/[<>]/g, '');
+    if (v === undefined || !Number.isInteger(v) || !tx || seen.has(v)) continue;
+    seen.add(v);
+    out.push(/^#[0-9a-f]{6}$/i.test(String(x.c || '')) ? { v, t: tx, c: String(x.c).toLowerCase() } : { v, t: tx });
+  }
+  return out.length >= 2 ? out : null;
+}
+
 /** @returns {{ ok: true, devices: Array } | { error: string }} */
 export function sanitizeConfig(payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { error: 'config_not_object' };
@@ -111,6 +127,8 @@ export function sanitizeConfig(payload) {
       // toggleMs = đầu ra số: ms tối thiểu giữa hai lần đổi trạng thái (bảo vệ tiếp điểm relay); server chặn lệnh, webapp đếm ngược.
       const tms = num(f.toggleMs);
       if (out.writable && tms !== undefined && tms > 0) out.toggleMs = Math.min(3_600_000, Math.round(tms));
+      // states = trường MÃ TRẠNG THÁI nhiều giá trị (0 Dừng, 1 Chạy, 2 Lỗi…): biểu đồ vẽ dòng thời gian nhiều màu thay vì trung bình (xem cleanStates).
+      const sts = cleanStates(f.states); if (sts) out.states = sts;
       if (f.on) out.on = clip(f.on, 24);
       if (f.off) out.off = clip(f.off, 24);
       const low = num(f.low); const high = num(f.high);

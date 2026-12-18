@@ -24,14 +24,14 @@
     return out;
   }
   /** mm = bản ghi có thêm nhỏ nhất / lớn nhất / đầu / cuối của ô (lo / hi / op / cl; null = bằng chính giá trị) — dùng cho nến. */
-  const newRec = (mm = false) => (mm ? { iv: [], t: [], v: [], lo: [], hi: [], op: [], cl: [] } : { iv: [], t: [], v: [] });
+  const newRec = (mm = false) => (mm ? { iv: [], t: [], v: [], lo: [], hi: [], op: [], cl: [], sw: [] } : { iv: [], t: [], v: [] });
   const lower = (t, x) => { let a = 0, b = t.length; while (a < b) { const m = (a + b) >> 1; if (t[m] < x) a = m + 1; else b = m; } return a; };
   /** Số liệu server cho [from, to); chỉ đánh dấu "đã có" tới coverTo (ô đang chạy còn đổi nên lần sau hỏi lại). */
   function put(rec, from, coverTo, pts, to = coverTo) {
     const i = lower(rec.t, from), j = lower(rec.t, Math.max(to, from));
     rec.t.splice(i, j - i, ...pts.map((p) => p[0]));
     rec.v.splice(i, j - i, ...pts.map((p) => p[1]));
-    if (rec.lo) for (const [k, n] of [['lo', 2], ['hi', 3], ['op', 4], ['cl', 5]]) (rec[k] ||= []).splice(i, j - i, ...pts.map((p) => p[n] ?? null));
+    if (rec.lo) for (const [k, n] of [['lo', 2], ['hi', 3], ['op', 4], ['cl', 5], ['sw', 6]]) (rec[k] ||= []).splice(i, j - i, ...pts.map((p) => p[n] ?? null));
     if (coverTo > from) rec.iv = union([...rec.iv, [from, coverTo]]);
   }
   const covered = (recs, step) => union(recs.flatMap((r) => r.iv.map(([a, b]) => [Math.ceil(a / step) * step, Math.floor(b / step) * step])));
@@ -42,24 +42,24 @@
     const out = new Map(), rng = new Map();
     for (let i = lower(own.t, from); i < own.t.length && own.t[i] < to; i++) {
       out.set(own.t[i], own.v[i]);
-      if (mm) rng.set(own.t[i], [own.lo?.[i] ?? own.v[i], own.hi?.[i] ?? own.v[i], own.op?.[i] ?? own.v[i], own.cl?.[i] ?? own.v[i]]);
+      if (mm) rng.set(own.t[i], [own.lo?.[i] ?? own.v[i], own.hi?.[i] ?? own.v[i], own.op?.[i] ?? own.v[i], own.cl?.[i] ?? own.v[i], own.sw?.[i] ?? null]);
     }
     for (const r of finer) {
       const acc = new Map();
       for (let i = lower(r.t, from); i < r.t.length && r.t[i] < to; i++) {
         const b = Math.floor(r.t[i] / step) * step;
         const lo = r.lo?.[i] ?? r.v[i], hi = r.hi?.[i] ?? r.v[i], op = r.op?.[i] ?? r.v[i], cl = r.cl?.[i] ?? r.v[i];
-        const a = acc.get(b);   // mẫu mịn đi theo thứ tự thời gian: đầu = của mẫu đầu, cuối = của mẫu cuối
-        if (a) { a[0] += r.v[i]; a[1]++; if (lo < a[2]) a[2] = lo; if (hi > a[3]) a[3] = hi; a[5] = cl; } else acc.set(b, [r.v[i], 1, lo, hi, op, cl]);
+        const sw = r.sw?.[i] ?? 0, a = acc.get(b);   // mẫu mịn đi theo thứ tự thời gian: đầu = của mẫu đầu, cuối = của mẫu cuối
+        if (a) { a[0] += r.v[i]; a[1]++; if (lo < a[2]) a[2] = lo; if (hi > a[3]) a[3] = hi; if ((a[5] >= 0.5) !== (op >= 0.5)) a[6]++; a[6] += sw; a[5] = cl; } else acc.set(b, [r.v[i], 1, lo, hi, op, cl, sw]);   // sw: đổi ngay trong mẫu + đổi giữa hai mẫu liền nhau
       }
-      for (const [b, [sum, n, lo, hi, op, cl]] of acc) if (!out.has(b)) { out.set(b, Number((sum / n).toPrecision(7))); if (mm) rng.set(b, [lo, hi, op, cl]); }
+      for (const [b, [sum, n, lo, hi, op, cl, sw]] of acc) if (!out.has(b)) { out.set(b, Number((sum / n).toPrecision(7))); if (mm) rng.set(b, [lo, hi, op, cl, sw || null]); }
     }
     const list = [...out].sort((x, y) => x[0] - y[0]);
-    return mm ? list.map(([t, v]) => { const r = rng.get(t); return [t, v, Math.min(r[0], v), Math.max(r[1], v), r[2], r[3]]; }) : list;   // mm: [t, v, nhỏ nhất, lớn nhất, đầu, cuối]
+    return mm ? list.map(([t, v]) => { const r = rng.get(t); return [t, v, Math.min(r[0], v), Math.max(r[1], v), r[2], r[3], r[4]]; }) : list;   // mm: [t, v, nhỏ nhất, lớn nhất, đầu, cuối, số lần đổi 0 ↔ 1 trong ô]
   }
   /** Bỏ mọi thứ từ mốc này (gói bù đến sau) hoặc trước mốc này (server đã xoá). */
-  function uncover(rec, fromTs) { rec.iv = subtract(rec.iv, [[fromTs, Infinity]]); const i = lower(rec.t, fromTs); rec.t.length = i; rec.v.length = i; if (rec.lo) for (const k of ['lo', 'hi', 'op', 'cl']) if (rec[k]) rec[k].length = i; }
-  function dropBefore(rec, ts) { rec.iv = subtract(rec.iv, [[0, ts]]); const i = lower(rec.t, ts); rec.t.splice(0, i); rec.v.splice(0, i); if (rec.lo) for (const k of ['lo', 'hi', 'op', 'cl']) rec[k]?.splice(0, i); }
+  function uncover(rec, fromTs) { rec.iv = subtract(rec.iv, [[fromTs, Infinity]]); const i = lower(rec.t, fromTs); rec.t.length = i; rec.v.length = i; if (rec.lo) for (const k of ['lo', 'hi', 'op', 'cl', 'sw']) if (rec[k]) rec[k].length = i; }
+  function dropBefore(rec, ts) { rec.iv = subtract(rec.iv, [[0, ts]]); const i = lower(rec.t, ts); rec.t.splice(0, i); rec.v.splice(0, i); if (rec.lo) for (const k of ['lo', 'hi', 'op', 'cl', 'sw']) rec[k]?.splice(0, i); }
 
   /** Nhịp lưu của dữ liệu có tuổi `age` theo các tầng của gói: levels = [[cũ hơn (ms), nhịp (ms)], …]. */
   const planAt = (levels, age) => (levels || []).reduce((ms, [older, every]) => (age >= older ? every : ms), MIN);
@@ -79,18 +79,63 @@
     }
     return out;
   }
+  /** Số lần đổi trạng thái NGAY TRONG một ô: số đếm chính xác của server (p[6], từ 18/12/2026) hoặc, dữ liệu cũ, cận dưới suy từ nhỏ nhất / lớn nhất. */
+  const inCell = (p, op, cl) => (p[6] != null ? p[6] : p[2] != null && p[3] != null && p[2] < ON && p[3] >= ON ? (op !== cl ? 1 : 2) : 0);
+  /** Số lần BẬT (tắt → bật) trong n lần đổi trạng thái bắt đầu từ trạng thái `on`: bắt đầu từ tắt thì lần đổi thứ 1, 3, 5… là bật. */
+  const risingIn = (n, on) => (n % 2 === 0 ? n / 2 : on ? (n - 1) / 2 : (n + 1) / 2);
+  /** Mỗi ô: [thời điểm đầu ô, số lần bật, số lần đổi] = đổi ở chỗ nối với ô trước (nếu liền nhau) + đổi ngay trong ô. Là số TỐI THIỂU theo nhịp báo của gateway. */
+  function startsList(pts, step, from, to) {
+    const out = []; let prevCl = null, prevEnd = null;
+    for (const [a, b, , p] of segments(pts, step, from, to)) {
+      const op = (p[4] ?? p[1]) >= ON, cl = (p[5] ?? p[1]) >= ON;
+      let starts = 0, n = 0;
+      if (prevCl !== null && prevEnd !== null && a - prevEnd <= step && prevCl !== op) { n++; if (op) starts++; }   // đổi ở chỗ nối: vào ô bằng trạng thái bật = một lần bật
+      const inN = inCell(p, op, cl); n += inN; starts += risingIn(inN, op);
+      out.push([a, starts, n]);
+      prevCl = cl; prevEnd = b;
+    }
+    return out;
+  }
+  /** Số lần bật trong từng CỘT (`cols` cột đều nhau của khung). */
+  function switchBars(pts, step, from, to, cols) {
+    const colMs = (to - from) / cols, out = new Array(cols).fill(0);
+    for (const [a, starts] of startsList(pts, step, from, to)) out[Math.min(cols - 1, Math.max(0, Math.floor((a - from) / colMs)))] += starts;
+    return out;
+  }
   function runStats(pts, step, from, to) {
-    let on = 0, seen = 0, longest = 0, cur = 0, sw = 0, prevCl = null, prevEnd = null;
+    let on = 0, seen = 0, longest = 0, cur = 0, sw = 0, starts = 0, prevCl = null, prevEnd = null;
+    for (const [, s] of startsList(pts, step, from, to)) starts += s;
     for (const [a, b, v, p] of segments(pts, step, from, to)) {
       if (prevEnd !== null && a - prevEnd > step) cur = 0;   // chỗ thiếu số cắt đoạn chạy liền
       on += v * (b - a); seen += b - a;
       if (v >= ON) { cur += b - a; if (cur > longest) longest = cur; } else cur = 0;
       const op = (p[4] ?? p[1]) >= ON, cl = (p[5] ?? p[1]) >= ON;
       if (prevCl !== null && prevEnd !== null && a - prevEnd <= step && prevCl !== op) sw++;   // đổi trạng thái giữa hai ô liền nhau
-      if (p[2] != null && p[3] != null && p[2] < ON && p[3] >= ON) sw += op !== cl ? 1 : 2;      // trong một ô có cả tắt lẫn bật: ít nhất 1 (hoặc 2 nếu quay về) lần
+      sw += inCell(p, op, cl);
       prevCl = cl; prevEnd = b;
     }
-    return { on, seen, pct: seen ? on / seen : 0, switches: sw, longest };
+    return { on, seen, pct: seen ? on / seen : 0, switches: sw, starts, longest };
+  }
+  /** Trường MÃ TRẠNG THÁI (0/1/2/3…): trung bình của các mã vô nghĩa → lấy giá trị CUỐI của ô (cl), dữ liệu cũ chưa có thì làm tròn trung bình. */
+  const stateOf = (p) => Math.round(p[5] ?? p[1]);
+  /** Các đoạn [bắt đầu, kết thúc, mã] theo khung [from, to); chỗ thiếu số để trống. */
+  function stateSegments(pts, step, from, to) {
+    const out = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = Math.max(pts[i][0], from), b = Math.min(pts[i][0] + step, i + 1 < pts.length ? pts[i + 1][0] : to, to);
+      if (b > a) out.push([a, b, stateOf(pts[i])]);
+    }
+    return out;
+  }
+  /** Thời gian ở từng mã (giảm dần) + số lần đổi mã giữa hai ô liền nhau (cận dưới: đổi trong một ô không đếm được). */
+  function stateStats(pts, step, from, to) {
+    const ms = new Map(); let seen = 0, changes = 0, prev = null, prevEnd = null;
+    for (const [a, b, v] of stateSegments(pts, step, from, to)) {
+      ms.set(v, (ms.get(v) || 0) + (b - a)); seen += b - a;
+      if (prev !== null && prevEnd !== null && a - prevEnd <= step && prev !== v) changes++;
+      prev = v; prevEnd = b;
+    }
+    return { seen, changes, list: [...ms].map(([v, d]) => ({ v, ms: d, pct: seen ? d / seen : 0 })).sort((x, y) => y.ms - x.ms) };
   }
   /** Giờ chạy theo từng giờ (khung ≤ 2 ngày) hoặc từng ngày giờ máy: [mốc, số giờ]. */
   function runBars(pts, step, from, to) {
@@ -106,6 +151,30 @@
     }
     return [...acc].sort((x, y) => x[0] - y[0]).map(([k, h]) => [k, Number(h.toFixed(3))]);
   }
+  /** Đơn vị cột giờ chạy theo độ dài khung: > 2 ngày mới hiện (khung ngắn đã có dòng thời gian); ≤ 35 ngày theo ngày, ≤ 120 ngày theo tuần, dài hơn theo tháng. */
+  const runUnit = (span) => (span <= 2 * DAY ? null : span <= 35 * DAY ? 'day' : span <= 120 * DAY ? 'week' : 'month');
+  const runUnitAny = (span) => (span <= 2 * DAY ? 'hour' : runUnit(span));   // như runUnit nhưng khung ngắn → theo giờ (khi người dùng bật cột giờ chạy / tỷ lệ bật)
+  const bucketStart = (t, unit) => { const d = new Date(t); if (unit === 'hour') { d.setMinutes(0, 0, 0); return d.getTime(); } d.setHours(0, 0, 0, 0); if (unit === 'week') d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); if (unit === 'month') d.setDate(1); return d.getTime(); };   // tuần bắt đầu thứ Hai, giờ máy
+  const bucketNext = (k, unit) => { if (unit === 'hour') return k + HOUR; const d = new Date(k); if (unit === 'month') d.setMonth(d.getMonth() + 1); else d.setDate(d.getDate() + (unit === 'week' ? 7 : 1)); return d.getTime(); };
+  /** Giờ chạy theo ngày / tuần / tháng giờ máy, ĐỦ mọi cột của khung: [mốc đầu, giờ chạy, giờ có số liệu, giờ tối đa của cột, số lần bật]; chỗ chưa có số liệu → giờ chạy null. */
+  function runBuckets(pts, step, from, to, unit) {
+    const acc = new Map();
+    for (const [a, b, v] of segments(pts, step, from, to)) {
+      let t = a;
+      while (t < b) {
+        const k = bucketStart(t, unit), end = Math.min(b, bucketNext(k, unit)), cur = acc.get(k) || [0, 0];
+        cur[0] += (v * (end - t)) / HOUR; cur[1] += (end - t) / HOUR; acc.set(k, cur); t = end;
+      }
+    }
+    const st = new Map();
+    for (const [a, s] of startsList(pts, step, from, to)) { const k = bucketStart(a, unit); st.set(k, (st.get(k) || 0) + s); }
+    const out = [];
+    for (let k = bucketStart(from, unit); k < to; k = bucketNext(k, unit)) {
+      const a = acc.get(k);
+      out.push([k, a ? Number(a[0].toFixed(3)) : null, a ? Number(a[1].toFixed(3)) : 0, (bucketNext(k, unit) - k) / HOUR, st.get(k) || 0]);
+    }
+    return out;
+  }
   /** "5 giờ 12 phút", "2 ngày 3 giờ". */
   function fmtDur(ms) {
     const m = Math.round(ms / MIN);
@@ -115,7 +184,7 @@
     return `${h} giờ${m % 60 ? ` ${m % 60} phút` : ''}`;
   }
 
-  window.HistCore = { planAt, frameStep, stepFor, union, subtract, newRec, put, gaps, points, uncover, dropBefore, STEPS, segments, runStats, runBars, fmtDur };
+  window.HistCore = { planAt, frameStep, stepFor, union, subtract, newRec, put, gaps, points, uncover, dropBefore, STEPS, segments, runStats, startsList, switchBars, runBars, runUnit, runUnitAny, runBuckets, bucketNext, fmtDur, stateOf, stateSegments, stateStats };
   if (!window.document) return;
 
   /* ------------------------------------------------------------ bộ nhớ trên máy ------------------------------------------------------------ */
@@ -139,7 +208,7 @@
   }
   const req = (r) => new Promise((res) => { r.onsuccess = () => res(r.result); r.onerror = () => res(undefined); });
   const mem = new Map();   // khoá → bản ghi (bộ nhớ; IndexedDB hỏng / chậm thì vẫn chạy được)
-  const keyOf = (gw, s, step, mm = false) => `${owner()}|${gw}|${s.child}|${s.field}|${step}${mm ? '|mm' : ''}`;
+  const keyOf = (gw, s, step, mm = false) => `${owner()}|${gw}|${s.child}|${s.field}|${step}${mm ? '|mm2' : ''}`;   // mm2: có thêm sw (bản mm cũ không có số lần đổi — bỏ, tải lại)
   async function loadRec(k, mm = false) {
     let r = mem.get(k);
     if (r) return r;
@@ -201,7 +270,10 @@
 
   /* ------------------------------------------------------------ tải phần còn thiếu ------------------------------------------------------------ */
   const info = new Map();      // gw → { history, storeMs, levels }
-  const BAND_PTS = 400;        // đường + dải: ~400 ô ở mọi khung (dải đã giữ nhỏ nhất / lớn nhất) — không thì khung 1 năm là một khối đặc
+  /** Số điểm trên đồ thị theo BỀ RỘNG màn: mỗi điểm cách nhau ≥ PX_PER_PT px để ngón tay rê chọn từng điểm được và đường không thành khối đặc
+      (điện thoại 300 px ≈ 37 điểm, máy tính 1100 px ≈ 137). Dải đã giữ nhỏ nhất / lớn nhất của ô nên ít điểm không mất đỉnh nhọn. */
+  const PX_PER_PT = 8, MIN_PTS = 32, MAX_PTS = 160;
+  const ptsFor = (px) => Math.max(MIN_PTS, Math.min(MAX_PTS, Math.floor((px || 320) / PX_PER_PT)));
   const CHART_PTS = 1500;      // 24 giờ mỗi 1 phút = 1440 điểm: hiện đủ nhịp của gói
   /** Nhịp gói áp dụng cho dữ liệu có tuổi `age`. */
   const planMs = (gw, age) => planAt(info.get(gw)?.levels, age);
@@ -240,7 +312,7 @@
     for (let k = 0; k < list.length; k++) {
       const key = keyOf(gw, list[k], step, mm);
       const rec = await loadRec(key, mm);
-      const pts = d.t.map((b, i) => [d.since + b * d.step, d.v[k][i], d.lo?.[k]?.[i] ?? null, d.hi?.[k]?.[i] ?? null, d.op?.[k]?.[i] ?? null, d.cl?.[k]?.[i] ?? null]).filter((p) => p[1] != null);
+      const pts = d.t.map((b, i) => [d.since + b * d.step, d.v[k][i], d.lo?.[k]?.[i] ?? null, d.hi?.[k]?.[i] ?? null, d.op?.[k]?.[i] ?? null, d.cl?.[k]?.[i] ?? null, d.sw?.[k]?.[i] ?? null]).filter((p) => p[1] != null);
       put(rec, d.since, Math.min(d.until, settled), pts, d.until);
       await saveRec(key, rec);
     }
@@ -272,7 +344,7 @@
   }
 
   /* ------------------------------------------------------------ đường nhỏ trên thẻ ------------------------------------------------------------ */
-  const NUMERIC = new Set(['kpi', 'gauge', 'tank', 'ring', 'sparkline', 'line', 'bar', 'toggle', 'slider', 'status', 'chip']);
+  const NUMERIC = new Set(['kpi', 'gauge', 'tank', 'ring', 'sparkline', 'line', 'bar', 'toggle', 'slider', 'status', 'chip', 'state']);
   const BINARY = new Set(['toggle', 'status', 'chip']);   // bật / tắt: thang 0–1, ghi % thời gian bật
   const CHART_KIND = new Set(['sparkline', 'line', 'bar']);
   const REASK = 10 * MIN;
@@ -299,10 +371,20 @@
        còn lại (nhiệt độ, điện áp, mức, áp suất…) → Đường + dải nhỏ nhất–lớn nhất (mặc định, chốt 2026-12-18: khung rộng vẫn thấy biên độ thật) · Đường · Nến */
   const COUNTER_UNIT = /^(kwh|wh|mwh|kvarh|m3|m³|xung|pulse|lần|sp)$/i;   // số đếm cộng dồn: vẽ cột lượng dùng
   const isCounter = (s) => { const q = window.PlcQIcons?.forField(s.field, s.unit, s.label, s.kind); return COUNTER_UNIT.test(s.unit || '') || q === 'count' || q === 'rain'; };
-  const typesOf = (s) => (s.binary ? [['timeline', 'Dòng thời gian'], ['bar', 'Giờ chạy']]
+  /** MỖI LOẠI SỐ LIỆU MỘT KIỂU BIỂU ĐỒ, không có nút đổi (chốt 2026-12-18): mã trạng thái → dòng thời gian nhiều màu · bật / tắt → dòng thời gian + giờ chạy ·
+      giá trị đặt → bậc thang · số đếm cộng dồn → cột lượng dùng · số đo thường → đường + dải. Mã `typesOf` giữ dạng danh sách để chỗ khác dùng chung. */
+  const typesOf = (s) => (s.states ? [['timeline', 'Trạng thái']] : s.binary ? [['timeline', 'Dòng thời gian']]
     : s.kind === 'slider' ? [['step', 'Bậc thang']]
-      : isCounter(s) ? [['bar', 'Cột'], ['line', 'Đường']] : [['band', 'Đường + dải'], ['line', 'Đường'], ['candle', 'Nến']]);
+      : isCounter(s) ? [['bar', 'Cột']] : [['band', 'Đường + dải']]);
   const autoType = (s) => typesOf(s)[0][0];
+  /** Bật / tắt: nhiều kiểu vẽ, người dùng ẩn / hiện từng kiểu (nhớ theo cảm biến). Mặc định: dòng thời gian + giờ chạy (khung > 2 ngày) hoặc + số lần bật (khung ngắn). */
+  const LAYERS = [['tl', 'Dòng thời gian'], ['run', 'Giờ chạy'], ['duty', 'Tỷ lệ bật'], ['starts', 'Số lần bật']];
+  const layerKey = (s) => `plc.chart2v.${s.id}`;
+  function layersOn(s, span) {
+    let saved = null; try { saved = JSON.parse(localStorage.getItem(layerKey(s))); } catch { /* */ }
+    const ok = Array.isArray(saved) ? saved.filter((k) => LAYERS.some((x) => x[0] === k)) : [];
+    return new Set(ok.length ? ok : ['tl', span > 2 * DAY ? 'run' : 'starts']);
+  }
   /** Màu theo loại số đo (cùng bảng với ô số đo trên màn giám sát, ios-app.css .dw.vt[data-q]); bật / tắt = xanh lá; không rõ loại = màu chính. */
   const Q_COLORS = [[['temp', 'thermo', 'flame'], '#ff7a45'], [['humidity', 'drop', 'rain', 'snow'], '#32ade6'], [['level', 'flow', 'pipe', 'wave', 'pump', 'valve'], '#0a84ff'],
     [['pressure', 'ph', 'chem', 'vib'], '#af52de'], [['voltage', 'current', 'power', 'energy', 'bolt', 'light', 'bulb'], '#ff9f0a'], [['freq', 'speed', 'eff', 'leaf', 'oxygen', 'battery'], '#30c26b'], [['alarm', 'warn', 'fuel'], '#ff453a']];
@@ -318,10 +400,17 @@
     const c = Q_COLORS.find(([ids]) => ids.includes(q))?.[1];
     return c ? soften(c) : null;
   }
+  /** Mã trạng thái do server khai (widget.states = [{ v, t, c? }]): nhãn + màu từng mã; mã lạ → "Mã N" xám. Màu theo thứ tự khai, đã pha dịu. */
+  const STATE_COLORS = ['#30d158', '#0a84ff', '#ff9f0a', '#af52de', '#32ade6', '#ff7a45', '#ffd60a', '#ff453a'];
+  const stateInfo = (s, v) => {
+    const i = (s.states || []).findIndex((x) => Number(x.v) === v);
+    if (i < 0) return { t: Number.isFinite(v) ? `Mã ${v}` : 'Mã khác', c: '#8e8e93' };
+    return { t: s.states[i].t, c: /^#[0-9a-f]{6}$/i.test(s.states[i].c || '') ? soften(s.states[i].c) : soften(STATE_COLORS[i % STATE_COLORS.length]) };
+  };
   const typeKey = (s) => `plc.chart2.${s.id}`;   // chart2: bỏ các lựa chọn lúc so sánh kiểu (18/12/2026) để mọi cảm biến theo mặc định mới
   const chartType = (s) => { let t = null; try { t = localStorage.getItem(typeKey(s)); } catch { /* */ } return typesOf(s).some((x) => x[0] === t) ? t : autoType(s); };
   /** Bật / tắt cần thêm nhỏ nhất / lớn nhất của ô để đếm số lần đóng cắt trong ô. */
-  const wantMm = (s) => ['candle', 'band'].includes(chartType(s)) || s.binary;
+  const wantMm = (s) => ['candle', 'band'].includes(chartType(s)) || s.binary || !!s.states;
   /** Số cộng dồn (chỉ tăng) → lượng dùng của từng ô; không phải thì giữ nguyên. */
   function usage(s, pts) {
     if (chartType(s) !== 'bar' || s.binary || !COUNTER_UNIT.test(s.unit || '') || pts.length < 3) return null;
@@ -422,6 +511,23 @@
     }).join('');
     return { svg: `<svg viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true">${rects}</svg>`, lo: 0, hi: 1 };
   }
+  /** Đường nhỏ cho mã trạng thái: mỗi cột tô màu của mã chiếm nhiều thời gian nhất trong cột. */
+  function stateSvg(s, pts, from, to, step) {
+    const span = to - from, acc = Array.from({ length: COLS }, () => new Map());
+    for (const [a, b, v] of window.HistCore.stateSegments(pts, step, from, to)) {
+      for (let c = Math.floor(((a - from) / span) * COLS); c <= Math.min(COLS - 1, Math.floor(((b - from) / span) * COLS)); c++) {
+        const ov = Math.min(b, from + ((c + 1) / COLS) * span) - Math.max(a, from + (c / COLS) * span);
+        if (ov > 0) acc[c].set(v, (acc[c].get(v) || 0) + ov);
+      }
+    }
+    const w = 200 / COLS;
+    const rects = acc.map((m, c) => {
+      if (!m.size) return '';
+      const v = [...m].sort((x, y) => y[1] - x[1])[0][0];
+      return `<rect x="${(c * w).toFixed(2)}" y="6" width="${(w + 0.3).toFixed(2)}" height="24" fill="${stateInfo(s, v).c}"/>`;
+    }).join('');
+    return `<svg viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true">${rects}</svg>`;
+  }
   async function buildSpark(s) {
     let step = sparkStep(s.gw);
     const inf = info.get(s.gw);
@@ -435,8 +541,9 @@
     if (pts.length && inf?.history !== false) {
       const used = usage(s, pts);
       const type = chartType(s), st = s.binary ? window.HistCore.runStats(pts, step, from, Math.min(to, Date.now())) : null;
-      const g = s.binary ? timelineSvg(pts, from, to, step) : type === 'band' ? bandSvg(used || pts, from, to) : sparkSvg(used || pts, from, to, type === 'band' ? 'line' : type, s.binary);
-      const sum = used ? `Dùng ${fmt(used.reduce((a, p) => a + p[1], 0))} ${esc(s.unit)}` : st ? `Chạy ${window.HistCore.fmtDur(st.on)} · ${Math.round(st.pct * 100)}%` : `${fmt(g.lo)} – ${fmt(g.hi)}${s.unit ? ' ' + esc(s.unit) : ''}`;
+      const g = s.states ? { svg: stateSvg(s, pts, from, to, step), lo: 0, hi: 0 } : s.binary ? timelineSvg(pts, from, to, step) : type === 'band' ? bandSvg(used || pts, from, to) : sparkSvg(used || pts, from, to, type === 'band' ? 'line' : type, s.binary);
+      const ss = s.states ? window.HistCore.stateStats(pts, step, from, Math.min(to, Date.now())) : null;
+      const sum = ss ? (ss.list[0] ? `${esc(stateInfo(s, ss.list[0].v).t)} ${Math.round(ss.list[0].pct * 100)}% · đổi ${ss.changes} lần` : '—') : used ? `Dùng ${fmt(used.reduce((a, p) => a + p[1], 0))} ${esc(s.unit)}` : st ? `Chạy ${window.HistCore.fmtDur(st.on)} · ${Math.round(st.pct * 100)}%${st.starts ? ` · ${st.starts} lần bật` : ''}` : `${fmt(g.lo)} – ${fmt(g.hi)}${s.unit ? ' ' + esc(s.unit) : ''}`;
       const d = new Date(to);
       const head = old ? `24 giờ đến ${p2(d.getDate())}/${p2(d.getMonth() + 1)}` : '24 giờ';
       html = `<button type="button" class="hc-spark" data-hc="${esc(s.id)}" aria-label="Phóng to biểu đồ ${esc(s.label)}">${g.svg}<span><i>${head} · mỗi ${stepName(step)}</i></span><span><i>${sum}</i></span></button>`;
@@ -478,7 +585,7 @@
       if (!tracked.has(k)) tracked.set(k, new Set());
       tracked.get(k).add(w.bind);
     }
-    Object.assign(s, { cur, kind: w.kind, onText: w.onText || 'Bật', offText: w.offText || 'Tắt', binary: BINARY.has(w.kind) || (w.kind === 'kpi' && w.min != null && Number(w.min) === 0 && Number(w.max) === 1), label: w.label || w.bind, unit: w.unit || '', title: dev.title || dev.childId, low: w.low ?? null, high: w.high ?? null });
+    Object.assign(s, { states: Array.isArray(w.states) && w.states.length ? w.states : null, cur, kind: w.kind, onText: w.onText || 'Bật', offText: w.offText || 'Tắt', binary: BINARY.has(w.kind) || (w.kind === 'kpi' && w.min != null && Number(w.min) === 0 && Number(w.max) === 1), label: w.label || w.bind, unit: w.unit || '', title: dev.title || dev.childId, low: w.low ?? null, high: w.high ?? null });
     // thẻ chưa cuộn tới: giữ chỗ, chưa đọc / tải gì
     if (!visible) return s.html || (info.get(gw)?.history === false ? '' : '<div class="hc-spark hc-wait"></div>');
     const now = Date.now();
@@ -503,7 +610,7 @@
 .hc-spark path.hc-bar{stroke-width:1.2;stroke-linecap:butt}
 .hc-types{display:flex;gap:4px}
 .hc-types button{flex:1 1 0;min-width:0;width:auto;min-height:32px;margin:0;padding:2px;font-size:12px;white-space:nowrap}
-.hc-types button.sel{background:var(--hq,var(--fg));color:#fff}
+.hc-types button.sel{background:var(--hq,var(--fg));color:var(--hq-ink,var(--card))}
 .hc-spark rect{fill:var(--q,var(--acc));stroke:none}
 .hc-spark rect.hc-off{fill:var(--line)}
 .hc-spark path.hc-band{stroke:none;fill:var(--q,var(--acc));opacity:.3}
@@ -520,7 +627,7 @@
 .hc-head button,.hc-tools button{width:auto;min-width:44px;min-height:40px;margin:0;padding:6px 12px}
 .hc-ranges{display:flex;gap:4px}
 .hc-ranges button{flex:1 1 0;min-width:0;width:auto;min-height:40px;margin:0;padding:6px 2px;font-size:12px;white-space:nowrap}
-.hc-ranges button.sel{background:var(--hq,var(--fg));color:#fff}
+.hc-ranges button.sel{background:var(--hq,var(--fg));color:var(--hq-ink,var(--card))}
 .hc-now b{color:var(--hq,inherit)}
 .hc-now{display:flex;align-items:baseline;gap:8px;font-variant-numeric:tabular-nums}
 .hc-now b{font-size:32px;line-height:1.1}
@@ -543,6 +650,19 @@
 .hc-tools{display:flex;align-items:center;gap:6px}
 .hc-note{flex:1;font-size:12px;color:var(--mut)}
 .hc-plan{font-size:11px;color:var(--mut)}
+.hc-types[hidden]{display:none}
+.hc-layers{display:flex;flex-wrap:wrap;gap:4px}.hc-layers[hidden]{display:none}
+.hc-layers button{flex:0 0 auto;width:auto;min-height:30px;margin:0;padding:2px 10px;font-size:12px;white-space:nowrap;border-radius:999px;opacity:.6}
+.hc-layers button[hidden]{display:none}
+.hc-layers button.on{background:var(--hq,var(--fg));color:var(--hq-ink,var(--card));opacity:1}
+.hc-sw{display:flex;flex-direction:column;gap:3px}.hc-sw[hidden]{display:none}
+.hc-sw .hd{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mut)}.hc-sw .hd b{color:var(--fg)}
+.hc-swcols{display:flex;align-items:flex-end;gap:2px;height:64px;border-bottom:1px solid var(--line);margin-left:var(--pl,0);margin-right:var(--pr,0)}
+.hc-swcols.t{display:block;position:relative;gap:0}.hc-swcols.t .c{position:absolute;top:0;bottom:0;flex:none;padding:0 1px;box-sizing:border-box}
+.hc-swcols .c{flex:1 1 0;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.hc-swcols .c i{display:block;width:100%;min-height:0;border-radius:3px 3px 0 0;background:var(--hq,var(--acc));opacity:.85}.hc-swcols .c.sel i{opacity:1;outline:2px solid var(--fg)}
+.hc-swcols .c b{font:600 10px/1 system-ui,sans-serif;color:var(--mut);margin-bottom:2px}
+.hc-legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--mut)}.hc-legend:empty{display:none}.hc-legend i{font-style:normal;display:inline-flex;align-items:center;gap:5px}.hc-legend b{width:10px;height:10px;border-radius:3px;display:inline-block}
 .hc-stats span{border-top:2px solid var(--hq,var(--line))}`;
   document.head.appendChild(css);
 
@@ -564,15 +684,21 @@
       <div class="hc-ranges">${RANGES.map(([n, ms]) => `<button type="button" data-r="${ms}">${n}</button>`).join('')}</div>
       <div class="hc-now" aria-live="polite"></div>
       <div class="hc-types"${typesOf(s).length < 2 ? ' hidden' : ''}>${typesOf(s).map(([k, n]) => `<button type="button" data-t="${k}">${n}</button>`).join('')}</div>
+      <div class="hc-layers"${s.binary && !s.states ? '' : ' hidden'}>${LAYERS.map(([k, n]) => `<button type="button" data-l="${k}" aria-pressed="false">${n}</button>`).join('')}</div>
       <div class="hc-read"></div>
       <div class="hc-nav"><button type="button" data-p="-1" aria-label="Khoảng trước">‹</button><span class="hc-period"></span><button type="button" data-p="1" aria-label="Khoảng sau">›</button><span class="hc-day">📅<input type="date" class="hc-date" aria-label="Xem một ngày"></span><button type="button" data-now>Bây giờ</button></div>
       <div class="hc-plot"><div class="hc-empty">Đang tải…</div></div>
+      <div class="hc-sw hc-run" hidden></div>
+      <div class="hc-sw hc-duty" hidden></div>
+      <div class="hc-sw hc-starts" hidden></div>
+      <div class="hc-sw hc-swb" hidden></div>
+      <div class="hc-legend"></div>
       <div class="hc-stats"></div>
       <div class="hc-plan"></div>
       <div class="hc-tools"><span class="hc-note"></span><button type="button" data-z="2" aria-label="Thu nhỏ">−</button><button type="button" data-z="0.5" aria-label="Phóng to">+</button></div>
     </div>`;
     document.body.appendChild(el);
-    const qc = qColor(s); if (qc) el.querySelector('.hc-box').style.setProperty('--hq', qc);
+    const qc = qColor(s); if (qc) { const bx = el.querySelector('.hc-box'); bx.style.setProperty('--hq', qc); bx.style.setProperty('--hq-ink', '#fff'); }
     view = { s, el, from: Date.now() - DAY, to: Date.now(), seq: 0, u: null };
     el.addEventListener('click', (e) => {
       if (e.target === el || e.target.closest('.close')) return close();
@@ -583,6 +709,13 @@
         view.u?.destroy(); view.u = null; view.s.dirty = true; view.s.at = 0;
         buildSpark(view.s);
         return show(view.from, view.to);
+      }
+      const l = e.target.closest('[data-l]');
+      if (l) {   // ẩn / hiện một kiểu vẽ của bật / tắt; luôn còn ít nhất một kiểu
+        const cur = layersOn(view.s, view.to - view.from);
+        if (cur.has(l.dataset.l)) { if (cur.size > 1) cur.delete(l.dataset.l); } else cur.add(l.dataset.l);
+        try { localStorage.setItem(layerKey(view.s), JSON.stringify([...cur])); } catch { /* */ }
+        return paint();
       }
       const z = e.target.closest('[data-z]'); if (z) return zoom(Number(z.dataset.z), 0.5);
       const span = view.to - view.from;
@@ -595,7 +728,8 @@
     });
     el.querySelector('.hc-date').addEventListener('click', (e) => { try { e.target.showPicker?.(); } catch { /* trình duyệt tự mở */ } });
     document.addEventListener('keydown', onKey);
-    view.ro = new ResizeObserver(() => { const b = view?.el.querySelector('.hc-plot'); if (view?.u && b.clientWidth && b.clientHeight) view.u.setSize({ width: b.clientWidth, height: b.clientHeight }); });
+    view.ro = new ResizeObserver(() => { const b = view?.el.querySelector('.hc-plot'); if (view?.u && b.clientWidth && b.clientHeight) { view.u.setSize({ width: b.clientWidth, height: b.clientHeight }); alignPanels(view); } const nt = ptsFor(b?.clientWidth); if (view?.ptsT && (nt > view.ptsT * 1.6 || nt < view.ptsT / 1.6)) paint(); });   // xoay ngang / đổi cỡ: dựng lại cho đúng số điểm
+    
     view.ro.observe(el.querySelector('.hc-plot'));
     const age = Date.now() - (info.get(s.gw)?.newest || Date.now());   // số mới nhất đã cũ: mở khoảng đủ rộng để thấy
     if (age > DAY) view.from = Date.now() - (RANGES.find(([, ms]) => ms >= age * 1.2) || RANGES[RANGES.length - 1])[1];
@@ -653,6 +787,81 @@
       if (view === v && v.seq === my) { v.loading = false; paint(); }
     }, 200);
   }
+  /** Vùng vẽ của biểu đồ chính (không tính trục Y): các cột bên dưới dùng đúng lề trái / phải này nên cùng khung thời gian, thẳng hàng theo chiều dọc. */
+  const plotWidth = (v) => v.u?.over?.clientWidth || v.el.querySelector('.hc-plot')?.clientWidth || v.el.querySelector('.hc-box')?.clientWidth || 320;
+  function alignPanels(v) {
+    const o = v.u?.over, bx = v.el.querySelector('.hc-box'), pl = v.el.querySelector('.hc-plot');
+    if (!o || !bx || !pl || !o.clientWidth || !pl.clientWidth) return;   // biểu đồ chính đang ẩn: giữ lề cũ
+    const left = o.offsetLeft, right = Math.max(0, pl.clientWidth - left - o.clientWidth);
+    bx.style.setProperty('--pl', `${left}px`); bx.style.setProperty('--pr', `${right}px`);
+  }
+  const SW_NOTE = 'Số tối thiểu theo nhịp báo của gateway: đổi nhanh hơn nhịp báo thì không thấy.';
+  /** Cột theo giờ (khung ≤ 2 ngày) / ngày / tuần / tháng của điểm bật / tắt. kind: 'run' = giờ chạy · 'duty' = % thời gian bật · 'starts' = số lần bật (khung > 2 ngày; khung ngắn có cột riêng `swBars`). Chạm / rê vào cột để đọc. */
+  function bucketUi(v, raw, step, from, to, kind) {
+    const box = v.el.querySelector(`.hc-${kind}`); if (!box) return;
+    const H = window.HistCore, D = H.fmtDur;
+    if (!v.L.has(kind) || (kind === 'starts' && !H.runUnit(to - from))) { box.hidden = true; return; }
+    const unit = H.runUnitAny(to - from);
+    const list = H.runBuckets(raw, step, from, Math.min(to, Date.now() + HOUR), unit);
+    const have = list.filter((x) => x[1] != null);
+    if (list.length < 2 || !have.length) { box.hidden = true; return; }
+    const name = { hour: 'giờ', day: 'ngày', week: 'tuần', month: 'tháng' }[unit];
+    // giá trị của cột: run = giờ chạy · duty = 0..1 · starts = lần; null = chưa có số liệu
+    const val = ([, h, seen, , n]) => (h == null ? null : kind === 'run' ? h : kind === 'duty' ? (seen ? h / seen : 0) : n);
+    const vals = list.map(val), vmax = Math.max(0, ...vals.filter((x) => x != null));
+    const scale = kind === 'duty' ? 1 : kind === 'run' ? Math.max(vmax, 0.25 * list[0][3]) : Math.max(vmax, 4);   // không phóng giá trị nhỏ thành cột đầy
+    const pw = plotWidth(v), label = true;   // chiều rộng vùng vẽ: cột đặt theo THỜI GIAN trong cùng vùng với biểu đồ trên, mỗi cột tự quyết có đủ chỗ ghi số
+    const lab = (x) => (kind === 'duty' ? `${Math.round(x * 100)}` : kind === 'starts' ? `${x}` : unit === 'hour' ? `${Math.round(x * 60)}` : `${Number(x.toFixed(1))}`);
+    const fmtK = (k) => {
+      const d = new Date(k), dm = d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
+      if (unit === 'hour') return `${p2(d.getHours())}:00 ${dm}`;
+      if (unit === 'month') return `tháng ${d.getMonth() + 1}/${d.getFullYear()}`;
+      return unit === 'week' ? `tuần từ ${dm}` : d.toLocaleDateString('vi-VN', { weekday: 'short', day: '2-digit', month: '2-digit' });
+    };
+    const sum = (i) => have.reduce((a, x) => a + x[i], 0), starts = list.reduce((a, x) => a + x[4], 0);
+    const title = { run: unit === 'hour' ? 'Thời gian chạy mỗi giờ (số trên cột = phút)' : `Giờ chạy mỗi ${name}`, duty: `Tỷ lệ bật mỗi ${name} (%)`, starts: `Số lần bật mỗi ${name}` }[kind];
+    const head = { run: `Trung bình <b>${esc(D((sum(1) / have.length) * HOUR))}</b>/${name}${starts ? ` · <b>≥ ${starts}</b> lần bật` : ''}`, duty: `Trung bình <b>${sum(2) ? Math.round((sum(1) / sum(2)) * 100) : 0}%</b>`, starts: `Tổng <b>≥ ${starts}</b> lần bật` }[kind];
+    box.hidden = false;
+    box.innerHTML = `<div class="hd"><span>${title}</span><span class="rd">${head}</span></div>
+      <div class="hc-swcols t">${vals.map((x, i) => { const k = list[i][0], l = Math.max(0, (k - from) / (to - from)), r = Math.min(1, (H.bucketNext(k, unit) - from) / (to - from)); return `<span class="c" data-i="${i}" style="left:${(l * 100).toFixed(3)}%;width:${(Math.max(0, r - l) * 100).toFixed(3)}%">${label && x && (r - l) * pw >= 22 ? `<b>${lab(x)}</b>` : ''}<i style="height:${x ? Math.max(3, Math.round((x / scale) * 44)) : 0}px"${x == null ? ' hidden' : ''}></i></span>`; }).join('')}</div>`
+      + ((kind === 'starts' || (kind === 'run' && !v.L.has('starts'))) && starts ? `<div class="muted" style="font-size:11px">${SW_NOTE}</div>` : '');
+    const read = box.querySelector('.rd');
+    const pick = (e) => {
+      const c = e.target.closest?.('.c'); if (!c) return;
+      box.querySelectorAll('.c.sel').forEach((x) => x.classList.remove('sel')); c.classList.add('sel');
+      const [k, h, seen, cap, n] = list[Number(c.dataset.i)];
+      const part = seen < cap * 0.98 ? ` <span class="muted">(có số liệu ${esc(D(seen * HOUR))}/${esc(D(cap * HOUR))})</span>` : '';
+      read.innerHTML = h == null ? `${esc(fmtK(k))}: <b>chưa có số liệu</b>`
+        : kind === 'run' ? `<b>${esc(D(h * HOUR))}</b>${n ? ` · ${n} lần bật` : ''} · ${esc(fmtK(k))}${part}`
+          : kind === 'duty' ? `<b>${Math.round((seen ? h / seen : 0) * 100)}%</b> · bật ${esc(D(h * HOUR))} / ${esc(D(seen * HOUR))} · ${esc(fmtK(k))}`
+            : `<b>${n}</b> lần bật · ${esc(fmtK(k))}${part}`;
+    };
+    box.querySelector('.hc-swcols').addEventListener('click', pick);
+    box.querySelector('.hc-swcols').addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') pick(e); });
+  }
+  /** Cột "số lần bật mỗi cột" (khung ≤ 2 ngày) dưới dòng thời gian của DI / DO — cột nào cao là chỗ đóng cắt dày. Chạm / rê vào cột để đọc số và khoảng giờ. */
+  function swBars(v, raw, step, from, to) {
+    const box = v.el.querySelector('.hc-swb'); if (!box) return;
+    if (!v.L.has('starts') || window.HistCore.runUnit(to - from)) { box.hidden = true; return; }   // khung > 2 ngày: cột số lần bật theo ngày / tuần / tháng ở `bucketUi`
+    const px = plotWidth(v);
+    const cols = Math.max(12, Math.min(48, Math.floor(px / 12)));   // cột ≥ ~12 px: ngón tay chạm được từng cột
+    const bars = window.HistCore.switchBars(raw, step, from, to, cols), total = bars.reduce((a, b) => a + b, 0), max = Math.max(1, ...bars), colMs = (to - from) / cols;
+    const label = px / cols >= 17;
+    if (!total) { box.hidden = true; return; }   // không có lần bật nào: khỏi chiếm chỗ
+    box.hidden = false;
+    box.innerHTML = `<div class="hd"><span>Số lần bật mỗi cột (${esc(window.HistCore.fmtDur(colMs))})</span><span id="hc-swread">Tổng <b>≥ ${total}</b> lần bật</span></div>
+      <div class="hc-swcols">${bars.map((n, i) => `<span class="c" data-i="${i}">${label && n ? `<b>${n}</b>` : ''}<i style="height:${n ? Math.max(3, Math.round((n / max) * 44)) : 0}px"></i></span>`).join('')}</div>`;
+    const read = box.querySelector('#hc-swread');
+    const pick = (e) => {
+      const c = e.target.closest?.('.c'); if (!c) return;
+      box.querySelectorAll('.c.sel').forEach((x) => x.classList.remove('sel')); c.classList.add('sel');
+      const i = Number(c.dataset.i), a = from + i * colMs;
+      read.innerHTML = `<b>${bars[i]}</b> lần bật · ${esc(when(a))}`;
+    };
+    box.querySelector('.hc-swcols').addEventListener('click', pick);
+    box.querySelector('.hc-swcols').addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') pick(e); });
+    box.insertAdjacentHTML('beforeend', `<div class="muted" style="font-size:11px">${SW_NOTE}</div>`);
+  }
   async function paint() {
     const v = view; if (!v) return;
     const box = v.el.querySelector('.hc-plot');
@@ -660,7 +869,12 @@
     const plan = planMs(v.s.gw, Date.now() - v.from), planNew = planMs(v.s.gw, Date.now() - v.to);   // plan = tầng thưa nhất của khung (phía cũ)
     const type = chartType(v.s);
     const bin = !!v.s.binary;
-    const step = stepFor(span, bin ? CHART_PTS : type === 'bar' ? 48 : type === 'candle' ? CANDLES * 6 : type === 'band' ? BAND_PTS : CHART_PTS, plan);   // cột: ít mà to mới đọc được; nến: mỗi nến ~6 điểm; bật/tắt: mịn để đếm giờ chạy đúng
+    v.L = bin && !v.s.states ? layersOn(v.s, span) : new Set();
+    v.el.querySelectorAll('[data-l]').forEach((b) => { const on = v.L.has(b.dataset.l); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    box.style.display = bin && !v.s.states && !v.L.has('tl') ? 'none' : '';   // ẩn dòng thời gian: các kiểu còn lại vẫn vẽ
+    const target = ptsFor(box.clientWidth); v.ptsT = target;
+    // bật / tắt, mã trạng thái: giữ mịn (không vẽ điểm; đếm giờ chạy / đổi trạng thái đúng); còn lại theo bề rộng màn
+    const step = stepFor(span, bin || v.s.states ? CHART_PTS : type === 'bar' ? 48 : target, plan);   // cột: ít mà to mới đọc được; nến: mỗi nến ~6 điểm; bật/tắt: mịn để đếm giờ chạy đúng
     v.step = step;
     v.el.querySelectorAll('[data-t]').forEach((b) => b.classList.toggle('sel', b.dataset.t === type));
     const from = v.from, to = v.to;
@@ -670,16 +884,24 @@
     const raw = type === 'bar' && !bin ? stored : withLast(v.s, stored, from, to, step);
     v.cand = null;
     const used = usage(v.s, raw);
-    v.tl = bin && type === 'timeline' ? { pts: raw, step } : null;   // dòng thời gian: vẽ từng đoạn theo điểm gốc
+    v.tl = (bin || v.s.states) && type === 'timeline' ? { pts: raw, step } : null;   // dòng thời gian: vẽ từng đoạn theo điểm gốc
     v.runBars = bin && type === 'bar';
     const pts = used || (v.runBars ? window.HistCore.runBars(raw, step, from, to) : raw);
     const xs = [], ys = [];
-    for (const [t, y] of pts) { xs.push(t / 1000); ys.push(y); }
+    for (const p of pts) { xs.push(p[0] / 1000); ys.push(v.s.states ? window.HistCore.stateOf(p) : p[1]); }
     const inView = pts.filter((p) => p[0] >= from - step);
     v.el.querySelector('.hc-empty').textContent = inView.length ? '' : v.loading ? 'Đang tải…' : 'Chưa có số liệu trong khoảng này.';
     const unit = v.s.unit ? ` ${v.s.unit}` : '';
     v.el.querySelector('.hc-stats').textContent = '';
     if (inView.length) {
+      if (v.s.states) {
+        const ss = window.HistCore.stateStats(raw, step, from, to), D = window.HistCore.fmtDur;
+        v.el.querySelector('.hc-stats').innerHTML = ss.list.slice(0, 4).map((x) => `<span style="border-top:2px solid ${stateInfo(v.s, x.v).c}">${esc(stateInfo(v.s, x.v).t)}<b>${esc(D(x.ms))}</b><small>${Math.round(x.pct * 100)}%</small></span>`).join('')
+          + `<span>Đổi trạng thái<b>≥ ${ss.changes} lần</b><small>&nbsp;</small></span>`;
+        const declared = v.s.states.map((x) => Number(x.v)), other = ss.list.filter((x) => !declared.includes(x.v));
+        v.el.querySelector('.hc-legend').innerHTML = declared.map((c) => `<i><b style="background:${stateInfo(v.s, c).c}"></b>${esc(stateInfo(v.s, c).t)}</i>`).join('')
+          + (other.length ? `<i><b style="background:${stateInfo(v.s, NaN).c}"></b>Mã khác (${other.length} giá trị)</i>` : '');   // mã chưa khai gộp một dòng (trường số đo khai nhầm thành mã không làm chú giải dài hàng trăm dòng)
+      } else {
       const mm = type === 'candle' || type === 'band', lowOf = (p) => (mm ? p[2] ?? p[1] : p[1]), highOf = (p) => (mm ? p[3] ?? p[1] : p[1]);   // nến: nhỏ nhất / lớn nhất thật của ô
       const lo = inView.reduce((a, b) => (lowOf(b) < lowOf(a) ? b : a)), hi = inView.reduce((a, b) => (highOf(b) > highOf(a) ? b : a));
       const avg = inView.reduce((a, b) => a + b[1], 0) / inView.length;
@@ -691,11 +913,14 @@
         v.el.querySelector('.hc-stats').innerHTML = [
           ['Giờ chạy', D(st.on), `trong ${D(st.seen)} có số liệu`],
           ['Tỷ lệ bật', `${Math.round(st.pct * 100)}%`, '&nbsp;'],
-          ['Đóng cắt', `≥ ${st.switches} lần`, 'đổi bật ↔ tắt'],
+          ['Số lần bật', `≥ ${st.starts} lần`, 'tắt → bật'],
           ['Chạy liền dài nhất', D(st.longest), '&nbsp;'],
         ].map(([n, x, t]) => `<span>${n}<b>${esc(x)}</b><small>${t}</small></span>`).join('');
       }
+      }
     }
+    for (const k of ['run', 'duty', 'starts']) bucketUi(v, raw, step, from, to, k);
+    swBars(v, raw, step, from, to);
     v.el.querySelector('.hc-note').textContent = v.error || `${v.loading ? 'Đang tải thêm… · ' : ''}${planNew < plan ? `Khung có cả dữ liệu mới (lưu mỗi ${stepName(planNew)}) lẫn cũ (mỗi ${stepName(plan)}): vẽ đều mỗi ${stepName(step)} cho công bằng — phóng to phần gần hiện tại để thấy chi tiết hơn.` : step <= plan ? `Mỗi điểm ${stepName(step)}, đúng nhịp lưu của gói.` : `Khung rộng: mỗi điểm là trung bình ${stepName(step)} — phóng to để thấy đủ mỗi ${stepName(plan)}.`}`;
     v.el.querySelector('.hc-plan').textContent = (info.get(v.s.gw)?.levels || []).map(([, every, label]) => `${label} mỗi ${stepName(every)}`).join(' · ');
     v.pts = inView;
@@ -713,6 +938,7 @@
     if (!v.u) v.u = plot(box, data, type);
     else v.u.setData(data, false);
     v.u.setScale('x', { min: from / 1000, max: to / 1000 });
+    alignPanels(v);
   }
   function readout(i) {
     const v = view; if (!v) return;
@@ -727,7 +953,7 @@
     if (i != null && d && d[1][i] != null) { t = d[0][i] * 1000; y = d[1][i]; }
     if (v.band && t != null && d[2]?.[i] != null) { v.el.querySelector('.hc-read').innerHTML = `<b>${esc(fmt(y) + unit)}</b> <span class="muted">trung bình · thấp nhất</span> <b>${esc(fmt(d[2][i]))}</b> <span class="muted">cao nhất</span> <b>${esc(fmt(d[3][i]))}</b> <span class="muted">· ${esc(when(t))}</span>`; return; }
     const D = window.HistCore.fmtDur;
-    const text = v.tl ? (y >= 0.98 ? v.s.onText : y < 0.02 ? v.s.offText : `${v.s.onText} ${Math.round(y * 100)}%`) : v.runBars ? `chạy ${D(y * HOUR)}` : fmt(y) + unit;
+    const text = v.s.states ? stateInfo(v.s, y).t : v.tl ? (y >= 0.98 ? v.s.onText : y < 0.02 ? v.s.offText : `${v.s.onText} ${Math.round(y * 100)}%`) : v.runBars ? `chạy ${D(y * HOUR)}` : fmt(y) + unit;
     v.el.querySelector('.hc-read').innerHTML = t == null ? '' : `<b>${esc(text)}</b> <span class="muted">· ${esc(when(t))}</span>`;
   }
   function plot(box, data, type) {
@@ -808,6 +1034,12 @@
     const h = Math.min(b.height * 0.6, 64 * r), top = b.top + (b.height - h) / 2;
     const X = (t) => u.valToPos(t / 1000, 'x', true);
     g.save(); g.beginPath(); g.rect(b.left, b.top, b.width, b.height); g.clip();
+    if (view.s.states) {
+      for (const [a, e, v] of window.HistCore.stateSegments(tl.pts, tl.step, view.from, view.to)) {
+        g.fillStyle = stateInfo(view.s, v).c; g.fillRect(X(a), top, Math.max(X(e) - X(a), 1), h);
+      }
+      g.restore(); return;
+    }
     for (const [a, e, v] of window.HistCore.segments(tl.pts, tl.step, view.from, view.to)) {
       const x1 = X(a), x2 = X(e);
       g.globalAlpha = v < 0.02 ? 1 : 0.3 + 0.7 * v;

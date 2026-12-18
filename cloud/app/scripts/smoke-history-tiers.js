@@ -27,6 +27,14 @@ const m = mergeTelemetry([{ d: { a: { v: 10 } } }, { w: 180_000, d: { a: { v: 30
 ok(m.d.a.v === 25 && m.agg === undefined, 'trung bình theo thời gian, không giữ min/max');
 // nhỏ nhất / lớn nhất của ô (nến): dòng đã có mn/mx được gộp, dòng cũ lấy chính giá trị, field đứng yên không ghi thêm
 const mm = mergeTelemetry([{ d: { a: { v: 10 }, b: { v: 7 } }, mn: { a: { v: 4 } }, mx: { a: { v: 12 } } }, { d: { a: { v: 30 }, b: { v: 7 } } }], 0, 600_000);
+{
+  const sw = mergeTelemetry([{ d: { di: { x: 0 } } }, { d: { di: { x: 1 } } }, { d: { di: { x: 1 } } }, { d: { di: { x: 0 } } }], 0, 600_000);
+  console.log(sw.sw?.di?.x === 2 ? 'ok   gộp DI: đếm 2 lần đổi (0→1, 1→0)' : `FAIL gộp DI: ${JSON.stringify(sw.sw)}`); if (sw.sw?.di?.x !== 2) process.exitCode = 1;
+  const two = mergeTelemetry([sw, { d: { di: { x: 1 } } }], 0, 3_600_000);
+  console.log(two.sw?.di?.x === 3 ? 'ok   gộp tiếp: giữ sw của dòng đã gộp + đổi ở chỗ nối (3)' : `FAIL gộp tiếp: ${JSON.stringify(two.sw)}`); if (two.sw?.di?.x !== 3) process.exitCode = 1;
+  const an = mergeTelemetry([{ d: { t: { v: 1 } } }, { d: { t: { v: 2.5 } } }, { d: { t: { v: 1 } } }], 0, 600_000);
+  console.log(an.sw === undefined ? 'ok   số đo thường: không ghi sw' : `FAIL số đo: ${JSON.stringify(an.sw)}`); if (an.sw !== undefined) process.exitCode = 1;
+}
 ok(mm.mn.a.v === 4 && mm.mx.a.v === 30 && mm.mn.b === undefined && mm.mx.b === undefined, 'gộp giữ nhỏ nhất / lớn nhất; field đứng yên không ghi mn/mx');
 ok(mm.bg.a.v === 10 && mm.en.a.v === 30 && mm.bg.b === undefined, 'gộp giữ giá trị đầu (dòng sớm nhất) / cuối (dòng muộn nhất)');
 const six = mergeTelemetry([{ d: { a: { v: 50 } }, mn: { a: { v: 40 } }, mx: { a: { v: 60 } }, bg: { a: { v: 45 } }, en: { a: { v: 55 } } }, { d: { a: { v: 70 } }, mn: { a: { v: 65 } }, mx: { a: { v: 90 } }, bg: { a: { v: 66 } }, en: { a: { v: 80 } } }], 0, 6 * 3_600_000);

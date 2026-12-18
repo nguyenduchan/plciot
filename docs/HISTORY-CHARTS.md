@@ -55,7 +55,7 @@ Dữ liệu cũ đã thưa (1 phút → 10 phút → giờ → ngày, `HISTORY-T
 
 ## Kiểu mặc định của số đo thường (chốt 2026-12-18)
 
-**Đường + dải**: đường trung bình mỗi ô và dải mờ nhỏ nhất – lớn nhất của ô. Lý do: khung rộng thì đường trung bình phẳng đi (điện áp 11,4 V ở khung 24 giờ chỉ còn ~4,8 V ở khung 10 ngày) còn dải giữ biên độ thật. Kiểu Đường và Nến vẫn chọn được; dữ liệu trước 18/12/2026 không có nhỏ nhất / lớn nhất nên dải trùng đường. Trục Y có khung nhìn tối thiểu 2% độ lớn số đo (`yRange`).
+**Đường + dải**: đường trung bình mỗi ô và dải mờ nhỏ nhất – lớn nhất của ô. Lý do: khung rộng thì đường trung bình phẳng đi (điện áp 11,4 V ở khung 24 giờ chỉ còn ~4,8 V ở khung 10 ngày) còn dải giữ biên độ thật. Số đo thường chỉ còn hai kiểu: **Đường + dải** và Nến (đã bỏ kiểu Đường thuần, chốt 2026-12-18; lựa chọn cũ "line" tự về mặc định); số đếm cộng dồn vẫn Cột / Đường; dữ liệu trước 18/12/2026 không có nhỏ nhất / lớn nhất nên dải trùng đường. Trục Y có khung nhìn tối thiểu 2% độ lớn số đo (`yRange`).
 
 Giới hạn số ô: kiểu này chỉ vẽ ~400 ô mỗi khung (`BAND_PTS`; dải đã giữ nhỏ nhất / lớn nhất nên không cần dày hơn — 1.460 ô trên màn rộng ~300 px thành một khối đặc). Kiểu Đường vẫn vẽ đến `CHART_PTS` (1500).
 
@@ -77,3 +77,36 @@ Kiểu iOS mặc định (`body.ui-simple`, màn < 900 px): thẻ chỉ có **m�
 - Thẻ nhiều widget, bị khoá, slider vẫn rộng cả hàng. Màn PC (≥ 900 px) và các kiểu giao diện khác (Grafana, ThingsBoard, Carbon, SCADA) không đổi.
 
 Chưa làm: tiêu đề nhóm ("Đầu ra" / "Số đo"), gom ⚙ vào menu nhóm, kiểm chế độ sáng và màn 375 px thật.
+
+## Mỗi loại số liệu một kiểu, số điểm theo bề rộng màn (chốt 2026-12-18)
+
+- **Không còn nút đổi kiểu** (đã bỏ luôn Nến, Đường thuần, Cột / Đường của số đếm, Giờ chạy dạng cột của bật / tắt). `typesOf` trả đúng một kiểu theo loại: **mã trạng thái** (widget `kind:"state"` + `states:[{v,t,c?}]`) → dòng thời gian nhiều màu + chú giải · **bật / tắt** → dòng thời gian + giờ chạy (4 số) · **giá trị đặt** → bậc thang · **số đếm cộng dồn** → cột lượng dùng · **số đo thường** → đường + dải. Mã vẽ nến còn trong file nhưng không còn đường vào (dọn sau).
+- **Mã trạng thái**: server khai ở cấu hình trường (`gatewayConfig.js` giữ tối đa 12 mã nguyên, trùng mã / chỉ một mã thì bỏ; màu `#rrggbb` tuỳ chọn) → `widgetsFromFields` đổi widget sang `kind:"state"`. Biểu đồ lấy giá trị CUỐI của ô (`cl`; dữ liệu cũ chưa có thì làm tròn trung bình — trung bình các mã vô nghĩa), tính thời gian ở từng mã + số lần đổi (cận dưới). Mã lạ hiện "Mã N" xám. **Chủ gateway khai nhãn ở Cài đặt thiết bị** (`webapp/board-add.js`, thanh ghi chỉ đọc → ô "Mã trạng thái (tuỳ chọn)", gõ `0=Dừng, 1=Chạy, 2=Lỗi`; để trống = về số đo thường): lưu **phía server** (bảng `field_display`, schema v56, `cloud/app/src/fieldDisplay.js`; API `GET|PUT /api/gateways/:site/:device/children/:child/display` chỉ chủ gateway, PUT `{ key, states }`) nên KHÔNG đổi firmware / cấu hình board; lưu cùng lúc bấm Lưu thiết bị (board offline → hàng chờ thì chưa lưu nhãn, lưu lại sau). Server gộp vào field lúc dựng dashboard (`withFieldDisplay` ở `userDevices.js`), ghi đè `states` của cấu hình nếu có; gateway không còn ai giữ thì xoá. Chú giải chỉ liệt kê mã đã khai + một dòng "Mã khác (N giá trị)" (khai nhầm trường số đo liên tục thành mã không làm chú giải dài hàng trăm dòng). Test: `node scripts/smoke-field-display.js`.
+- **Số điểm theo bề rộng**: `ptsFor` = bề rộng / 8 px, kẹp 32–160 (điện thoại 300 px ≈ 37 điểm, 24 giờ mỗi ~40 phút; máy tính ~137), để ngón tay rê chọn từng điểm được và đường không thành khối đặc. Dải giữ nhỏ nhất / lớn nhất của ô nên đỉnh nhọn không mất. Xoay ngang / đổi cỡ làm số điểm lệch > 1,6 lần thì dựng lại. Bật / tắt và mã trạng thái giữ mịn (không vẽ điểm; giờ chạy và đổi trạng thái đếm đúng); cột 48; đường nhỏ 24 giờ 120 cột (chỉ bấm để phóng to).
+
+## DI / DO: số lần bật / tắt trong từng cột (2026-12-18)
+
+- Dưới dòng thời gian của điểm bật / tắt có **cột "Số lần bật / tắt mỗi cột"** (`swBars`, `HistCore.switchBars`): cột cao = chỗ đóng cắt dày; chạm / rê vào cột đọc "N lần · giờ". Cột rộng ≥ ~12 px (≈ 24–48 cột), có số trên cột khi đủ rộng. Tổng ở tiêu đề khớp ô "Đóng cắt ≥ N lần"; đường nhỏ 24 giờ ghi thêm "· N lần".
+- **Server đếm** (`historySeries.js`, chỉ khi `mm=1`, trả `sw` cùng hình với `v`, null = 0): số lần đổi 0 ↔ 1 TRONG ô = đổi giữa hai dòng liền nhau trong ô (`LAG` của "cuối" dòng trước so với "đầu" dòng sau) + `sw` đã ghi sẵn trong dòng đã gộp. Lúc gộp tầng (`mergeTelemetry`) trường chỉ 0 / 1 (DI / DO) ghi `payload.sw.<child>.<field>` để không mất số lần khi dữ liệu thưa dần; số đo thường không có `sw`.
+- **Webapp** ghép thêm lần đổi ở chỗ nối hai ô liền nhau (cuối ô trước ≠ đầu ô sau, tính vào cột của ô sau). Điểm dữ liệu `[t, v, nhỏ nhất, lớn nhất, đầu, cuối, sw]`; khoá cache `|mm2` (bản `|mm` cũ thiếu `sw` bị bỏ).
+- **Cận dưới:** chỉ đếm được đổi trạng thái giữa các mẫu gateway đã gửi — đổi nhanh hơn nhịp báo thì không thấy. Dòng đã gộp TRƯỚC 18/12/2026 không có `sw` nên suy từ nhỏ nhất / lớn nhất (≥ 1 hoặc 2 mỗi ô có cả tắt lẫn bật).
+- Test: `smoke-history-series.js` (truy vấn `sw`, `switchBars`, `runStats`), `smoke-history-tiers.js` (gộp giữ `sw`).
+
+## Bật / tắt khung dài: cột giờ chạy tự theo khung (2026-12-18)
+
+Khung > 2 ngày thì dưới dòng thời gian (dày đặc, khó đọc) có thêm **cột "Giờ chạy mỗi ngày / tuần / tháng"** (`runBarsUi`, `HistCore.runUnit` / `runBuckets`), không có nút chọn: ≤ 35 ngày theo **ngày**, ≤ 120 ngày theo **tuần** (bắt đầu thứ Hai), dài hơn theo **tháng**, giờ máy. Đủ mọi cột của khung (chỗ chưa có số liệu để trống, không dồn cột); chiều cao theo giờ chạy (tối thiểu thang = 1/4 cột để không phóng số nhỏ thành đầy); tiêu đề ghi giờ chạy trung bình mỗi ngày / tuần / tháng; chạm / rê một cột đọc "5 giờ 12 phút · Thứ 2, 14/12" kèm "(có số liệu x/y giờ)" khi cột thiếu dữ liệu. Khung ≤ 2 ngày giữ như cũ (chỉ dòng thời gian + cột số lần bật / tắt). Test trong `smoke-history-series.js`.
+
+## Đếm "số lần bật" thay cho "số lần đổi" (chốt 2026-12-18)
+
+Bảo trì quen **số lần khởi động** (tắt → bật), nên webapp hiện số lần BẬT (`HistCore.startsList`: từ số lần đổi 0 ↔ 1 và trạng thái đầu ô — đổi lẻ bắt đầu từ tắt thì làm tròn lên, từ bật thì xuống; lần đổi ở chỗ nối ô tính theo chiều). Server vẫn lưu số lần ĐỔI (`sw`, hai chiều), webapp suy ra số lần bật. Ô thống kê "Số lần bật ≥ N · tắt → bật".
+- Khung ≤ 2 ngày: cột "Số lần bật mỗi cột" dưới dòng thời gian, **chỉ hiện khi có ít nhất một lần bật**.
+- Khung > 2 ngày: số lần bật **nhập vào cột giờ chạy** (tiêu đề "Trung bình 6 giờ 4 phút/ngày · ≥ 21 lần bật", chạm cột đọc "11 giờ 49 phút · 1 lần bật · Thứ 5, 17/12"), bỏ hàng cột riêng.
+- Dưới cột luôn ghi: số tối thiểu theo nhịp báo của gateway (đổi nhanh hơn nhịp báo thì không thấy).
+
+## Bật / tắt: nhiều kiểu vẽ, ẩn / hiện, cùng khung thời gian (2026-12-19)
+
+- Biểu đồ chi tiết của điểm bật / tắt có hàng nút **Dòng thời gian · Giờ chạy · Tỷ lệ bật · Số lần bật** (`LAYERS`): bấm để ẩn / hiện từng kiểu, luôn còn ít nhất một kiểu; lựa chọn nhớ theo cảm biến ở `plc.chart2v.<id>` (chưa chọn: dòng thời gian + giờ chạy khi khung > 2 ngày, hoặc + số lần bật khi khung ≤ 2 ngày).
+- **Cùng khung thời gian:** mọi kiểu theo trục thời gian dùng đúng khoảng [từ, đến] của dòng thời gian và đúng lề trái / phải của vùng vẽ (`alignPanels`, biến `--pl` / `--pr`); cột giờ chạy / tỷ lệ bật / số lần bật (`bucketUi`) đặt từng cột THEO THỜI GIAN (cột đầu / cuối bị cắt đúng mép khung) nên thẳng hàng dọc với dòng thời gian. Khung ≤ 2 ngày cột theo giờ.
+- Test: `smoke-history-series.js` (cột theo giờ, `runUnitAny`).
+
+- 2026-12-19: đã BỎ kiểu "Giờ × ngày" (bản đồ giờ trong ngày) — không dùng chung trục thời gian.

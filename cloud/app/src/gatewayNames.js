@@ -6,6 +6,7 @@
  */
 import { audit, clientIp } from '@plciot/security';
 import { gatewaysOfUser } from './mqttIds.js';
+import { dropFieldDisplay } from './fieldDisplay.js';
 
 const MAX = 80;
 const MAX_INFO = 200;   // chức năng, địa chỉ
@@ -92,6 +93,7 @@ export function gatewayIsOrphan(db, site, device) {
 
 export function dropGatewayInfoIfOrphan(db, site, device) {
   if (!gatewayIsOrphan(db, site, device)) return false;
+  dropFieldDisplay(db, site, device);   // cách hiển thị trường do chủ trước chọn
   try { return db.prepare('DELETE FROM gateway_info WHERE site = ? AND device = ?').run(site, device).changes > 0; } catch { return false; }
 }
 

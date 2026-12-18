@@ -61,6 +61,7 @@ import { mountLogicScenarios } from './logicScenarios.js';
 import { mountDeviceLibrary } from './deviceLibrary.js';
 import { mountHwProfiles } from './hwProfiles.js';
 import { mountGatewayNames } from './gatewayNames.js';
+import { mountFieldDisplay } from './fieldDisplay.js';
 import { mountGatewayPackets } from './gatewayPackets.js';
 import { mountUserContact } from './userContact.js';
 import { mountNocode, startNocodeSweep } from './nocode.js';
@@ -350,6 +351,7 @@ setInterval(sweepTems, 3600_000).unref();
 mountUserDevices(app, { db, requireAuth, sensitiveStrict, authorize: controlApi.authorize });
 mountUserContact(app, { db, requireAuth, adminWriteGate: [...adminOnly, adminWrite, reauth] });   // họ tên, địa chỉ người dùng (tìm kiếm admin)
 mountGatewayPackets(app, { db, requireAuth });   // nhật ký gói tin board ↔ server cho chủ trạm (chỉ đọc, đã che khoá)
+mountFieldDisplay(app, { db, requireAuth });   // chủ gateway chọn cách hiển thị trường (mã trạng thái) ở Cài đặt thiết bị
 mountGatewayNames(app, { db, requireAuth });   // tên hiển thị gateway do chủ đặt (ID do hệ thống cấp, không đổi)
 mountNocode(app, { db });   // gateway mua sẵn (no-code): chỉ GatewayApp tạo/ánh xạ (ký khoá máy) — docs/NOCODE-GATEWAY.md
 setSolutionsContext(WEBAPP_SRC);
