@@ -3,6 +3,8 @@
  * Server gộp sẵn theo ô `step` (trung bình theo thời gian) nên mỗi đường chỉ tải vài trăm điểm, và webapp chỉ hỏi khoảng nó chưa có.
  *   GET /api/history/series?site=&gw=&step=&since=&until=&s=[["child","field"],…]&rev=
  *   → { history, step, since, until, t:[số thứ tự ô tính từ since], v:[[…giá trị|null] theo từng đường], oldest, rev, bfFrom, storeMs, levels }
+ *   &mm=1 thêm lo / hi / op / cl: [[…]] cùng hình với v — nhỏ nhất / lớn nhất / ĐẦU / CUỐI của ô (cho biểu đồ nến);
+ *   null = bằng chính giá trị v (ô không biến thiên, đỡ tải). Đầu / cuối lấy từ dòng sớm nhất / muộn nhất trong ô (bg / en của dòng, hoặc d).
  * `levels` = nhịp lưu theo tuổi dữ liệu đúng như gói của gateway mô tả: [[cũ hơn (ms), nhịp (ms), nhãn khoảng]] — biểu đồ vẽ theo đó.
  */
 import { gatewayRetentionFloor, gatewayEntitlement } from './gatewayLicense.js';
@@ -28,27 +30,55 @@ export function parseSeries(raw) {
 }
 
 /** Gộp trong SQLite (json_extract) — một lượt quét cho mọi đường, không kéo từng dòng vào JS. since/until phải là bội của step. */
-export function querySeries(db, { site, device, series, since, until, step }) {
+export function querySeries(db, { site, device, series, since, until, step, mm = false }) {
   const cols = series.map((_, k) => {
     const num = `json_type(payload, @p${k}) IN ('integer','real','true','false')`;
     return `SUM(CASE WHEN ${num} THEN json_extract(payload, @p${k}) * w END) / SUM(CASE WHEN ${num} THEN w END) AS v${k}`;
   }).join(', ');
+  // nhỏ nhất / lớn nhất của ô: mn / mx của dòng (nếu có) hoặc chính giá trị d (dòng cũ / field đứng yên)
+  const mmCols = mm ? ', ' + series.map((_, k) => {
+    const num = `json_type(payload, @p${k}) IN ('integer','real','true','false')`;
+    return `MIN(CASE WHEN ${num} THEN COALESCE(json_extract(payload, @m${k}), json_extract(payload, @p${k})) END) AS l${k}, MAX(CASE WHEN ${num} THEN COALESCE(json_extract(payload, @x${k}), json_extract(payload, @p${k})) END) AS h${k}`;
+  }).join(', ') : '';
   const args = { site, device, since, until, step };
-  series.forEach(([child, field], k) => { args[`p${k}`] = `$.d."${child}"."${field}"`; });
+  series.forEach(([child, field], k) => { args[`p${k}`] = `$.d."${child}"."${field}"`; if (mm) { args[`m${k}`] = `$.mn."${child}"."${field}"`; args[`x${k}`] = `$.mx."${child}"."${field}"`; args[`g${k}`] = `$.bg."${child}"."${field}"`; args[`n${k}`] = `$.en."${child}"."${field}"`; } });
+  // đầu / cuối ô: cột "trần" của SQLite lấy từ dòng có MIN(ts) / MAX(ts) (chỉ đúng khi truy vấn có đúng MỘT hàm gộp kiểu min / max)
+  const edge = (fn, key) => {
+    if (!mm) return new Map();
+    const sel = series.map((_, k) => `CASE WHEN json_type(payload, @p${k}) IN ('integer','real','true','false') THEN COALESCE(json_extract(payload, @${key}${k}), json_extract(payload, @p${k})) END AS e${k}`).join(', ');
+    const m = new Map();
+    for (const r of db.prepare(`
+      SELECT CAST((ts - @since) / @step AS INTEGER) AS b, ${fn}(CAST(ts AS INTEGER)) AS tt, ${sel}
+      FROM mqtt_events
+      WHERE site = @site AND device = @device AND kind = 'telemetry' AND ts >= @since AND ts < @until AND json_valid(payload)
+      GROUP BY b`).all(args)) m.set(r.b, series.map((_, k) => (r[`e${k}`] == null ? null : round(r[`e${k}`]))));
+    return m;
+  };
   const rows = db.prepare(`
-    SELECT CAST((ts - @since) / @step AS INTEGER) AS b, ${cols}
+    SELECT CAST((ts - @since) / @step AS INTEGER) AS b, ${cols}${mmCols}
     FROM (SELECT CAST(ts AS INTEGER) AS ts, payload, COALESCE(CASE WHEN json_valid(payload) THEN json_extract(payload, '$.w') END, ${RAW_W}) AS w
           FROM mqtt_events
           WHERE site = @site AND device = @device AND kind = 'telemetry' AND ts >= @since AND ts < @until AND json_valid(payload))
     GROUP BY b ORDER BY b`).all(args);
   const t = [];
-  const v = series.map(() => []);
+  const v = series.map(() => []), lo = series.map(() => []), hi = series.map(() => []), op = series.map(() => []), cl = series.map(() => []);
+  const opens = edge('MIN', 'g'), closes = edge('MAX', 'n');
   for (const r of rows) {
     if (series.every((_, k) => r[`v${k}`] == null)) continue;
     t.push(r.b);
-    series.forEach((_, k) => v[k].push(r[`v${k}`] == null ? null : round(r[`v${k}`])));
+    series.forEach((_, k) => {
+      const x = r[`v${k}`] == null ? null : round(r[`v${k}`]);
+      v[k].push(x);
+      if (!mm) return;
+      const l = r[`l${k}`] == null ? null : round(r[`l${k}`]), h = r[`h${k}`] == null ? null : round(r[`h${k}`]);
+      const o = opens.get(r.b)?.[k] ?? null, e = closes.get(r.b)?.[k] ?? null;
+      lo[k].push(x != null && l != null && l < x ? l : null);
+      hi[k].push(x != null && h != null && h > x ? h : null);
+      op[k].push(x != null && o != null && o !== x ? o : null);   // null = bằng trung bình (ô đứng yên) — khỏi tải
+      cl[k].push(x != null && e != null && e !== x ? e : null);
+    });
   }
-  return { t, v };
+  return mm ? { t, v, lo, hi, op, cl } : { t, v };
 }
 
 /** Nhịp của gói theo tuổi dữ liệu, cùng nhãn khoảng như trang Gói dịch vụ. */
@@ -88,7 +118,7 @@ export function mountHistorySeries(app, { db, requireAuth, scopesOf, now = () =>
     if ((until - since) / step > MAX_BUCKETS) return res.status(400).json({ error: 'range_too_fine' });
     const floor = gatewayRetentionFloor(db, site, device, at);
     const from = Math.max(since, Math.floor(floor / step) * step);
-    const data = from < until ? querySeries(db, { site, device, series, since: from, until, step }) : { t: [], v: series.map(() => []) };
+    const data = from < until ? querySeries(db, { site, device, series, since: from, until, step, mm: req.query.mm === '1' }) : { t: [], v: series.map(() => []), ...(req.query.mm === '1' ? { lo: series.map(() => []), hi: series.map(() => []), op: series.map(() => []), cl: series.map(() => []) } : {}) };
     if (from > since) data.t = data.t.map((b) => b + (from - since) / step);
     const marks = seriesMarks(db, { site, device, rev: Number(req.query.rev) || 0 });
     if (marks.oldest != null) marks.oldest = Math.max(marks.oldest, floor);

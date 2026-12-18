@@ -25,6 +25,12 @@ ok(e.history && e.control && e.deviceLimit === null && gatewayRetentionFloor(db,
 
 const m = mergeTelemetry([{ d: { a: { v: 10 } } }, { w: 180_000, d: { a: { v: 30 } }, agg: { n: 5, mn: { a: { v: 1 } }, mx: { a: { v: 99 } } } }], 0, 600_000);
 ok(m.d.a.v === 25 && m.agg === undefined, 'trung bình theo thời gian, không giữ min/max');
+// nhỏ nhất / lớn nhất của ô (nến): dòng đã có mn/mx được gộp, dòng cũ lấy chính giá trị, field đứng yên không ghi thêm
+const mm = mergeTelemetry([{ d: { a: { v: 10 }, b: { v: 7 } }, mn: { a: { v: 4 } }, mx: { a: { v: 12 } } }, { d: { a: { v: 30 }, b: { v: 7 } } }], 0, 600_000);
+ok(mm.mn.a.v === 4 && mm.mx.a.v === 30 && mm.mn.b === undefined && mm.mx.b === undefined, 'gộp giữ nhỏ nhất / lớn nhất; field đứng yên không ghi mn/mx');
+ok(mm.bg.a.v === 10 && mm.en.a.v === 30 && mm.bg.b === undefined, 'gộp giữ giá trị đầu (dòng sớm nhất) / cuối (dòng muộn nhất)');
+const six = mergeTelemetry([{ d: { a: { v: 50 } }, mn: { a: { v: 40 } }, mx: { a: { v: 60 } }, bg: { a: { v: 45 } }, en: { a: { v: 55 } } }, { d: { a: { v: 70 } }, mn: { a: { v: 65 } }, mx: { a: { v: 90 } }, bg: { a: { v: 66 } }, en: { a: { v: 80 } } }], 0, 6 * 3_600_000);
+ok(six.mn.a.v === 40 && six.mx.a.v === 90 && six.bg.a.v === 45 && six.en.a.v === 80 && six.d.a.v === 60, 'gộp ô 6 giờ từ các gói board đã tính: nhỏ nhất / lớn nhất / đầu / cuối của cả khoảng + trung bình');
 
 const now = Math.floor(Date.now() / DAY) * DAY;
 const row = (ts, v, src = null, kind = 'telemetry') => insertEvent(db, { ts, site: 's', device: 'g', kind, payload: JSON.stringify({ schema: 2, d: { a: { v } } }), o: null, i: null, a: null, c: null, s: null, src });

@@ -26,6 +26,17 @@ const q = querySeries(db, { site: 's', device: 'g', series: [['env', 't'], ['env
 ok(JSON.stringify(q.t) === '[0,1]', `chỉ trả ô có số liệu: ${JSON.stringify(q.t)}`);
 ok(q.v[0][0] === 25 && q.v[0][1] === 50, `trung bình theo độ dài cửa sổ: ${JSON.stringify(q.v[0])}`);
 ok(q.v[1][0] === 50 && q.v[1][1] === null && q.v[2].every((x) => x === null), 'field thiếu / chữ → null');
+// nhỏ nhất / lớn nhất (mm): dòng có mn/mx thì dùng, dòng cũ lấy chính giá trị; ô không biến thiên → null
+row(t0 + 30 * MIN, { env: { t: 50 } }, { w: MIN, mn: { env: { t: 35 } }, mx: { env: { t: 80 } }, bg: { env: { t: 40 } }, en: { env: { t: 70 } } });
+row(t0 + 31 * MIN, { env: { t: 60 } });
+const qm = querySeries(db, { site: 's', device: 'g', series: [['env', 't'], ['env', 'h']], since: t0, until: t0 + H, step: 10 * MIN, mm: true });
+const i3 = qm.t.indexOf(3);
+ok(i3 >= 0 && qm.lo[0][i3] === 35 && qm.hi[0][i3] === 80, `mm: ô có mn/mx → ${qm.lo[0][i3]}…${qm.hi[0][i3]}`);
+ok(qm.lo[0][0] === 20 && qm.hi[0][0] === 30 && qm.lo[0][1] === 40 && qm.hi[0][1] === 90, `mm: nhiều dòng trong ô → nhỏ nhất / lớn nhất của dòng (${qm.lo[0][0]}…${qm.hi[0][0]})`);
+ok(qm.lo[1][0] === null && qm.hi[1][0] === null, 'mm: field không biến thiên → null (không tải thừa)');
+ok(qm.op[0][i3] === 40 && qm.cl[0][i3] === 60, `mm: đầu = bg của dòng sớm nhất, cuối = giá trị của dòng muộn nhất trong ô → ${qm.op[0][i3]} → ${qm.cl[0][i3]}`);
+ok(qm.op[0][0] === 20 && qm.cl[0][0] === 30, `mm: dòng cũ không có bg / en → đầu / cuối lấy từ dòng sớm nhất / muộn nhất (${qm.op[0][0]} → ${qm.cl[0][0]})`);
+ok(JSON.stringify(querySeries(db, { site: 's', device: 'g', series: [['env', 't']], since: t0, until: t0 + H, step: 10 * MIN }).lo) === undefined, 'không xin mm: không thêm lo / hi');
 ok(parseSeries('[["a","b"]]') && !parseSeries('[["a\\"","b"]]') && !parseSeries('x') && !parseSeries('[]'), 'kiểm tra tham số đường');
 
 const m1 = seriesMarks(db, { site: 's', device: 'g', rev: 0 });

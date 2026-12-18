@@ -23,36 +23,43 @@
     for (const [a, b] of cut) out = out.flatMap(([x, y]) => (b <= x || a >= y ? [[x, y]] : [[x, Math.min(a, y)], [Math.max(b, x), y]].filter(([p, q]) => q > p)));
     return out;
   }
-  const newRec = () => ({ iv: [], t: [], v: [] });
+  /** mm = bản ghi có thêm nhỏ nhất / lớn nhất / đầu / cuối của ô (lo / hi / op / cl; null = bằng chính giá trị) — dùng cho nến. */
+  const newRec = (mm = false) => (mm ? { iv: [], t: [], v: [], lo: [], hi: [], op: [], cl: [] } : { iv: [], t: [], v: [] });
   const lower = (t, x) => { let a = 0, b = t.length; while (a < b) { const m = (a + b) >> 1; if (t[m] < x) a = m + 1; else b = m; } return a; };
   /** Số liệu server cho [from, to); chỉ đánh dấu "đã có" tới coverTo (ô đang chạy còn đổi nên lần sau hỏi lại). */
   function put(rec, from, coverTo, pts, to = coverTo) {
     const i = lower(rec.t, from), j = lower(rec.t, Math.max(to, from));
     rec.t.splice(i, j - i, ...pts.map((p) => p[0]));
     rec.v.splice(i, j - i, ...pts.map((p) => p[1]));
+    if (rec.lo) for (const [k, n] of [['lo', 2], ['hi', 3], ['op', 4], ['cl', 5]]) (rec[k] ||= []).splice(i, j - i, ...pts.map((p) => p[n] ?? null));
     if (coverTo > from) rec.iv = union([...rec.iv, [from, coverTo]]);
   }
   const covered = (recs, step) => union(recs.flatMap((r) => r.iv.map(([a, b]) => [Math.ceil(a / step) * step, Math.floor(b / step) * step])));
   /** Khoảng còn phải tải: chưa có ở đúng độ dày này và cũng không dựng được từ độ dày mịn hơn. */
   const gaps = (own, finer, from, to, step) => subtract([[from, to]], covered([...own, ...finer], step));
   /** Điểm để vẽ: của đúng độ dày, ô nào chưa có thì gộp từ bản mịn hơn (hoặc số liệu trực tiếp). */
-  function points(own, finer, from, to, step) {
-    const out = new Map();
-    for (let i = lower(own.t, from); i < own.t.length && own.t[i] < to; i++) out.set(own.t[i], own.v[i]);
+  function points(own, finer, from, to, step, mm = false) {
+    const out = new Map(), rng = new Map();
+    for (let i = lower(own.t, from); i < own.t.length && own.t[i] < to; i++) {
+      out.set(own.t[i], own.v[i]);
+      if (mm) rng.set(own.t[i], [own.lo?.[i] ?? own.v[i], own.hi?.[i] ?? own.v[i], own.op?.[i] ?? own.v[i], own.cl?.[i] ?? own.v[i]]);
+    }
     for (const r of finer) {
       const acc = new Map();
       for (let i = lower(r.t, from); i < r.t.length && r.t[i] < to; i++) {
         const b = Math.floor(r.t[i] / step) * step;
-        const a = acc.get(b);
-        if (a) { a[0] += r.v[i]; a[1]++; } else acc.set(b, [r.v[i], 1]);
+        const lo = r.lo?.[i] ?? r.v[i], hi = r.hi?.[i] ?? r.v[i], op = r.op?.[i] ?? r.v[i], cl = r.cl?.[i] ?? r.v[i];
+        const a = acc.get(b);   // mẫu mịn đi theo thứ tự thời gian: đầu = của mẫu đầu, cuối = của mẫu cuối
+        if (a) { a[0] += r.v[i]; a[1]++; if (lo < a[2]) a[2] = lo; if (hi > a[3]) a[3] = hi; a[5] = cl; } else acc.set(b, [r.v[i], 1, lo, hi, op, cl]);
       }
-      for (const [b, [s, n]] of acc) if (!out.has(b)) out.set(b, Number((s / n).toPrecision(7)));
+      for (const [b, [sum, n, lo, hi, op, cl]] of acc) if (!out.has(b)) { out.set(b, Number((sum / n).toPrecision(7))); if (mm) rng.set(b, [lo, hi, op, cl]); }
     }
-    return [...out].sort((x, y) => x[0] - y[0]);
+    const list = [...out].sort((x, y) => x[0] - y[0]);
+    return mm ? list.map(([t, v]) => { const r = rng.get(t); return [t, v, Math.min(r[0], v), Math.max(r[1], v), r[2], r[3]]; }) : list;   // mm: [t, v, nhỏ nhất, lớn nhất, đầu, cuối]
   }
   /** Bỏ mọi thứ từ mốc này (gói bù đến sau) hoặc trước mốc này (server đã xoá). */
-  function uncover(rec, fromTs) { rec.iv = subtract(rec.iv, [[fromTs, Infinity]]); const i = lower(rec.t, fromTs); rec.t.length = i; rec.v.length = i; }
-  function dropBefore(rec, ts) { rec.iv = subtract(rec.iv, [[0, ts]]); const i = lower(rec.t, ts); rec.t.splice(0, i); rec.v.splice(0, i); }
+  function uncover(rec, fromTs) { rec.iv = subtract(rec.iv, [[fromTs, Infinity]]); const i = lower(rec.t, fromTs); rec.t.length = i; rec.v.length = i; if (rec.lo) for (const k of ['lo', 'hi', 'op', 'cl']) if (rec[k]) rec[k].length = i; }
+  function dropBefore(rec, ts) { rec.iv = subtract(rec.iv, [[0, ts]]); const i = lower(rec.t, ts); rec.t.splice(0, i); rec.v.splice(0, i); if (rec.lo) for (const k of ['lo', 'hi', 'op', 'cl']) rec[k]?.splice(0, i); }
 
   window.HistCore = { stepFor, union, subtract, newRec, put, gaps, points, uncover, dropBefore, STEPS };
   if (!window.document) return;
@@ -78,13 +85,13 @@
   }
   const req = (r) => new Promise((res) => { r.onsuccess = () => res(r.result); r.onerror = () => res(undefined); });
   const mem = new Map();   // khoá → bản ghi (bộ nhớ; IndexedDB hỏng / chậm thì vẫn chạy được)
-  const keyOf = (gw, s, step) => `${owner()}|${gw}|${s.child}|${s.field}|${step}`;
-  async function loadRec(k) {
+  const keyOf = (gw, s, step, mm = false) => `${owner()}|${gw}|${s.child}|${s.field}|${step}${mm ? '|mm' : ''}`;
+  async function loadRec(k, mm = false) {
     let r = mem.get(k);
     if (r) return r;
     const d = await idb();
     const v = d ? await Promise.race([req(d.transaction('rec').objectStore('rec').get(k)), new Promise((res) => setTimeout(res, 1500))]) : null;
-    r = mem.get(k) || v || newRec();
+    r = mem.get(k) || v || newRec(mm);
     mem.set(k, r);
     return r;
   }
@@ -126,7 +133,7 @@
       let map = live.get(k);
       if (!map) live.set(k, map = new Map());
       const a = map.get(m);
-      if (a) { a[0] += v; a[1]++; } else map.set(m, [v, 1]);
+      if (a) { a[0] += v; a[1]++; if (v < a[2]) a[2] = v; if (v > a[3]) a[3] = v; a[5] = v; } else map.set(m, [v, 1, v, v, v, v]);
       if (map.size > 1500) map.delete(map.keys().next().value);
       last.set(k, [Date.now(), v]);
       const s = byKey.get(k);
@@ -135,7 +142,7 @@
   }
   function liveRec(s) {
     const map = live.get(`${s.base}|${s.child}|${s.field}`);
-    return map ? { iv: [], t: [...map.keys()], v: [...map.values()].map(([sum, n]) => sum / n) } : newRec();
+    return map ? { iv: [], t: [...map.keys()], v: [...map.values()].map(([sum, n]) => sum / n), lo: [...map.values()].map((a) => a[2]), hi: [...map.values()].map((a) => a[3]), op: [...map.values()].map((a) => a[4]), cl: [...map.values()].map((a) => a[5]) } : newRec();
   }
 
   /* ------------------------------------------------------------ tải phần còn thiếu ------------------------------------------------------------ */
@@ -145,19 +152,20 @@
   const planMs = (gw, age) => (info.get(gw)?.levels || []).reduce((ms, [older, every]) => (age >= older ? every : ms), MIN);
   const queue = new Map();     // gw → Promise: mỗi gateway hỏi lần lượt, không tải trùng
   const finerSteps = (gw, step) => [...new Set([...STEPS, ...(info.get(gw)?.levels || []).map((l) => l[1])])].filter((x) => x < step && step % x === 0).sort((a, b) => b - a);
-  const recsOf = async (gw, s, step) => ({ own: await loadRec(keyOf(gw, s, step)), finer: await Promise.all(finerSteps(gw, step).map((x) => loadRec(keyOf(gw, s, x)))) });
-  async function read(gw, s, from, to, step) {
-    const { own, finer } = await recsOf(gw, s, step);
-    return points(own, [...finer, liveRec(s)], from, to, step);
+  const recsOf = async (gw, s, step, mm = false) => ({ own: await loadRec(keyOf(gw, s, step, mm), mm), finer: await Promise.all(finerSteps(gw, step).map((x) => loadRec(keyOf(gw, s, x, mm), mm))) });
+  async function read(gw, s, from, to, step, mm = false) {
+    const { own, finer } = await recsOf(gw, s, step, mm);
+    return points(own, [...finer, liveRec(s)], from, to, step, mm);
   }
 
-  async function fetchRange(gw, list, since, until, step) {
+  async function fetchRange(gw, list, since, until, step, mm = false) {
     const [site, dev] = gw.split('/');
     const metaKey = `${owner()}|${gw}|meta`;
     const meta = await loadRec(metaKey);
     const s = session();
     const q = new URLSearchParams({ site, gw: dev, step: String(step), since: String(since), until: String(until), s: JSON.stringify(list.map((x) => [x.child, x.field])) });
     if (meta.rev) q.set('rev', String(meta.rev));
+    if (mm) q.set('mm', '1');
     const r = await fetch(`${s.apiBase || location.origin}/api/history/series?${q}`, { headers: { Authorization: `Bearer ${s.token}` }, cache: 'no-store' });
     if (!r.ok) throw new Error(`http_${r.status}`);
     const d = await r.json();
@@ -175,9 +183,9 @@
     // ô mới nhất còn đang được server ghi: chưa coi là "đã có"
     const settled = Math.floor((Date.now() - Math.max(2 * d.storeMs, 2 * MIN)) / d.step) * d.step;
     for (let k = 0; k < list.length; k++) {
-      const key = keyOf(gw, list[k], step);
-      const rec = await loadRec(key);
-      const pts = d.t.map((b, i) => [d.since + b * d.step, d.v[k][i]]).filter((p) => p[1] != null);
+      const key = keyOf(gw, list[k], step, mm);
+      const rec = await loadRec(key, mm);
+      const pts = d.t.map((b, i) => [d.since + b * d.step, d.v[k][i], d.lo?.[k]?.[i] ?? null, d.hi?.[k]?.[i] ?? null, d.op?.[k]?.[i] ?? null, d.cl?.[k]?.[i] ?? null]).filter((p) => p[1] != null);
       put(rec, d.since, Math.min(d.until, settled), pts, d.until);
       await saveRec(key, rec);
     }
@@ -185,12 +193,12 @@
   }
 
   /** Bảo đảm máy có số liệu của các đường trong [from, to) ở độ dày `step`. */
-  function ensure(gw, list, from, to, step, again = true) {
+  function ensure(gw, list, from, to, step, again = true, mm = false) {
     const run = async () => {
       if (!session()?.token || info.get(gw)?.history === false) return;
       const need = [];
       for (const s of list) {
-        const { own, finer } = await recsOf(gw, s, step);
+        const { own, finer } = await recsOf(gw, s, step, mm);
         need.push({ s, g: gaps([own], finer, from, to, step) });
       }
       let ranges = union(need.flatMap((n) => n.g.map(([a, b]) => [a, b + 30 * step]))).map(([a, b]) => [a, Math.min(b - 30 * step, to)]);
@@ -199,9 +207,9 @@
       for (const [a, b] of ranges) {
         const want = need.filter((n) => n.g.some(([x, y]) => x < b && y > a)).map((n) => n.s);
         const span = 1900 * step;   // giới hạn số ô một lần của server
-        for (let x = a; x < b; x += span) for (let i = 0; i < want.length; i += 32) redo = (await fetchRange(gw, want.slice(i, i + 32), x, Math.min(b, x + span), step)) || redo;
+        for (let x = a; x < b; x += span) for (let i = 0; i < want.length; i += 32) redo = (await fetchRange(gw, want.slice(i, i + 32), x, Math.min(b, x + span), step, mm)) || redo;
       }
-      if (redo && again) setTimeout(() => ensure(gw, list, from, to, step, false).then(changed), 0);
+      if (redo && again) setTimeout(() => ensure(gw, list, from, to, step, false, mm).then(changed), 0);
     };
     const p = (queue.get(gw) || Promise.resolve()).then(run);
     queue.set(gw, p.catch(() => {}));
@@ -227,7 +235,7 @@
   /** Đường nhỏ = đúng nhịp lưu nhỏ nhất của gói (vd mỗi 1 phút) trong 24 giờ. */
   const sparkStep = (gw) => info.get(gw)?.storeMs || MIN;
   /* Loại biểu đồ chuẩn theo loại số liệu; người dùng đổi được ở biểu đồ phóng to (nhớ theo từng cảm biến). */
-  const TYPES = [['line', 'Đường'], ['smooth', 'Mượt'], ['area', 'Miền'], ['bar', 'Cột'], ['step', 'Bậc thang']];
+  const TYPES = [['line', 'Đường'], ['smooth', 'Mượt'], ['area', 'Miền'], ['bar', 'Cột'], ['step', 'Bậc thang'], ['candle', 'Nến']];
   const COUNTER_UNIT = /^(kwh|wh|mwh|kvarh|m3|m³|xung|pulse|lần|sp)$/i;   // số đếm cộng dồn: vẽ cột lượng dùng
   function autoType(s) {
     if (s.binary || s.kind === 'slider') return 'step';                  // bật/tắt, giá trị đặt: đổi là nhảy bậc
@@ -244,6 +252,28 @@
     if (chartType(s) !== 'bar' || !COUNTER_UNIT.test(s.unit || '') || pts.length < 3) return null;
     if (pts[pts.length - 1][1] <= pts[0][1] || pts.some((p, i) => i && p[1] < pts[i - 1][1])) return null;
     return pts.slice(1).map((p, i) => [p[0], Number((p[1] - pts[i][1]).toPrecision(7))]);
+  }
+
+  /* ---- Nến (kiểu giao dịch): mở / cao / thấp / đóng của từng khoảng, dựng từ các điểm ĐÃ LƯU. Mỗi điểm lưu có trung bình + nhỏ nhất / lớn nhất
+     của ô (server ghi từ 18/12/2026; dữ liệu cũ hơn chỉ có trung bình nên nến phẳng). Thu nhỏ khung thì nến dày hơn, phóng to thì nến mịn tới đúng nhịp lưu. */
+  const CANDLES = 40, MA_N = 5;
+  function candlesOf(pts, from, to, fine) {
+    const ms = Math.max(fine, Math.round((to - from) / CANDLES / fine) * fine);
+    const out = { ms, t: [], o: [], h: [], l: [], c: [], ma: [], avg: [] }, sum = [], cnt = [];
+    let key = null;
+    for (const [t, v, lo, hi, op, cl] of pts) {
+      if (t < from - ms) continue;
+      const k = Math.floor(t / ms), L = lo ?? v, H = hi ?? v;
+      if (k !== key) { key = k; out.t.push(Math.min(k * ms + ms / 2, to - ms * 0.4)); out.o.push(op ?? v); out.h.push(H); out.l.push(L); out.c.push(cl ?? v); sum.push(v); cnt.push(1); continue; }
+      const i = out.t.length - 1;
+      sum[i] += v; cnt[i]++;
+      if (H > out.h[i]) out.h[i] = H;
+      if (L < out.l[i]) out.l[i] = L;
+      out.c[i] = cl ?? v;
+    }
+    out.t.forEach((_, i) => out.avg.push(Number((sum[i] / cnt[i]).toPrecision(7))));
+    out.c.forEach((_, i) => { out.ma.push(i + 1 < MA_N ? null : Number((out.c.slice(i + 1 - MA_N, i + 1).reduce((a, b) => a + b, 0) / MA_N).toPrecision(7))); });
+    return out;
   }
 
   const COLS = 120;   // số cột của đường nhỏ (khung ~150–330 px)
@@ -495,7 +525,7 @@
       if (!view || view.seq !== my) return;
       const step = view.step, v = view;
       v.loading = true; v.error = ''; paint();
-      try { await ensure(v.s.gw, [v.s], Math.floor(from / step) * step, Math.ceil(to / step) * step, step); } catch { v.error = 'Không tải thêm được — đang hiện số đã lưu trên máy.'; }
+      try { await ensure(v.s.gw, [v.s], Math.floor(from / step) * step, Math.ceil(to / step) * step, step, true, chartType(v.s) === 'candle'); } catch { v.error = 'Không tải thêm được — đang hiện số đã lưu trên máy.'; }
       if (view === v && v.seq === my) { v.loading = false; paint(); }
     }, 200);
   }
@@ -505,14 +535,15 @@
     const span = v.to - v.from;
     const plan = planMs(v.s.gw, Date.now() - v.to);
     const type = chartType(v.s);
-    const step = stepFor(span, type === 'bar' ? 48 : CHART_PTS, plan);   // cột: ít mà to mới đọc được
+    const step = stepFor(span, type === 'bar' ? 48 : type === 'candle' ? CANDLES * 6 : CHART_PTS, plan);   // cột: ít mà to mới đọc được; nến: mỗi nến ~6 điểm
     v.step = step;
     v.el.querySelectorAll('[data-t]').forEach((b) => b.classList.toggle('sel', b.dataset.t === type));
     const from = v.from, to = v.to;
     v.painted = Date.now();
-    const stored = await read(v.s.gw, v.s, Math.floor(from / step) * step, to, step);
+    const stored = await read(v.s.gw, v.s, Math.floor(from / step) * step, to, step, type === 'candle');
     if (view !== v || v.from !== from || v.to !== to) return;
     const raw = type === 'bar' ? stored : withLast(v.s, stored, from, to, step);
+    v.cand = null;
     const used = usage(v.s, raw);
     const pts = used || raw;
     const xs = [], ys = [];
@@ -522,9 +553,10 @@
     const unit = v.s.unit ? ` ${v.s.unit}` : '';
     v.el.querySelector('.hc-stats').textContent = '';
     if (inView.length) {
-      const lo = inView.reduce((a, b) => (b[1] < a[1] ? b : a)), hi = inView.reduce((a, b) => (b[1] > a[1] ? b : a));
+      const lowOf = (p) => (type === 'candle' ? p[2] ?? p[1] : p[1]), highOf = (p) => (type === 'candle' ? p[3] ?? p[1] : p[1]);   // nến: nhỏ nhất / lớn nhất thật của ô
+      const lo = inView.reduce((a, b) => (lowOf(b) < lowOf(a) ? b : a)), hi = inView.reduce((a, b) => (highOf(b) > highOf(a) ? b : a));
       const avg = inView.reduce((a, b) => a + b[1], 0) / inView.length;
-      v.el.querySelector('.hc-stats').innerHTML = [['Thấp nhất', lo[1], lo[0]], ['Trung bình', avg, null], ['Cao nhất', hi[1], hi[0]]]
+      v.el.querySelector('.hc-stats').innerHTML = [['Thấp nhất', lowOf(lo), lo[0]], ['Trung bình', avg, null], ['Cao nhất', highOf(hi), hi[0]]]
         .map(([n, x, t]) => `<span>${n}<b>${esc(fmt(x) + unit)}</b><small>${t == null ? '&nbsp;' : esc(when(t).slice(0, 11))}</small></span>`).join('');
       if (used) v.el.querySelector('.hc-stats').insertAdjacentHTML('afterbegin', `<span>Tổng dùng<b>${esc(fmt(used.reduce((a, b) => a + b[1], 0)) + unit)}</b><small>&nbsp;</small></span>`);
       if (v.s.binary) v.el.querySelector('.hc-stats').innerHTML = `<span>Tỷ lệ bật<b>${Math.round(Math.min(1, avg) * 100)}%</b><small>trong khung đang xem</small></span>`;
@@ -533,7 +565,13 @@
     v.el.querySelector('.hc-plan').textContent = (info.get(v.s.gw)?.levels || []).map(([, every, label]) => `${label} mỗi ${stepName(every)}`).join(' · ');
     v.pts = inView;
     readout(null);
-    const data = [xs, ys];
+    let data = [xs, ys];
+    if (type === 'candle') {
+      const c = candlesOf(pts, from, to, step);
+      v.cand = c;
+      data = [c.t.map((t) => t / 1000), c.o, c.h, c.l, c.c, c.ma, c.avg];
+      v.el.querySelector('.hc-note').textContent = v.error || `${v.loading ? 'Đang tải thêm… · ' : ''}Mỗi nến ${stepName(c.ms)}${c.ms <= step ? ' (bằng nhịp lưu: nến phẳng)' : ''} · đường xanh nối trung bình từng nến · đường vàng = trung bình ${MA_N} nến.`;
+    }
     if (!v.u) v.u = plot(box, data, type);
     else v.u.setData(data, false);
     v.u.setScale('x', { min: from / 1000, max: to / 1000 });
@@ -542,6 +580,11 @@
     const v = view; if (!v) return;
     const unit = v.s.unit ? ` ${v.s.unit}` : '';
     const d = v.u?.data;
+    if (v.cand && d && i != null && d[4]?.[i] != null) {
+      const f = (x) => esc(fmt(x)), up = d[4][i] >= d[1][i], pct = d[1][i] ? ((d[4][i] - d[1][i]) / Math.abs(d[1][i])) * 100 : 0;
+      v.el.querySelector('.hc-read').innerHTML = `<span class="muted">Mở</span> <b>${f(d[1][i])}</b> <span class="muted">Cao</span> <b>${f(d[2][i])}</b> <span class="muted">Thấp</span> <b>${f(d[3][i])}</b> <span class="muted">Đóng</span> <b style="color:${up ? '#16a34a' : '#dc2626'}">${f(d[4][i])} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)</b> <span class="muted">TB</span> <b>${f(d[6][i])}</b>${unit ? ` <span class="muted">${esc(unit.trim())}</span>` : ''} <span class="muted">· ${esc(when(d[0][i] * 1000 - v.cand.ms / 2))}</span>`;
+      return;
+    }
     let t = null, y = null;
     if (i != null && d && d[1][i] != null) { t = d[0][i] * 1000; y = d[1][i]; }
     v.el.querySelector('.hc-read').innerHTML = t == null ? '' : `<b>${esc(fmt(y) + unit)}</b> <span class="muted">· ${esc(when(t))}</span>`;
@@ -560,13 +603,58 @@
       cursor: { y: false, drag: { x: false, y: false }, points: { size: 9 } },
       scales: { x: { time: true }, y: { range: (_u, lo, hi) => (lo != null && (type === 'bar' || type === 'area' || view?.s.binary) ? [Math.min(0, lo), view?.s.binary ? 1.1 : hi + (Math.abs(hi - Math.min(0, lo)) * 0.08 || 1)] : lo == null ? [0, 1] : lo === hi ? [lo - (Math.abs(lo) * 0.05 || 1), hi + (Math.abs(hi) * 0.05 || 1)] : [lo - (hi - lo) * 0.08, hi + (hi - lo) * 0.08]) } },
       axes: [{ ...axis, values: xLabels, space: 70 }, { ...axis, size: 52 }],
-      series: [{}, { stroke: color('--acc'), width: type === 'bar' ? 1 : 2, points: { show: type !== 'bar', size: 4, filter: alone },
+      series: type === 'candle' ? [{}, ...['Mở', 'Cao', 'Thấp', 'Đóng'].map((label) => ({ label, paths: () => null, points: { show: false } })), { label: 'MA', stroke: '#f5a524', width: 1.5, points: { show: false } }, { label: 'TB', paths: () => null, points: { show: false } }] : [{}, { stroke: color('--acc'), width: type === 'bar' ? 1 : 2, points: { show: type !== 'bar', size: 4, filter: alone },
         paths: { bar: () => window.uPlot.paths.bars({ size: [0.7, 40], align: 1 }), step: () => window.uPlot.paths.stepped({ align: 1 }), smooth: () => window.uPlot.paths.spline() }[type]?.(),
         fill: type === 'line' ? undefined : type === 'bar' ? `${color('--acc')}b0` : (x) => area(x, color('--acc')) }],
-      hooks: { setCursor: [(x) => readout(x.cursor.idx)], draw: [limits] },
+      hooks: { setCursor: [(x) => readout(x.cursor.idx)], draw: type === 'candle' ? [drawCandles, limits] : [limits] },
     }, data, box);
     gestures(u);
     return u;
+  }
+  /** Vẽ nến: thân xanh khi đóng >= mở, đỏ khi giảm; râu từ thấp tới cao; vạch giá hiện tại kéo ngang. */
+  function drawCandles(u) {
+    const c = view?.cand; if (!c || !c.t.length) return;
+    const g = u.ctx, b = u.bbox, r = window.devicePixelRatio || 1;
+    const xs = u.scales.x, pxPerMs = b.width / ((xs.max - xs.min) * 1000);
+    const w = Math.max(2 * r, Math.min(c.ms * pxPerMs * 0.7, 28 * r));
+    const Y = (v) => u.valToPos(v, 'y', true);
+    g.save(); g.beginPath(); g.rect(b.left, b.top, b.width, b.height); g.clip();
+    g.lineWidth = Math.max(1, r);
+    for (let i = 0; i < c.t.length; i++) {
+      const x = u.valToPos(c.t[i] / 1000, 'x', true);
+      const o = Y(c.o[i]), cl = Y(c.c[i]), hi = Y(c.h[i]), lo = Y(c.l[i]);
+      const flat = c.o[i] === c.c[i] && c.h[i] === c.l[i];
+      g.strokeStyle = g.fillStyle = flat ? '#8e8e93' : c.c[i] >= c.o[i] ? '#16a34a' : '#dc2626';
+      g.beginPath(); g.moveTo(x, hi); g.lineTo(x, lo); g.stroke();
+      if (flat) { g.beginPath(); g.moveTo(x - w / 2, o); g.lineTo(x + w / 2, o); g.stroke(); }
+      else g.fillRect(x - w / 2, Math.min(o, cl), w, Math.max(Math.abs(cl - o), r));
+    }
+    // đường liền nối trung bình của từng nến (vẽ SAU nến để không bị thân nến che)
+    g.strokeStyle = g.fillStyle = '#4aa3ff'; g.lineWidth = Math.max(1.5, 1.5 * r); g.lineJoin = 'round';
+    g.beginPath();
+    c.avg.forEach((v, i) => { const x = u.valToPos(c.t[i] / 1000, 'x', true), y = Y(v); if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+    g.stroke();
+    for (let i = 0; i < c.avg.length; i++) { g.beginPath(); g.arc(u.valToPos(c.t[i] / 1000, 'x', true), Y(c.avg[i]), 2 * r, 0, 6.2832); g.fill(); }
+    g.lineWidth = Math.max(1, r);
+    // nhãn giá cao nhất / thấp nhất của cả khung (như Binance)
+    let iH = 0, iL = 0;
+    c.t.forEach((_, i) => { if (c.h[i] > c.h[iH]) iH = i; if (c.l[i] < c.l[iL]) iL = i; });
+    if (c.h[iH] !== c.l[iL]) {
+      g.font = `${11 * r}px system-ui`; g.fillStyle = '#8e8e93';
+      for (const [i, v, top] of [[iH, c.h[iH], true], [iL, c.l[iL], false]]) {
+        const x = u.valToPos(c.t[i] / 1000, 'x', true), text = `${top ? 'Cao' : 'Thấp'} ${fmt(v)}`, tw = g.measureText(text).width;
+        const right = x + tw + 8 * r < b.left + b.width;
+        g.textAlign = right ? 'left' : 'right'; g.textBaseline = top ? 'bottom' : 'top';
+        g.fillText(text, right ? x + 6 * r : x - 6 * r, Y(v) + (top ? -2 * r : 2 * r));
+      }
+    }
+    const last = c.c[c.c.length - 1], y = Y(last);
+    g.strokeStyle = g.fillStyle = '#8e8e93'; g.setLineDash([3 * r, 3 * r]);
+    g.beginPath(); g.moveTo(b.left, y); g.lineTo(b.left + b.width, y); g.stroke(); g.setLineDash([]);
+    const label = fmt(last); g.font = `${11 * r}px system-ui`; const tw = g.measureText(label).width + 8 * r;
+    g.fillRect(b.left + b.width - tw, y - 8 * r, tw, 16 * r);
+    g.fillStyle = '#fff'; g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillText(label, b.left + b.width - 4 * r, y);
+    g.restore();
   }
   /** Chỉ chấm điểm khi cả khung có đúng một điểm (không nối được thành đường). */
   const alone = (u, si) => u.data[si].flatMap((y, i, ys) => (y != null && ys[i - 1] == null && ys[i + 1] == null ? [i] : []));

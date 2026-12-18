@@ -3,7 +3,9 @@
  * Gateway chỉ gửi khi dữ liệu ĐỔI (kịp thời) hoặc đủ chu kỳ lưu (không đổi), nên mẫu thưa và KHÔNG đều. Vì vậy trung bình tính THEO THỜI GIAN
  * (giữ giá trị cho tới mẫu kế tiếp — "sample and hold"), không phải theo số mẫu: giá trị đứng yên 55 giây rồi đổi 5 giây vẫn ra trung bình đúng.
  *
- * Mỗi dòng lưu: d = trung bình theo thời gian, w = độ dài cửa sổ. KHÔNG lưu nhỏ nhất / lớn nhất (tiết kiệm đĩa, chốt 08/12/2026).
+ * Mỗi dòng lưu: d = trung bình theo thời gian, w = độ dài cửa sổ; mn / mx = nhỏ nhất / lớn nhất, bg / en = giá trị ĐẦU / CUỐI cửa sổ (từ 18/12/2026,
+ * cho biểu đồ nến — trước đó chỉ lưu trung bình). Chỉ ghi cho field CÓ biến thiên (mx > mn): field đứng yên thì mn = mx = bg = en = d, đọc lại tự suy ra,
+ * không tốn đĩa. Board gửi kèm mn / mx / bg / en của cả chu kỳ gửi (khi chu kỳ gửi dài hơn nhịp đọc) thì tính cả vào, nên gửi thưa vẫn không mất đỉnh.
  * Cửa sổ căn theo đồng hồ server: [bucket, bucket + everyMs); dòng lưu có ts = bucket (đầu cửa sổ).
  * Giá trị cuối của cửa sổ trước được GIỮ sang đầu cửa sổ sau nếu gateway còn gửi liên tục (mẫu cuối cách cuối cửa sổ <= 1,5 lần chu kỳ);
  * gateway im lặng lâu hơn thì không giữ (khoảng mất liên lạc không bị tính như có dữ liệu).
@@ -15,13 +17,14 @@ export function createTeleAggregator() {
 
   function closeState(key, st) {
     const end = st.bucket + st.every;
-    const d = {};
+    const d = {}, mn = {}, mx = {}, bg = {}, en = {};
     const held = new Map();
     for (const [k, a] of st.fields) {
       const [child, field] = k.split('\0');
       const area = a.area + a.last * Math.max(0, end - a.lastTs);   // giữ giá trị cuối tới hết cửa sổ
       const dur = end - a.start;
       (d[child] ||= {})[field] = round(dur > 0 ? area / dur : a.last);
+      if (a.mx > a.mn) { (mn[child] ||= {})[field] = round(a.mn); (mx[child] ||= {})[field] = round(a.mx); (bg[child] ||= {})[field] = round(a.bg); (en[child] ||= {})[field] = round(a.en); }
       held.set(k, a.last);
     }
     states.delete(key);
@@ -29,11 +32,11 @@ export function createTeleAggregator() {
     if (end - st.lastSampleTs <= st.every * 1.5) carry.set(key, { until: end, every: st.every, values: held });
     else carry.delete(key);
     if (!Object.keys(d).length) return null;
-    return { ts: st.bucket, meta: st.meta, payload: JSON.stringify({ schema: 2, ts: st.bucket, w: st.every, d }) };
+    return { ts: st.bucket, meta: st.meta, payload: JSON.stringify({ schema: 2, ts: st.bucket, w: st.every, d, ...(Object.keys(mn).length ? { mn, mx, bg, en } : {}) }) };
   }
 
   /** Thêm một mẫu tại ts; trả về dòng { ts, meta, payload } cần lưu (cửa sổ trước vừa kết thúc) hoặc null. meta = thông tin người gọi cần để lưu (site/device). */
-  function add(key, ts, d, everyMs, meta = null) {
+  function add(key, ts, d, everyMs, meta = null, ext = null) {
     const bucket = Math.floor(ts / everyMs) * everyMs;
     let out = null;
     let st = states.get(key);
@@ -44,7 +47,7 @@ export function createTeleAggregator() {
       states.set(key, st);
       const c = carry.get(key);
       if (c && c.until === bucket && c.every === everyMs) {   // cửa sổ liền kề: giá trị cũ còn hiệu lực từ đầu cửa sổ
-        for (const [k, v] of c.values) st.fields.set(k, { start: bucket, last: v, lastTs: bucket, area: 0 });
+        for (const [k, v] of c.values) st.fields.set(k, { start: bucket, last: v, lastTs: bucket, area: 0, mn: v, mx: v, bg: v, en: v });
       }
       carry.delete(key);
     }
@@ -54,11 +57,17 @@ export function createTeleAggregator() {
       for (const [field, v] of Object.entries(fields)) {
         if (typeof v !== 'number' || !Number.isFinite(v)) continue;
         const k = child + '\0' + field;
+        // thống kê board đã tính cho chu kỳ gửi này (nếu có): đỉnh nằm trong chu kỳ không bị mất dù chỉ có một mẫu gửi lên
+        const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : v);
+        const lo = Math.min(v, num(ext?.mn?.[child]?.[field])), hi = Math.max(v, num(ext?.mx?.[child]?.[field]));
+        const first = num(ext?.bg?.[child]?.[field]), end = num(ext?.en?.[child]?.[field]);
         const a = st.fields.get(k);
-        if (!a) st.fields.set(k, { start: ts, last: v, lastTs: ts, area: 0 });
+        if (!a) st.fields.set(k, { start: ts, last: v, lastTs: ts, area: 0, mn: Math.min(lo, first, end), mx: Math.max(hi, first, end), bg: first, en: end });
         else {
           a.area += a.last * Math.max(0, ts - a.lastTs);
-          a.last = v; a.lastTs = ts;
+          a.last = v; a.lastTs = ts; a.en = end;
+          a.mn = Math.min(a.mn, lo, first, end);
+          a.mx = Math.max(a.mx, hi, first, end);
         }
       }
     }

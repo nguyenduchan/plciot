@@ -83,11 +83,21 @@ ok(agg.add('x', base, { a: { s: 'text', n: NaN } }, 60000) === null && agg.sweep
   const r2 = a.sweep(T + 121_000)[0];
   const w2 = JSON.parse(r2.payload);
   ok(Math.abs(w2.d.x.v - (70 * 10 + 80 * 50) / 60) < 1e-4, `giá trị 70 được giữ từ đầu cửa sổ 2 tới khi đổi ở giây 70: ${w2.d.x.v}`);
+  ok(w1.mn?.x?.v === 10 && w1.mx?.x?.v === 70, `ô có biến thiên ghi nhỏ nhất / lớn nhất: ${w1.mn?.x?.v}…${w1.mx?.x?.v}`);
+  ok(w2.mn?.x?.v === 70 && w2.mx?.x?.v === 80, 'giá trị giữ từ ô trước tính vào nhỏ nhất / lớn nhất của ô sau');
+  ok(w1.bg?.x?.v === 10 && w1.en?.x?.v === 70 && w2.bg?.x?.v === 70 && w2.en?.x?.v === 80, 'đầu / cuối ô: đầu = giá trị tại đầu ô, cuối = mẫu cuối');
+  // board gửi thưa (mỗi 5 phút một gói) nhưng kèm nhỏ nhất / lớn nhất / đầu / cuối của cả chu kỳ → ô không mất đỉnh
+  const sp = createTeleAggregator();
+  const S = Date.UTC(2026, 10, 18, 12, 0, 0);
+  sp.add('s', S + 1000, { x: { v: 50 } }, 300_000, m, { mn: { x: { v: 20 } }, mx: { x: { v: 95 } }, bg: { x: { v: 30 } }, en: { x: { v: 60 } } });
+  const spo = JSON.parse(sp.sweep(S + 301_000)[0].payload);
+  ok(spo.mn.x.v === 20 && spo.mx.x.v === 95 && spo.bg.x.v === 30 && spo.en.x.v === 60 && spo.d.x.v === 50, 'một gói thưa kèm thống kê của board → ô lưu đủ nhỏ nhất / lớn nhất / đầu / cuối');
   // gateway gửi mỗi chu kỳ lưu một mẫu, dữ liệu không đổi
   const b2 = createTeleAggregator();
   const hb = [];
   for (let i = 0; i < 4; i++) { const r = b2.add('h', T + i * 60_000 + 5000, { y: { v: 42 } }, 60000, m); if (r) hb.push(JSON.parse(r.payload)); }
   ok(hb.length === 3 && hb.every((p) => p.d.y.v === 42), 'không đổi, mỗi chu kỳ một mẫu: mỗi cửa sổ một dòng đúng giá trị');
+  ok(hb.every((p) => p.mn === undefined && p.mx === undefined), 'field đứng yên: không ghi mn / mx (không tốn đĩa)');
   // gateway im lặng 5 phút: không giữ giá trị cũ qua khoảng mất liên lạc
   const c2 = createTeleAggregator();
   c2.add('g', T + 5000, { z: { v: 1 } }, 60000, m);

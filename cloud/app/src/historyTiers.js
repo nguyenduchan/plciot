@@ -1,7 +1,7 @@
 /**
  * LỊCH SỬ LƯU VĨNH VIỄN, THƯA DẦN THEO TUỔI (plans.json → history.tiers, docs/HISTORY-TIERS.md).
  *   mới hơn tầng đầu : giữ nguyên (server lưu 1 dòng / phút / gateway)
- *   cũ hơn tầng N    : gộp còn 1 dòng mỗi bucketSec — trung bình theo thời gian (không giữ nhỏ nhất / lớn nhất)
+ *   cũ hơn tầng N    : gộp còn 1 dòng mỗi bucketSec — trung bình theo thời gian, kèm nhỏ nhất / lớn nhất / đầu / cuối của cả ô (mn / mx / bg / en, từ 18/12/2026; dòng cũ chưa có thì lấy chính giá trị) — biết được cả khoảng 6 giờ hay 1 ngày dao động thế nào, không chỉ trung bình
  * Dữ liệu live và dữ liệu bù (src='bf') không trộn vào nhau. Sự kiện trạng thái / lệnh giữ nguyên; bản tin 'history' (bộ đếm
  * giờ do PLC giữ, mỗi phút một gói chồng lấn) chỉ giữ gói cuối mỗi ngày. Xử lý theo cửa sổ nhỏ, nhớ mốc đã gộp (compact_state).
  */
@@ -35,7 +35,7 @@ const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
 
 /** Gộp các dòng schema:2 của một ô thời gian thành một payload (trung bình theo thời gian). Dòng cũ còn `agg` thì bỏ. */
 export function mergeTelemetry(payloads, bucket, bucketMs) {
-  const acc = new Map();   // "child\0field" -> { area, w }
+  const acc = new Map();   // "child\0field" -> { area, w, lo, hi }
   for (const p of payloads) {
     const w = Number(p.w) > 0 ? Number(p.w) : RAW_W;
     for (const [child, fields] of Object.entries(p.d || {})) {
@@ -43,18 +43,22 @@ export function mergeTelemetry(payloads, bucket, bucketMs) {
       for (const [field, v] of Object.entries(fields)) {
         if (typeof v !== 'number' || !Number.isFinite(v)) continue;
         const k = `${child}\0${field}`;
+        const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : v);
+        const lo = Math.min(v, num(p.mn?.[child]?.[field])), hi = Math.max(v, num(p.mx?.[child]?.[field]));
+        const first = num(p.bg?.[child]?.[field]), end = num(p.en?.[child]?.[field]);
         const a = acc.get(k);
-        if (!a) acc.set(k, { area: v * w, w });
-        else { a.area += v * w; a.w += w; }
+        if (!a) acc.set(k, { area: v * w, w, lo, hi, first, end });   // payloads theo thứ tự thời gian: dòng đầu cho "đầu", dòng cuối cho "cuối"
+        else { a.area += v * w; a.w += w; a.end = end; if (lo < a.lo) a.lo = lo; if (hi > a.hi) a.hi = hi; }
       }
     }
   }
-  const d = {};
+  const d = {}, mn = {}, mx = {}, bg = {}, en = {};
   for (const [k, a] of acc) {
     const [child, field] = k.split('\0');
     (d[child] ||= {})[field] = round(a.area / a.w);
+    if (a.hi > a.lo) { (mn[child] ||= {})[field] = round(a.lo); (mx[child] ||= {})[field] = round(a.hi); (bg[child] ||= {})[field] = round(a.first); (en[child] ||= {})[field] = round(a.end); }
   }
-  return { schema: 2, ...(payloads.some((p) => p.bf) ? { bf: 1 } : {}), ts: bucket, w: bucketMs, d };
+  return { schema: 2, ...(payloads.some((p) => p.bf) ? { bf: 1 } : {}), ts: bucket, w: bucketMs, d, ...(Object.keys(mn).length ? { mn, mx, bg, en } : {}) };
 }
 
 function compactWindow(db, site, device, from, end, bucketMs) {

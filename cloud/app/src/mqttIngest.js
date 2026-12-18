@@ -7,6 +7,7 @@ import { simNoteAck } from './simRelay.js';
 import mqtt from 'mqtt';
 import { insertEvent } from './historyStore.js';
 import { evaluateBackfill } from './backfill.js';
+import { restrictStats, statsOf } from './telemetryNormalize.js';
 import { purgeByPlanAsync, defaultDays } from './retention.js';
 import { noteTelemetry } from './plcProof.js';
 import { parseTopic, ingestTopicFilters, DEFAULT_TENANT } from './contract.js';
@@ -239,7 +240,7 @@ export function startMqttIngest(db) {
         const kept = keep ? Object.fromEntries(Object.entries(c.d).filter(([k]) => keep.has(k))) : c.d;
         const d = filterTags(db, site, device, kept, now);                 // gói theo tag: chỉ lưu tag trong hạn mức
         if (d === c.d) return c;
-        return d && Object.keys(d).length ? { ...c, d } : null;
+        return d && Object.keys(d).length ? restrictStats(c, d) : null;
       };
 
       if (kind === 'telemetry' && verdict.resolved?.canonical?.bf) {
@@ -276,7 +277,7 @@ export function startMqttIngest(db) {
         // Chu kỳ lưu theo giấy phép gateway (mặc định 1 phút): gộp trung bình mỗi cửa sổ, chỉ lưu MỘT dòng; xem aggregate.js
         const storeEvery = canonical.d ? lic.storeEveryMs : 0;
         if (storeEvery > 0) {
-          const row = aggregator.add(key, now, paidC.d, storeEvery, { site, device });
+          const row = aggregator.add(key, now, paidC.d, storeEvery, { site, device }, statsOf(paidC));
           if (row) insert({ ts: row.ts, site: row.meta.site, device: row.meta.device, kind: 'telemetry', payload: row.payload, o: null, i: null, a: null, c: null, s: null });
           return;
         }

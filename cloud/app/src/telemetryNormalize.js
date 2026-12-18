@@ -4,6 +4,34 @@
  * Legacy conveyor: { schema: 1, r: [...] } — chấp nhận, không phải format cần cấu hình.
  * Không còn “ingest map” / format thương mại trên admin — gateway phải đóng gói đúng pack[].
  */
+/**
+ * Thống kê của một chu kỳ gửi (board tính khi chu kỳ gửi dài hơn nhịp đọc): mn / mx = nhỏ nhất / lớn nhất, bg / en = giá trị đầu / cuối
+ * của chu kỳ, còn `d` = trung bình. Cùng hình với d: { child: { field: số } }. Chỉ giữ số hữu hạn; sai hình thì bỏ.
+ */
+export const STAT_KEYS = ['mn', 'mx', 'bg', 'en'];
+export function cleanStats(x) {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return undefined;
+  const out = {};
+  for (const [child, fields] of Object.entries(x)) {
+    if (!fields || typeof fields !== 'object' || Array.isArray(fields)) continue;
+    for (const [f, v] of Object.entries(fields)) if (typeof v === 'number' && Number.isFinite(v)) (out[child] ||= {})[f] = v;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+/** { mn, mx, bg, en } có mặt của một gói (để truyền cho bộ gộp / giữ lại khi lọc). */
+export const statsOf = (c) => Object.fromEntries(STAT_KEYS.filter((k) => c?.[k]).map((k) => [k, c[k]]));
+/** Bỏ thống kê của field không còn trong d (thiết bị chưa mua bị lọc khỏi d). */
+export function restrictStats(c, d) {
+  const out = { ...c, d };
+  for (const k of STAT_KEYS) {
+    if (!c[k]) continue;
+    const r = {};
+    for (const [child, fields] of Object.entries(c[k])) if (d?.[child]) for (const [f, v] of Object.entries(fields)) if (f in d[child]) (r[child] ||= {})[f] = v;
+    if (Object.keys(r).length) out[k] = r; else delete out[k];
+  }
+  return out;
+}
+
 export function normalizeTelemetryPayload(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     return { error: 'not_object' };
@@ -44,6 +72,7 @@ export function resolveTelemetryMessage(_db, { payloadBuf }) {
 
   const canonical = { schema: norm.schema };
   if (norm.d) canonical.d = norm.d;
+  if (norm.d) for (const k of STAT_KEYS) { const x = cleanStats(data[k]); if (x) canonical[k] = x; }
   if (norm.r) canonical.r = norm.r;
   if (data.ts != null) canonical.ts = data.ts;
   if (data.bf === 1 || data.bf === true) canonical.bf = 1;   // gói bù dữ liệu lúc gateway offline (xem mqttIngest)

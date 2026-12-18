@@ -7,6 +7,7 @@
  */
 import { hasLiveTelemetryNear } from './historyStore.js';
 import { deviceRetentionDays } from './retention.js';
+import { statsOf } from './telemetryNormalize.js';
 
 const DAY = 86_400_000;
 
@@ -22,7 +23,7 @@ export function evaluateBackfill(db, { site, device, canonical, now = Date.now()
   if (!canonical.d || typeof canonical.d !== 'object') return { ok: false, reason: 'not_schema2' };
   if (hasLiveTelemetryNear(db, { site, device, ts, gapMs: Math.max(gapMs, 1000) })) return { ok: false, reason: 'overlaps_live' };
   // Gói lớn bị gateway tách theo thiết bị (part/parts) → nhiều gói bù CÙNG ts: chỉ coi là trùng khi cùng ts VÀ cùng nội dung
-  const payload = JSON.stringify({ schema: 2, bf: 1, ts, d: canonical.d });
+  const payload = JSON.stringify({ schema: 2, bf: 1, ts, d: canonical.d, ...statsOf(canonical) });
   const dup = db.prepare("SELECT 1 FROM mqtt_events WHERE site = ? AND device = ? AND kind = 'telemetry' AND src = 'bf' AND ts = ? AND payload = ? LIMIT 1").get(site, device, ts, payload);
   if (dup) return { ok: false, reason: 'duplicate' };
   return {
