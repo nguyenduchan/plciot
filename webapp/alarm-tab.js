@@ -100,6 +100,17 @@
   });
 
   let sub = 'alerts';
+  const PAGE = 20; let shownN = PAGE, current = [];   // số tin đang dựng; current = cả danh sách của tab con đang xem
+  const ends = {};
+  /** Chỉ dựng shownN tin đầu; cuộn tới cuối thì thêm. */
+  function page(id, items, mine, urgent) {
+    const host = $(id);
+    const n = window.MoreOnScroll ? shownN : items.length;
+    put(host, items.slice(0, n).map((i) => row(i, urgent(i))).join(''));
+    if (!ends[id]) { ends[id] = document.createElement('div'); ends[id].className = 'more-sent'; host.after(ends[id]); }
+    ends[id].hidden = !mine || items.length <= n;
+    if (mine) window.MoreOnScroll?.(ends[id], () => { shownN += PAGE; draw(); });
+  }
   let was = false;
   let installing = false;   // đang cài firmware: mở mục là thấy ngay thanh tiến độ
   function draw() {
@@ -121,8 +132,9 @@
     const events = items?.filter((i) => i.kind === 'event');
     // chỉ giữ lựa chọn của đúng gateway + tab con đang xem, và của tin còn trong danh sách
     const view = `${g ? `${g.site}/${g.device}` : ''}#${sub}`;
-    if (view !== pickedFor) { picked.clear(); pickedFor = view; }
+    if (view !== pickedFor) { picked.clear(); pickedFor = view; shownN = PAGE; }
     const list = (sub === 'alerts' ? alerts : sub === 'events' ? events : null) || [];
+    current = list;
     for (const k of picked) if (!list.some((i) => i.mk === k)) picked.delete(k);
     const all = list.length > 0 && picked.size === list.length;
     put($('alm-top'), (list.length ? `<label class="al-all"><input type="checkbox" data-pickall${all ? ' checked' : ''}><span>${picked.size ? `Đã chọn ${picked.size}` : 'Chọn tất cả'}</span></label>` : '')
@@ -135,11 +147,13 @@
     put(tab.querySelector('[data-alm="events"]'), `Sự kiện${count(events)}`);
     put($('alm-act'), window.IndAlarms?.activeHtml() || '');
     const none = '<p class="muted">Chưa có gateway nào.</p>';
-    put($('alm-list'), !g ? none : !alerts ? waiting : alerts.length ? alerts.map((i) => row(i, i.urgent ? '🔴' : '⚠')).join('') : '<p class="muted">Chưa có cảnh báo nào của gateway này.</p>');
+    if (g && alerts?.length) page('alm-list', alerts, sub === 'alerts', (i) => (i.urgent ? '🔴' : '⚠'));
+    else put($('alm-list'), !g ? none : !alerts ? waiting : '<p class="muted">Chưa có cảnh báo nào của gateway này.</p>');
     const log = window.IndAlarms?.sessionHtml() || '';
     $('alm-session').hidden = !log;
     put($('alm-log'), log);
-    put($('alm-events'), !g ? none : !events ? waiting : events.length ? events.map((i) => row(i, 'ℹ')).join('') : '<p class="muted">Chưa có sự kiện nào của gateway này.</p>');
+    if (g && events?.length) page('alm-events', events, sub === 'events', () => 'ℹ');
+    else put($('alm-events'), !g ? none : !events ? waiting : '<p class="muted">Chưa có sự kiện nào của gateway này.</p>');
   }
 
   /** pending-updates.js báo số việc chờ của gateway đang chọn: chấm vàng ở mục Thông báo và tab Cập nhật firmware. */
@@ -167,7 +181,7 @@
     if (e.target.closest('[data-pickall]')) {
       const on = e.target.checked;
       picked.clear();
-      if (on) tab.querySelectorAll('[data-pane]:not([hidden]) [data-pick]').forEach((c) => picked.add(c.dataset.pick));
+      if (on) current.forEach((i) => picked.add(String(i.mk)));   // chọn cả tin chưa cuộn tới
       draw();
     }
   });

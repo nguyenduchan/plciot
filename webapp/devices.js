@@ -217,6 +217,7 @@
     return `<div class="dw-fb bad" role="alert"><i class="lamp"></i>⚠ Lệnh ${esc(lab(w, cmdOn))} nhưng ${esc(fbName(dev, w))} báo ${esc(lab(w, fbOn))} — kiểm tra relay / dây / cảm biến</div>`;
   }
 
+  var CARDS_STEP = 10;   // số thẻ dựng mỗi đợt
   /* ---- Nhiều cảm biến: chỉ cập nhật + tải biểu đồ cho thẻ đang xem (và một màn hình trên / dưới) ---- */
   var near = new Set();   // dev.id của thẻ đang ở gần khung nhìn
   var watchCards = typeof IntersectionObserver === 'function' ? new IntersectionObserver((list) => {
@@ -538,6 +539,8 @@
   const PENDING_TTL_MS = 60000;            // quên quá 60 giây thì bỏ, nhưng PHẢI báo cho người dùng (không im lặng nhảy về số cũ)
   const releaseSlider = (sl) => setTimeout(() => { if (activeSlider === sl) activeSlider = null; }, 900);
 
+  /** Vá thay cả nút bằng nút mới (cấu trúc ô đổi): nút mới chưa có sự kiện bấm → gắn lại, nếu không nút bật/tắt chết cho tới lần dựng lại sau. */
+  const rebind = (el) => bind(null, el);
   function morph(a, b) {
     if (a.nodeType === 3 || b.nodeType === 3) { if (a.nodeType === 3 && b.nodeType === 3 && a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
     if (a.nodeType !== 1 || b.nodeType !== 1) return;
@@ -545,9 +548,9 @@
     for (const at of [...b.attributes]) if (at.name !== 'disabled' && a.getAttribute(at.name) !== at.value) a.setAttribute(at.name, at.value);
     if (a.tagName === 'INPUT') { if (a !== activeSlider && a !== document.activeElement && a.value !== b.getAttribute('value')) a.value = b.getAttribute('value'); return; }
     const ac = a.childNodes; const bc = b.childNodes;
-    if (ac.length !== bc.length) { a.innerHTML = b.innerHTML; return; }
+    if (ac.length !== bc.length) { a.innerHTML = b.innerHTML; rebind(a); return; }
     for (let i = 0; i < ac.length; i++) {
-      if (ac[i].nodeType !== bc[i].nodeType || (ac[i].nodeType === 1 && ac[i].tagName !== bc[i].tagName)) { a.innerHTML = b.innerHTML; return; }
+      if (ac[i].nodeType !== bc[i].nodeType || (ac[i].nodeType === 1 && ac[i].tagName !== bc[i].tagName)) { a.innerHTML = b.innerHTML; rebind(a); return; }
       morph(ac[i], bc[i]);
     }
   }
@@ -872,22 +875,47 @@
       if (!g) { g = { key, gw: d.gw, devs: [] }; groups.push(g); }
       g.devs.push(d);
     }
+    // Chỉ dựng đợt đầu; dựng lại cùng gateway thì giữ đúng số thẻ đang có (không nhảy vị trí cuộn)
+    const keep = host.__gw === activeGw ? host.querySelectorAll('.dev-card').length : 0;
+    host.__gw = activeGw;
+    let budget = window.MoreOnScroll ? Math.max(CARDS_STEP, keep) : Infinity;
+    const rest = [];
+    const first = groups.map((g) => [...g.devs.filter((d) => !isUnreg(d)).map((d) => () => cardHtml(d, false)), ...g.devs.filter(isUnreg).map((d) => () => unregCard(d))]
+      .map((make) => { if (budget > 0) { budget--; return make(); } rest.push({ key: g.key, make }); return ''; }).join(''));
     // Nhãn mục cạnh nút Thêm: hiện tổng số thay vì lặp lại chữ "Thiết bị" của tiêu đề trang
-    host.innerHTML = banner + groups.map((g) => `
+    host.innerHTML = banner + groups.map((g, gi) => `
       <section class="gw-group" data-gw="${esc(g.key)}">
         <div class="gw-head"${g.gw ? '' : ' hidden'}><span class="gw-ic" aria-hidden="true">${window.PlcIcons ? window.PlcIcons.device('gear', { on: false }) : ''}</span>
           <div class="gw-title"><b>${esc(g.gw ? gwName(g.gw) : 'Thiết bị')}</b><small>${g.devs.length} thiết bị · ${g.devs.reduce((n, d) => n + d.widgets.length, 0)} widget${g.gw ? ` · ID ${esc(g.gw.device)}` : ''}${sharedGw(g.gw) ? (readOnlyGw(g.gw) ? ' · được chia sẻ, chỉ xem' : ' · được chia sẻ, được điều khiển') : ''}</small></div>${g.gw && !sharedGw(g.gw) ? `<button type="button" class="gw-bell" data-gw="${esc(g.key)}" data-title="${esc(gwName(g.gw))}" title="Cảnh báo của gateway" aria-label="Cảnh báo của gateway ${esc(gwName(g.gw))}">🔔</button>` : ''}</div>
-        <div class="gw-cards">${g.devs.filter((d) => !isUnreg(d)).map((d) => cardHtml(d, false)).join('')}${g.devs.filter(isUnreg).map(unregCard).join('')}</div>
-      </section>`).join('');
+        <div class="gw-cards">${first[gi]}</div>
+      </section>`).join('') + (rest.length ? '<div class="more-sent"></div>' : '');
 
-    if (watchCards) host.querySelectorAll('.dev-card[data-id]').forEach((c) => watchCards.observe(c));
-    host.querySelectorAll('.dw.locked').forEach((el) => {
+    host.__grow = () => {
+      const added = rest.splice(0, CARDS_STEP);
+      for (const r of added) {
+        const box = [...host.querySelectorAll('.gw-group')].find((x) => x.dataset.gw === r.key)?.querySelector('.gw-cards');
+        if (!box) continue;
+        box.insertAdjacentHTML('beforeend', r.make());
+        bind(host, box.lastElementChild);
+      }
+      const end = host.querySelector(':scope > .more-sent'); if (end && !rest.length) end.hidden = true;
+      return added.length > 0;
+    };
+    const end = host.querySelector(':scope > .more-sent');
+    if (end) window.MoreOnScroll(end, () => host.__grow());
+    bind(host, host);
+  }
+
+  /** Gắn sự kiện cho các thẻ trong root (cả khung lúc dựng, hoặc một thẻ dựng thêm khi cuộn). */
+  function bind(host, root) {
+    if (watchCards) (root.matches?.('.dev-card[data-id]') ? [root] : root.querySelectorAll('.dev-card[data-id]')).forEach((c) => watchCards.observe(c));
+    root.querySelectorAll('.dw.locked').forEach((el) => {
       el.onclick = () => window.PlanUi?.show('widget_locked');
       el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); window.PlanUi?.show('widget_locked'); } };
     });
-    host.querySelector('#plan-up')?.addEventListener('click', () => window.PlanUi?.goUpgrade());
-    host.querySelectorAll('.lic-buy').forEach((b) => { b.onclick = () => window.PlanUi?.goUpgrade(); });
-    host.querySelectorAll('.dw-star').forEach((b) => {
+    root.querySelector('#plan-up')?.addEventListener('click', () => window.PlanUi?.goUpgrade());
+    root.querySelectorAll('.lic-buy').forEach((b) => { b.onclick = () => window.PlanUi?.goUpgrade(); });
+    root.querySelectorAll('.dw-star').forEach((b) => {
       b.onclick = async () => {
         const want = b.dataset.crit !== '1';
         let r = await api('POST', `/api/devices/${b.dataset.dev}/critical`, { key: b.dataset.key, critical: want });
@@ -900,7 +928,7 @@
       };
     });
     // Thanh trượt: kéo chỉ ĐẶT giá trị chờ gửi; lệnh chỉ đi khi bấm nút "Gửi lệnh" (tránh gửi nhầm khi chạm/kéo)
-    host.querySelectorAll('.dw-slider').forEach((sl) => {
+    root.querySelectorAll('.dw-slider').forEach((sl) => {
       const box = sl.closest('.dw');
       const out = box.querySelector('output');
       const btn = box.querySelector('.dw-send');
@@ -988,7 +1016,7 @@
         }).finally(() => { btn.textContent = 'Gửi lệnh'; });
       };
     });
-    host.querySelectorAll('.dw-toggle').forEach((b) => {
+    root.querySelectorAll('.dw-toggle').forEach((b) => {
       b.onclick = () => {
         const dev = dashboard.devices.find((x) => x.id === b.dataset.dev);
         const w = dev?.widgets?.find((x) => x.id === b.dataset.wid);
@@ -1028,7 +1056,29 @@
 
   let loadErr = null;
   let loadRetried = false;
-  async function load() {
+  /* Mở app: hiện ngay danh sách lần trước (khung thẻ; số liệu sống vẫn chờ máy chủ), rồi thay bằng bản mới. Xoá khi đăng xuất. */
+  const SNAP = 'plc.dash';
+  const SNAP_AGE_MS = 7 * 86400e3;
+  const snapOwner = (s) => String(s?.token || '').slice(-24);
+  var snapOnly = false;   // đang hiện danh sách lưu sẵn, chưa có bản mới từ máy chủ
+  function showSnapshot(s) {
+    if (dashboard?.devices?.length) return;
+    const c = LS.get(SNAP, null);
+    if (!c || c.owner !== snapOwner(s) || Date.now() - c.at > SNAP_AGE_MS || !c.d?.devices?.length) return;
+    dashboard = c.d; snapOnly = true;
+    render();
+    window.IosUI?.ready?.('devices');
+  }
+  // Lúc khởi động nhiều nơi cùng gọi load(): dùng chung một lần tải vừa bắt đầu
+  let loading = null; let loadingAt = 0;
+  function load() {
+    if (loading && Date.now() - loadingAt < 1000) return loading;
+    loadingAt = Date.now();
+    const p = loadNow().finally(() => { if (loading === p) loading = null; });
+    loading = p;
+    return p;
+  }
+  async function loadNow() {
     const s = session();
     if (!s?.token ) {
       dashboard = { devices: [], layout: { simple: { order: [] } } };
@@ -1037,6 +1087,7 @@
       return;
     }
     const mode = 'simple';
+    showSnapshot(s);
     let r;
     try { r = await api('GET', `/api/v1/ui/dashboard?mode=${mode}`); } catch { r = { ok: false, status: 0, data: { error: 'network' } }; }
     if (!r.ok) {
@@ -1044,12 +1095,15 @@
       loadErr = { code: r.data?.error || `http_${r.status || 0}`, status: r.status || 0 };
       if (!loadRetried) { loadRetried = true; setTimeout(() => { load().catch(() => {}); }, 1500); }
       else window.IosUI?.ready?.('devices');   // đã thử lại vẫn lỗi: mở ra để người dùng thấy lý do + nút thử lại
-      dashboard = { devices: [] };
+      // mất mạng: giữ danh sách đã lưu đang hiện; phiên hết hạn / bị từ chối: bỏ
+      if (r.status === 401 || r.status === 403) { try { localStorage.removeItem(SNAP); } catch { /* */ } dashboard = null; }
+      if (!dashboard?.devices?.length) { dashboard = { devices: [] }; snapOnly = false; }
       render();
       return;
     }
     loadErr = null; loadRetried = false;
-    dashboard = r.data;
+    dashboard = r.data; snapOnly = false;
+    try { LS.set(SNAP, { owner: snapOwner(s), at: Date.now(), d: r.data }); } catch { /* đầy bộ nhớ: bỏ qua */ }
     window.PlanUi?.update(null, dashboard.plan);
     render();
     window.IosUI?.ready?.('devices');
@@ -1136,13 +1190,15 @@
     const dev = dashboard.devices.find((d) => gwKey(d) === key && d.childId === child);
     const w = dev?.widgets.find((x) => x.bind === field) || dev?.widgets.find((x) => x.fb === field);
     const host = $('#dev-grid');
+    // thẻ chưa dựng (còn ở dưới): dựng tới khi có
+    for (const h of dev ? [window.__indCtl, host] : []) while (h?.__grow && !h.querySelector(`.dev-card[data-id="${dev.id}"]`) && h.__grow()) { /* */ }
     const cards = dev ? [window.__indCtl, host].map((h) => h?.querySelector(`.dev-card[data-id="${dev.id}"]`)).filter(Boolean) : [];
     const hit = w && cards.map((c) => c.querySelector(`.dw[data-wid="${w.id}"]`)).find(Boolean);
     // giao diện giải pháp: số liệu nằm trong sơ đồ, widget / lưới có thể không hiện → cuộn tới phần đang hiện
     return [hit, ...cards, host].find((el) => el?.getClientRects().length) || host;
   }
 
-  window.DevicesUi = { fbName, load, onConfig, onTelemetry, onAck, openModal, openPoint, getDashboard: () => dashboard, catchUp, render: () => render(), refresh: () => scheduleRender(),
+  window.DevicesUi = { fbName, load, onConfig, onTelemetry, onAck, openModal, openPoint, getDashboard: () => dashboard, catchUp, snapshotShown: () => snapOnly, render: () => render(), refresh: () => scheduleRender(),
     activeBase: () => currentGw()?.base || '', activeName: () => currentGw()?.name || currentGw()?.device || '',
     activeKey: () => currentGw()?.key || '', activeShared: () => Boolean(currentGw()?.shared), activeOwnKey: () => { const g = currentGw(); return g?.site && !g.shared ? `${g.site}/${g.device}` : ''; }, activeLink: () => linkName(currentGw()?.base), onLink };   // topic gốc gw/<mqttId> của tab gateway đang chọn
 

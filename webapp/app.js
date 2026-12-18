@@ -732,7 +732,7 @@ $('#logout').onclick = async () => {
   await window.HistChart?.clear();
   LS.set('session', null);
   // token điều khiển, vé đăng ký và yêu cầu thiết bị dở dang không được ở lại sau khi đăng xuất
-  try { ['session', 'ctl', 'enroll', 'devReq', ...Object.keys(localStorage).filter((k) => k.startsWith('scn:'))].forEach((k) => localStorage.removeItem(k)); } catch {}
+  try { ['session', 'ctl', 'enroll', 'devReq', 'plc.dash', ...Object.keys(localStorage).filter((k) => k.startsWith('scn:'))].forEach((k) => localStorage.removeItem(k)); } catch {}
   await window.BackNav?.settle();   // hộp xác nhận vừa đóng đang gỡ mục lịch sử: chờ xong mới chuyển trang
   location.replace('login.html?out=1'); // out=1: người dùng chủ động đăng xuất → không tự đăng nhập lại bằng vân tay
 };
@@ -815,9 +815,24 @@ setInterval(() => {
 window.addEventListener('pageshow', wakeLink);
 // App trên Màn hình chính: giữ màn đợi tới khi CẢ HAI kết nối đã mở — /api/me trả lời (đường gửi lệnh điều khiển, TLS đã bắt tay) và MQTT
 // đã nối (số liệu trực tiếp). Tài khoản chưa có gateway thì không có MQTT để chờ.
-if (navigator.standalone === true || window.matchMedia?.('(display-mode: standalone)').matches) {
-  window.IosUI?.hold?.(() => linkStarted && meOk && Boolean(link && (link.c.ready || !link.bases.length)));
-}
+const netReady = () => linkStarted && meOk && Boolean(link && (link.c.ready || !link.bases.length));
+// Mọi chế độ (app Màn hình chính lẫn trình duyệt): màn chờ chỉ mở khi ĐÃ sẵn sàng — /api/me trả lời, MQTT đã nối, danh sách thiết bị đã vẽ.
+// Có danh sách lưu sẵn từ lần trước thì mở ngay (nút điều khiển khoá cho tới khi có danh sách mới, xem dưới).
+window.IosUI?.hold?.(() => window.DevicesUi?.snapshotShown?.() || netReady());
+/* Danh sách đang hiện là bản lưu sẵn (chưa phải số mới của máy chủ): KHOÁ nút điều khiển để không gửi lệnh theo dữ liệu cũ.
+   Mở khoá khi danh sách mới về; tối đa 12 giây (máy chủ không trả lời thì lệnh cũng sẽ báo lỗi rõ ràng). */
+let lockSince = 0;
+const syncStartLock = () => {
+  const snap = Boolean(window.DevicesUi?.snapshotShown?.());
+  if (snap && !lockSince) lockSince = Date.now();
+  document.body.classList.toggle('net-wait', snap && Date.now() - lockSince < 12000);
+};
+setInterval(syncStartLock, 250);
+document.addEventListener('click', (e) => {
+  if (!document.body.classList.contains('net-wait') || !e.target.closest?.('.dw-toggle, .dw-send, .dw-step, .dw-slider, .dw-cancel')) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  toast('Đang tải dữ liệu mới nhất… nút điều khiển mở sau giây lát.');
+}, true);
 window.addEventListener('plc-unreachable', () => { meOk = false; wakeLink(); });   // gửi lệnh không tới máy chủ (control.js)
 window.addEventListener('focus', wakeLink);
 document.addEventListener('resume', wakeLink);

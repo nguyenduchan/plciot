@@ -17,11 +17,11 @@
 <link rel="stylesheet" href="vendor/uPlot.min.css">
 <link rel="stylesheet" href="vendor/gridstack.min.css">
 <link rel="stylesheet" href="style.css?v=20261212ui">
-<link rel="stylesheet" href="ios-app.css?v=20261217r">
+<link rel="stylesheet" href="ios-app.css?v=20261218b">
 <link rel="stylesheet" href="ios-ui.css?v=20261216gate">
 <link rel="stylesheet" href="pc.css?v=20261211top">
 <script src="deep-link.js?v=20261216dl"></script>
-<script src="inapp.js?v=20261209cog5"></script>
+<script src="inapp.js?v=20261218b"></script>
 <script src="join.js?v=20261212"></script>
 <script src="theme.js?v=20261203t"></script>
 <div id="msg-view" class="chat-view" hidden role="dialog" aria-label="Chi tiết thông báo">
@@ -66,7 +66,10 @@
 <script src="update.js?v=20261216gate"></script>
 <script src="security/boot.js"></script>
 <script src="no-zoom.js?v=1"></script>
-<script src="ios-app.js?v=20261209cog5" defer></script>
+<script src="ios-app.js?v=20261218b" defer></script>
+<!-- tải sớm giao diện dùng chung (sol-multi.js nạp sau khi hỏi solutions.json); đổi ?v= thì đổi cả hai nơi -->
+<link rel="preload" as="script" href="industry-engine.js?v=20261217v">
+<link rel="preload" as="style" href="industry.css?v=20261217u">
 </head>
 <body class="ui-simple">
 <!-- Màn đợi (như màn khởi động app iPhone): che giao diện chưa có dữ liệu; ios-ui.js gỡ khi trang chính và danh sách thiết bị sẵn sàng -->
@@ -399,7 +402,7 @@
 <script src="security/device-proof.js?v=20261216recon"></script>
 <script src="security/debug-trace.js"></script>
 <script src="security/security-client.js?v=20261212ask"></script>
-<script src="auth-app.js?v=20261212ask"></script>
+<script src="auth-app.js?v=20261218b"></script>
 <script src="control.js?v=20261216recon"></script>
 <script src="site.js?v=20261212ask"></script>
 <script src="push.js?v=20261212auto"></script>
@@ -415,7 +418,7 @@
 <script src="alert-limits.js?v=20261212ui"></script>
 <script src="alert-settings.js?v=20261216dl"></script>
 <script src="notif.js?v=20261217a"></script>
-<script src="alarm-tab.js?v=20261217b"></script>
+<script src="alarm-tab.js?v=20261217v"></script>
 <script src="offline-watch.js?v=20261208a"></script>
 <script src="account-login.js?v=20261212ask"></script>
 <script src="account-contact.js?v=20261208a"></script>
@@ -424,13 +427,13 @@
 <script src="settings-tabs.js?v=20261212plan"></script>
 <script src="export-data.js?v=20261118a"></script>
 <script src="viewing.js?v=20261125b"></script>
-<script src="sol-multi.js?v=20261212keep"></script>
+<script src="sol-multi.js?v=20261217v"></script>
 <script src="sol-bind.js?v=20261212row2"></script>
 <script src="pc-approve.js?v=20261212hide"></script>
 <script src="qr-scan.js?v=20261212ui"></script>
 <script src="pc.js?v=20261207b"></script>
 <script src="history-chart.js?v=20261217s"></script>
-<script src="devices.js?v=20261217r"></script>
+<script src="devices.js?v=20261218c"></script>
 <script src="board-add.js?v=20261217n"></script>
 <script src="gw-live.js?v=20261217f"></script>
 <script src="gw-scope.js?v=1"></script>
@@ -443,7 +446,7 @@
 <script src="sim-4g.js?v=20261212cal"></script>
 <script src="gateway-logic.js?v=20261212fw"></script>
 <script src="pending-updates.js?v=20261216a"></script>
-<script src="app.js?v=20261217h"></script>
+<script src="app.js?v=20261218b"></script>
 <script src="security/account.js"></script>
 <script src="back-nav.js?v=20261217h"></script>
 <script src="router.js?v=20261217h"></script>

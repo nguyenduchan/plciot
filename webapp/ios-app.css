@@ -313,3 +313,11 @@ body.ui-simple .dev-card.dev-card .dw.ctlw>.hc-spark{grid-column:1/-1;width:100%
 
 /* Nhiều cảm biến: thẻ ngoài màn hình không phải dàn trang / vẽ */
 #dev-grid .gw-cards>.dev-card{content-visibility:auto;contain-intrinsic-size:auto 260px}
+
+/* Trang Tổng quan có thể rất dài (hàng trăm thẻ): không trượt cả trang, chỉ vài thẻ đầu nổi lên — điện thoại đứng vài giây nếu chạy hết */
+body.ui-simple #tab-dash.tab:not([hidden]){animation:none}
+body.ui-simple .gw-group .dev-card:nth-child(n+5){animation:none}
+.more-sent{height:1px;grid-column:1/-1}
+/* Mới mở, chưa nối máy chủ: nút điều khiển khoá (app.js: net-wait) */
+body.net-wait .dw-toggle,body.net-wait .dw-send,body.net-wait .dw-step,body.net-wait .dw-slider,body.net-wait .dw-numin,body.net-wait .dw-cancel{pointer-events:none;opacity:.4;filter:grayscale(.6)}
+body.net-wait #dev-grid::before{grid-column:1/-1;content:'Đang tải dữ liệu mới nhất… nút điều khiển mở sau giây lát';display:block;margin:0 0 10px;padding:8px 12px;border-radius:12px;background:color-mix(in srgb,#ff9f0a 16%,transparent);color:var(--fg);font-size:14px}

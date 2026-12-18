@@ -17,6 +17,20 @@
   });
 }());
 
+/* Danh sách dài (hàng trăm thẻ / dòng): chỉ dựng phần đầu, cuộn gần tới cuối mới dựng thêm — điện thoại mở tab nhanh. */
+(function () {
+  if (typeof IntersectionObserver !== 'function') return;
+  const io = new IntersectionObserver((list) => {
+    for (const e of list) {
+      if (!e.isIntersecting || e.target.hidden) continue;
+      io.unobserve(e.target);
+      requestAnimationFrame(() => { e.target.__more?.(); if (e.target.isConnected && !e.target.hidden) io.observe(e.target); });
+    }
+  }, { rootMargin: '0px 0px 900px 0px' });
+  /** el: mốc 1px đặt cuối danh sách; fn dựng thêm một đợt, hết thì đặt el.hidden = true. */
+  window.MoreOnScroll = (el, fn) => { const fresh = !el.__more; el.__more = fn; if (fresh) io.observe(el); };
+}());
+
 /* Chuyển động kiểu iPhone: hướng trượt khi đổi tab, miếng nền trượt trong thanh chọn phân đoạn, :active trên Safari iOS. */
 (function () {
   document.addEventListener('touchstart', () => {}, { passive: true });   // Safari iOS chỉ áp :active khi có trình nghe chạm

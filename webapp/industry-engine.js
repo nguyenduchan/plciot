@@ -646,7 +646,43 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     ? `<button type="button" class="dev-set" data-set="${esc(d.childId)}" data-set-gw="${esc(`${d.gw.site}/${d.gw.device}`)}" title="Sửa thiết bị" aria-label="Sửa thiết bị ${esc(d.title || d.childId)}">⚙</button>` : '');
 
   const LABEL = {}; for (const m of Object.values(M)) for (const [k] of keyList(m)) LABEL[k] = m;
+  /* Gateway nhiều thiết bị (hàng trăm dòng): dựng lại cả danh sách mỗi gói số liệu làm điện thoại đứng.
+     Danh sách không đổi → chỉ sửa dòng đang xem (và một màn hình trên / dưới) có số khác. */
+  const dvNear = new Set(); let dvAt = 0, dvRaf = 0;
+  const ROWS = 15; let dvShown = ROWS, dvEnd = null;   // số dòng dựng mỗi đợt
+  const dvWatch = typeof IntersectionObserver === 'function' ? new IntersectionObserver((list) => {
+    let came = false;
+    for (const e of list) {
+      const id = e.target.dataset.id;
+      if (!e.isIntersecting) dvNear.delete(id); else if (!dvNear.has(id)) { dvNear.add(id); came = true; }
+    }
+    if (came && !dvRaf) dvRaf = requestAnimationFrame(() => { dvRaf = 0; if (!dead && !MINE.devs?.hidden) drawDevices(); });
+  }, { rootMargin: '100% 0px' }) : null;
+  const setHtml = (el, html) => { if (el && el.__h !== html) { el.__h = html; el.innerHTML = html; } };
+  function paintRows(list, ids, rows) {
+    if (!dvEnd) { dvEnd = document.createElement('div'); dvEnd.className = 'more-sent'; list.after(dvEnd); }
+    if (!rows.length) { list.__key = ''; dvEnd.hidden = true; setHtml(list, '<p class="muted">Chưa có thiết bị. Bấm “＋ Thêm thiết bị” để thêm thiết bị RS485 / DI-DO vào board.</p>'); return; }
+    const key = ids.join('|');
+    if (list.__key !== key) {   // thêm / bớt thiết bị: dựng lại từ đầu
+      list.__key = key; list.__h = null; list.innerHTML = '';
+      dvWatch?.disconnect(); dvNear.clear();
+    }
+    const want = window.MoreOnScroll ? Math.min(dvShown, rows.length) : rows.length;
+    [...list.children].forEach((el, i) => {
+      if (el.__h === rows[i] || (dvWatch && !dvNear.has(ids[i]))) return;
+      const t = document.createElement('template'); t.innerHTML = rows[i];
+      const n = t.content.firstElementChild;
+      el.__h = rows[i]; el.className = n.className; el.innerHTML = n.innerHTML;
+    });
+    for (let i = list.children.length; i < want; i++) {
+      list.insertAdjacentHTML('beforeend', rows[i]);
+      const el = list.lastElementChild; el.__h = rows[i]; el.dataset.id = ids[i]; dvWatch?.observe(el);
+    }
+    dvEnd.hidden = want >= rows.length;
+    window.MoreOnScroll?.(dvEnd, () => { dvShown += ROWS; drawDevices(); });
+  }
   function drawDevices() {
+    dvAt = Date.now();
     $('#dv-gw').textContent = window.DevicesUi?.activeName?.() || '';   // cả mục chỉ nói về gateway đang mở
     const bell = $('#dv-bell'); const own = window.DevicesUi?.activeOwnKey?.() || '';
     $('#dv-add').hidden = Boolean(window.DevicesUi?.activeShared?.());   // thành viên không thêm thiết bị vào gateway của người khác
@@ -676,9 +712,9 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
       return `<div class="dv${faults || lvBad ? ' bad' : ''}"><div class="dv-h"><span class="dv-i">${devIcon(meta, id)}</span><div><b>${esc(meta?.title || titleOf(id))}</b><small><code>${esc(id)}</code>${fbs.length ? ` · Dùng phản hồi ${esc(fbs.join(', '))}` : ''}</small></div>`
         + `<span class="dv-s ${faults || lvBad ? 'bad' : on ? 'on' : 'off'}">${faults || lvBad ? '▲ Cảnh báo' : on ? '● Trực tuyến' : gwState() !== 'online' ? '■ Mất kết nối' : '■ Chưa có dữ liệu'}</span>${editBtn(meta)}</div>${items ? `<div class="ik-grid">${items}</div>` : ''}</div>`;
     });
-    $('#dv-sum').innerHTML = `<div class="ik"><span>Thiết bị</span><b>${ids.size}</b></div><div class="ik ok"><span>Trực tuyến</span><b>${online}</b></div><div class="ik ${bad ? 'bad' : ''}"><span>Cảnh báo</span><b>${bad}</b></div>`;
-    $('#dv-req').innerHTML = $('#sol-slot')?.firstChild ? '' : reqList();   // đã có khung gắn phần cứng thì không cần liệt kê tên field
-    $('#dv-list').innerHTML = rows.join('') || '<p class="muted">Chưa có thiết bị. Bấm “＋ Thêm thiết bị” để thêm thiết bị RS485 / DI-DO vào board.</p>';
+    setHtml($('#dv-sum'), `<div class="ik"><span>Thiết bị</span><b>${ids.size}</b></div><div class="ik ok"><span>Trực tuyến</span><b>${online}</b></div><div class="ik ${bad ? 'bad' : ''}"><span>Cảnh báo</span><b>${bad}</b></div>`);
+    setHtml($('#dv-req'), $('#sol-slot')?.firstChild ? '' : reqList());   // đã có khung gắn phần cứng thì không cần liệt kê tên field
+    paintRows($('#dv-list'), [...ids].map(String), rows);
   }
   /** Số liệu giới hạn của giao diện này cho mục Thông báo (alarm-tab.js). */
   const alarms = {
@@ -749,7 +785,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     if (document.hidden) { drawLate = true; return; }
     drawLate = false;
     drawOverview();
-    for (const id of Object.keys(MINE)) if (!MINE[id].hidden) drawTab(id);
+    for (const id of Object.keys(MINE)) if (!MINE[id].hidden && (id !== 'devs' || Date.now() - dvAt >= 1000)) drawTab(id);   // danh sách thiết bị: tối đa 1 lần / giây
     if (!HL) window.AlarmTab?.draw();
   }
   const handler = (p, b) => {
@@ -786,6 +822,7 @@ function mount(S, opts) {   // mount(spec, { base }): base = topic gateway (gw/<
     if (!HL) window.__indReopen = Object.keys(MINE).find((id) => !MINE[id].hidden) || null;
     dead = true;
     clearInterval(timer);
+    dvWatch?.disconnect();
     document.removeEventListener('visibilitychange', onVis);
     const ui = window.DevicesUi;
     ui?.__ind?.set?.delete(handler);
